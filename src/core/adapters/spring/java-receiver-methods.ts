@@ -751,7 +751,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const runnableAmong = (type: TypeDecl, offered: readonly MethodDecl[], name: string, arity: number): { candidates: readonly MethodDecl[] } | undefined => {
     const below = typesBelow(type);
     if ([type, ...below].some(hasUnplacedBelow)) return undefined;
-    if (below.some((subtype) => subtype.kind === "other" || !openOnlyOutside(declaredHierarchy(subtype)) || generatedMember(subtype, project, name, arity) !== undefined)) return undefined;
+    if (below.some((subtype) => (subtype.kind === "other" && !isPlainEnum(subtype)) || !openOnlyOutside(declaredHierarchy(subtype)) || generatedMember(subtype, project, name, arity) !== undefined)) return undefined;
     if ([type, ...below].some(mayBeFunctional) && isReferenced(name)) return undefined;
     const above = new Set(declaredHierarchy(type).types);
     const runnable = new Set(offered);
@@ -869,7 +869,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     }
     const answer = typing.typeOf(object, source.file);
     const type = answer.kind === "type-name" ? answer.names : answer;
-    if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface")) return undefined;
+    if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface" && !isPlainEnum(type.type))) return undefined;
     return { type: type.type, bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
   };
 
@@ -1008,7 +1008,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
 
   const repositoryType = (name: Node, file: JavaFile, at: Node): TypeDecl | undefined => {
     const resolved = resolve(name, file, project, enclosingType(at, file, project), at);
-    return resolved?.kind === "repository" && resolved.type !== undefined && (resolved.type.kind === "class" || resolved.type.kind === "interface") ? resolved.type : undefined;
+    return resolved?.kind === "repository" && resolved.type !== undefined && (resolved.type.kind === "class" || resolved.type.kind === "interface" || isPlainEnum(resolved.type)) ? resolved.type : undefined;
   };
 
   /**
@@ -1382,4 +1382,8 @@ export function receiverBindingsOf(file: JavaFile, source: SourceFile | undefine
 
 export function callKey(line: number, column: number, member: string): string {
   return `${line}:${column}:${member}`;
+}
+
+function isPlainEnum(type: TypeDecl): boolean {
+  return type.node.type === "enum_declaration" && !namedChildren(type.node.childForFieldName("body") ?? type.node).some((constant) => constant.type === "enum_constant" && constant.childForFieldName("body") !== null);
 }

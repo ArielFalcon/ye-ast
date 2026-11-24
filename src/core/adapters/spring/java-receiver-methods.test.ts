@@ -184,10 +184,13 @@ test("a receiver declared as a platform interface that declares no member is no 
   assert.deepEqual(await methodAt([use("id.toString()", [], "java.io.Serializable id")], "toString"), { kind: "unproven" });
 });
 
-test("an enum names no method, since a constant may declare its own body", async () => {
+test("an enum without bodied constants names its method, and a bodied constant keeps it unproven", async () => {
   const kinds = java("Kinds.java", ["package app;", "", "enum Kinds {", "  ONE;", "  void save(String value) {}", "}"]);
 
-  assert.deepEqual(await methodAt([kinds, use("kinds.save(\"x\")", [], "Kinds kinds")]), { kind: "unproven" });
+  assert.deepEqual(await methodAt([kinds, use("kinds.save(\"x\")", [], "Kinds kinds")]), method(kinds, 5));
+  assert.deepEqual(await methodAt([kinds, use("Kinds.ONE.save(\"x\")", [], "")]), method(kinds, 5));
+  const bodied = { ...kinds, content: kinds.content.replace("ONE;", "ONE { void save(String value) {} };") };
+  assert.deepEqual(await methodAt([bodied, use("kinds.save(\"x\")", [], "Kinds kinds")]), { kind: "unproven" });
 });
 
 test("an unread supertype withholds declaration selection; runtime replacements and aspects are dispatch obligations", async () => {
@@ -785,11 +788,13 @@ test("an interface whose hierarchy only types outside the repository leave open 
     anonymous: java("Wiring.java", ["package app;", "", "class Wiring {", "  Items make() { return new Items() {}; }", "}"]),
     varargs: java("Custom.java", ["package app;", "", "interface Custom {", "  String getById(Long id, String... at);", "}"]),
     spread: java("Spread.java", ["package app;", "", "abstract class Spread implements Items {", "  public String getById(Object... any) { return null; }", "}"]),
-    enumerated: java("Kinds.java", ["package app;", "", "enum Kinds implements Items {", "  ONE;", "}"]),
+
     reference: java("Refs.java", ["package app;", "", "class Refs {", "  Object ref(Other other) { java.util.function.BiFunction<Long, String, String> made = other::getById; return made; }", "}"]),
   };
 
   assert.deepEqual(await methodAt([custom, items, stored, other, call], "getById"), { kind: "unproven", candidates: [place(custom, 4), place(stored, 4)], open: true });
+  const enumerated = java("Kinds.java", ["package app;", "", "enum Kinds implements Items {", "  ONE;", "}"]);
+  assert.deepEqual(await methodAt([custom, items, stored, other, call, enumerated], "getById"), { kind: "unproven", candidates: [place(custom, 4), place(stored, 4)], open: true });
   for (const [condition, added] of Object.entries(withholding)) {
     const replacing = [added].flat();
     const sources = [custom, items, stored, other, call].filter(({ path }) => !replacing.some((source) => source.path === path));
