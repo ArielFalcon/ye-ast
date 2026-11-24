@@ -7,7 +7,7 @@ import { handlerKey, reachedBy } from "../../domain/topology/link-graph.ts";
 import type { CallSite } from "../../domain/topology/call-site.ts";
 import { createDeferredValueReader, createHttpCallSites, createRequestCallLookup } from "./http-call-sites.adapter.ts";
 import type { FrameworkValueCells } from "../../ports/framework-cells.port.ts";
-import type { FrameworkDeferrals } from "../../ports/framework-deferrals.port.ts";
+import type { FrameworkInvocations } from "../../ports/framework-invocations.port.ts";
 
 const reader = createHttpCallSites();
 
@@ -1786,7 +1786,7 @@ test("a gap inside the request call itself or the receiver that enters the calle
   assert.ok(page.every((site) => site.stated?.method === "GET"));
 });
 
-const DEFERRALS: FrameworkDeferrals = { runOf: ({ module, path }) => (module === "later-lib" && path.length === 1 && path[0] === "later" ? { argument: 1 } : undefined) };
+const DEFERRALS: FrameworkInvocations = { owns: [], rows: [{ by: "argument", module: "later-lib", path: ["later"], argument: 1, observerKeys: [] }] };
 const LATER_PACKAGE = source("package.json", '{"dependencies":{"later-lib":"1"}}');
 
 async function deferredSpans(content: string, packaged = true): Promise<readonly number[]> {

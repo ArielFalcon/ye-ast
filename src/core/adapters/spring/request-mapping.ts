@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { HttpMethod } from "../../domain/entrypoints/http-route.ts";
 import { externalNames, namedChildren, scopeOf, type Expr, type Gap, type GapReason, type JavaProject, type Scope, type TypeDecl } from "./java-symbols.ts";
+import { invocationAnnotationNames, SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
 export type Attributes = ReadonlyMap<string, readonly Expr[]>;
 
@@ -114,8 +115,7 @@ const KNOWN: ReadonlySet<string> = new Set([
   ...EXCHANGES,
   ALIAS_FOR,
   "org.springframework.context.annotation.Bean",
-  "com.netflix.graphql.dgs.DgsData",
-  "com.netflix.graphql.dgs.DgsComponent",
+  ...invocationAnnotationNames(SPRING_INVOCATIONS),
   ...SCANNED_STEREOTYPES,
   ...FOREIGN_TYPE_ENDPOINTS,
   ...FOREIGN_METHOD_ENDPOINTS,

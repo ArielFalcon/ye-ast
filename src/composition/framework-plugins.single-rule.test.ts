@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import type { InvocationRow } from "../core/ports/framework-invocations.port.ts";
+import { composeFrameworkPlugins } from "./framework-plugins.ts";
 
 const SOURCE = fileURLToPath(new URL("../", import.meta.url));
 const FRAMEWORKS = "core/adapters/frameworks/";
@@ -45,4 +47,15 @@ test("framework code is imported only by the registry: never by a language adapt
 test("a reader a plugin wraps is built only by the registry", () => {
   assert.deepEqual(holders(ALL.filter(isProduction), /\bcreateAngularRoutesExtractor\b/), [REGISTRY, "core/adapters/typescript/angular-routes.adapter.ts"].sort());
   assert.deepEqual(holders(ALL.filter(isProduction), /\bcreateAngularConsumerSyntax\b/), [REGISTRY, "core/adapters/typescript/angular-consumer-syntax.ts"].sort());
+});
+
+type ArgumentRow = Extract<InvocationRow, { by: "argument" }>;
+
+test("no export is both an argument row and a value cell", () => {
+  const plugins = composeFrameworkPlugins();
+  const cells = plugins.flatMap((plugin) => plugin.cells ?? []);
+  const argumentRows = plugins.flatMap((plugin) => (plugin.invocations?.rows ?? []).filter((row): row is ArgumentRow => row.by === "argument"));
+
+  assert.ok(argumentRows.length > 0);
+  for (const row of argumentRows) for (const cell of cells) assert.equal(cell.runOf({ module: row.module, path: row.path }), undefined, `${row.module} ${row.path.join(".")}`);
 });

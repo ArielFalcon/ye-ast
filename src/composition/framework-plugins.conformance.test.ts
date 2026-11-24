@@ -489,14 +489,14 @@ const DEFERRAL_ENTRIES: readonly (readonly [module: string, name: string])[] = [
 for (const [module, name] of DEFERRAL_ENTRIES) {
   test(`the RxJS combinator ${name} from ${module} owns the function value it is given`, async () => {
     const files = [RXJS_PACKAGE_FILE, { path: "rx.ts", content: `import { ${name} } from '${module}';\n${name}(() => 1);` }];
-    const registered = composeFrameworkPlugins().flatMap((plugin) => plugin.deferrals ?? []);
+    const registered = composeFrameworkPlugins().flatMap((plugin) => plugin.invocations ?? []);
     assert.deepEqual((await createDeferredValueReader(registered)(files).of("rx.ts")).map(({ start }) => start.line), [2]);
     assert.deepEqual(await createDeferredValueReader([])(files).of("rx.ts"), []);
   });
 }
 
 test("an RxJS export outside the closed list, or one from another module, owns no function value", async () => {
-  const registered = composeFrameworkPlugins().flatMap((plugin) => plugin.deferrals ?? []);
+  const registered = composeFrameworkPlugins().flatMap((plugin) => plugin.invocations ?? []);
   const content = "import { of, map, from } from 'rxjs';\nimport { ajax } from 'rxjs/ajax';\nimport { switchMap } from 'rxjs/webSocket';\nof(() => 1); map(() => 1); from(() => 1); ajax(() => 1); switchMap(() => 1);";
   assert.deepEqual(await createDeferredValueReader(registered)([RXJS_PACKAGE_FILE, { path: "rx.ts", content }]).of("rx.ts"), []);
 });

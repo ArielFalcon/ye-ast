@@ -21,7 +21,7 @@ import { foreignEndpointsOf } from "./foreign-endpoints.ts";
 import { callbacksOfFile, mergeCallbacks, type FileCallbacks } from "./callbacks.ts";
 import { pathVariableTypesOf } from "./route-parameter-types.ts";
 import { variableOfSegment } from "../../domain/entrypoints/route-parameter.ts";
-import { INVOKED_CONTRACTS } from "./invoked-contracts.ts";
+import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import { listenersOf, unreadBaseOf } from "./listeners.ts";
 import { natsListenersOf } from "./nats-listeners.ts";
 import { registeredJobsOf } from "./registered-jobs.ts";
@@ -197,7 +197,7 @@ function mergeRoutes(sources: readonly SourceFile[], environment: RoutesEnvironm
   const basePaths = inPathOrder([...reading.files.flatMap((read) => read.basePathCalls), ...reading.files.flatMap((read) => read.basePathSources)]);
   const applications = new Set(reading.files.flatMap((read) => read.applicationResources));
   const entrypoints = sortFindings(withPathPrefixes(findings, prefixes));
-  return sortFindings([...withBasePaths(entrypoints, sources, applications, basePaths, undecided), ...mergeCallbacks(callbacks, INVOKED_CONTRACTS)]);
+  return sortFindings([...withBasePaths(entrypoints, sources, applications, basePaths, undecided), ...mergeCallbacks(callbacks, SPRING_INVOCATIONS.rows)]);
 }
 
 function routesOver(sources: readonly SourceFile[], parsed: readonly JavaFile[], unparsed: readonly UnparsedSource[], project: JavaProject, environment: RoutesEnvironment, view?: NatsView): Finding<Entrypoint>[] {
@@ -207,7 +207,7 @@ function routesOver(sources: readonly SourceFile[], parsed: readonly JavaFile[],
     unreadable: project.unreadable.map((file) => unreadable(file.path, 1)),
     files: readable.map((file) => routesOfFile(file, project, environment, view)),
   };
-  return mergeRoutes(sources, environment, reading, parsed.map((file) => callbacksOfFile(file, project, INVOKED_CONTRACTS, createSpringAnnotations(project))));
+  return mergeRoutes(sources, environment, reading, parsed.map((file) => callbacksOfFile(file, project, SPRING_INVOCATIONS.rows, createSpringAnnotations(project))));
 }
 
 export function extractRoutes(parser: JavaParser, files: readonly SourceFile[], libraries: readonly LibrarySource[], contracts: ContractRoutes): readonly Finding<Entrypoint>[] {
@@ -274,7 +274,7 @@ async function keptByReads(
     const subject = { path, content: index.answer(questions.file(path)) };
     callbacks.push(await facts.ofReads(CALLBACKS_SLOT, subject, index, async (record) => {
       const { project, files: held } = await heldOver();
-      return project.reading((question) => void record(question, index.answer(question)), () => callbacksOfFile(held.get(path)!, project, INVOKED_CONTRACTS, createSpringAnnotations(project)));
+      return project.reading((question) => void record(question, index.answer(question)), () => callbacksOfFile(held.get(path)!, project, SPRING_INVOCATIONS.rows, createSpringAnnotations(project)));
     }));
   }
   return mergeRoutes(files, environment, reading, callbacks);

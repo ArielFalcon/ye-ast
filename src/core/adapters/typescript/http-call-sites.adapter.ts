@@ -13,7 +13,8 @@ import { injectedClass } from "./angular-injection.ts";
 import { RequestValueReading, type ValueUnit } from "./request-value-reading.ts";
 import type { FrameworkValueFactory, FrameworkValues } from "../../ports/framework-values.port.ts";
 import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
-import type { DeferredValueReader, FrameworkDeferrals } from "../../ports/framework-deferrals.port.ts";
+import type { DeferredValueReader } from "../../ports/framework-deferrals.port.ts";
+import type { FrameworkInvocations, InvocationRow } from "../../ports/framework-invocations.port.ts";
 import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { declarationCounts } from "./syntax-names.ts";
 import { defaultExportOf } from "./import-bindings.ts";
@@ -144,8 +145,13 @@ async function packageExportOf(shape: FileShape, callee: ts.Expression, modules:
   return { module: imported.module, path: imported.imported === "*" ? path : [imported.imported, ...path] };
 }
 
-/** The function values a listed combinator of a registered vocabulary takes, found where the file imports the combinator from its package. */
-export function createDeferredValueReader(deferrals: readonly FrameworkDeferrals[]): DeferredValueReader {
+type ArgumentRow = Extract<InvocationRow, { by: "argument" }>;
+
+/** The function values an argument row of a registered table takes, found where the file imports that export from its package. */
+export function createDeferredValueReader(invocations: readonly FrameworkInvocations[]): DeferredValueReader {
+  const rows = invocations.flatMap((table) => table.rows).filter((row): row is ArgumentRow => row.by === "argument");
+  const argumentRowOf = (exported: CellFactory): ArgumentRow | undefined =>
+    rows.find((row) => row.module === exported.module && row.path.length === exported.path.length && row.path.every((name, index) => name === exported.path[index]));
   return (files) => {
     const held = new Map(files.filter((file) => isTypeScriptSource(file.path)).map((file) => [file.path, file]));
     const modules = moduleResolverOf(files);
@@ -159,8 +165,8 @@ export function createDeferredValueReader(deferrals: readonly FrameworkDeferrals
       const spans: SourceSpan[] = [];
       for (const call of calls(shape.source)) {
         const exported = await packageExportOf(shape, unwrapped(call.expression), modules, writesImportedMember);
-        const run = exported === undefined ? undefined : deferrals.map((one) => one.runOf(exported)).find((one) => one !== undefined);
-        const argument = run === undefined || call.arguments[run.argument] === undefined ? undefined : unwrapped(call.arguments[run.argument]!);
+        const row = exported === undefined ? undefined : argumentRowOf(exported);
+        const argument = row === undefined || call.arguments[row.argument] === undefined ? undefined : unwrapped(call.arguments[row.argument]!);
         if (argument !== undefined && (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument))) spans.push({ start: position(argument.getStart(shape.source)), end: position(argument.getEnd()) });
       }
       return spans;
@@ -168,7 +174,7 @@ export function createDeferredValueReader(deferrals: readonly FrameworkDeferrals
     return {
       of: (file) => {
         const source = held.get(file);
-        if (source === undefined || deferrals.length === 0) return Promise.resolve([]);
+        if (source === undefined || rows.length === 0) return Promise.resolve([]);
         if (!read.has(file)) read.set(file, spansOf(source));
         return read.get(file)!;
       },
