@@ -325,69 +325,71 @@ class Loose extends StdSerializer<Object> { public void serialize(Object v, Json
 for (const [contract, signature, registration] of [
   [
     "org.springframework.boot.web.servlet.support.SpringBootServletInitializer",
-    "configure(SpringApplicationBuilder builder)",
+    "void configure(SpringApplicationBuilder builder)",
     "none"
   ],
   [
     "org.springframework.scheduling.annotation.AsyncConfigurer",
-    "getAsyncExecutor()",
+    "Object getAsyncExecutor()",
     "bean"
   ],
   [
     "org.springframework.boot.web.servlet.ServletContextInitializer",
-    "onStartup(ServletContext context)",
+    "void onStartup(ServletContext context)",
     "bean"
   ],
   [
     "org.springframework.data.domain.Persistable",
-    "isNew()",
+    "boolean isNew()",
     "none"
   ],
   [
     "org.springframework.data.domain.AuditorAware",
-    "getCurrentAuditor()",
+    "Object getCurrentAuditor()",
     "bean"
   ],
   [
     "org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler",
-    "handleExceptionInternal(Exception e, Object body, HttpHeaders headers, HttpStatus status, WebRequest request)",
+    "Object handleExceptionInternal(Exception e, Object body, HttpHeaders headers, HttpStatus status, WebRequest request)",
     "advice"
   ],
   [
     "org.springframework.jdbc.core.RowMapper",
-    "mapRow(ResultSet set, int index)",
+    "Object mapRow(ResultSet set, int index)",
     "none"
   ],
   [
     "org.springframework.context.ApplicationContextAware",
-    "setApplicationContext(ApplicationContext context)",
+    "void setApplicationContext(ApplicationContext context)",
     "bean"
   ],
   [
     "org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler",
-    "onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
+    "void onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
     "bean"
   ],
   [
     "org.springframework.security.config.annotation.method.configuration.GlobalMethodSecurityConfiguration",
-    "configure(AuthenticationManagerBuilder builder)",
+    "void configure(AuthenticationManagerBuilder builder)",
     "bean"
   ],
   [
     "org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler",
-    "onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
+    "void onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
     "bean"
   ],
   [
     "org.springframework.security.authentication.dao.DaoAuthenticationProvider",
-    "authenticate(Authentication auth)",
+    "Object authenticate(Authentication auth)",
     "bean"
   ]
 ] as const) {
   test(`a measured invocation contract reaches its repository body: ${contract}`, async () => {
     const annotation = registration === "bean" ? "@org.springframework.stereotype.Component" : registration === "advice" ? "@org.springframework.web.bind.annotation.ControllerAdvice" : "";
-    const findings = await read([{ path: "src/main/java/app/Hook.java", content: `package app; ${annotation} class Hook extends ${contract} { public Object ${signature} { return null; } public Object getId() { return null; } }` }]);
-    assert.ok(findings.some((f) => f.status === "complete" && f.value.kind === "callback" && f.value.contract.type === contract && f.value.handler.symbol === `Hook.${signature.split("(")[0]}`));
+    const implementation = ["AsyncConfigurer", "ServletContextInitializer", "Persistable", "AuditorAware", "RowMapper", "ApplicationContextAware"].includes(contract.split(".").at(-1)!) ? "implements" : "extends";
+    const body = signature.startsWith("void ") ? "" : signature.startsWith("boolean ") ? "return false;" : "return null;";
+    const findings = await read([{ path: "src/main/java/app/Hook.java", content: `package app; ${annotation} class Hook ${implementation} ${contract} { public ${signature} { ${body} } public Object getId() { return null; } }` }]);
+    assert.ok(findings.some((f) => f.status === "complete" && f.value.kind === "callback" && f.value.contract.type === contract && f.value.handler.symbol === `Hook.${signature.split("(")[0]?.split(" ").at(-1)}`));
   });
 }
 
