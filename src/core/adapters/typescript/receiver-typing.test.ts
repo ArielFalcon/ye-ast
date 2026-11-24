@@ -24,12 +24,12 @@ test("a receiver is typed by its value, then its declared type, and an assertion
     [12, "loadOrder()", "total", { kind: "unproven", candidates }],
     [14, "order", "total", { kind: "unproven", candidates }],
     [15, "new Params()", "append", { kind: "outside", type: "net-kit#Params", exact: true }],
-    [16, "(raw as Client)", "send", { kind: "unknown", reason: "capability-absent" }],
+    [16, "(raw as Client)", "send", { kind: "unknown" }],
   ] as const) assert.deepEqual(await read(sources, line, spelled, member), answer, spelled);
 });
 test("a structural repository class offers no candidate", async () => {
   const structural = sources.map((file) => file.path === "src/order.ts" ? { ...file, content: file.content.replace("#id = 1", "id = 1").replace("this.#id", "this.id") } : file);
-  assert.deepEqual(await read(structural, 12, "loadOrder()", "total"), { kind: "unknown", reason: "capability-absent" });
+  assert.deepEqual(await read(structural, 12, "loadOrder()", "total"), { kind: "unknown" });
 });
 test("a value written through keeps its declared type but loses exactness", async () => {
   const input = [...sources.slice(0, 2), source("src/use.ts", 'import { Params } from "net-kit";', "function run() {", " const p = new Params();", " p.append = () => {};", " p.append();", "}")];
@@ -37,22 +37,22 @@ test("a value written through keeps its declared type but loses exactness", asyn
 });
 
 test("unproven heritage prevents nominal candidates throughout the snapshot", async () => {
-  assert.deepEqual(await read([...sources, source("src/open.ts", "class Open extends factory() {}")], 12, "loadOrder()", "total"), { kind: "unknown", reason: "capability-absent" });
+  assert.deepEqual(await read([...sources, source("src/open.ts", "class Open extends factory() {}")], 12, "loadOrder()", "total"), { kind: "unknown" });
 });
 
 test("value receivers preserve nullable annotations and refuse assertions, unions and destructuring", async () => {
   const lines = ['import { Params } from "net-kit";', "function run(p: Params | null, mixed: Params | string, raw: unknown, { slot }: { slot: Params }) {", " p!.append();", " (raw as Params).append();", " mixed.append();", " slot.append();", "}"];
   const input = [...sources.slice(0, 2), source("src/use.ts", ...lines)];
   assert.deepEqual(await read(input, 3, "p!", "append"), { kind: "outside", type: "net-kit#Params" });
-  for (const [line, spelled] of [[4, "(raw"], [5, "mixed"], [6, "slot"]] as const) assert.deepEqual(await read(input, line, spelled, "append"), { kind: "unknown", reason: "capability-absent" });
+  for (const [line, spelled] of [[4, "(raw"], [5, "mixed"], [6, "slot"]] as const) assert.deepEqual(await read(input, line, spelled, "append"), { kind: "unknown" });
 });
 
 test("a member of a value a framework factory returned is the framework's", async () => {
   const cells = { runOf: () => undefined, projections: new Set<string>(), typeOf: ({ module, path }: { module: string; path: readonly string[] }) => module === "view-kit" && path.join(".") === "cell" ? { name: "Cell", members: new Set(["set"]), callable: true } : undefined };
   const input = [source("package.json", JSON.stringify({ dependencies: { "view-kit": "1.0.0" } })), source("src/panel.ts", 'import { cell } from "view-kit";', "export class Panel {", " count = cell(0);", " run() {", " this.count.set(1);", " this.count.reset();", " }", "}")];
   const sites = [{ file: "src/panel.ts", line: 5, column: 2, member: "set" }, { file: "src/panel.ts", line: 6, column: 2, member: "reset" }];
-  assert.deepEqual(await createImportOrigins(input, { cells }).receiverMethods(sites), [{ kind: "outside", type: "view-kit#Cell" }, { kind: "unknown", reason: "capability-absent" }]);
-  assert.deepEqual(await createImportOrigins(input).receiverMethods(sites), sites.map(() => ({ kind: "unknown", reason: "capability-absent" })));
+  assert.deepEqual(await createImportOrigins(input, { cells }).receiverMethods(sites), [{ kind: "outside", type: "view-kit#Cell" }, { kind: "unknown" }]);
+  assert.deepEqual(await createImportOrigins(input).receiverMethods(sites), sites.map(() => ({ kind: "unknown" })));
 });
 
 test("cell factories preserve namespace paths and refuse shadowed or replaced imports", async () => {
@@ -63,9 +63,9 @@ test("cell factories preserve namespace paths and refuse shadowed or replaced im
   const site = { file: file.path, line: 2, column: body.indexOf("this.value") + 1, member: "set" };
   assert.deepEqual(await createImportOrigins([manifest, file], { cells }).receiverMethods([site]), [{ kind: "outside", type: "view-kit/sub#Cell" }]);
   const replaced = { ...file, content: file.content + "\nkit.cell = replacement;" };
-  assert.deepEqual(await createImportOrigins([manifest, replaced], { cells }).receiverMethods([site]), [{ kind: "unknown", reason: "capability-absent" }]);
+  assert.deepEqual(await createImportOrigins([manifest, replaced], { cells }).receiverMethods([site]), [{ kind: "unknown" }]);
   const shadowed = { ...file, content: file.content + "\nconst kit = local;" };
-  assert.deepEqual(await createImportOrigins([manifest, shadowed], { cells }).receiverMethods([site]), [{ kind: "unknown", reason: "capability-absent" }]);
+  assert.deepEqual(await createImportOrigins([manifest, shadowed], { cells }).receiverMethods([site]), [{ kind: "unknown" }]);
 });
 
 test("nominal candidates include ancestors and descendants but exclude sibling classes", async () => {

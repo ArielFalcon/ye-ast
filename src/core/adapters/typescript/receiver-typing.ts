@@ -34,7 +34,7 @@ export interface ReceiverTyping {
   methodAt(site: ReceiverCallSite): Promise<ReceiverMethod>;
 }
 const unknown = (cause: ReceiverTypeCause): ReceiverType => ({ kind: "unknown", cause });
-const UNKNOWN: ReceiverMethod = { kind: "unknown", reason: "capability-absent" };
+const UNKNOWN: ReceiverMethod = { kind: "unknown" };
 
 const declared = (type: ReceiverType): ReceiverType => type.kind === "unknown" || type.kind === "cell" ? type : { ...type, proof: "declared" };
 
