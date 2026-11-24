@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Answer } from "./corpus-gate-diff.ts";
-import { CutLedgerError, cutLedger, cutViolations, languageOf, ledgerDifference, parseCutExpectations } from "./corpus-gate-ledger.ts";
+import { CutLedgerError, callCauseRows, cutLedger, cutViolations, declaredArms, declaredPairs, languageOf, ledgerDifference, parseCutExpectations, reasonsMoved } from "./corpus-gate-ledger.ts";
 
 interface CutSpec {
   kind?: string;
@@ -98,6 +98,54 @@ describe("ledgerDifference", () => {
       ["dispatch", 1, 2],
     ]);
     assert.deepEqual(difference.totals, { base: 3, candidate: 4 });
+  });
+});
+
+describe("callCauseRows", () => {
+  it("counts a cause by its cuts and by the answers that hold it, over its reason's cuts", () => {
+    const ledger = cutLedger([
+      answer("g/a", "trace", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ reason: "dispatch" })])),
+      answer("g/b", "trace", partial([cut({ subReason: "unproven" }), cut()])),
+    ]);
+    assert.deepEqual(
+      callCauseRows(ledger).map(({ family, language, reason, subReason, cuts, answers, share }) => [family, language, reason, subReason, cuts, answers, share]),
+      [
+        ["trace", "typescript", "receiver-unproven", "unproven", 4, 2, 80],
+        ["trace", "typescript", "receiver-unproven", null, 1, 1, 20],
+      ],
+    );
+  });
+});
+
+describe("declaredArms", () => {
+  it("splits a side's answers into its twins, the originals that have one, and the rest, keeping order", () => {
+    const arms = declaredArms([answer("g/a", "files", {}), answer("g/a.declared", "files", {}), answer("g/b", "files", {})], new Map([["g/a.declared", "g/a"]]));
+    assert.deepEqual([arms.without.map(({ id }) => id), arms.with.map(({ id }) => id), arms.rest.map(({ id }) => id)], [["g/a"], ["g/a.declared"], ["g/b"]]);
+  });
+});
+
+describe("declaredPairs", () => {
+  it("shows a key's values without and with, and null where an arm holds none", () => {
+    const without = cutLedger([answer("g/a", "impact", partial([cut(), cut(), cut(), cut({ kind: "depth", reason: "depth" })]))]);
+    const withOutputs = cutLedger([answer("g/a.declared", "impact", partial([cut(), cut({ kind: "build-output", reason: "version-mismatch", at: ["node_modules"] })]))]);
+    assert.deepEqual(
+      declaredPairs(without, withOutputs).map((row) => [row.reason, row.without?.cuts ?? null, row.with?.cuts ?? null]),
+      [
+        ["version-mismatch", null, 1],
+        ["depth", 1, null],
+        ["receiver-unproven", 3, 1],
+      ],
+    );
+  });
+});
+
+describe("reasonsMoved", () => {
+  it("lists a reason whose total moved and no reason whose cuts only changed sub-reason", () => {
+    const before = cutLedger([answer("g/a", "impact", partial([cut(), cut()]))]);
+    const renamed = cutLedger([answer("g/a", "impact", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" })]))]);
+    const grown = cutLedger([answer("g/a", "impact", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ subReason: "several-bodies" })]))]);
+    assert.deepEqual(reasonsMoved(before, renamed), []);
+    assert.deepEqual(reasonsMoved(before, grown), ["receiver-unproven"]);
   });
 });
 

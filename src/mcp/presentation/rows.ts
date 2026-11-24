@@ -49,10 +49,12 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
 
 function cutRow(cut: Cut): Row {
   const key = ["cut", cut.kind, cut.reason, cut.subReason ?? "", String(cut.limit ?? ""), cut.at.join("\u0001")].join("\0");
-  const places = cut.kind === "section" ? [] : [...cut.at, ...(cut.cause ?? [])];
+  const cause = cutCausePlaces(cut.cause ?? []);
+  const places = cut.kind === "section" ? [] : [...cut.at, ...cause.unplaced];
   return {
     key,
-    label: cut.kind === "section" ? `${cutRowLabel(cut)}: ${cut.at.join(", ")}` : cutRowLabel(cut),
+    label: `${cut.kind === "section" ? `${cutRowLabel(cut)}: ${cut.at.join(", ")}` : cutRowLabel(cut)}${cut.limit === undefined ? "" : ` (limit ${cut.limit})`}${cause.summary}`,
+    ...(cause.evidence.length === 0 ? {} : { evidence: cause.evidence }),
     ...(places.length === 0 ? {} : { children: places.map((at) => ({ key: `${key}\0${at}`, label: at })) }),
   };
 }
@@ -140,11 +142,15 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   };
 }
 
-function reachedRow(reached: ReachedEntrypoint, repo?: string): Row {
+export interface ReachedOptions { seeds?: readonly Seed[]; handlerSelector?: string }
+
+function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, options: ReachedOptions): Row {
   const place = placeOfHandler(reached.handler);
   const name = reached.name === undefined ? reached.kind : `${reached.kind} ${reached.name}`;
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
+    ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
+    ...(options.handlerSelector === undefined ? [] : [{ name: "lookup example:", value: options.handlerSelector }]),
     ...(reached.confidence < 1 ? [{ name: "confidence", value: String(reached.confidence) }] : []),
     ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: spanOf(reached.declaredAt) }]),
   ];
@@ -154,7 +160,8 @@ function reachedRow(reached: ReachedEntrypoint, repo?: string): Row {
     place,
     label: `${name} -> ${reached.handler.symbol}`,
     qualifiers,
-    ...(observations.length === 0 ? {} : { children: observations }),
+    ...(observations.length === 0 ? {} : { children: observations, childrenAreAnswer: true }),
+    ...(options.seeds === undefined ? {} : { evidence: reached.seeds.flatMap((index) => { const seed = options.seeds![index]; return seed === undefined ? [] : [{ path: seed.file, line: seed.line, ...(seed.endLine === undefined ? {} : { endLine: seed.endLine }) }]; }) }),
   };
 }
 
@@ -163,9 +170,18 @@ function reachedRow(reached: ReachedEntrypoint, repo?: string): Row {
  * repository, kind, name and place, so the same entrypoint has one key whichever family states it. A UI route's guards
  * are its children, and the place its route entry is declared at is a qualifier.
  */
-export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, repo?: string): Row {
-  if ("depth" in source) return reachedRow(source, repo);
-  return source.status === "unknown" ? unknownRow(source, repo) : foundRow(source, repo);
+export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, repo?: string, options: ReachedOptions = {}): Row {
+  const row = "depth" in source ? reachedRow(source, repo, options) : source.status === "unknown" ? unknownRow(source, repo) : foundRow(source, repo);
+  return repo === undefined ? row : repositoryRow(row, repo);
+}
+
+function repositoryRow(row: Row, repo: string): Row {
+  return {
+    ...row,
+    ...(row.place === undefined ? {} : { place: { ...row.place, repo } }),
+    ...(row.evidence === undefined ? {} : { evidence: row.evidence.map((place) => ({ ...place, repo })) }),
+    ...(row.children === undefined ? {} : { children: row.children.map((child) => repositoryRow(child, repo)) }),
+  };
 }
 
 export function qualifiedEvidence(evidence: Evidence, repo?: string): Place {
@@ -228,4 +244,19 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
 export function repositorySourceLine(source: WorkspaceSource): string {
   const label = { request: "the request", persisted: `${FIXED_LAYER_DIRECTORY}/${WORKSPACE_MANIFEST_FILE}`, none: "nothing: this answer covers the bound repository alone" }[source];
   return `repositories declared by: ${label}${source === "none" ? " (pass repos, or persist a declaration with ye-ast init --workspace)" : ""}`;
+}
+
+function cutCausePlaces(causes: readonly string[]): { evidence: Place[]; unplaced: string[]; summary: string } {
+  const evidence: Place[] = [];
+  const unplaced: string[] = [];
+  for (const cause of causes) {
+    const match = /^(.*):(\d+)(?:-(\d+))? (.+)$/.exec(cause);
+    if (match === null) unplaced.push(cause);
+    else evidence.push({ path: match[1]!, line: Number(match[2]), ...(match[3] === undefined ? {} : { endLine: Number(match[3]) }), via: match[4]! });
+  }
+  const counts = [...Map.groupBy(evidence, (place) => place.via!)].map(([kind, places]) => {
+    const files = new Set(places.map((place) => place.path)).size;
+    return `${places.length} ${kind} in ${files} ${files === 1 ? "file" : "files"}`;
+  });
+  return { evidence, unplaced, summary: counts.length === 0 ? "" : `; cause: ${counts.join(", ")}` };
 }

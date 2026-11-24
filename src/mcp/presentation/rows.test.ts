@@ -45,9 +45,12 @@ test("a finding and the same entrypoint reached from a change share one key, and
   const row = entrypointRow(reached);
   assert.equal(row.key, finding.key);
   assert.deepEqual(row.place, { path: "src/A.java", line: 7, endLine: 20 });
-  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "confidence", value: "0.5" }]);
+  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "origins", value: "0" }, { name: "confidence", value: "0.5" }]);
   assert.notEqual(entrypointRow({ ...reached, handler: { ...handler, line: 30 } }).key, row.key);
   assert.notEqual(entrypointRow(reached, "other").key, row.key);
+  const owned = entrypointRow(reached, "other", { seeds: [{ file: "src/seed.ts", symbol: "seed", line: 4, basis: "requested" }] });
+  assert.equal(owned.place?.repo, "other");
+  assert.equal(owned.evidence?.[0]?.repo, "other");
 });
 
 test("a reached unknown entrypoint keeps each distinct observation as a child, and a UI route its declaration as a qualifier", () => {
@@ -63,4 +66,30 @@ test("route rows retain resolvers, leave guards and declared access rules", () =
   assert.deepEqual(ui.children?.map((row) => [row.label, row.place?.path]), [["resolver order", "order.ts"], ["leave guard leave", undefined]]);
   const http = entrypointRow({ status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler: { path: "A.java", symbol: "A.get", line: 1 }, basePath: { status: "unknown", reason: "unresolved", evidence: [] }, access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [{ annotation: "security.Rule", on: "method", values: "unread" }] } } });
   assert.deepEqual(http.children?.map((row) => row.label), ["@Rule(values not read) on method"]);
+});
+
+test("cut rows retain explicit bounds including zero in both modes", async () => {
+  const { write } = await import("./writer.ts");
+  const presentation = {
+    status: [], snapshots: [], sections: [cutSection([
+      { kind: "depth", reason: "depth", at: ["a.ts::a"], limit: 0, reach: { kind: "anything" } },
+      { kind: "hub", reason: "hub", at: ["b.ts::b"], limit: 3, reach: { kind: "anything" } },
+    ])],
+  };
+  for (const mode of ["summary", "details"] as const) {
+    const text = write(presentation, mode).text;
+    assert.match(text, /depth \(limit 0\)/);
+    assert.match(text, /hub \(limit 3\)/);
+  }
+});
+
+test("cut causes keep their summary counts and share their evidence in details", async () => {
+  const { write } = await import("./writer.ts");
+  const cause = ["src/my app/a.ts:4 function-value", "src/my app/a.ts:8 function-value"];
+  const cuts: Cut[] = ["src/c.ts:2 run", "src/c.ts:6 stop"].map((at) => ({ kind: "unresolved-link", at: [at], reason: "dispatch", cause, reach: { kind: "anything" } }));
+  const presentation = { status: [], snapshots: [], sections: [cutSection(cuts)] };
+  assert.match(write(presentation, "summary").text, /2 function-value in 1 file/);
+  const details = write(presentation, "details").text;
+  assert.equal(details.split("src/my app/a.ts").length - 1, 1);
+  assert.match(details, /4,8 via function-value/);
 });

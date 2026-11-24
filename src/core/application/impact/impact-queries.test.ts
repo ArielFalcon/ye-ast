@@ -250,6 +250,10 @@ function fact(answer: Result<Fact<ImpactValue>, OfChangeFault>): Fact<ImpactValu
   return answer.value;
 }
 
+function removedCutsOf(answer: Fact<ImpactValue>) {
+  return answer.status === "partial" ? answer.cuts.filter(({ reason }) => reason === "removed-declaration") : [];
+}
+
 test("a base module omitted by export is not classified as a newly added module", async () => {
   const path = "src/index.ts";
   const { ask } = setup({
@@ -1853,6 +1857,67 @@ test("member proof context gates exact contrary-target exclusions without reachi
   }
 });
 
+
+test("a removed declaration's cut leaves a reference a member proof binds to another declaration", async () => {
+  const store = "src/store.ts", owner = "src/owner.ts", old = "src/old.ts";
+  const proof = { owner: { path: owner, symbol: "Owner", line: 1 }, receiver: { path: store, symbol: "Store", line: 1 }, member: { path: store, symbol: "write", line: 3 }, reference: { file: owner, line: 7, column: 1, symbol: "write", name: "this.store.write", kind: "calls" as const } };
+  const exported = { files: [{ path: store, blob: "1", written: true }, { path: owner, blob: "2", written: true }], skipped: [] };
+  const answer = fact(await setup({
+    changes: { ok: true, value: [change(old, { deleted: true, added: [], removedNames: ["write"] })] },
+    sources: [store, owner].map((path) => ({ path, content: "" })),
+    exports: { [HEAD]: exported, [FORK]: exported },
+    nodes: [fakeNode("Store", "class", store, 1, 10), fakeNode("member", "method", store, 3, 4, "write"), fakeNode("Owner", "class", owner, 1, 20), fakeNode("caller", "method", owner, 5, 9)],
+    edges: [{ from: "Store", to: "member", kind: "contains" }, { from: "Owner", to: "caller", kind: "contains" }],
+    unresolved: [
+      { from: "caller", file: owner, line: 7, column: 0, name: "this.store.write", kind: "calls" },
+      { from: "caller", file: owner, line: 8, column: 0, name: "this.other.write", kind: "calls" },
+    ],
+    importOrigins: origins(() => undefined),
+    syntax: true,
+    relationReader: { language: TYPESCRIPT_PROFILE, extract: async (_sources, options) => ({ relations: [], fields: [], locals: [], memberUses: options?.memberProofs?.completeSource ? [proof] : [] }) },
+  }).ask());
+  assert.deepEqual(removedCutsOf(answer), [{ kind: "unresolved-link", at: ["src/old.ts::write", "src/owner.ts:8"], reason: "removed-declaration", reach: { kind: "callers-of", declarations: ["src/old.ts::write"] } }]);
+});
+
+test("a binder present keeps the bound-import proof of a removed-declaration cut", async () => {
+  const useFile = "src/use.ts";
+  const answer = fact(await setup({
+    changes: { ok: true, value: [change("src/gone.ts", { deleted: true, added: [], removedNames: ["save"] })] },
+    exports: { [HEAD]: { files: [{ path: useFile, blob: "1", written: true }], skipped: [] } },
+    nodes: [fakeNode("use", "function", useFile, 1, 5)],
+    unresolved: [{ from: "use", name: "save", kind: "calls", file: useFile, line: 3, column: 0 }],
+    importOrigins: origins((site) => (site.name === "save" ? { kind: "repository", file: "src/other.ts" } : undefined)),
+    syntax: true,
+  }).ask());
+  assert.deepEqual(removedCutsOf(answer), []);
+});
+
+test("a binder present keeps the external proof of a removed-declaration cut", async () => {
+  const useFile = "src/use.ts";
+  const answer = fact(await setup({
+    changes: { ok: true, value: [change("src/gone.ts", { deleted: true, added: [], removedNames: ["resolve"] })] },
+    exports: { [HEAD]: { files: [{ path: useFile, blob: "1", written: true }], skipped: [] } },
+    nodes: [fakeNode("use", "function", useFile, 1, 5)],
+    unresolved: [{ from: "use", name: "Promise.resolve", kind: "calls", file: useFile, line: 2, column: 0 }],
+    importOrigins: origins((site) => (site.name === "Promise" ? { kind: "ambient", name: "Promise" } : undefined)),
+    syntax: true,
+  }).ask());
+  assert.deepEqual(removedCutsOf(answer), []);
+});
+
+test("a binder present keeps the local-parameter proof of a removed-declaration cut", async () => {
+  const source = "src/promise.ts";
+  const answer = fact(await setup({
+    changes: { ok: true, value: [change("src/address.ts", { deleted: true, added: [], removedNames: ["resolve"] })] },
+    nodes: [fakeNode("use", "function", source, 1, 3)],
+    unresolved: [{ from: "use", file: source, line: 2, column: 20, name: "resolve", kind: "calls" }],
+    exports: { [HEAD]: { files: [{ path: source, blob: "1", written: true }], skipped: [] } },
+    importOrigins: origins((site) => (site.column === 21 ? { kind: "local-parameter", name: "resolve" } : undefined)),
+    syntax: true,
+  }).ask());
+  assert.equal(answer.status, "complete");
+  assert.deepEqual(removedCutsOf(answer), []);
+});
 
 test("cancellation after member metadata stops the query and closes the graph", async () => {
   const controller = new AbortController();

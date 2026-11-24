@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeCodeGraph, fakeNode } from "../navigation/fake-code-graph.testing.ts";
 import { walkTrace, type TraceWalkInput } from "./trace-walk.ts";
+import type { CallBinding } from "../navigation/call-binding.ts";
+import type { ModelDeclaration } from "../navigation/declaration-model.ts";
 
 const use = "src/main/java/p/Use.java";
 const port = "src/main/java/p/Port.java";
@@ -38,7 +40,7 @@ test("a Java receiver is settled by the binding, not by a second rule in the wal
     bindings: {
       bindCalls: async () => [
         { kind: "receiver", proof: { link: "syntax", holds: { kind: "annotated", type: "Sibling", line: 2, column: 1 }, type: sibling }, ...(established ? { target } : {}), candidates: [target], attributed: [] },
-        { kind: "unbound", form: "member", candidates: [siblingMethod], attributed: [] },
+        { kind: "unbound", form: "member", candidates: [siblingMethod], attributed: [], cause: "unproven" },
         { kind: "outside", form: "chain", origin: { kind: "external", module: "library" } },
       ],
       boundCalls: async () => [], namedDeclarations: () => [siblingMethod],
@@ -74,7 +76,7 @@ test("a written reference is deferred and an unresolved reference remains a cut"
     store, unresolvedIn: () => [],
     origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }), dispatchTargets: async () => (dispatched++, [{ kind: "unknown" }]) },
     targets: { verdictsOf: async () => [] },
-    bindings: { bindCalls: async (calls: readonly unknown[]) => calls.length === 0 ? [] : [{ kind: "declaration", target, link: "declared-receiver" }, { kind: "unbound", form: "bare", candidates: [target], attributed: [target] }], boundCalls: async () => [], namedDeclarations: () => [] },
+    bindings: { bindCalls: async (calls: readonly unknown[]) => calls.length === 0 ? [] : [{ kind: "declaration", target, link: "declared-receiver" }, { kind: "unbound", form: "bare", candidates: [target], attributed: [target], cause: "unproven" }], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? written : [] }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
@@ -108,7 +110,7 @@ test("a construction the index left unresolved that the receiver reading answers
     bindings: {
       bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map(({ reference }) => (reference.name === "Holder" ? { kind: "declared", member: "Holder", form: "bare", call: calls[0] } : { kind: "outside", form: "chain", origin: { kind: "external", module: "library" } })),
       boundCalls: async () => [], namedDeclarations: () => [],
-      settleDeclared: () => ({ kind: "unbound", form: "bare", candidates: [], attributed: [] }),
+      settleDeclared: () => ({ kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "unproven" }),
     },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: {
@@ -129,4 +131,92 @@ test("a construction the index left unresolved that the receiver reading answers
   assert.notEqual(unplaced, "aborted");
   if (unplaced === "aborted") return;
   assert.deepEqual([unplaced.roots[0]!.children, unplaced.cuts.map((cut) => [cut.reason, cut.at])], [[], [["constructor-unsettled", [`${use}:3 Holder`]]]]);
+});
+
+test("a call cut states the cause its binding states, never one its candidate count suggests", async () => {
+  const store = fakeCodeGraph([
+    fakeNode("run", "method", use, 1, 12),
+    fakeNode("Port", "interface", port, 1, 5),
+    fakeNode("Sibling", "class", port, 7, 10),
+    fakeNode("Sibling.load", "method", port, 9, 9, "load"),
+  ], [{ from: "Sibling", to: "Sibling.load", kind: "contains" }], [
+    { from: "run", file: use, name: "a.load", kind: "calls", line: 3, column: 4 },
+    { from: "run", file: use, name: "b.load", kind: "calls", line: 4, column: 4 },
+    { from: "run", file: use, name: "handlers[k]", kind: "calls", line: 5, column: 4 },
+    { from: "run", file: use, name: "run", kind: "calls", line: 6, column: 4 },
+  ]);
+  const [run] = store.symbolsInFiles([use]);
+  const siblingMethod = store.symbolsInFiles([port]).find((node) => node.id === "Sibling.load")!;
+  const references = store.unresolvedReferences([use]);
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }), dispatchTargets: async () => [{ kind: "unknown" }] },
+    targets: { verdictsOf: async () => [] },
+    bindings: {
+      bindCalls: async (): Promise<CallBinding[]> => [
+        { kind: "unbound", form: "member", candidates: [siblingMethod], attributed: [], cause: "members-unselected" },
+        { kind: "unbound", form: "member", candidates: [siblingMethod], attributed: [], cause: "hierarchy-open" },
+        { kind: "unbound", form: "computed", candidates: [], attributed: [], cause: "callee-computed" },
+        { kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "callee-unbound" },
+      ],
+      boundCalls: async () => [], namedDeclarations: () => [siblingMethod],
+    },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: NonNullable<typeof run>) => ({ edges: [], references: node.id === run!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(),
+    syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+
+  const result = await walkTrace([run!], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  const shown = result.cuts.map((cut) => [cut.at[0], cut.reason, cut.subReason]).sort(([a], [b]) => String(a).localeCompare(String(b)));
+  assert.deepEqual(shown, [
+    [`${use}:3 a.load`, "receiver-unproven", "members-unselected"],
+    [`${use}:4 b.load`, "receiver-unproven", "hierarchy-open"],
+    [`${use}:5 handlers[k]`, "callee-unknown", "callee-computed"],
+    [`${use}:6 run`, "callee-unknown", "callee-unbound"],
+  ]);
+});
+
+test("a resolved edge on a parameter receiver is cut as untyped", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "function", use, 1, 12), fakeNode("load", "method", port, 4, 4, "load")], []);
+  const run = store.symbolsInFiles([use])[0]!;
+  const target = store.symbolsInFiles([port])[0]!;
+  const edge = { source: run.id, target: target.id, kind: "calls" as const, line: 3, column: 4 };
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }), dispatchTargets: async () => [{ kind: "unknown" }], receiverMethods: async () => [{ kind: "unknown" }] },
+    targets: { verdictsOf: async () => [{ kind: "drop", root: { kind: "lexical", name: "p" } }] },
+    bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(),
+    syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+
+  const result = await walkTrace([run], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.cuts.map(({ subReason }) => subReason), ["receiver-untyped"]);
+});
+
+test("a binding conflict is cut as a conflict", async () => {
+  const store = fakeCodeGraph([], []);
+  const declaration: ModelDeclaration = { id: "syntax:src/handler.ts:3:handler", file: "src/handler.ts", name: "handler", kind: "function", startLine: 3, endLine: 3, startColumn: 0, endColumn: 9, bindingConflict: true, bindingEvidence: [{ path: "src/bind.ts", line: 2, via: "first" }, { path: "src/bind.ts", line: 5, via: "second" }] };
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }) },
+    targets: { verdictsOf: async () => [] },
+    bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(),
+    syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+
+  const result = await walkTrace([declaration], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.cuts.map(({ subReason }) => subReason), ["binding-conflict"]);
 });
