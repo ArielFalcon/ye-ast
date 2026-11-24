@@ -16,6 +16,9 @@ type PendingDependency = Omit<ModuleDependency, "target">;
 
 export const LOCAL_REQUIRE = "the file binds its own require, so the call is not proven to load a module";
 
+/** Every way a source writes the module loader's name, so a repository that replaces the global is not trusted as one. */
+const LOADER_WRITTEN = /\brequire\s*(?:=(?!=)|:)|(?<!declare\s)\bfunction\s+require\b|\{\s*require\s*[,}]|["'`]require["'`]/;
+
 const STATEMENTS_SLOT = "ts-module-statements";
 const DEFAULT_SLOT = "ts-default-declaration";
 const RESOLUTIONS_SLOT = "ts-module-resolutions";
@@ -27,7 +30,7 @@ type FileSyntax =
 
 type Resolved = { target: ModuleTarget; namesNoFile?: true; stem?: string };
 
-function readSyntax(source: SourceFile): FileSyntax {
+function readSyntax(source: SourceFile, loaderWritten: boolean): FileSyntax {
   const file = source.path;
   const tree = sourceTree(source, ts.ScriptTarget.Latest, ts.ScriptKind.TS);
   if (!readsModuleStatements(tree)) return { strings: writtenStrings(source.content) };
@@ -95,9 +98,13 @@ function readSyntax(source: SourceFile): FileSyntax {
       const literal = call !== undefined ? call.arguments[0] : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined;
       const specifier = literal !== undefined && (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) ? literal.text : undefined;
       const endLine = tree.getLineAndCharacterOfPosition(node.end - 1).line + 1;
+      const relativeRequire = requireCall && !ownRequire && !loaderWritten && specifier !== undefined && (specifier.startsWith("./") || specifier.startsWith("../"));
       if (form !== "require" && specifier !== undefined) {
         pending.push({ file, line, endLine, offset, specifier, kind: "import", typeOnly: form === "type-query", form, bindings: [] });
         statements.push(JSON.stringify({ reference: form, specifier }));
+      } else if (relativeRequire) {
+        pending.push({ file, line, endLine, offset, specifier, kind: "import", typeOnly: false, form: "require", bindings: [] });
+        statements.push(JSON.stringify({ reference: "require", specifier }));
       } else {
         untraversed.push({ file, line, offset, form, ...(specifier === undefined ? {} : { endLine, specifier }), ...(requireCall && ownRequire ? { target: { kind: "unresolved", reason: LOCAL_REQUIRE } } : {}) });
       }
@@ -115,7 +122,9 @@ export function createModuleDependenciesReader(): ModuleDependenciesReader {
       const selected = options?.files === undefined ? undefined : new Set(options.files);
       const held = new Map(sources.map((source) => [source.path, source]));
       const resolver = options?.listing === undefined ? moduleResolverOf(sources, { jsonModules: true }) : createModuleResolver(async (file) => held.get(file)?.content, manifestPackages(sources), { jsonModules: true, listing: options.listing });
-      const syntaxOf = (source: SourceFile): FileSyntax => (facts === undefined ? readSyntax(source) : facts.ofFile(STATEMENTS_SLOT, source, () => readSyntax(source)));
+      const loaderWritten = sources.some(({ content }) => LOADER_WRITTEN.test(content));
+      const statementsSlot = loaderWritten ? `${STATEMENTS_SLOT}:loader-written` : STATEMENTS_SLOT;
+      const syntaxOf = (source: SourceFile): FileSyntax => (facts === undefined ? readSyntax(source, loaderWritten) : facts.ofFile(statementsSlot, source, () => readSyntax(source, loaderWritten)));
       const files: ModuleSource[] = [];
       const pending: PendingDependency[] = [];
       const unread: { file: string; reason: "source-unreadable" | "no-extractor"; reaches?: readonly string[] }[] = [];
@@ -168,12 +177,16 @@ export function createModuleDependenciesReader(): ModuleDependenciesReader {
         }
         return defaults.get(file);
       };
-      const dependencies = pending.map((dependency): ModuleDependency => {
+      const dependencies = pending.flatMap((dependency): ModuleDependency[] => {
         const { target, namesNoFile, stem } = resolved(dependency.file, dependency.specifier);
-        if (namesNoFile !== undefined || stem !== undefined) return { ...dependency, target, ...(namesNoFile === undefined ? {} : { namesNoFile }), ...(stem === undefined ? {} : { stem }) };
-        if (target.kind !== "repository" || !dependency.bindings.some(({ imported }) => imported === "default")) return { ...dependency, target };
+        if (dependency.form === "require" && target.kind !== "repository") {
+          untraversed.push({ file: dependency.file, line: dependency.line, offset: dependency.offset ?? 0, form: "require", ...(dependency.endLine === undefined ? {} : { endLine: dependency.endLine }), specifier: dependency.specifier, target });
+          return [];
+        }
+        if (namesNoFile !== undefined || stem !== undefined) return [{ ...dependency, target, ...(namesNoFile === undefined ? {} : { namesNoFile }), ...(stem === undefined ? {} : { stem }) }];
+        if (target.kind !== "repository" || !dependency.bindings.some(({ imported }) => imported === "default")) return [{ ...dependency, target }];
         const exportedAs = defaultOf(target.file);
-        return { ...dependency, target, bindings: dependency.bindings.map((binding) => binding.imported === "default" && exportedAs !== undefined ? { ...binding, exportedAs } : binding) };
+        return [{ ...dependency, target, bindings: dependency.bindings.map((binding) => binding.imported === "default" && exportedAs !== undefined ? { ...binding, exportedAs } : binding) }];
       });
       for (const { entry, strings } of bounded) {
         const from = unread[entry]!.file;

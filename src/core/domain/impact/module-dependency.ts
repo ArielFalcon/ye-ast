@@ -29,8 +29,11 @@ export interface ModuleDependency {
   specifier: string;
   kind: "import" | "reexport";
   typeOnly: boolean;
-  /** Absent for static statements; runtime imports remain conditional module evidence; `import-equals` is static. */
-  form?: ModuleReferenceForm | "import-equals";
+  /**
+   * Absent for static statements; runtime imports remain conditional module evidence. `import-equals` is static, and so
+   * is `require`: a literal relative `require` in a file that binds no `require`.
+   */
+  form?: ModuleReferenceForm | "import-equals" | "require";
   /** Where the statement or reference starts in its source, so those sharing a line keep their order. */
   offset?: number;
   target: ModuleTarget;
