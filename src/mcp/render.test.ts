@@ -322,6 +322,17 @@ test("a trace summary counts every cut by kind and cause, most cuts first, and d
   assert.ok(details.includes("    src/s.ts::Store.save"), details);
 });
 
+test("a trace summary prints a call cut's cause after its reason and counts each cause on its own line", () => {
+  const cut = (at: string, subReason: string, candidate: string) => ({ reason: "receiver-unproven", kind: "unresolved-link", at: [at, candidate], subReason });
+  const summary = renderTrace(traceFact([
+    cut("src/a.ts:3 x.open", "hierarchy-open", "src/s.ts::Store.open"),
+    cut("src/b.ts:5 y.save", "receiver-untyped", "src/s.ts::Store.save"),
+    cut("src/c.ts:7 z.load", "receiver-untyped", "src/s.ts::Store.load"),
+  ])).split("\n");
+  assert.ok(summary.includes("  2 unresolved-link receiver-unproven (receiver-untyped)"), summary.join("\n"));
+  assert.ok(summary.includes("  unresolved-link receiver-unproven (hierarchy-open)"), summary.join("\n"));
+});
+
 test("an unresolved trace call keeps its whole place when the path and the spelling hold spaces", () => {
   const fact = traceFact([{ kind: "unresolved-link", at: ["src/my dir/a.ts:15 (async (x) => x)().run", "src/b.ts:run"] }]);
   const details = renderTrace(fact, "details");

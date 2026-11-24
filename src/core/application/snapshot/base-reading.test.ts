@@ -124,7 +124,7 @@ test("the calls through origins are derived once per index and relations' scope,
   const kept = new Map<string, unknown>();
   const retained = async <T>(slot: string, produce: () => Promise<T>): Promise<T> => (kept.has(slot) ? (kept.get(slot) as T) : (kept.set(slot, JSON.parse(JSON.stringify(await produce()))), kept.get(slot) as T));
   const asked: string[][] = [];
-  const targets = { bindings: { boundCalls: async (calls: readonly { reference: { name: string } }[]) => (asked.push(calls.map(({ reference }) => reference.name)), calls.map(() => ({ kind: "unbound", form: "member", candidates: [], attributed: [] }))) } } as unknown as EdgeTargets;
+  const targets = { bindings: { boundCalls: async (calls: readonly { reference: { name: string } }[]) => (asked.push(calls.map(({ reference }) => reference.name)), calls.map(() => ({ kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven" }))) } } as unknown as EdgeTargets;
   const readings = createBaseReadings({ relations });
   const [list] = store.symbolsInFiles(["src/svc.ts"]);
   const into = (digest: string, scope?: { exclude: string[] }) => readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: { retained } as never, store, digest, snapshot: SHA, request: { repo: "/work/shop", ...(scope && { scope }) } }, {}).originCalls(targets)!.into([list!]);

@@ -68,9 +68,9 @@ test("a call on this or super reads the member through the extends chain of the 
     { kind: "outside", type: "base-kit#Base", exact: true },
     { kind: "unproven", candidates: [{ file: "src/fast.ts", start: 3, nameLine: 3 }] },
     { kind: "unproven" },
-    { kind: "unknown", reason: "capability-absent" },
-    { kind: "unknown", reason: "capability-absent" },
-    { kind: "unknown", reason: "capability-absent" },
+    { kind: "unknown" },
+    { kind: "unknown" },
+    { kind: "unknown" },
   ]);
   const open = [siteOf("src/open.ts", 4, "this.save"), siteOf("src/open.ts", 5, "this.save"), siteOf("src/open.ts", 6, "this.extra"), siteOf("src/queue.ts", 3, "this.send")];
   assert.deepEqual(await createImportOrigins([...SOURCES, OPEN]).receiverMethods(open), open.map(() => ({ kind: "unproven" })));

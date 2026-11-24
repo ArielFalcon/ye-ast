@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { composeSections, factOfCuts, SCHEMA, type Cut, type Fact, type FactBase } from "./fact.ts";
+import { CALL_CAUSES, composeSections, factOfCuts, SCHEMA, type Cut, type Fact, type FactBase } from "./fact.ts";
 
 function buildBase(): FactBase {
   return {
@@ -81,5 +81,17 @@ test("two cuts at one place with reaches of equal width leave the one whose reas
   for (const cuts of [[unproven, absent], [absent, unproven]]) {
     const fact = factOfCuts(buildBase(), [], cuts);
     assert.deepEqual(fact.status === "partial" && fact.cuts, [unproven]);
+  }
+});
+
+test("a specific call cause stands over unproven and over no sub-reason at one place, whatever the order of emission", () => {
+  const at = "src/a.ts:3 port.save";
+  const cut = (subReason?: Cut["subReason"]): Cut => ({ kind: "unresolved-link", at: [at], reason: "receiver-unproven", ...(subReason === undefined ? {} : { subReason }), reach: { kind: "call-at", place: at } });
+
+  for (const cause of CALL_CAUSES) {
+    for (const order of [[cut("unproven"), cut(cause), cut()], [cut(), cut(cause), cut("unproven")]]) {
+      const fact = factOfCuts(buildBase(), null, order);
+      assert.deepEqual(fact.status === "partial" && fact.cuts.map(({ subReason }) => subReason), [cause], cause);
+    }
   }
 });

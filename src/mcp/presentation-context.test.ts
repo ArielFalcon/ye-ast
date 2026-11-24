@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderFactHeader } from "./presentation-context.ts";
+import { cutRowLabel, renderFactHeader } from "./presentation-context.ts";
 import * as render from "./render.ts";
-import type { Fact } from "../core/domain/shared/fact.ts";
+import type { Cut, Fact } from "../core/domain/shared/fact.ts";
 
 const base = { schema: "0.12.0", snapshot: { repo: "shop", kind: "sha", sha: "a".repeat(40) }, producer: { name: "ye-ast", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: ["typescript"], frameworks: [], include: ["src/**"], exclude: [] }, content: "c", config: "k", declaredConfig: {changed:["src/a.ts"]}, engines: {} }, evidence: [] } as const;
 
@@ -41,4 +41,12 @@ test("a partial scope selection is presented without changing the fact status", 
 test("a declared JDK in a header is stated as unverified with the release of its signatures, not as a missing lockfile", () => {
   const fact = { ...base, inputs: { ...base.inputs, buildOutputs: [{ kind: "jdk", at: "", verified: false, digest: "d", jdk: { version: "25.0.5", feature: 25, basis: "declared-jdk" } }] }, status: "complete", value: null } as Fact<null>;
   assert.ok(renderFactHeader(fact).includes("build output: ., declared JDK 25.0.5 (library signatures at release 25), unverified"));
+});
+
+test("a call cut's row label states its kind, reason and the cause the binder established", () => {
+  const cut = (subReason?: Cut["subReason"]): Cut => ({ kind: "unresolved-link", at: ["src/a.ts:3 port.save"], reason: "receiver-unproven", ...(subReason === undefined ? {} : { subReason }), reach: { kind: "call-at", place: "src/a.ts:3 port.save" } });
+
+  assert.equal(cutRowLabel(cut("receiver-untyped")), "unresolved-link receiver-unproven (receiver-untyped)");
+  assert.equal(cutRowLabel(cut("hierarchy-open")), "unresolved-link receiver-unproven (hierarchy-open)");
+  assert.equal(cutRowLabel(cut()), "unresolved-link receiver-unproven");
 });
