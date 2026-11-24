@@ -874,6 +874,11 @@ rows stay unexplained and, when their package is owned, are reported by R3.
 
 ### U5 — Known rows and the never-silent rule
 
+Measured on 2026-11-24: U0 bounds by workspace shape A/B/C/D are 14/1/10/12; the implemented R3 reports 5/0/0/2.
+All 1,557 Java files parsed. The remaining items are unexplained contracts; no known name is reported.
+The prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`; Jackson remains outside `owns`.
+
+
 - **Goal:** R3 reports every owned supertype and method annotation no row explains.
 - **Prerequisites:** U0 (its decisions), U2, U3, U4.
 - **Locate:** `callbacksOfFile`, `FileCallbacks`, `mergeCallbacks`, `isScannedBean`, `supertypeClausesOf`,

@@ -34,7 +34,7 @@ const MVC_CONFIGURER_MEMBERS = [
 ];
 
 export const SPRING_INVOCATIONS: FrameworkInvocations = {
-  owns: [],
+  owns: ["org.springframework.", "jakarta.servlet.", "javax.servlet."],
   rows: [
     { by: "supertype", type: "org.springframework.security.core.userdetails.UserDetailsService", members: [{ name: "loadUserByUsername", parameters: ["*"], defaulted: false }], registration: "scanned-bean" },
     { by: "supertype", type: "jakarta.validation.ConstraintValidator", members: [{ name: "isValid", parameters: ["*", "*"], defaulted: false }], registration: "none" },
@@ -295,6 +295,12 @@ export const SPRING_INVOCATIONS: FrameworkInvocations = {
       ],
       registration: "scanned-bean",
     },
+    ...["org.springframework.transaction.annotation.Transactional", "org.springframework.scheduling.annotation.Async", "org.springframework.cache.annotation.Cacheable", "org.springframework.cache.annotation.CachePut", "org.springframework.cache.annotation.CacheEvict", "org.springframework.cache.annotation.Caching", "org.springframework.security.access.prepost.PreFilter", "org.springframework.security.access.prepost.PostFilter", "org.springframework.validation.annotation.Validated", "org.springframework.retry.annotation.Retryable"].map((type) => ({ by: "annotation" as const, type, invocation: "intercepts-call" as const, registration: "none" as const })),
+    ...["org.springframework.security.access.prepost.PreAuthorize", "org.springframework.security.access.prepost.PostAuthorize", "org.springframework.security.access.annotation.Secured", "jakarta.annotation.security.RolesAllowed", "jakarta.annotation.security.PermitAll", "jakarta.annotation.security.DenyAll", "javax.annotation.security.RolesAllowed", "javax.annotation.security.PermitAll", "javax.annotation.security.DenyAll"].map((type) => ({ by: "annotation" as const, type, invocation: "access-rule" as const, registration: "none" as const })),
+    ...["org.springframework.lang.Nullable", "org.springframework.lang.NonNull", "org.springframework.data.annotation.Transient", "org.springframework.jmx.export.annotation.ManagedAttribute", "org.springframework.jmx.export.annotation.ManagedOperation"].map((type) => ({ by: "annotation" as const, type, invocation: "marker" as const, registration: "none" as const })),
+    { by: "supertype", type: "org.springframework.security.core.userdetails.User", members: [], registration: "none" },
+    { by: "supertype", type: "org.springframework.security.core.userdetails.UserDetails", members: [], registration: "none" },
+    { by: "supertype", type: "javax.servlet.http.HttpServletRequestWrapper", members: [], registration: "none" },
   ],
 };
 

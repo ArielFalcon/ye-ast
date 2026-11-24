@@ -798,7 +798,7 @@ test("a mapping annotation that two files declare makes the handler an unknown i
     const findings = await extractor.extract(files);
 
     assert.deepEqual(routes(findings), []);
-    assert.deepEqual(gaps(findings), ["unresolved@5"]);
+    assert.deepEqual(gaps(findings), ["no-extractor@5", "unresolved@5"]);
   }
 });
 
@@ -898,7 +898,7 @@ import org.springframework.samples.shop.rest.api.OrdersApi; import org.springfra
     ),
   ]);
 
-  assert.deepEqual(gaps(findings), ["no-extractor@4", "no-extractor@5", "no-extractor@6"]);
+  assert.deepEqual(gaps(findings), ["no-extractor@4", "no-extractor@4", "no-extractor@5", "no-extractor@6"]);
 });
 
 test("a repository under a platform package does not claim the platform's other packages", async () => {
@@ -1331,7 +1331,7 @@ test("a name that a library wildcard import may supply is a library annotation a
     app("Orders", `@RestController class Orders {\n  @Operation void x() {}\n}`, "import io.swagger.v3.oas.annotations.*;"),
   ]);
 
-  assert.deepEqual(gaps(findings), ["no-extractor@5"]);
+  assert.deepEqual(gaps(findings), ["no-extractor@5", "no-extractor@5"]);
 });
 
 test("an HTTP interface annotation on the class of a controller leaves its mapped handlers unknown items", async () => {

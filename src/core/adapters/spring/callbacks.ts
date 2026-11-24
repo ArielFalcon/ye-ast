@@ -1,3 +1,4 @@
+import { unexplainedOfFile } from "./unexplained-contracts.ts";
 import type { Node } from "web-tree-sitter";
 import { callbackName, type FrameworkCallback } from "../../domain/entrypoints/entrypoint.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
@@ -9,7 +10,7 @@ import { enclosingType } from "./java-project.ts";
 import { supertypeClausesOf } from "./java-dispatch-targets.ts";
 import { isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, scopeOf, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 import { annotationUses, isScannedBean, type SpringAnnotations, type AnnotationUse } from "./request-mapping.ts";
-import { ENTRY_INVOCATIONS, type InvocationRow, type InvokedMember, type Registration } from "../../ports/framework-invocations.port.ts";
+import { ENTRY_INVOCATIONS, type FrameworkInvocations, type InvocationRow, type InvokedMember, type Registration } from "../../ports/framework-invocations.port.ts";
 
 type CallbackRow = Extract<InvocationRow, { by: "supertype" }> | Extract<InvocationRow, { by: "annotation" }>;
 
@@ -143,6 +144,7 @@ function returnedValues(method: MethodDecl): Node[] {
 
 /** What one Java file contributes to the callbacks of its project, per invoked contract: plain data, which a read of the project merges. */
 export interface FileCallbacks {
+  unexplained: Finding<never>[];
   rows: { findings: Finding<FrameworkCallback>[]; found: { value: FrameworkCallback; evidence: Evidence[] }[] }[];
 }
 
@@ -159,11 +161,11 @@ function declarationsIn(file: JavaFile, project: JavaProject): { node: Node; dec
 }
 
 /** The callbacks the declarations of one file register; every read of another file goes through the project's recorded questions, and no state is shared with the derivation of another file. */
-export function callbacksOfFile(file: JavaFile, project: JavaProject, invocations: readonly InvocationRow[], annotations: SpringAnnotations): FileCallbacks {
+export function callbacksOfFile(file: JavaFile, project: JavaProject, invocations: FrameworkInvocations, annotations: SpringAnnotations): FileCallbacks {
   const edges = supertypeEdges(project);
   const types = project.typesOf(file);
   const declarations = declarationsIn(file, project);
-  const rows = callbackRowsOf(invocations).map((row) => {
+  const rows = callbackRowsOf(invocations.rows).map((row) => {
     const findings: Finding<FrameworkCallback>[] = [];
     const found: { value: FrameworkCallback; evidence: Evidence[] }[] = [];
     if (row.by === "annotation") {
@@ -206,7 +208,7 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, invocation
     }
     for (const type of types) {
       for (const method of type.methods) {
-        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === invocations.flatMap((row) => row.by === "annotation" && row.invocation === "factory" ? [row.type] : [])[0])) continue;
+        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === invocations.rows.flatMap((row) => row.by === "annotation" && row.invocation === "factory" ? [row.type] : [])[0])) continue;
         const written = method.node.childForFieldName("type");
         if (written === null) continue;
         const resolved = resolve(written, type.file, project, type, written, true);
@@ -247,12 +249,12 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, invocation
     }
     return { findings, found };
   });
-  return { rows };
+  return { rows, unexplained: unexplainedOfFile(file, project, invocations, annotations) };
 }
 
 /** The callbacks of the project: each contract's findings in the order of the files, and the callbacks of equal value grouped across files. */
 export function mergeCallbacks(reads: readonly FileCallbacks[], invocations: readonly InvocationRow[]): Finding<FrameworkCallback>[] {
-  const findings: Finding<FrameworkCallback>[] = [];
+  const findings: Finding<FrameworkCallback>[] = reads.flatMap((read) => read.unexplained);
   const grouped = new Map<string, { value: FrameworkCallback; evidence: Evidence[] }>();
   callbackRowsOf(invocations).forEach((_, index) => {
     for (const { rows } of reads) {

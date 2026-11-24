@@ -450,6 +450,11 @@ Row S4 as built (`core/adapters/spring`, over `core/adapters/tree-sitter`):
   latest on npm, rejects `import module java.base;` (JEP 511), statements before `super(...)` (JEP 513) and Unicode
   escapes with more than one `u`.
 
+  RFC-0045 U0 (2026-11-24), excluding the excluded corpus workspace, measured unexplained framework contracts by
+  workspace shape: A 14, B 1, C 10, D 12. With the documented rows, U5 reports A 5, B 0, C 0, D 2, within each bound.
+  The owned prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`; Jackson is not owned.
+
+
 Later, each detected meanwhile and answered `unknown` with `no-extractor`: Spring Security `SecurityFilterChain` guards
 and `RouterFunction` routes (3-5 days each). Not measured: Kotlin, Gradle multi-module builds, and Boot 4 configuration
 keys beyond the documentation ADR-0014 cites.

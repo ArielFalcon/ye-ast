@@ -108,6 +108,10 @@ export const FOREIGN_METHOD_ENDPOINTS: ReadonlySet<string> = new Set([
   ...micronaut(["Get", "Post", "Put", "Delete", "Patch", "Head", "Options", "Trace"]),
   ...["Route", "Routes"].map((name) => `io.quarkus.vertx.web.${name}`),
 ]);
+export const ENTRYPOINT_ANNOTATIONS: ReadonlySet<string> = new Set([
+  ...VERBS.keys(), ...EXCHANGES, KAFKA_LISTENER, RABBIT_LISTENER, JMS_LISTENER,
+  ...EVENT_LISTENERS, SCHEDULED, ...LISTENER_CONTAINERS, ...FOREIGN_LISTENERS, ...FOREIGN_METHOD_ENDPOINTS,
+]);
 const KNOWN: ReadonlySet<string> = new Set([
   ...CONTROLLERS,
   ...UNMODELLED_HANDLERS,

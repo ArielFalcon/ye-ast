@@ -207,7 +207,7 @@ function routesOver(sources: readonly SourceFile[], parsed: readonly JavaFile[],
     unreadable: project.unreadable.map((file) => unreadable(file.path, 1)),
     files: readable.map((file) => routesOfFile(file, project, environment, view)),
   };
-  return mergeRoutes(sources, environment, reading, parsed.map((file) => callbacksOfFile(file, project, SPRING_INVOCATIONS.rows, createSpringAnnotations(project))));
+  return mergeRoutes(sources, environment, reading, parsed.map((file) => callbacksOfFile(file, project, SPRING_INVOCATIONS, createSpringAnnotations(project))));
 }
 
 export function extractRoutes(parser: JavaParser, files: readonly SourceFile[], libraries: readonly LibrarySource[], contracts: ContractRoutes): readonly Finding<Entrypoint>[] {
@@ -274,7 +274,7 @@ async function keptByReads(
     const subject = { path, content: index.answer(questions.file(path)) };
     callbacks.push(await facts.ofReads(CALLBACKS_SLOT, subject, index, async (record) => {
       const { project, files: held } = await heldOver();
-      return project.reading((question) => void record(question, index.answer(question)), () => callbacksOfFile(held.get(path)!, project, SPRING_INVOCATIONS.rows, createSpringAnnotations(project)));
+      return project.reading((question) => void record(question, index.answer(question)), () => callbacksOfFile(held.get(path)!, project, SPRING_INVOCATIONS, createSpringAnnotations(project)));
     }));
   }
   return mergeRoutes(files, environment, reading, callbacks);

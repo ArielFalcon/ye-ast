@@ -390,3 +390,30 @@ for (const [contract, signature, registration] of [
     assert.ok(findings.some((f) => f.status === "complete" && f.value.kind === "callback" && f.value.contract.type === contract && f.value.handler.symbol === `Hook.${signature.split("(")[0]}`));
   });
 }
+
+test("unexplained owned contracts are items without claiming callback identity", async () => {
+  const findings = await read([{ path: "src/main/java/app/Hooks.java", content: `package app;
+import org.springframework.core.Ordered;
+import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+@Component class Ranked implements Ordered {
+  @Override public int getOrder() { return 1; }
+}
+class Value implements Ordered { public int getOrder() { return 1; } }
+@Component class Chat {
+  @MessageMapping("/chat") void chat() {}
+  @Transactional void save() {}
+}
+@RestController class Web { @GetMapping("/a") @MessageMapping("/a") void both() {} }
+interface Local { int getOrder(); }
+class LocalOverride implements Local, Ordered { @Override public int getOrder() { return 1; } }
+class Written implements Ordered { @Override public int getOrder() { return 1; } }` }]);
+  assert.deepEqual(findings.flatMap((f) => f.status === "unknown" && f.subject?.candidate === undefined ? [[f.subject?.symbol, f.subject?.raisedBy]] : []), [
+    ["Ranked", "org.springframework.core.Ordered"],
+    ["Chat.chat", "org.springframework.messaging.handler.annotation.MessageMapping"],
+    ["Written", "org.springframework.core.Ordered"],
+  ]);
+});
