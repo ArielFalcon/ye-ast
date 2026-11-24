@@ -880,7 +880,8 @@ test("interfaces of the platform packages are not gaps", async () => {
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), ["org.springframework.beans.factory.InitializingBean.afterPropertiesSet@Plain.afterPropertiesSet"]);
 });
 
 test("a repository under a platform package owns its own packages, not the platform's", async () => {
@@ -913,7 +914,8 @@ import org.springframework.beans.factory.InitializingBean;
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), ["org.springframework.beans.factory.InitializingBean.afterPropertiesSet@Plain.afterPropertiesSet"]);
 });
 
 test("a method returning Spring's RouterFunction is an unknown item, imported or fully qualified", async () => {

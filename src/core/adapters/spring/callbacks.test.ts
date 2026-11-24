@@ -292,3 +292,101 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 class Base implements UserDetailsService {} class C extends Base {} class D extends Base {}` }])).findings;
   assert.deepEqual(findings.map((f) => f.status === "unknown" && f.subject !== undefined && "symbol" in f.subject ? f.subject.symbol : undefined), ["Base", "C", "D"]);
 });
+
+test("application lifecycle and security overloads are container callbacks", async () => {
+  const findings = await read([{path: "src/main/java/app/Warmup.java", content: `package app;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.context.ApplicationListener;
+import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
+@Component class Warmup implements ApplicationListener<Object>, InitializingBean {
+ public void onApplicationEvent(Object event) {}
+ public void afterPropertiesSet() {}
+}
+@Configuration class Security extends WebSecurityConfigurerAdapter {
+ protected void configure(HttpSecurity http) {}
+ public void configure(WebSecurity web) {}
+}`}]);
+  assert.deepEqual(callbacks(findings).map((v) => v.split("@")[1]), ["Warmup.afterPropertiesSet:9", "Warmup.onApplicationEvent:8", "Security.configure:12", "Security.configure:13"]);
+  assert.deepEqual(items(findings), []);
+});
+
+test("serializers require the container registration annotation", async () => {
+  const findings = await read([{path: "src/main/java/app/Writers.java", content: `package app;
+import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import org.springframework.boot.jackson.JsonComponent;
+@JsonComponent class Writer extends StdSerializer<Object> { public void serialize(Object v, JsonGenerator g, SerializerProvider p) {} }
+class Loose extends StdSerializer<Object> { public void serialize(Object v, JsonGenerator g, SerializerProvider p) {} }`}]);
+  assert.deepEqual(callbacks(findings).map((v) => v.split("@")[1]), ["Writer.serialize:4"]);
+  assert.deepEqual(items(findings).map((f) => f.subject?.symbol), ["Loose"]);
+});
+
+for (const [contract, signature, registration] of [
+  [
+    "org.springframework.boot.web.servlet.support.SpringBootServletInitializer",
+    "configure(SpringApplicationBuilder builder)",
+    "none"
+  ],
+  [
+    "org.springframework.scheduling.annotation.AsyncConfigurer",
+    "getAsyncExecutor()",
+    "bean"
+  ],
+  [
+    "org.springframework.boot.web.servlet.ServletContextInitializer",
+    "onStartup(ServletContext context)",
+    "bean"
+  ],
+  [
+    "org.springframework.data.domain.Persistable",
+    "isNew()",
+    "none"
+  ],
+  [
+    "org.springframework.data.domain.AuditorAware",
+    "getCurrentAuditor()",
+    "bean"
+  ],
+  [
+    "org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler",
+    "handleExceptionInternal(Exception e, Object body, HttpHeaders headers, HttpStatus status, WebRequest request)",
+    "advice"
+  ],
+  [
+    "org.springframework.jdbc.core.RowMapper",
+    "mapRow(ResultSet set, int index)",
+    "none"
+  ],
+  [
+    "org.springframework.context.ApplicationContextAware",
+    "setApplicationContext(ApplicationContext context)",
+    "bean"
+  ],
+  [
+    "org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler",
+    "onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
+    "bean"
+  ],
+  [
+    "org.springframework.security.config.annotation.method.configuration.GlobalMethodSecurityConfiguration",
+    "configure(AuthenticationManagerBuilder builder)",
+    "bean"
+  ],
+  [
+    "org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler",
+    "onAuthenticationSuccess(HttpServletRequest req, HttpServletResponse res, Authentication auth)",
+    "bean"
+  ],
+  [
+    "org.springframework.security.authentication.dao.DaoAuthenticationProvider",
+    "authenticate(Authentication auth)",
+    "bean"
+  ]
+] as const) {
+  test(`a measured invocation contract reaches its repository body: ${contract}`, async () => {
+    const annotation = registration === "bean" ? "@org.springframework.stereotype.Component" : registration === "advice" ? "@org.springframework.web.bind.annotation.ControllerAdvice" : "";
+    const findings = await read([{ path: "src/main/java/app/Hook.java", content: `package app; ${annotation} class Hook extends ${contract} { public Object ${signature} { return null; } public Object getId() { return null; } }` }]);
+    assert.ok(findings.some((f) => f.status === "complete" && f.value.kind === "callback" && f.value.contract.type === contract && f.value.handler.symbol === `Hook.${signature.split("(")[0]}`));
+  });
+}
