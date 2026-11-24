@@ -110,6 +110,35 @@ export function ledgerDifference(base: CutLedger, candidate: CutLedger): LedgerD
   return { rows, totals: { base: totalCuts(base.rows), candidate: totalCuts(candidate.rows) } };
 }
 
+export interface DeclaredArms {
+  without: readonly Answer[];
+  with: readonly Answer[];
+  rest: readonly Answer[];
+}
+
+/** The twins of a side's answers: `twins` maps a twin's answer id to the id of its original. */
+export function declaredArms(answers: readonly Answer[], twins: ReadonlyMap<string, string>): DeclaredArms {
+  const originals = new Set(twins.values());
+  return {
+    without: answers.filter((answer) => originals.has(answer.id)),
+    with: answers.filter((answer) => twins.has(answer.id)),
+    rest: answers.filter((answer) => !twins.has(answer.id) && !originals.has(answer.id)),
+  };
+}
+
+export type DeclaredPairRow = LedgerKey & { without: LedgerValues | null; with: LedgerValues | null };
+
+/** One ledger key's values in the pair of arms; `null` where the arm holds no cut of the key. */
+export function declaredPairs(without: CutLedger, withOutputs: CutLedger): DeclaredPairRow[] {
+  const left = new Map(without.rows.map((row) => [keyText(row), row]));
+  const right = new Map(withOutputs.rows.map((row) => [keyText(row), row]));
+  return [...new Set([...left.keys(), ...right.keys()])].sort(compareText).map((key) => {
+    const before = left.get(key);
+    const after = right.get(key);
+    return { ...keyFields((before ?? after) as LedgerRow), without: before === undefined ? null : valuesOf(before), with: after === undefined ? null : valuesOf(after) };
+  });
+}
+
 /** Parses the `--expect-cuts` values: `<reason>:<+|-|±>` once per reason, each reason one of the facts contract. */
 export function parseCutExpectations(values: readonly string[]): CutExpectation[] {
   return parseDirected(values).map(([reason, direction]) => {

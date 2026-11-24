@@ -183,13 +183,17 @@ describe("corpus gate", () => {
   };
   let occurrenceManifest: string;
   let rulesManifest: string;
+  let corpusSha: string;
+  let jdkHome: string;
+  let nodeModules: string;
+  let javaSources: string;
 
   before(() => {
     root = mkdtempSync(join(tmpdir(), "corpus-gate-test-"));
     corpus = join(root, "corpus", "app");
     mkdirSync(corpus, { recursive: true });
     git(corpus, "init", "--quiet");
-    const corpusSha = commit(corpus, { "a.txt": "a", "b.txt": "b" }, "corpus");
+    corpusSha = commit(corpus, { "a.txt": "a", "b.txt": "b" }, "corpus");
     const second = join(root, "corpus", "second");
     mkdirSync(second, { recursive: true });
     git(second, "init", "--quiet");
@@ -301,6 +305,14 @@ describe("corpus gate", () => {
     });
     writeFileSync(workspaceManifest, JSON.stringify(workspaceGroup({ id: "trace", family: "files", trusted: true, argv: ["list", "--workspace", "{workspace}", "{repo:app}"] })));
     writeFileSync(join(root, "manifest", "untrusted-workspace.json"), JSON.stringify(workspaceGroup({ id: "trace", family: "files", argv: ["list", "--workspace", "{workspace}", "{repo:app}"] })));
+
+    jdkHome = join(root, "outputs", "jdk");
+    mkdirSync(join(jdkHome, "lib"), { recursive: true });
+    writeFileSync(join(jdkHome, "lib", "ct.sym"), "");
+    nodeModules = join(root, "outputs", "app", "node_modules");
+    mkdirSync(nodeModules, { recursive: true });
+    javaSources = join(root, "outputs", "app", "generated");
+    mkdirSync(javaSources, { recursive: true });
   });
 
   after(() => rmSync(root, { recursive: true, force: true }));
@@ -315,6 +327,12 @@ describe("corpus gate", () => {
   }
 
   const gate = (...args: string[]) => gateWith(manifest, ...args);
+
+  const manifestOf = (name: string, queries: object[], buildOutputs?: object) => {
+    const file = join(root, "manifest", name);
+    writeFileSync(file, JSON.stringify({ ...(buildOutputs === undefined ? {} : { buildOutputs }), groups: [{ id: "g", repos: [{ id: "app", path: "../corpus/app", sha: corpusSha }], queries }] }));
+    return file;
+  };
 
   const tree = (rev: string) => git(engine, "rev-parse", `${rev}^{tree}`);
 
@@ -603,6 +621,83 @@ describe("corpus gate", () => {
     const optionsOf = (side: { answers: string }) => (JSON.parse(readFileSync(join(side.answers, "answers.json"), "utf8")) as Answer[]).map((answer) => (answer.stdout as { options: string[] }).options);
     assert.deepEqual(optionsOf(report.base), [[], []]);
     assert.deepEqual(optionsOf(report.candidate), [["--extra", "value"], []]);
+  });
+
+  it("expands {jdk}, {node-modules:<id>} and {java-sources:<id>} to the declared paths and records the declared argv", async () => {
+    const file = manifestOf(
+      "build-outputs.json",
+      [{ id: "list", family: "files", argv: ["list", "--jdk", "svc={jdk}", "--node-modules", "{node-modules:app}", "--java-sources", "gen={java-sources:app}", "{repo:app}"], candidateArgs: ["--extra", "{jdk}"] }],
+      { jdk: jdkHome, nodeModules: { app: nodeModules }, javaSources: { app: javaSources } },
+    );
+    const { code, report } = await gateWith(file, "--base", commits.base, "--candidate", commits.same, "--expect", "files:±");
+    assert.equal(code, EXIT.pass);
+    const answers = JSON.parse(readFileSync(join(report.candidate.answers, "answers.json"), "utf8")) as Answer[];
+    const answer = answers.find((candidate) => candidate.id === "g/list") as Answer;
+    assert.deepEqual(answer.argv, ["list", "--jdk", "svc={jdk}", "--node-modules", "{node-modules:app}", "--java-sources", "gen={java-sources:app}", "{repo:app}"]);
+    assert.deepEqual((answer.stdout as { options: string[] }).options, ["--extra", jdkHome, "--jdk", `svc=${jdkHome}`, "--node-modules", nodeModules, "--java-sources", `gen=${javaSources}`]);
+  });
+
+  it("refuses a placeholder whose declaration the manifest lacks", async () => {
+    const jdk = manifestOf("no-jdk.json", [{ id: "list", family: "files", argv: ["list", "--jdk", "{jdk}", "{repo:app}"] }]);
+    assert.equal((await gateWith(jdk, "--base", commits.base, "--candidate", commits.same)).code, EXIT.fault);
+    const modules = manifestOf("no-node-modules.json", [{ id: "list", family: "files", argv: ["list", "--node-modules", "{node-modules:zz}", "{repo:app}"] }]);
+    assert.equal((await gateWith(modules, "--base", commits.base, "--candidate", commits.same)).code, EXIT.fault);
+    const sources = manifestOf("no-java-sources.json", [{ id: "list", family: "files", argv: ["list", "--java-sources", "app={java-sources:app}", "{repo:app}"] }]);
+    assert.equal((await gateWith(sources, "--base", commits.base, "--candidate", commits.same)).code, EXIT.fault);
+  });
+
+  it("refuses a missing build output before running anything", async () => {
+    const emptyJdk = join(root, "outputs", "empty-jdk");
+    mkdirSync(emptyJdk, { recursive: true });
+    const jdk = manifestOf("missing-jdk.json", [{ id: "list", family: "files", argv: ["list", "--jdk", "{jdk}", "{repo:app}"] }], { jdk: emptyJdk });
+    const refused = await gateWith(jdk, "--base", commits.base, "--candidate", commits.same);
+    assert.deepEqual([refused.code, refused.report], [EXIT.fault, undefined]);
+    const notDirectory = join(root, "outputs", "not-a-directory");
+    writeFileSync(notDirectory, "x");
+    const modules = manifestOf("missing-node-modules.json", [{ id: "list", family: "files", argv: ["list", "--node-modules", "{node-modules:app}", "{repo:app}"] }], { nodeModules: { app: notDirectory } });
+    assert.equal((await gateWith(modules, "--base", commits.base, "--candidate", commits.same)).code, EXIT.fault);
+  });
+
+  it("refuses a twin that names no other undeclared query of its family in the group, or that declares no output", async () => {
+    const original = { id: "list", family: "files", argv: ["list", "{repo:app}"] };
+    const twin = (overrides: object = {}) => ({ id: "list.declared", family: "files", argv: ["list", "--jdk", "{jdk}", "{repo:app}"], declares: { of: "list" }, ...overrides });
+    const cases: [string, object[]][] = [
+      ["twin-no-original.json", [{ ...original }, twin({ declares: { of: "nope" } })]],
+      ["twin-other-family.json", [{ ...original }, twin({ family: "callers" })]],
+      ["twin-of-twin.json", [{ ...original }, twin(), twin({ id: "list.declared.declared", declares: { of: "list.declared" } })]],
+      ["twin-original-with-output.json", [{ ...original, argv: ["list", "--jdk", "{jdk}", "{repo:app}"] }, twin()]],
+      ["twin-declares-nothing.json", [{ ...original }, twin({ argv: ["list", "{repo:app}"] })]],
+    ];
+    for (const [name, queries] of cases) assert.equal((await gateWith(manifestOf(name, queries, { jdk: jdkHome }), "--base", commits.base, "--candidate", commits.same)).code, EXIT.fault, name);
+  });
+
+  it("counts a twin in the answers, keeps it out of the main ledger, and prints the declared section", async () => {
+    const file = manifestOf(
+      "declared.json",
+      [
+        { id: "list", family: "files", argv: ["list", "{repo:app}"] },
+        { id: "list.declared", family: "files", argv: ["list", "--jdk", "{jdk}", "{repo:app}"], declares: { of: "list" } },
+      ],
+      { jdk: jdkHome },
+    );
+    const { code, report, markdown } = await gateWith(file, "--base", commits.base, "--candidate", commits.cuts, "--expect", "files:±");
+    assert.equal(code, EXIT.pass);
+    assert.equal(report.counts.answers, 2);
+    assert.equal(report.ledger.candidate.rows.reduce((sum: number, row: { cuts: number }) => sum + row.cuts, 0), 1);
+    assert.equal(report.declared.candidate.pairs, 1);
+    assert.deepEqual(
+      report.declared.candidate.rows.map((row: { family: string; language: string; kind: string; reason: string; without: { cuts: number } | null; with: { cuts: number } | null }) => [row.family, row.language, row.kind, row.reason, row.without?.cuts ?? null, row.with?.cuts ?? null]),
+      [["files", "typescript", "depth", "depth", 1, 1]],
+    );
+    assert.ok(markdown?.includes("## Declared build outputs"));
+    assert.ok(markdown?.includes("| files | typescript | depth | depth | — | 1 | 1 |"));
+    assert.ok(markdown?.includes("### Base side"));
+  });
+
+  it("prints no declared row when the manifest declares no twin", async () => {
+    const { markdown } = await gate("--base", commits.base, "--candidate", commits.same);
+    assert.ok(markdown?.includes("## Declared build outputs"));
+    assert.ok(markdown?.includes("No query declares build outputs."));
   });
 
   it("refuses a concurrency that is not a positive integer", async () => {
