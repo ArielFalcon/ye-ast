@@ -344,7 +344,7 @@ test("a callable states the type it returns as an annotation states a receiver's
   ]);
 });
 
-test("a member call on a call result is held by what the callee's last name returns, and one on another expression, a type assertion or an optional call by nothing a rule binds", async () => {
+test("a member call on a call result is held by what the callee's last name returns, and one on another expression or a type assertion by nothing a rule binds", async () => {
   assert.deepEqual((await read([
     "export async function run(list: Repo[]): Promise<void> {",
     "  make().save();",
@@ -360,12 +360,33 @@ test("a member call on a call result is held by what the callee's last name retu
   ])).receiverBindings, [
     { line: 2, column: 3, receiver: "", member: "save", holds: { kind: "returned", name: "make", line: 2, column: 3 } },
     { line: 3, column: 3, receiver: "", member: "save", holds: { kind: "returned", name: "create", line: 3, column: 3 } },
-    { line: 4, column: 3, receiver: "", member: "save", holds: { kind: "computed" } },
+    { line: 4, column: 3, receiver: "", member: "save", holds: { kind: "returned", name: "make", line: 4, column: 3 } },
     { line: 5, column: 3, receiver: "", member: "save", holds: { kind: "computed" } },
     { line: 6, column: 3, receiver: "", member: "save", holds: { kind: "computed" } },
     { line: 7, column: 3, receiver: "", member: "at", holds: { kind: "computed" } },
     { line: 10, column: 3, receiver: "", member: "save", holds: { kind: "returned", name: "make", line: 10, column: 3 } },
   ]);
+});
+
+test("an optional member call binds its receiver like a plain one", async () => {
+  const optional = [
+    "class OrderService {",
+    "  private readonly log: Log;",
+    "  run(items: Map<string, number>): void {",
+    '    items?.get("a");',
+    "    this.log?.write();",
+    "  }",
+    "}",
+  ];
+  const plain = optional.map((line) => line.replace("?.", "."));
+  const held = async (lines: readonly string[]) => (await read(lines)).receiverBindings.map(({ line, receiver, holds }) => [line, receiver, holds]);
+
+  assert.deepEqual(await held(optional), await held(plain));
+  assert.deepEqual(await held(optional), [
+    [4, "items", { kind: "annotated", type: "Map", line: 3, column: 14 }],
+    [5, "log", { kind: "annotated", type: "Log", line: 2, column: 25 }],
+  ]);
+  assert.deepEqual((await read(["export function run(items: Map<string, number>): void {", '  (items as any)?.get("a");', "}"])).receiverBindings.map(({ holds }) => holds), [{ kind: "computed" }]);
 });
 
 test("a local bound by every store to one class is held by the one class declaration the file binds its name to, or constructed where its imported or unbound name is rooted", async () => {

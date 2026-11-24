@@ -33,8 +33,7 @@ const RULES: readonly Rule[] = [
   {
     concept: "stripping the wrappers that keep a value",
     pattern: /while\s*\((?:\s*ts\.is(?:Parenthesized|As|Satisfies|TypeAssertion|NonNull)Expression\((\w+)\)\s*\|\|)+[^;]*?\)\s*\1\s*=\s*\1\.expression/,
-    /* function-value-calls keeps its own stricter rule: the wrappers that keep both the value and its type. */
-    owners: ["typescript/syntax.ts", "typescript/function-value-calls.ts"],
+    owners: ["typescript/syntax.ts"],
     pending: [],
   },
   {

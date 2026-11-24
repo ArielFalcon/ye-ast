@@ -21,11 +21,34 @@ const OPTIONS: ts.CompilerOptions = { noLib: true, noResolve: true, types: [], a
 const NONE: LexicalBinding = { kind: "none" };
 const DYNAMIC: LexicalBinding = { kind: "dynamic" };
 
+interface HeldBinding {
+  content: string;
+  bound: WeakRef<BoundFile>;
+}
+
+/** The last binding of a path, without keeping it alive: an unchanged file read in two revisions shares its program. */
+const bindings = new Map<string, HeldBinding>();
+const forgotten = new FinalizationRegistry<{ path: string; held: HeldBinding }>(({ path, held }) => {
+  if (bindings.get(path) === held) bindings.delete(path);
+});
+
 /**
- * Binds one source through a program over that file alone, with the compiler's own scoping (ADR-0029). The caller asks
- * the names it needs and drops the result; nothing here asks for a type.
+ * Binds one source through a program over that file alone, with the compiler's own scoping (ADR-0029). One path and
+ * content bind once, so every reader of a file shares its program while a holder keeps it alive; nothing here asks for
+ * a type.
  */
 export function bindFile(path: string, content: string): BoundFile {
+  const held = bindings.get(path);
+  const same = held?.content === content ? held.bound.deref() : undefined;
+  if (same !== undefined) return same;
+  const bound = bindFileOnce(path, content);
+  const entry: HeldBinding = { content, bound: new WeakRef(bound) };
+  bindings.set(path, entry);
+  forgotten.register(bound, { path, held: entry });
+  return bound;
+}
+
+function bindFileOnce(path: string, content: string): BoundFile {
   const fileName = `/${path}`;
   const tree = programTree(fileName, content, ts.ScriptTarget.Latest);
   const host: ts.CompilerHost = {

@@ -21,11 +21,13 @@ test("referenced JSON content changes and deletions reach consumers without decl
   assert.deepEqual(deleted.value.modules.map(({ snapshot, file }) => [snapshot, file]), [["base", "data.json"], ["base", "consumer.ts"]]);
 });
 
-test("an import-equals statement is a static edge of module impact, never a conditional form", () => {
-  const base = snapshot([source("root.ts", ["old"]), source("consumer.ts")], [edge("consumer.ts", "root.ts", { form: "import-equals" })]);
-  const head = { ...base, files: [source("root.ts", ["new"]), source("consumer.ts")] };
-  const reached = moduleImpact([change("root.ts")], base, head).value.modules.find(({ file }) => file === "consumer.ts");
-  assert.deepEqual(reached?.via, { file: "root.ts", line: 7, specifier: "@alias/target", kind: "import", typeOnly: false });
+test("an import-equals or require statement is a static edge of module impact, never a conditional form", () => {
+  for (const form of ["import-equals", "require"] as const) {
+    const base = snapshot([source("root.ts", ["old"]), source("consumer.ts")], [edge("consumer.ts", "root.ts", { form })]);
+    const head = { ...base, files: [source("root.ts", ["new"]), source("consumer.ts")] };
+    const reached = moduleImpact([change("root.ts")], base, head).value.modules.find(({ file }) => file === "consumer.ts");
+    assert.deepEqual(reached?.via, { file: "root.ts", line: 7, specifier: "@alias/target", kind: "import", typeOnly: false }, form);
+  }
 });
 
 test("conditional module evidence survives traversal and exact unsupported references remain cuts", () => {
