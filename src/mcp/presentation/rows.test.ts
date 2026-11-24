@@ -57,3 +57,10 @@ test("a reached unknown entrypoint keeps each distinct observation as a child, a
   const ui = entrypointRow({ kind: "ui-route", name: "/x", handler: { path: "src/X.ts", symbol: "X", line: 1 }, depth: 0, confidence: 1, seeds: [], declaredAt: { path: "src/r.ts", line: 9 } });
   assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: "src/r.ts:9" });
 });
+
+test("route rows retain resolvers, leave guards and declared access rules", () => {
+  const ui = entrypointRow({ status: "complete", evidence: [], value: { kind: "ui-route", name: "/orders", path: "/orders", component: "unknown", guards: [], resolvers: [{ name: "order", path: "order.ts" }], exitGuards: [{ name: "leave", external: true }] } });
+  assert.deepEqual(ui.children?.map((row) => [row.label, row.place?.path]), [["resolver order", "order.ts"], ["leave guard leave", undefined]]);
+  const http = entrypointRow({ status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler: { path: "A.java", symbol: "A.get", line: 1 }, basePath: { status: "unknown", reason: "unresolved", evidence: [] }, access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [{ annotation: "security.Rule", on: "method", values: "unread" }] } } });
+  assert.deepEqual(http.children?.map((row) => row.label), ["@Rule(values not read) on method"]);
+});

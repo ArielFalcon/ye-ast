@@ -478,3 +478,13 @@ test("a call site the join linked through a path stated after an undecided base 
   assert.ok(lines.some((line) => line.includes("src/api.ts:4") && line.includes("POST /api/orders") && line.includes(BASE_UNDECIDED) && !line.includes("-> unknown")));
   assert.ok(lines.some((line) => line.includes("src/api.ts:9") && line.endsWith("-> unknown")));
 });
+
+test("the access source note appears once under the entrypoint heading for two routes", () => {
+  const finding = { status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler: { path: "A.java", symbol: "A.get", line: 1 }, basePath: { status: "complete", evidence: [], value: { default: {}, profiles: {} } }, access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [] } } } as const;
+  const fact = { ...base, status: "complete", value: { entrypoints: { ...base, status: "complete", value: [finding, finding] } } } as unknown as Fact<EntrypointMap>;
+  for (const mode of ["summary", "details"] as const) {
+    const text = renderEntrypointMap(fact, mode);
+    assert.equal(text.split("request filters are not read").length - 1, 1);
+    assert.match(text, /entrypoints:\naccess rules are read from handler and class annotations; request filters are not read\n/);
+  }
+});

@@ -1,5 +1,6 @@
 import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
+import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
 import type { Handler } from "../../core/domain/entrypoints/http-route.ts";
 import type { ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
 import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.ts";
@@ -92,11 +93,22 @@ function entrypointHandler(entrypoint: Entrypoint): Handler | undefined {
 
 function guardRows(parent: string, entrypoint: Entrypoint): Row[] {
   if (entrypoint.kind !== "ui-route") return [];
-  return entrypoint.guards.map((guard) => ({
-    key: [parent, "guard", guard.name, guard.path ?? ""].join("\0"),
-    ...(guard.path === undefined ? {} : { place: { path: guard.path } }),
-    label: `guard ${guard.name}`,
-    ...(guard.external === true ? { qualifiers: [{ name: "external" }] } : {}),
+  const groups: readonly (readonly [string, readonly RouteGuard[]])[] = [["guard", entrypoint.guards], ["resolver", entrypoint.resolvers ?? []], ["leave guard", entrypoint.exitGuards ?? []]];
+  return groups.flatMap(([kind, guards]) =>
+    guards.map((guard) => ({
+      key: [parent, kind, guard.name, guard.path ?? ""].join("\0"),
+      ...(guard.path === undefined ? {} : { place: { path: guard.path } }),
+      label: `${kind} ${guard.name}`,
+      ...(guard.external === true ? { qualifiers: [{ name: "external" }] } : {}),
+    })),
+  );
+}
+
+function accessRows(parent: string, entrypoint: Entrypoint): Row[] {
+  if (entrypoint.kind !== "http-route") return [];
+  return (entrypoint.access?.rules ?? []).map((rule) => ({
+    key: canonicalJson([parent, "access", rule]),
+    label: `@${rule.annotation.split(".").at(-1)}(${rule.values === "unread" ? "values not read" : rule.values.join(", ")}) on ${rule.on}`,
   }));
 }
 
@@ -109,9 +121,14 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   const evidence = (declared === undefined ? finding.evidence : rest).map(evidencePlace);
   const key = entrypointKey(repo, entrypoint.kind, entrypoint.name, place ?? (declaration === undefined ? undefined : placeOfEvidence(declaration)));
   const guards = guardRows(key, entrypoint);
+  const access = accessRows(key, entrypoint);
+  const children = [...guards, ...access];
   const qualifiers: Qualifier[] = [
     ...(declared === undefined ? [] : [{ name: "at", value: spanOf(declared) }]),
-    ...(guards.length === 0 ? [] : [{ name: "guards", value: String(guards.length) }]),
+    ...(entrypoint.kind !== "ui-route" || entrypoint.guards.length === 0 ? [] : [{ name: "guards", value: String(entrypoint.guards.length) }]),
+    ...(entrypoint.kind !== "ui-route" || !entrypoint.resolvers?.length ? [] : [{ name: "resolvers", value: String(entrypoint.resolvers.length) }]),
+    ...(entrypoint.kind !== "ui-route" || !entrypoint.exitGuards?.length ? [] : [{ name: "leave guards", value: String(entrypoint.exitGuards.length) }]),
+    ...(access.length === 0 ? [] : [{ name: "access rules", value: String(access.length) }]),
   ];
   return {
     key,
@@ -119,7 +136,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
     label: `${entrypoint.kind} ${entrypoint.name} -> ${handler === undefined ? "component unknown" : handler.symbol}`,
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(evidence.length === 0 ? {} : { evidence }),
-    ...(guards.length === 0 ? {} : { children: guards }),
+    ...(children.length === 0 ? {} : { children }),
   };
 }
 
