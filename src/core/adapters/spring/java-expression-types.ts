@@ -131,6 +131,10 @@ const QUALIFIED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
 const PACKAGE_SEGMENT = /^[a-z]/;
 const SIMPLE_NAME = /^[A-Za-z_$][\w$]*$/;
 const NUMBER_LITERALS: ReadonlySet<string> = new Set(["integral_type", "floating_point_type", "boolean_type"]);
+const INTEGER_LITERALS: ReadonlySet<string> = new Set(["decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal"]);
+const FLOATING_LITERALS: ReadonlySet<string> = new Set(["decimal_floating_point_literal", "hex_floating_point_literal"]);
+const BOOLEAN_OPERATORS: ReadonlySet<string> = new Set(["&&", "||", "==", "!=", "<", ">", "<=", ">="]);
+const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "<<", ">>", ">>>", "&", "|", "^"]);
 const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
 const EMPTY_TRAIL: ReadonlySet<number> = new Set();
 
@@ -412,8 +416,29 @@ function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaF
   const name = invocation.childForFieldName("name")?.text;
   const object = invocation.childForFieldName("object");
   const args = argumentsOf(invocation);
-  if (name === undefined || OBJECT_METHODS.has(name)) return unknown("member-unsettled");
+  if (name === undefined) return unknown("member-unsettled");
+  if (name === "toString" && args.length === 0) return libraryOf(sources, "java.lang.String", file);
+  if (name === "hashCode" && args.length === 0) return { kind: "primitive", name: "int" };
+  if (name === "equals" && args.length === 1) return { kind: "primitive", name: "boolean" };
+  if (OBJECT_METHODS.has(name)) return unknown("member-unsettled");
   const receiver = object === null || object.type === "this" ? undefined : typeOfOf(sources, object, file, trail);
+  const selected = sources.selected?.(invocation, file);
+  if (selected !== undefined) {
+    if ("method" in selected) {
+      const method = selected.method;
+      const type = method.node.childForFieldName("type");
+      if (type === null) return unknown("member-unsettled");
+      if (receiver?.kind === "repository" && method.owner === receiver.type) {
+        const position = [...receiver.type.typeVariables].indexOf(type.text);
+        if (position >= 0) return receiver.args?.[position] ?? unknown("type-variable");
+      }
+      return typeVariableAround(type) !== undefined ? unknown("type-variable") : writtenTypeOf(sources, type, method.owner.file);
+    }
+    const made = selected.generated;
+    if (made.kind === "accessor" && made.type !== undefined) return writtenTypeOf(sources, made.type, made.file);
+    if (made.kind === "built") return { kind: "repository", type: made.of };
+    return unknown("member-unsettled");
+  }
   if (receiver?.kind === "unknown") return receiver;
   const library = receiver?.kind === "library" ? receiver : receiver?.kind === "type-name" && receiver.names.kind === "library" ? receiver.names : undefined;
   if (library !== undefined) {
@@ -466,12 +491,31 @@ function declaresFieldAround(sources: ExpressionTypingSources, identifier: Node,
 function fieldReceiver(sources: ExpressionTypingSources, at: Node, name: string | undefined, file: JavaFile): JavaType | undefined {
   if (name === undefined) return undefined;
   for (let type = thisType(at, file, sources.project); type !== undefined; type = type.outer) {
-    const own = declaredField(type, name);
-    if (own !== undefined) return own === "untyped" ? undefined : writtenTypeOf(sources, own, type.file);
-    const above = sources.ancestors(type);
-    if (above === undefined || above.some((ancestor) => declaredField(ancestor, name) !== undefined)) return undefined;
+    const field = fieldOn(sources, { kind: "repository", type }, name);
+    if (field !== undefined) return field;
+    if (sources.ancestors(type) === undefined) return undefined;
   }
   return undefined;
+}
+
+function fieldOn(sources: ExpressionTypingSources, receiver: RepositoryJavaType, name: string): JavaType | undefined {
+  const fieldType = (owner: TypeDecl, node: Node | "untyped"): JavaType => {
+    if (node === "untyped") return unknown("member-unsettled");
+    const position = [...receiver.type.typeVariables].indexOf(node.text);
+    if (owner === receiver.type && position >= 0) return receiver.args?.[position] ?? unknown("type-variable");
+    return writtenTypeOf(sources, node, owner.file);
+  };
+  for (const owner of sources.project.classChain(receiver.type)) {
+    const field = declaredField(owner, name);
+    if (field !== undefined) return fieldType(owner, field);
+  }
+  const above = sources.ancestors(receiver.type);
+  if (above === undefined) return undefined;
+  const fields = above.filter((type) => type.kind === "interface").flatMap((owner) => {
+    const node = declaredField(owner, name);
+    return node === undefined ? [] : [{ owner, node }];
+  });
+  return fields.length === 1 ? fieldType(fields[0]!.owner, fields[0]!.node) : undefined;
 }
 
 /** The written type of a record's component of the name. */
@@ -539,7 +583,8 @@ function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: Java
       const inner = expression.namedChildren[0];
       return inner == null ? unknown("form-not-read") : typeOfOf(sources, inner, file, trail);
     }
-    case "null_literal": return { kind: "null" };
+    case "null_literal":
+      return { kind: "null" };
     case "cast_expression": {
       const types = expression.childrenForFieldName("type");
       return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
@@ -550,11 +595,98 @@ function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: Java
       const made = writtenTypeOf(sources, type, file);
       return made.kind === "repository" || made.kind === "library" ? { ...made, exact: true } : made;
     }
-    case "identifier": return variableOrTypeName(sources, expression, file, trail);
-    case "field_access": return expression.childForFieldName("object")?.type === "this" ? fieldReceiver(sources, expression, expression.childForFieldName("field")?.text, file) ?? unknown("member-unsettled") : unknown("form-not-read");
-    case "method_invocation": return chainOf(sources, expression, file, trail);
-    default: return unknown("form-not-read");
+    case "identifier":
+      return variableOrTypeName(sources, expression, file, trail);
+    case "this": {
+      const type = thisType(expression, file, sources.project);
+      return type === undefined ? unknown("name-unbound") : { kind: "repository", type };
+    }
+    case "field_access": {
+      const object = expression.childForFieldName("object");
+      const name = expression.childForFieldName("field")?.text;
+      if (object === null || name === undefined) return unknown("member-unsettled");
+      const receiver = typeOfOf(sources, object, file, trail);
+      if (receiver.kind === "repository") return fieldOn(sources, receiver, name) ?? unknown("member-unsettled");
+      if (receiver.kind === "array" && name === "length") return { kind: "primitive", name: "int" };
+      if (receiver.kind === "type-name" && receiver.names.kind === "repository") {
+        const type = receiver.names.type;
+        if (type.node.type === "enum_declaration" && (type.node.childForFieldName("body")?.namedChildren ?? []).some((child) => child?.type === "enum_constant" && child.childForFieldName("name")?.text === name)) return { kind: "repository", type };
+        return fieldOn(sources, receiver.names, name) ?? unknown("member-unsettled");
+      }
+      const type = writtenTypeOf(sources, expression, file);
+      if (type.kind === "repository" || type.kind === "library") return { kind: "type-name", names: type };
+      return receiver.kind === "unknown" ? receiver : unknown("signatures-absent");
+    }
+    case "ternary_expression": {
+      const left = expression.childForFieldName("consequence");
+      const right = expression.childForFieldName("alternative");
+      if (left === null || right === null) return unknown("union-type");
+      const a = valueType(typeOfOf(sources, left, file, trail));
+      const b = valueType(typeOfOf(sources, right, file, trail));
+      if (identical(a, b)) return withoutExact(a);
+      if (a.kind === "null" && isReference(b)) return withoutExact(b);
+      if (b.kind === "null" && isReference(a)) return withoutExact(a);
+      if (createExpressionTyping(sources).isSubtype(a, b, file) === "yes") return withoutExact(b);
+      if (createExpressionTyping(sources).isSubtype(b, a, file) === "yes") return withoutExact(a);
+      return promoted(a, b) ?? unknown("union-type");
+    }
+    case "array_access": {
+      const array = expression.childForFieldName("array");
+      const type = array === null ? undefined : typeOfOf(sources, array, file, trail);
+      return type?.kind === "array" ? type.element : unknown("form-not-read");
+    }
+    case "array_creation_expression": {
+      const type = expression.childForFieldName("type");
+      if (type === null) return unknown("type-unresolved");
+      let result = writtenTypeOf(sources, type, file);
+      const dimensions = expression.namedChildren.reduce((count, child) => count + (child?.type === "dimensions_expr" ? 1 : child?.type === "dimensions" ? dimensionCount(child) : 0), 0);
+      for (let count = dimensions; count > 0; count--) result = { kind: "array", element: result };
+      return result;
+    }
+    case "string_literal": return libraryOf(sources, "java.lang.String", file);
+    case "class_literal": return libraryOf(sources, "java.lang.Class", file);
+    case "character_literal": return { kind: "primitive", name: "char" };
+    case "true": case "false": case "instanceof_expression": return { kind: "primitive", name: "boolean" };
+    case "assignment_expression": case "update_expression": {
+      const operand = expression.childForFieldName("left") ?? expression.namedChildren[0];
+      return operand == null ? unknown("form-not-read") : typeOfOf(sources, operand, file, trail);
+    }
+    case "binary_expression": {
+      const operator = expression.childForFieldName("operator")?.text ?? "";
+      if (BOOLEAN_OPERATORS.has(operator)) return { kind: "primitive", name: "boolean" };
+      const left = expression.childForFieldName("left"); const right = expression.childForFieldName("right");
+      if (left === null || right === null) return unknown("form-not-read");
+      const a = valueType(typeOfOf(sources, left, file, trail)); const b = valueType(typeOfOf(sources, right, file, trail));
+      if (operator === "+" && [a, b].some((type) => type.kind === "library" && type.fqn === "java.lang.String")) return libraryOf(sources, "java.lang.String", file);
+      if (!ARITHMETIC_OPERATORS.has(operator)) return unknown("form-not-read");
+      return promoted(a, b, operator.includes("<") || operator.includes(">")) ?? unknown("form-not-read");
+    }
+    case "unary_expression": {
+      const operator = expression.childForFieldName("operator")?.text;
+      if (operator === "!") return { kind: "primitive", name: "boolean" };
+      const operand = expression.childForFieldName("operand");
+      const typed = operand === null ? undefined : typeOfOf(sources, operand, file, trail);
+      return typed === undefined ? unknown("form-not-read") : promoted(valueType(typed), { kind: "primitive", name: "int" }) ?? unknown("form-not-read");
+    }
+    case "lambda_expression": case "method_reference": return unknown("inference-needed");
+    case "method_invocation":
+      return chainOf(sources, expression, file, trail);
+    default:
+      if (INTEGER_LITERALS.has(expression.type)) return { kind: "primitive", name: /[lL]$/.test(expression.text) ? "long" : "int" };
+      if (FLOATING_LITERALS.has(expression.type)) return { kind: "primitive", name: /[fF]$/.test(expression.text) ? "float" : "double" };
+      return unknown("form-not-read");
   }
+}
+
+function valueType(type: JavaExpressionType): JavaType {
+  return type.kind === "type-name" ? unknown("form-not-read") : type;
+}
+
+function promoted(a: JavaType, b: JavaType, shift = false): JavaType | undefined {
+  if (a.kind !== "primitive" || b.kind !== "primitive" || a.name === "boolean" || b.name === "boolean") return undefined;
+  const names = shift ? [a.name] : [a.name, b.name];
+  const name = (["double", "float", "long"] as const).find((type) => names.includes(type)) ?? "int";
+  return { kind: "primitive", name };
 }
 
 function isReference(type: JavaType): boolean {

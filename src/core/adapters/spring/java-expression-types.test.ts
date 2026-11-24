@@ -179,10 +179,31 @@ test("a local's type is its declaration's, and a var local's its initializer's",
   assert.deepEqual(await typeAt([ORDER, U2_USE], "self"), { kind: "unknown", cause: "recursive" });
 });
 
+test("each expression form has one rule", async () => {
+  const shelf = java("Shelf.java", ["package app;", "public class Shelf {", " public static final Order FIRST = null;", " public Order top;", " public Order[] all;", "}"]);
+  const use = java("Use.java", ["package app;", "class Use {", " void run(Shelf shelf, boolean flag, int count) {", " shelf.top.lines(); Shelf.FIRST.lines(); shelf.all[0].lines();", " (flag ? shelf.top : null).lines();", " String text = \"a\" + count; long total = count + 1L;", " shelf.toString().trim(); new Order().lines(); new Order() { }.lines();", " }", "}"]);
+  const sources = [ORDER, shelf, use];
+  for (const text of ["shelf.top", "Shelf.FIRST", "shelf.all[0]", "(flag ? shelf.top : null)"]) assert.deepEqual(await typeAt(sources, text), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt(sources, '\"a\" + count'), { kind: "library", fqn: "java.lang.String", basis: "named" });
+  assert.deepEqual(await typeAt(sources, "count + 1L"), { kind: "primitive", name: "long" });
+  assert.deepEqual(await typeAt(sources, "shelf.toString()"), { kind: "library", fqn: "java.lang.String", basis: "named" });
+  assert.deepEqual(await typeAt(sources, "new Order()"), { kind: "repository", type: "app.Order", exact: true });
+  assert.deepEqual(await typeAt(sources, "new Order() { }"), { kind: "unknown", cause: "form-not-read" });
+});
+
 test("variable forms preserve array dimensions and infer enhanced-for elements", async () => {
   const use = java("Use.java", ["package app;", "class Use {", " void run(Order[] orders, java.util.List<Order> listed, Order... rest) {", " Order local[] = orders; local.clone(); rest.clone();", " for (var each : orders) { each.lines(); }", " for (var item : listed) { item.lines(); }", " }", "}"]);
   assert.deepEqual(await typeAt([ORDER, use], "local"), { kind: "array", element: { kind: "repository", type: "app.Order" } });
   assert.deepEqual(await typeAt([ORDER, use], "rest"), { kind: "array", element: { kind: "repository", type: "app.Order" } });
   assert.deepEqual(await typeAt([ORDER, use], "each"), { kind: "repository", type: "app.Order" });
   assert.deepEqual(await typeAt([ORDER, use], "item", librariesOf()), { kind: "repository", type: "app.Order" });
+});
+
+test("numeric, boolean, array and wrapper expressions follow their language rules", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", " void run(int count, long wide, boolean flag) {", " Object[] values = new Order[2][];", " Object a = count << wide; Object b = -count; Object c = !flag;", " Object d = count == wide; Object e = count++; Object f = count = 2;", " Object g = Order.class; Object h = 'x'; Object i = 2.0f;", " Object j = new Order[2][];", " }", "}"]);
+  for (const expression of ["count << wide", "-count", "count++", "count = 2"]) assert.deepEqual(await typeAt([ORDER, use], expression), { kind: "primitive", name: "int" });
+  for (const expression of ["!flag", "count == wide"]) assert.deepEqual(await typeAt([ORDER, use], expression), { kind: "primitive", name: "boolean" });
+  assert.deepEqual(await typeAt([ORDER, use], "'x'"), { kind: "primitive", name: "char" });
+  assert.deepEqual(await typeAt([ORDER, use], "2.0f"), { kind: "primitive", name: "float" });
+  assert.deepEqual(await typeAt([ORDER, use], "new Order[2][]"), { kind: "array", element: { kind: "array", element: { kind: "repository", type: "app.Order" } } });
 });
