@@ -208,6 +208,18 @@ test("the same name removed from two files is one cut per file", () => {
   );
 });
 
+test("a reference a proof places elsewhere is not listed against a removed declaration, and only for that declaration", () => {
+  const removed = [{ file: "src/Repo.java", name: "save" }, { file: "src/Other.java", name: "save" }];
+  const proven = use("repo.save", "calls", "src/B.java", 9);
+  const open = use("repo.save", "calls", "src/C.java", 4);
+  const notUses = new Set([declarationUseKey("src/Repo.java::save", referenceKey(proven)!)]);
+
+  assert.deepEqual(removedDeclarationCuts([proven, open], removed, new Set(), new Map(), new Set(), notUses), [
+    { kind: "unresolved-link", at: ["src/Other.java::save", "src/B.java:9", "src/C.java:4"], reason: "removed-declaration", reach: { kind: "callers-of", declarations: ["src/Other.java::save"] } },
+    { kind: "unresolved-link", at: ["src/Repo.java::save", "src/C.java:4"], reason: "removed-declaration", reach: { kind: "callers-of", declarations: ["src/Repo.java::save"] } },
+  ]);
+});
+
 test("a relation the reader could not place is a cut only in a file the walk reached, with its place and reason", () => {
   const unread = [
     { path: "src/app/a.ts", line: 9, reason: "unresolved" },
