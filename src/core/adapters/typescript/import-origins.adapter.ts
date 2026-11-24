@@ -16,8 +16,9 @@ import type { ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, Decla
 import { moduleResolverOf, packageOf, rememberedModuleResolver } from "./module-resolver.ts";
 import { TYPESCRIPT_LIB_GLOBALS } from "./typescript-lib-globals.ts";
 import { recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
-import { hasModifier, isStatic, readsModuleStatements, unwrapped } from "./syntax.ts";
+import { hasModifier, isStatic, readsModuleStatements, thisClass, unwrapped } from "./syntax.ts";
 import { createExportLookup } from "./declaration-lookup.ts";
+import { createReceiverTyping } from "./receiver-typing.ts";
 import { createThisReceiverReading } from "./this-receiver-methods.ts";
 
 /** The names the pinned `typescript` declares, held once for the process rather than rebuilt per query. */
@@ -203,7 +204,49 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
     heritageFiles: () => [...texts].flatMap(([path, text]) => (isTypeScriptSource(path) && HERITAGE.test(text) ? [path] : [])),
   });
 
-  return { replacedRoots: async () => replacedRoots(), origins: async (sites, signal) => {
+  const boundOf = bindsOncePerFile();
+  const typing = createReceiverTyping({
+    treeOf: (file) => indexOf(file)?.index.source,
+    boundOf,
+    outsideTypeOf: async (file, head, member) => {
+      const parsed = indexOf(file);
+      return parsed === undefined ? UNKNOWN_TYPE : typeOf(file, await bindingOf(file, parsed.index, { root: head, ...(member === undefined ? {} : { member }) }, boundOf(file), NO_OWNER));
+    },
+    repositoryTypeOf: async (file, name) => {
+      const proven = await heritageOf(file, name, boundOf, 0);
+      const node = typeof proven === "object" && proven.declarations.length === 1 ? proven.declarations[0] : undefined;
+      return typeof proven === "object" && node !== undefined && (ts.isClassLike(node) || ts.isInterfaceDeclaration(node)) ? { file: proven.file, node } : undefined;
+    },
+    keywordTypeOf: (kind) => KEYWORD_TYPES.get(kind),
+    nominal: (node) => ts.isClassLike(node) && declaresRestricted(node),
+    candidatesOf: thisReceivers.candidatesOf,
+    memberOf: thisReceivers.memberOf,
+    callableOf: async (file, callee) => {
+      if (ts.isIdentifier(callee)) {
+        const bound = boundOf(file);
+        const identifier = bound.identifierAt(callee.getStart(), callee.text);
+        const binding = identifier === undefined ? undefined : bound.bindingOf(identifier);
+        if (binding?.kind === "declared" && binding.declarations.every(ts.isFunctionDeclaration)) return binding.declarations;
+        const tree = indexOf(file)?.index.source;
+        if (tree === undefined) return undefined;
+        const at = tree.getLineAndCharacterOfPosition(callee.getStart());
+        const root = (await origins.rootBindings([{ file, line: at.line + 1, column: at.character + 1, spelled: callee.text, owner: NO_OWNER }]))[0];
+        if (root?.kind !== "import" || root.origin.kind !== "repository") return undefined;
+        const imported = moduleShapeOf(file)?.imports.get(callee.text);
+        const exported = imported === undefined ? undefined : await exportedDeclaration(root.origin.file, imported.imported);
+        if (exported === undefined || exported === "ambiguous") return undefined;
+        return indexOf(exported.file)?.index.source.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === exported.name);
+      }
+      if (!ts.isPropertyAccessExpression(callee)) return undefined;
+      if (callee.expression.kind === ts.SyntaxKind.ThisKeyword) return thisClass(callee)?.members.filter((node): node is ts.MethodDeclaration => ts.isMethodDeclaration(node) && !isStatic(node) && node.name.getText() === callee.name.text);
+      if (!ts.isIdentifier(callee.expression)) return undefined;
+      const proven = await heritageOf(file, callee.expression, boundOf, 0);
+      const cls = typeof proven === "object" && proven.declarations.length === 1 ? proven.declarations[0] : undefined;
+      return cls !== undefined && ts.isClassLike(cls) ? cls.members.filter((node): node is ts.MethodDeclaration => ts.isMethodDeclaration(node) && isStatic(node) && node.name.getText() === callee.name.text) : undefined;
+    },
+  });
+
+  const origins: ImportOrigins = { replacedRoots: async () => replacedRoots(), origins: async (sites, signal) => {
     const results: (Finding<ImportOrigin> & { occurrence?: true })[] = sites.map((site) => ({ status: "unknown", reason: "unresolved", evidence: [{ path: site.file, line: site.line }] }));
     const grouped = Map.groupBy(sites.map((site, index) => ({ site, index })), ({ site }) => site.file);
     for (const [file, group] of grouped) {
@@ -253,7 +296,10 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
   /** TypeScript types structurally: any object with the members of a type may stand where it is declared, so no hierarchy names every body a call runs. */
   dispatchTargets: async (sites) => sites.map(() => ({ kind: "unknown" })),
   /** A declared type does not name the class whose method a call runs; a call on `this` or `super` is read through its class's chain. */
-  receiverMethods: thisReceivers.receiverMethods,
+  receiverMethods: async (sites, signal) => {
+    const own = await thisReceivers.receiverMethods(sites, signal);
+    return Promise.all(own.map((answer, index) => answer.kind === "unknown" && signal?.aborted !== true ? typing.methodAt(sites[index]!) : answer));
+  },
   outsideSupertypes: thisReceivers.outsideSupertypes,
   implementedDeclarations: async (sites) => sites.map(() => ({ kind: "unknown" })),
   declaredSupertypes: async (sites, signal) => {
@@ -277,6 +323,7 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
     }
     return results;
   } };
+  return origins;
 
   /**
    * Each heritage entry of the one class or interface the site places, bound by the heritage proof `subtypedTypes` reads:
