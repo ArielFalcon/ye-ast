@@ -171,7 +171,7 @@ export function createDeferredValueReader(invocations: readonly FrameworkInvocat
     if (isFunctionValue(value)) return [value];
     if (row === undefined || row.observerKeys.length === 0 || !ts.isObjectLiteralExpression(value)) return [];
     return value.properties.flatMap((property): readonly ts.Node[] => {
-      if (property.name === undefined || !ts.isIdentifier(property.name) || !row.observerKeys.includes(property.name.text)) return [];
+      if (property.name === undefined || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) || !row.observerKeys.includes(property.name.text)) return [];
       if (ts.isMethodDeclaration(property)) return [property];
       if (!ts.isPropertyAssignment(property)) return [];
       const held = unwrapped(property.initializer);

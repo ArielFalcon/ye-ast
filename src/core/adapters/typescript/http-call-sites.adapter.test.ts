@@ -1826,7 +1826,7 @@ test("without a vocabulary no function value is deferred", async () => {
 const OBSERVERS: FrameworkInvocations = { owns: [], rows: [{ by: "argument", module: "later-lib", path: ["later"], argument: 0, observerKeys: ["next", "error"] }] };
 
 test("an observer object at a listed argument defers the functions of its listed keys", async () => {
-  const content = "import { later } from 'later-lib'\nlater({\n  next: () => 1,\n  error() { return 2 },\n  other: () => 3,\n})";
+  const content = "import { later } from 'later-lib'\nlater({\n  next: () => 1,\n  'error'() { return 2 },\n  other: () => 3,\n})";
   const spans = await createDeferredValueReader([OBSERVERS])([LATER_PACKAGE, source("later.ts", content)]).of("later.ts");
   assert.deepEqual(spans.map(({ start }) => start.line), [3, 4]);
 });
