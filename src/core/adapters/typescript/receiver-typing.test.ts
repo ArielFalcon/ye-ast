@@ -46,3 +46,29 @@ test("value receivers preserve nullable annotations and refuse assertions, union
   assert.deepEqual(await read(input, 3, "p!", "append"), { kind: "outside", type: "net-kit#Params" });
   for (const [line, spelled] of [[4, "(raw"], [5, "mixed"], [6, "slot"]] as const) assert.deepEqual(await read(input, line, spelled, "append"), { kind: "unknown", reason: "capability-absent" });
 });
+
+test("a member of a value a framework factory returned is the framework's", async () => {
+  const cells = { runOf: () => undefined, projections: new Set<string>(), typeOf: ({ module, path }: { module: string; path: readonly string[] }) => module === "view-kit" && path.join(".") === "cell" ? { name: "Cell", members: new Set(["set"]), callable: true } : undefined };
+  const input = [source("package.json", JSON.stringify({ dependencies: { "view-kit": "1.0.0" } })), source("src/panel.ts", 'import { cell } from "view-kit";', "export class Panel {", " count = cell(0);", " run() {", " this.count.set(1);", " this.count.reset();", " }", "}")];
+  const sites = [{ file: "src/panel.ts", line: 5, column: 2, member: "set" }, { file: "src/panel.ts", line: 6, column: 2, member: "reset" }];
+  assert.deepEqual(await createImportOrigins(input, { cells }).receiverMethods(sites), [{ kind: "outside", type: "view-kit#Cell" }, { kind: "unknown", reason: "capability-absent" }]);
+  assert.deepEqual(await createImportOrigins(input).receiverMethods(sites), sites.map(() => ({ kind: "unknown", reason: "capability-absent" })));
+});
+
+test("cell factories preserve namespace paths and refuse shadowed or replaced imports", async () => {
+  const cells = { runOf: () => undefined, projections: new Set<string>(), typeOf: ({ module, path }: { module: string; path: readonly string[] }) => module === "view-kit/sub" && path.join(".") === "cell.required" ? { name: "Cell", members: new Set(["set"]), callable: true } : undefined };
+  const manifest = source("package.json", JSON.stringify({ dependencies: { "view-kit": "1.0.0" } }));
+  const body = "class Panel { value = kit.cell.required(); run() { this.value.set(); } }";
+  const file = source("src/panel.ts", 'import * as kit from "view-kit/sub";', body);
+  const site = { file: file.path, line: 2, column: body.indexOf("this.value") + 1, member: "set" };
+  assert.deepEqual(await createImportOrigins([manifest, file], { cells }).receiverMethods([site]), [{ kind: "outside", type: "view-kit/sub#Cell" }]);
+  const replaced = { ...file, content: file.content + "\nkit.cell = replacement;" };
+  assert.deepEqual(await createImportOrigins([manifest, replaced], { cells }).receiverMethods([site]), [{ kind: "unknown", reason: "capability-absent" }]);
+  const shadowed = { ...file, content: file.content + "\nconst kit = local;" };
+  assert.deepEqual(await createImportOrigins([manifest, shadowed], { cells }).receiverMethods([site]), [{ kind: "unknown", reason: "capability-absent" }]);
+});
+
+test("nominal candidates include ancestors and descendants but exclude sibling classes", async () => {
+  const hierarchy = source("src/order.ts", "class Parent {", " total(): number { return 0; }", "}", "class Sibling extends Parent {", " total(): number { return 1; }", "}", "export class Order extends Parent { #id = 1; }", "class Child extends Order {", " total(): number { return 2; }", "}", "export function loadOrder(): Order { return new Order(); }");
+  assert.deepEqual(await read([sources[0]!, hierarchy, sources[2]!], 12, "loadOrder()", "total"), { kind: "unproven", candidates: [{ file: "src/order.ts", start: 2, nameLine: 2 }, { file: "src/order.ts", start: 9, nameLine: 9 }] });
+});

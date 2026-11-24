@@ -9,6 +9,7 @@ import { isTypeScriptSource } from "../../domain/languages/typescript.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import type { Evidence, Finding } from "../../domain/shared/fact.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
+import type { FrameworkValueCells } from "../../ports/framework-cells.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { readsPastRoot, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
@@ -50,7 +51,7 @@ const parseShared: ParseSource = (file) => sourceTree(file, ts.ScriptTarget.Late
  * files the snapshot already holds. A file that declares a name it also imports is `unknown` for that name, because the
  * declaration may shadow the import at the place the reference sits.
  */
-export function createImportOrigins(sources: readonly SourceFile[], { parse = parseShared, facts }: { parse?: ParseSource; facts?: DerivedFacts } = {}): ImportOrigins {
+export function createImportOrigins(sources: readonly SourceFile[], { parse = parseShared, facts, cells }: { parse?: ParseSource; facts?: DerivedFacts; cells?: FrameworkValueCells } = {}): ImportOrigins {
   const texts = new Map(sources.map((file) => [file.path, file.content]));
   const files = new Map(sources.map((file) => [file.path, file]));
   const modules = facts === undefined ? moduleResolverOf(sources) : rememberedModuleResolver(sources, facts);
@@ -206,6 +207,18 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
 
   const boundOf = bindsOncePerFile();
   const typing = createReceiverTyping({
+    ...(cells === undefined ? {} : { cells }),
+    factoryOf: async (file, callee) => {
+      const parsed = indexOf(file);
+      const head = headOf(callee);
+      if (parsed === undefined || !ts.isIdentifier(head) || !isPlainChain(callee)) return undefined;
+      const binding = await bindingOf(file, parsed.index, { root: head }, boundOf(file), NO_OWNER);
+      if (binding.kind !== "import" || binding.origin.kind !== "external" || replacedRoots().packages.has(binding.origin.module)) return undefined;
+      const imported = moduleShapeOf(file)?.imports.get(head.text);
+      if (imported === undefined) return undefined;
+      const members = chainNames(callee).slice(1);
+      return { module: imported.module, path: imported.imported === "*" ? members : [imported.imported, ...members] };
+    },
     treeOf: (file) => indexOf(file)?.index.source,
     boundOf,
     outsideTypeOf: async (file, head, member) => {

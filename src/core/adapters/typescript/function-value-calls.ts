@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { FunctionValueCall, ReceiverBinding, ReceiverValue } from "../../ports/declared-member-names.port.ts";
 import { bindFile, type BoundFile, isDirectEval, type LexicalBinding } from "./lexical-bindings.ts";
-import { hasKnownPropertyNames, hasModifier, isStatic, lineOf, thisClass, unwrapped } from "./syntax.ts";
+import { hasKnownPropertyNames, hasModifier, isStatic, lineOf, thisClass, seenThrough, unwrapped } from "./syntax.ts";
 import { declarationCounts, typeScopeOf } from "./syntax-names.ts";
 import { moduleShape } from "./module-shape.ts";
 import { injectedToken, type FileNames } from "./angular-injection.ts";
@@ -388,16 +388,6 @@ function isNameChain(node: ts.Expression): boolean {
 }
 
 const COMPUTED: ReceiverValue = { kind: "computed" };
-
-/**
- * A receiver through the wrappers that keep its value and its type: parentheses, a non-null `!` and `satisfies`. A type
- * assertion is not seen through, since it states a type the value need not have.
- */
-function seenThrough(expression: ts.Expression): ts.Expression {
-  let inner = expression;
-  while (ts.isParenthesizedExpression(inner) || ts.isNonNullExpression(inner) || ts.isSatisfiesExpression(inner)) inner = inner.expression;
-  return inner;
-}
 
 /** What a receiver that is no name holds: the result of a call whose callee ends in a name, or an expression no rule binds. */
 function returnedValue(inner: ts.Expression, tree: ts.SourceFile): ReceiverValue {

@@ -1,9 +1,10 @@
 import ts from "typescript";
 import type { DeclaredType, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
 import type { BoundFile } from "./lexical-bindings.ts";
 import { annotated, localReceivers } from "./function-value-calls.ts";
 import { typeScopeOf } from "./syntax-names.ts";
-import { hasModifier, isStatic, lineOf, thisClass } from "./syntax.ts";
+import { hasModifier, isStatic, lineOf, seenThrough, thisClass } from "./syntax.ts";
 
 export const RECEIVER_TYPE_CAUSES = ["own-instance", "root-binding", "dynamic-scope", "type-assertion", "untyped-declaration", "destructured", "union", "type-parameter", "structural-type", "outside-call-result", "undeclared-return", "member-type", "computed-receiver", "ambiguous-place", "unparsed"] as const;
 export type ReceiverTypeCause = (typeof RECEIVER_TYPE_CAUSES)[number];
@@ -12,8 +13,11 @@ export type ReceiverType =
   | { kind: "repository"; file: string; line: number; name: string; nominal: boolean; proof: ReceiverTypeProof }
   | { kind: "package"; module: string; name: string; proof: ReceiverTypeProof }
   | { kind: "global"; name: string; proof: ReceiverTypeProof }
+  | { kind: "cell"; module: string; name: string; members: ReadonlySet<string> }
   | { kind: "unknown"; cause: ReceiverTypeCause };
 export interface ReceiverTypingDeps {
+  cells?: FrameworkValueCells;
+  factoryOf?(file: string, callee: ts.Expression): Promise<CellFactory | undefined>;
   treeOf(file: string): ts.SourceFile | undefined;
   boundOf(file: string): BoundFile;
   outsideTypeOf(file: string, head: ts.Identifier, member?: string): Promise<DeclaredType>;
@@ -32,7 +36,7 @@ export interface ReceiverTyping {
 const unknown = (cause: ReceiverTypeCause): ReceiverType => ({ kind: "unknown", cause });
 const UNKNOWN: ReceiverMethod = { kind: "unknown", reason: "capability-absent" };
 
-const declared = (type: ReceiverType): ReceiverType => type.kind === "unknown" ? type : { ...type, proof: "declared" };
+const declared = (type: ReceiverType): ReceiverType => type.kind === "unknown" || type.kind === "cell" ? type : { ...type, proof: "declared" };
 
 export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
   async function named(file: string, name: ts.EntityName | ts.Expression, proof: ReceiverTypeProof): Promise<ReceiverType> {
@@ -67,13 +71,23 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
   async function declaration(file: string, node: ts.Declaration, site: ReceiverCallSite, depth: number): Promise<ReceiverType> {
     if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isPropertyDeclaration(node) || ts.isPropertySignature(node) || ts.isGetAccessorDeclaration(node)) {
       if (node.type !== undefined) return annotation(file, node.type);
-      if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isPropertyDeclaration(node)) && node.initializer !== undefined) return declared(await expression(file, node.initializer, site, depth + 1));
+      if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isPropertyDeclaration(node)) && node.initializer !== undefined) {
+        const type = await expression(file, node.initializer, site, depth + 1);
+        const initializer = receiverExpression(node.initializer);
+        if (type.kind === "unknown" && (type.cause === "untyped-declaration" || type.cause === "outside-call-result") && ts.isCallExpression(initializer)) {
+          const factory = await deps.factoryOf?.(file, initializer.expression);
+          const cell = factory === undefined ? undefined : deps.cells?.typeOf?.(factory);
+          if (cell !== undefined) return { kind: "cell", module: factory!.module, name: cell.name, members: cell.members };
+        }
+        return declared(type);
+      }
     }
     return unknown("untyped-declaration");
   }
   async function expression(file: string, value: ts.Expression, site: ReceiverCallSite, depth: number): Promise<ReceiverType> {
     if (depth >= 8) return unknown("computed-receiver");
-    if (ts.isParenthesizedExpression(value) || ts.isNonNullExpression(value) || ts.isSatisfiesExpression(value)) return expression(file, value.expression, site, depth);
+    const inner = receiverExpression(value);
+    if (inner !== value) return expression(file, inner, site, depth);
     if (ts.isAsExpression(value) || ts.isTypeAssertionExpression(value)) return ts.isTypeReferenceNode(value.type) && ts.isIdentifier(value.type.typeName) && value.type.typeName.text === "const" ? expression(file, value.expression, site, depth) : unknown("type-assertion");
     if (value.kind === ts.SyntaxKind.ThisKeyword || value.kind === ts.SyntaxKind.SuperKeyword) return unknown("own-instance");
     if (ts.isNewExpression(value)) return named(file, value.expression, "value");
@@ -157,6 +171,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
     async methodAt(site) {
       const type = await typeAt(site);
       if (type.kind === "global" || type.kind === "package") return { kind: "outside", type: type.kind === "global" ? type.name : `${type.module}#${type.name}`, ...(type.proof === "value" ? { exact: true } : {}) };
+      if (type.kind === "cell") return type.members.has(site.member) ? { kind: "outside", type: `${type.module}#${type.name}` } : UNKNOWN;
       if (type.kind !== "repository" || !type.nominal) return UNKNOWN;
       const tree = deps.treeOf(type.file);
       const node = tree === undefined ? undefined : repositoryNode(tree, type);
@@ -195,4 +210,9 @@ function repositoryNode(tree: ts.SourceFile, type: Extract<ReceiverType, { kind:
   };
   visit(tree);
   return found;
+}
+
+function receiverExpression(value: ts.Expression): ts.Expression {
+  const inner = seenThrough(value);
+  return (ts.isAsExpression(inner) || ts.isTypeAssertionExpression(inner)) && ts.isTypeReferenceNode(inner.type) && ts.isIdentifier(inner.type.typeName) && inner.type.typeName.text === "const" ? receiverExpression(inner.expression) : inner;
 }
