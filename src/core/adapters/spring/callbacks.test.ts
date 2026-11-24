@@ -418,4 +418,6 @@ class Written implements Ordered { @Override public int getOrder() { return 1; }
     ["Chat.chat", "org.springframework.messaging.handler.annotation.MessageMapping"],
     ["Written", "org.springframework.core.Ordered"],
   ]);
+  const ranked = findings.find((finding) => finding.status === "unknown" && finding.subject?.symbol === "Ranked");
+  assert.deepEqual(ranked?.evidence.map((place) => place.line), [8, 9]);
 });
