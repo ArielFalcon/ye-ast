@@ -7,7 +7,7 @@ import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresol
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ImportOrigins } from "../../ports/import-origins.port.ts";
-import { receiverSiteOf, syntaxMemberOf, type CallBindings, type SettledBinding, type UnboundCall } from "./call-binding.ts";
+import { causeOfBinding, receiverSiteOf, syntaxMemberOf, type CallBindings, type SettledBinding, type UnboundCall } from "./call-binding.ts";
 import type { FollowedEdge } from "./edge-targets.ts";
 import type { GraphNavigation } from "./graph-navigation.ts";
 import type { BodyCalls, ReconciledCalls } from "./reconciled-calls.ts";
@@ -103,6 +103,11 @@ function boundAway({ binding, generated }: ReadBinding, constructed: GraphSymbol
   if (target !== undefined) return target.id === constructed?.id ? undefined : [target];
   if (syntaxMemberOf(binding) !== undefined) return [];
   return binding.kind !== "declaration" && binding.attributed.length > 0 ? binding.attributed : undefined;
+}
+
+/** Whether a binding is one whose cut states a cause: nothing bound it, or its receiver proved no step of the repository. */
+function isUnproven(binding: SettledBinding): binding is Extract<SettledBinding, { kind: "unbound" | "receiver" }> {
+  return binding.kind === "unbound" || (binding.kind === "receiver" && binding.target === undefined && (!binding.outside || binding.dispatch !== undefined));
 }
 
 export function createReverseCalls({ store, navigation, reconciled, bindings, origins, importedDeclarations, sources, constructs, retained }: ReverseCallsDeps): ReverseCalls {
@@ -254,7 +259,7 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
         const { binding } = await bindingOf(call);
         const declaration = binding.kind === "receiver" ? binding.declaration : undefined;
         if (declaration === undefined) {
-          if (binding.kind === "unbound" || (binding.kind === "receiver" && binding.target === undefined && (!binding.outside || binding.dispatch !== undefined))) cuts.push({ kind: "unresolved-link", reason: "receiver-unproven", at: [placeAt(call.reference.file, call.reference.line, call.reference.name), ...nodes.filter(({ name }) => name === lookupName(call.reference.file, call.reference.name)).map((node) => placeAt(node.file, node.startLine, node.path ?? node.name))], reach: ANYTHING });
+          if (isUnproven(binding)) cuts.push({ kind: "unresolved-link", reason: "receiver-unproven", subReason: causeOfBinding(binding), at: [placeAt(call.reference.file, call.reference.line, call.reference.name), ...nodes.filter(({ name }) => name === lookupName(call.reference.file, call.reference.name)).map((node) => placeAt(node.file, node.startLine, node.path ?? node.name))], reach: ANYTHING });
           continue;
         }
         const target = nodes.find(({ id }) => id === declaration.id);

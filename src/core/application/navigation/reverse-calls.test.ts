@@ -263,3 +263,15 @@ test("a written call whose name no reached declaration is looked up by is never 
 
   assert.deepEqual(bound, ["api.fetch"]);
 });
+
+test("an unproven call of the reverse walk states the cause its binding states, never one its candidate count suggests", async () => {
+  const nodes = [fakeNode("C.save", "method", "src/C.java", 3, 3, "save"), fakeNode("D.save", "method", "src/D.java", 3, 3, "save"), fakeNode("use", "method", "src/Use.java", 1, 9)];
+  const declared = { id: "syntax:src/Gen.java:3:save", file: "src/Gen.java", name: "save", kind: "method", startLine: 3, endLine: 3, startColumn: 2, endColumn: 9 };
+  const { reverse, symbol } = setup(nodes, [], [{ body: "use", line: 2, name: "a.save" }, { body: "use", line: 3, name: "b.save" }], (call): CallBinding => ({
+    kind: "unbound", form: "member", candidates: [symbol("C.save"), symbol("D.save")], attributed: [], cause: call.reference.name === "a.save" ? "hierarchy-open" : "callee-computed",
+  }));
+
+  const { cuts } = await reverse.intoDeclarations([declared]);
+
+  assert.deepEqual(cuts.map(({ reason, subReason }) => [reason, subReason]), [["receiver-unproven", "hierarchy-open"], ["receiver-unproven", "callee-computed"]]);
+});
