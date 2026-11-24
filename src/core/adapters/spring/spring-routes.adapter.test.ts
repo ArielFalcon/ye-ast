@@ -1827,7 +1827,7 @@ test("a path prefix added in configurePathMatch makes every route an unknown ite
 
   assert.deepEqual(routes(findings), []);
   assert.deepEqual(
-    unknowns(findings).map((finding) => [finding.reason, ...finding.evidence.map((evidence) => `${evidence.path.split("/").pop()}:${evidence.line}`)]),
+    unknowns(findings).filter((finding) => finding.subject?.candidate !== "callback").map((finding) => [finding.reason, ...finding.evidence.map((evidence) => `${evidence.path.split("/").pop()}:${evidence.line}`)]),
     [
       ["no-extractor", "Users.java:5", "WebConfig.java:6"],
       ["no-extractor", "Users.java:6", "WebConfig.java:6"],

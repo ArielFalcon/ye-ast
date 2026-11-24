@@ -7,7 +7,7 @@ import { methodSite, spanOf, subjectOf, unknown } from "./findings.ts";
 import { FUNCTION_VALUES, isAnonymous, resolve, supertypesOf } from "./java-declared-types.ts";
 import { enclosingType } from "./java-project.ts";
 import { supertypeClausesOf } from "./java-dispatch-targets.ts";
-import { isTypeDeclaration, scopeOf, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, scopeOf, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 import { annotationUses, isScannedBean, type SpringAnnotations, type AnnotationUse } from "./request-mapping.ts";
 import { ENTRY_INVOCATIONS, type InvocationRow, type InvokedMember, type Registration } from "../../ports/framework-invocations.port.ts";
 
@@ -104,6 +104,24 @@ function memberOf(type: TypeDecl, member: InvokedMember, edges: Edges): { method
     frontier = level.flatMap((t) => edges.of(t).supertypes);
   }
   return { methods: [], outside };
+}
+
+/**
+ * Whether a member the class does not declare can only run the contract's own body: every outside supertype of the class
+ * and of its repository ancestors is the row's type or a memberless platform interface, and no clause is unsettled.
+ */
+function onlyContractHoldsBody(type: TypeDecl, contract: string, edges: Edges): boolean {
+  const visited = new Set<TypeDecl>();
+  const pending = [type];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const { invoked, unsettled, supertypes } = edges.of(current);
+    if (unsettled.length > 0) return false;
+    if (invoked.some((name) => name !== contract && !MEMBERLESS_PLATFORM_INTERFACES.has(name))) return false;
+    pending.push(...supertypes);
+  }
+  return true;
 }
 
 function returnedValues(method: MethodDecl): Node[] {
@@ -212,6 +230,7 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, invocation
       for (const member of row.members) {
         const { methods, outside } = memberOf(type, member, edges);
         if (methods.length !== 1 || !methods[0]?.hasBody) {
+          if (methods.length === 0 && member.defaulted && onlyContractHoldsBody(type, row.type, edges)) continue;
           const reason = methods.length > 1 || !outside ? "unresolved" : "no-extractor";
           findings.push({ status: "unknown", reason, evidence: [at, ...methods.map((method) => ({ ...spanOf(method.owner.file.path, method.node), via: row.type }))], subject: contractSubject(row, type.qualifiedName) });
           continue;

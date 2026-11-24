@@ -15,6 +15,7 @@ import { withJavaSources } from "./java-project.ts";
 import { createJavaProject, externalNames, scopeOf, type JavaProject, type MethodDecl, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { BEAN } from "./java-value-vocabulary.ts";
 import { annotationUses, isAnnotation } from "./request-mapping.ts";
+import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
 type PlatformKind = LiteralClass | "collection" | "optional" | "wrapper" | "unmodelled";
 
@@ -49,13 +50,14 @@ const MAPPER_BEANS: ReadonlySet<string> = new Set([
   "org.springframework.boot.autoconfigure.http.HttpMessageConverters",
   "org.springframework.http.converter.HttpMessageConverter",
 ]);
-/** The classes whose hooks choose the converters Spring MVC writes bodies with. */
+/** The method names whose body chooses the converters Spring MVC writes bodies with. */
+const CONVERTER_HOOKS: ReadonlySet<string> = new Set(["configureMessageConverters", "extendMessageConverters", "addDefaultHttpMessageConverters", "addReturnValueHandlers"]);
+/** The types whose hooks choose the converters: every contract of the invocation table that declares one, and the platform classes that do without a row. */
 const MVC_CONFIGURERS: ReadonlySet<string> = new Set([
-  "org.springframework.web.servlet.config.annotation.WebMvcConfigurer",
+  ...SPRING_INVOCATIONS.rows.flatMap((row) => (row.by === "supertype" && row.members.some((member) => CONVERTER_HOOKS.has(member.name)) ? [row.type] : [])),
   "org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport",
   "org.springframework.web.servlet.config.annotation.DelegatingWebMvcConfiguration",
 ]);
-const CONVERTER_HOOKS: ReadonlySet<string> = new Set(["configureMessageConverters", "extendMessageConverters", "addDefaultHttpMessageConverters", "addReturnValueHandlers"]);
 const DEFAULT_CONVERTER = "org.springframework.http.converter.json.MappingJackson2HttpMessageConverter";
 /** The configuration prefixes that choose or configure the mapper writing HTTP bodies. */
 const MAPPER_PREFIXES = ["spring.jackson", "spring.mvc.converters", "spring.http.converters"];
