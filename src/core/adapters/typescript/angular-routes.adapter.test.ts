@@ -166,6 +166,25 @@ test("a guard is placed at the file that declares it, never at a barrel; a packa
   ]);
 });
 
+test("a resolver and a leave guard of an entry are on its route, placed like guards", async () => {
+  const header = "import { orderResolver } from './order.resolver';\nimport { unsavedGuard } from './unsaved.guard';\n";
+  const body = [
+    "  { path: 'orders/:id', component: Order, resolve: { order: orderResolver, inline: () => 1 }, canDeactivate: [unsavedGuard] },",
+    "  { path: 'plain', component: Plain },",
+  ].join("\n");
+  const files = {
+    ...table(body, header),
+    "src/app/order.resolver.ts": "export const orderResolver = () => 1;\n",
+    "src/app/unsaved.guard.ts": "export const unsavedGuard = () => true;\n",
+  };
+
+  const [orders, plain] = uiRoutes(await extract(files));
+
+  assert.deepEqual(orders?.resolvers, [{ name: "orderResolver", path: "src/app/order.resolver.ts" }, { name: "(inline)" }]);
+  assert.deepEqual(orders?.exitGuards, [{ name: "unsavedGuard", path: "src/app/unsaved.guard.ts" }]);
+  assert.deepEqual([plain?.resolvers, plain?.exitGuards], [undefined, undefined]);
+});
+
 test("a path that is not a literal or a constant of the sources is an unknown item at its entry, and its descendants are not named", async () => {
   const body = [
     "  { path: 'ok', component: Ok, children: [{ path: dynamicPath(), component: Child }] },",

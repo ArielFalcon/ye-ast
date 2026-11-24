@@ -41,7 +41,10 @@ export interface RouteEntry {
   file: string;
   line: number;
   endLine: number;
-  resolvers?: RawEntry["resolvers"];
+  /** The resolvers of the entry as written (`resolve`), by the key each provides. */
+  resolverRefs?: RawEntry["resolvers"];
+  /** The resolvers of the entry (`resolve`), placed like guards. */
+  resolvers: RouteGuard[];
   /** The path as text; absent when the entry has none or the sources do not give it as text. */
   path?: string;
   matcher: boolean;
@@ -55,6 +58,8 @@ export interface RouteEntry {
   guards: RouteGuard[];
   /** `canActivateChild`: it guards what is beneath the entry, never the entry. */
   childGuards: RouteGuard[];
+  /** `canDeactivate`: the guards that run when the entry is left, placed like guards. */
+  exitGuards: RouteGuard[];
   /** Where the guard list of `guards` (or of `childGuards`) the sources do not let us read sits. */
   guardsProblem?: UnresolvedReference;
   childGuardsProblem?: UnresolvedReference;
@@ -417,6 +422,8 @@ export async function loadRouteTables(inputs: RouteTableInputs): Promise<LoadedR
     outletUnresolved: false,
     guards: [],
     childGuards: [],
+    exitGuards: [],
+    resolvers: [],
     children: [],
     spread: false,
     unreadable: reason,
@@ -442,12 +449,16 @@ export async function loadRouteTables(inputs: RouteTableInputs): Promise<LoadedR
       const outlet = entry.outlet === undefined ? undefined : await textOf(file, raw, entry.outlet);
       const own = await guardsOf(file, raw, entry.guards);
       const beneath = await guardsOf(file, raw, entry.childGuards);
+      const exit = await guardsOf(file, raw, entry.exitGuards);
+      const resolvers: RouteGuard[] = [];
+      for (const one of entry.resolvers ?? []) if (one.ref !== undefined) resolvers.push(...(await guardsOf(file, raw, [one.ref])).guards);
       if (entry.resolversUnreadable === true || entry.resolvers?.some((one) => one.name === undefined) === true) resolverIssues.set(`${file}:${entry.line}:${entry.endLine}`, { path: file, line: entry.line, endLine: entry.endLine });
       const built: RouteEntry = {
         file,
         line: entry.line,
         endLine: entry.endLine,
-        ...(entry.resolvers === undefined ? {} : { resolvers: entry.resolvers }),
+        ...(entry.resolvers === undefined ? {} : { resolverRefs: entry.resolvers }),
+        resolvers,
         ...(path !== undefined ? { path } : {}),
         matcher: entry.matcher,
         redirect: entry.redirect,
@@ -456,6 +467,7 @@ export async function loadRouteTables(inputs: RouteTableInputs): Promise<LoadedR
         ...(entry.component !== undefined ? { component: await componentOf(file, raw, entry.component) } : {}),
         guards: own.guards,
         childGuards: beneath.guards,
+        exitGuards: exit.guards,
         ...(own.problem !== undefined ? { guardsProblem: own.problem } : {}),
         ...(beneath.problem !== undefined ? { childGuardsProblem: beneath.problem } : {}),
         children: entry.children === undefined ? [] : await build(owner, file, raw, entry.children),

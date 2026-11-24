@@ -165,7 +165,7 @@ export const createAngularConsumerSyntax: AngularConsumerSyntaxFactory = async (
       const entries = async (list: typeof held.entries): Promise<void> => {
         for (const entry of list) {
           const routeUnit = program.index.units.get(entry.file);
-          if (routeUnit !== undefined) for (const raw of entry.resolvers ?? []) {
+          if (routeUnit !== undefined) for (const raw of entry.resolverRefs ?? []) {
             if (raw.name === undefined) continue;
             const imported = routeUnit.imports.get(raw.name);
             if (imported?.typeOnly === true || (imported !== undefined && routeUnit.declared.has(raw.name))) { unresolvedResolvers.push({ at: { path: entry.file, line: raw.line }, reason: "unresolved" }); continue; }

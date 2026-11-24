@@ -25,4 +25,8 @@ export interface UiRoute {
   component: Handler | "unknown";
   /** The guards of the entry itself; those of its ancestors are not added. */
   guards: readonly RouteGuard[];
+  /** The resolvers of the entry (`resolve`), placed like guards; absent when the entry declares none. */
+  resolvers?: readonly RouteGuard[];
+  /** The guards that run when the route is left (`canDeactivate`), placed like guards; absent when the entry declares none. */
+  exitGuards?: readonly RouteGuard[];
 }
