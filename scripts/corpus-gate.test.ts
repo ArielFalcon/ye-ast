@@ -351,6 +351,8 @@ describe("corpus gate", () => {
     const informative = await gate("--base", commits.base, "--candidate", commits.cuts, "--expect", "files:±");
     assert.equal(informative.code, EXIT.pass);
     assert.deepEqual(informative.report.ledger.difference.rows.map((row: { family: string; language: string; reason: string; candidate: { cuts: number } }) => [row.family, row.language, row.reason, row.candidate.cuts]), [["files", "typescript", "depth", 2]]);
+    assert.ok(informative.markdown?.includes("### Causes of call cuts"));
+    assert.ok(informative.markdown?.includes("Reasons whose total moved: depth"));
     assert.equal((await gate("--base", commits.base, "--candidate", commits.cuts, "--expect", "files:±", "--expect-cuts", "depth:+")).code, EXIT.pass);
 
     const refuted = await gate("--base", commits.base, "--candidate", commits.cuts, "--expect", "files:±", "--expect-cuts", "depth:-");

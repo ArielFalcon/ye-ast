@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Answer } from "./corpus-gate-diff.ts";
-import { CutLedgerError, cutLedger, cutViolations, languageOf, ledgerDifference, parseCutExpectations } from "./corpus-gate-ledger.ts";
+import { CutLedgerError, callCauseRows, cutLedger, cutViolations, languageOf, ledgerDifference, parseCutExpectations, reasonsMoved } from "./corpus-gate-ledger.ts";
 
 interface CutSpec {
   kind?: string;
@@ -98,6 +98,32 @@ describe("ledgerDifference", () => {
       ["dispatch", 1, 2],
     ]);
     assert.deepEqual(difference.totals, { base: 3, candidate: 4 });
+  });
+});
+
+describe("callCauseRows", () => {
+  it("counts a cause by its cuts and by the answers that hold it, over its reason's cuts", () => {
+    const ledger = cutLedger([
+      answer("g/a", "trace", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ reason: "dispatch" })])),
+      answer("g/b", "trace", partial([cut({ subReason: "unproven" }), cut()])),
+    ]);
+    assert.deepEqual(
+      callCauseRows(ledger).map(({ family, language, reason, subReason, cuts, answers, share }) => [family, language, reason, subReason, cuts, answers, share]),
+      [
+        ["trace", "typescript", "receiver-unproven", "unproven", 4, 2, 80],
+        ["trace", "typescript", "receiver-unproven", null, 1, 1, 20],
+      ],
+    );
+  });
+});
+
+describe("reasonsMoved", () => {
+  it("lists a reason whose total moved and no reason whose cuts only changed sub-reason", () => {
+    const before = cutLedger([answer("g/a", "impact", partial([cut(), cut()]))]);
+    const renamed = cutLedger([answer("g/a", "impact", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" })]))]);
+    const grown = cutLedger([answer("g/a", "impact", partial([cut({ subReason: "unproven" }), cut({ subReason: "unproven" }), cut({ subReason: "several-bodies" })]))]);
+    assert.deepEqual(reasonsMoved(before, renamed), []);
+    assert.deepEqual(reasonsMoved(before, grown), ["receiver-unproven"]);
   });
 });
 

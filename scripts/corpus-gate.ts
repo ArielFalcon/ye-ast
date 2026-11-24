@@ -20,7 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { type Answer, type AnswerComparison, type Expectation, ExpectationError, type Violation, compareAnswers, parseExpectations, violations } from "./corpus-gate-diff.ts";
-import { type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type LedgerDifference, type LedgerValues, cutLedger, cutViolations, ledgerDifference, parseCutExpectations } from "./corpus-gate-ledger.ts";
+import { type CallCauseRow, type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type LedgerDifference, type LedgerValues, callCauseRows, cutLedger, cutViolations, ledgerDifference, parseCutExpectations, reasonsMoved } from "./corpus-gate-ledger.ts";
 import { type ClassCounts, type Lead, type OccurrenceDifferenceRow, type OccurrenceKey, type OccurrenceLedger, OCCURRENCE_CLASSES, type RelationsAt, SET_APART_CLASSES, type SnapshotRelations, type WrittenAt, type WrittenLine, leadsText, occurrenceDifference, occurrenceLedger, occurrenceSnapshots, setApartText } from "./corpus-gate-occurrences.ts";
 import { createJavaImportsReader } from "../src/core/adapters/spring/java-imports.adapter.ts";
 import { withJavaSources } from "../src/core/adapters/spring/java-project.ts";
@@ -441,7 +441,7 @@ async function report(context: Context, options: ReturnType<typeof parseOptions>
     differing,
     cutExpectations: options.cutExpectations,
     cutViolations: foundCuts,
-    ledger: { ...ledgers, difference: ledgerDifference(ledgers.base, ledgers.candidate) },
+    ledger: { ...ledgers, difference: ledgerDifference(ledgers.base, ledgers.candidate), callCauses: { base: callCauseRows(ledgers.base), candidate: callCauseRows(ledgers.candidate) }, reasonsMoved: reasonsMoved(ledgers.base, ledgers.candidate) },
     values: { base: valueLedger(baseResult.answers), candidate: valueLedger(candidateResult.answers), difference: valueDifference(baseResult.answers, candidateResult.answers) },
     occurrences: {
       rows: occurrenceRows(occurrences.base, occurrences.candidate),
@@ -648,7 +648,7 @@ interface ReportBody {
   differing: readonly AnswerComparison[];
   cutExpectations: readonly CutExpectation[];
   cutViolations: readonly CutViolation[];
-  ledger: { base: CutLedger; candidate: CutLedger; difference: LedgerDifference };
+  ledger: { base: CutLedger; candidate: CutLedger; difference: LedgerDifference; callCauses: { base: CallCauseRow[]; candidate: CallCauseRow[] }; reasonsMoved: string[] };
   values: { base: ValueLedger; candidate: ValueLedger; difference: ValueDifference };
   occurrences: {
     rows: OccurrenceRow[];
@@ -705,6 +705,18 @@ function readableLedger(ledger: ReportBody["ledger"]): string[] {
     ...allRows.map((cells) => `${cells} ${values(baseRows.get(cells) ?? null)} | ${values(candidateRows.get(cells) ?? null)} |`),
     "", `### Difference: cuts ${ledger.difference.totals.base} → ${ledger.difference.totals.candidate}`, "", ...table,
     ...ledger.difference.rows.map((row) => `${keyCells(row)} ${values(row.base)} | ${values(row.candidate)} |`),
+    "", "### Causes of call cuts", "",
+    "The cuts of a call reason by the cause each states; share is the cause's cuts over its reason's.", "",
+    ...causesTable(ledger.callCauses.candidate),
+    "", "#### Base side", "", ...causesTable(ledger.callCauses.base),
+    "", `Reasons whose total moved: ${ledger.reasonsMoved.length === 0 ? "none" : ledger.reasonsMoved.join(", ")}`,
+  ];
+}
+
+function causesTable(rows: readonly CallCauseRow[]): string[] {
+  return [
+    "| Family | Language | Reason | Sub-reason | Cuts | Answers | Share |", "|---|---|---|---|---|---|---|",
+    ...rows.map((row) => `| ${row.family} | ${row.language} | ${row.reason} | ${row.subReason ?? "—"} | ${row.cuts} | ${row.answers} | ${row.share.toFixed(1)}% |`),
   ];
 }
 
