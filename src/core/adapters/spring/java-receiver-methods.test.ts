@@ -50,7 +50,7 @@ test("a call on a parameter, a stated local or a private field names the method 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(/* one */ \"x\")")]), method(STORE, 4));
   assert.deepEqual(await methodAt([STORE, JDBC, use("this.kept.save(\"x\")", ["  private Store kept;"], "")]), method(STORE, 4));
   assert.deepEqual(await methodAt([STORE, JDBC, use("Store local = store; local.save(\"x\")")], "save", undefined, "local.save"), method(STORE, 4));
-  assert.deepEqual(await methodAt([STORE, JDBC, use("var local = store; local.save(\"x\")")], "save", undefined, "local.save"), { kind: "unproven" });
+  assert.deepEqual(await methodAt([STORE, JDBC, use("var local = store; local.save(\"x\")")], "save", undefined, "local.save"), method(STORE, 4));
   assert.deepEqual(await methodAt([base, child, use("child.save(\"x\")", [], "Child child")]), method(base, 4));
   assert.deepEqual(await methodAt([base, own, use("child.save(\"x\")", [], "Child child")]), method(own, 4));
 });
@@ -77,7 +77,7 @@ test("a place several calls of the name start at that read alike keeps their rea
 });
 
 test("a receiver that is an expression other than a name is unproven where the reading settles nothing, a class literal is the platform's class type, and a name another reader owns stays unknown", async () => {
-  assert.deepEqual(await methodAt([STORE, JDBC, use("((Store) value).save(\"x\")", [], "Object value")]), { kind: "unproven" });
+  assert.deepEqual(await methodAt([STORE, JDBC, use("((Store) value).save(\"x\")", [], "Object value")]), method(STORE, 4));
   assert.deepEqual(await methodAt([STORE, JDBC, use("Use.class.getName()", ["  String getName() { return null; }"])], "getName"), { kind: "outside", type: "java.lang.Class" });
   const plain = java("Plain.java", ["package app;", "", "class Plain {}"]);
   assert.deepEqual(await methodAt([STORE, JDBC, plain, use("new Plain() { void save(String v) {} void go() { this.save(\"x\"); } }")], "save", undefined, "this.save"), { kind: "unknown" });
@@ -842,4 +842,18 @@ test("the proof that binding may prove anything reads the sources of one project
     assert.equal(provesBinding(files.slice(0, 2), project, unparsed, false), true);
     assert.equal(provesBinding(files, project, unparsed, false), false);
   });
+});
+
+test("constructed, cast, parenthesized and conditional receivers use their expression type", async () => {
+  assert.deepEqual(await methodAt([STORE, JDBC, use('new Jdbc().save("x")', [], "")]), { ...method(JDBC, 4), exact: true });
+  assert.deepEqual(await methodAt([STORE, JDBC, use('((Jdbc) store).save("x")')]), method(JDBC, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('(store).save("x")')]), method(STORE, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('(flag ? jdbc : store).save("x")', [], "Store store, Jdbc jdbc, boolean flag")]), method(STORE, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('new Jdbc() { }.save("x")', [], "")]), { kind: "unproven" });
+});
+
+test("a reference to a record accessor names generated code", async () => {
+  const item = java("Item.java", ["package app;", "", "public record Item(String slug) {}"]);
+  const call = use("java.util.function.Function<Item, String> f = Item::slug", [], "");
+  assert.deepEqual(await methodAt([item, call], "slug", undefined, "Item::slug"), { kind: "generated" });
 });
