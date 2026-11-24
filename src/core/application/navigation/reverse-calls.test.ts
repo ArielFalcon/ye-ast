@@ -39,7 +39,7 @@ function setup(nodes: readonly FakeNode[], edges: readonly FakeEdge[], written: 
   const counted: string[] = [];
   const bindings = {
     bindCalls: async (calls: readonly UnboundCall[]) => calls.map((call) => (bound.push(call.reference.name), bind(call))),
-    settleDeclared: (): SettledBinding => ({ kind: "unbound", form: "member", candidates: [], attributed: [] }),
+    settleDeclared: (): SettledBinding => ({ kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven" }),
     mayRunUnder: async (_dispatch: unknown, declaration: GraphSymbol) => runsUnderOutside.has(declaration.id),
     takesNoCount: async (pairs: readonly { call: UnboundCall; declaration: GraphSymbol }[]) => pairs.map(({ call, declaration }) => {
       const pair = `${declaration.id}@${call.reference.line}`;
@@ -88,7 +88,7 @@ test("new C() bound to a class is an edge into its one constructor, and an unbou
   const nodes = [fakeNode("C", "class", "src/c.ts", 1, 9, "C"), fakeNode("C.ctor", "method", "src/c.ts", 2, 4, "constructor"), fakeNode("C.save", "method", "src/c.ts", 5, 7, "save"), fakeNode("D.save", "method", "src/d.ts", 2, 4, "save"), fakeNode("use", "function", "src/use.ts", 1, 9)];
   const edges: FakeEdge[] = [{ from: "C", to: "C.ctor", kind: "contains" }, { from: "C", to: "C.save", kind: "contains" }];
   const written: Written[] = [{ body: "use", line: 2, name: "C", kind: "instantiates" }, { body: "use", line: 3, name: "x.save" }];
-  const { reverse, symbol } = setup(nodes, edges, written, (call) => (call.reference.kind === "instantiates" ? declaration(symbol("C")) : { kind: "unbound", form: "member", candidates: [symbol("C.save"), symbol("D.save")], attributed: [symbol("C.save")] }));
+  const { reverse, symbol } = setup(nodes, edges, written, (call) => (call.reference.kind === "instantiates" ? declaration(symbol("C")) : { kind: "unbound", form: "member", candidates: [symbol("C.save"), symbol("D.save")], attributed: [symbol("C.save")], cause: "unproven" }));
 
   const into = await reverse.into([symbol("C.ctor"), symbol("C.save"), symbol("D.save")]);
   assert.deepEqual(into.edges.map(({ target, edge }) => `${target.id}@${edge.line}`), ["C.ctor@2"]);
@@ -183,7 +183,7 @@ test("an index reference is settled for a reached declaration by what its bindin
       2: { kind: "outside", form: "chain", origin: { kind: "external", module: "java.nio.file" } },
       3: { kind: "declared", member: "get", form: "member", call: call as BindingCall },
       4: declaration(symbol("Store.get")),
-      5: { kind: "unbound", form: "member", candidates: [symbol("Api.get"), symbol("Store.get")], attributed: [] },
+      5: { kind: "unbound", form: "member", candidates: [symbol("Api.get"), symbol("Store.get")], attributed: [], cause: "unproven" },
       6: { kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [symbol("Store.get")] },
       7: declaration(symbol("C")),
     };
@@ -232,7 +232,7 @@ test("a reference left open toward a reached declaration is settled away from it
     const byLine: Record<number, CallBinding> = {
       2: { kind: "outside", form: "chain", origin: { kind: "external", module: "java.nio.file" } },
       3: declaration(symbol("Store.get")),
-      4: { kind: "unbound", form: "member", candidates: [symbol("Api.get")], attributed: [] },
+      4: { kind: "unbound", form: "member", candidates: [symbol("Api.get")], attributed: [], cause: "unproven" },
       5: { kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [symbol("Store.get")] },
       6: { kind: "receiver", proof: { link: "none" }, outside: true, dispatch: { type: "java.util.Map" }, candidates: [], attributed: [] },
     };

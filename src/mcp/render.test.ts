@@ -326,6 +326,18 @@ test("a trace summary counts template and receiver cuts by cause when that is sh
   assert.ok(renderTrace(traceFact(unplanned), "details").includes("page-unplanned: src/pet-edit.html:3 dirty"));
 });
 
+test("a trace summary prints a call cut's cause after its reason and counts each cause on its own line", () => {
+  const cut = (at: string, subReason: string, candidate: string) => ({ reason: "receiver-unproven", kind: "unresolved-link", at: [at, candidate], subReason });
+  const text = renderTrace(traceFact([
+    cut("src/a.ts:3 x.open", "hierarchy-open", "src/s.ts::Store.open"),
+    cut("src/b.ts:5 y.save", "receiver-untyped", "src/s.ts::Store.save"),
+    cut("src/c.ts:7 z.load", "receiver-untyped", "src/s.ts::Store.load"),
+  ]));
+
+  assert.ok(text.includes("    receiver-unproven (hierarchy-open): open ×1 in 1 file → could be: Store.open\n"), text);
+  assert.ok(text.includes("    receiver-unproven (receiver-untyped): 2 calls in 2 files, 2 names\n"), text);
+});
+
 test("a trace summary that groups unresolved calls ends the cut block by naming the modes that list each place", () => {
   const text = renderTrace(traceFact([{ kind: "unresolved-link", at: ["src/order.ts:15 this.handler.handle"] }]));
   assert.ok(text.endsWith('\n    Call places omitted; mode "details" lists them, answer.json gives the structured fact.'), text);

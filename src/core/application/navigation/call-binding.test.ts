@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
-import type { Finding } from "../../domain/shared/fact.ts";
+import type { CallCause, Finding } from "../../domain/shared/fact.ts";
 import type { GraphNodeId, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredCallable } from "../../ports/declared-member-names.port.ts";
 import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverMethod, RootBinding } from "../../ports/import-origins.port.ts";
 import { createCallBinder, type ReceiverSyntax } from "./call-binder.ts";
-import { createCallBindings, type SettledBinding } from "./call-binding.ts";
+import { createCallBindings, causeOfBinding, causeOfProof, type SettledBinding } from "./call-binding.ts";
 import { fakeCodeGraph, fakeNode, type FakeEdge, type FakeNode } from "./fake-code-graph.testing.ts";
 import { createDeclarationModel } from "./declaration-model.ts";
 import { createGraphNavigation } from "./graph-navigation.ts";
@@ -90,6 +90,9 @@ async function bound(world: World, body: string, calls: readonly Pick<GraphUnres
 
 const summary = (binding: SettledBinding): unknown =>
   binding.kind === "declaration" ? [binding.kind, binding.link, binding.target.id] : binding.kind === "unbound" ? [binding.kind, binding.form, binding.candidates.map(({ id }) => id), binding.attributed.map(({ id }) => id)] : [binding.kind];
+
+/** The cause a settled call states, through the one owner of the reading, the proof and the binding. */
+const causeOf = (binding: SettledBinding): CallCause => causeOfBinding(binding as Extract<SettledBinding, { kind: "unbound" | "receiver" }>);
 
 test("a bare call binds the declaration its import proves, the one its file declares where the name is bound, or nothing outside the repository", async () => {
   const world: World = {
@@ -369,4 +372,47 @@ test("each call site and each declaration is read once for the read, in one batc
   const { counts, accepts } = await noCount({ kind: "count", count: 1 }, { 3: { kind: "counts", count: 4 } }, { homonym: true, times: 3 });
 
   assert.deepEqual([counts, accepts], [[1], [2]]);
+});
+
+test("a call the reading answers states the cause its answer establishes, whatever the candidates", async () => {
+  const nodes = [fakeNode("A", "class", "src/a.ts", 1, 8), fakeNode("A.save@3", "method", "src/a.ts", 3, 3, "save"), fakeNode("A.save@4", "method", "src/a.ts", 4, 4, "save"), fakeNode("B", "class", "src/b.ts", 1, 6), fakeNode("B.save", "method", "src/b.ts", 3, 3, "save"), fakeNode("run", "function", USE, 5, 9)];
+  const world: World = { nodes, edges: [{ from: "A", to: "A.save@3", kind: "contains" }, { from: "A", to: "A.save@4", kind: "contains" }, { from: "B", to: "B.save", kind: "contains" }], imports: { A: "A" } };
+  const rows: readonly { receivers?: ReceiverMethod; cause: CallCause }[] = [
+    { cause: "receiver-untyped" },
+    { receivers: { kind: "unknown", reason: "capability-absent" }, cause: "capability-absent" },
+    { receivers: { kind: "unproven" }, cause: "unproven" },
+    { receivers: { kind: "unproven", repositoryWide: true }, cause: "repository-wide" },
+    { receivers: { kind: "unproven", candidates: [{ file: "src/a.ts", start: 3, nameLine: 3 }], open: true }, cause: "hierarchy-open" },
+    { receivers: { kind: "unproven", candidates: [{ file: "src/a.ts", start: 3, nameLine: 3 }] }, cause: "members-unselected" },
+    { receivers: { kind: "unproven", candidates: [{ file: "src/a.ts", start: 3, nameLine: 3 }, { file: "src/a.ts", start: 4, nameLine: 4 }] }, cause: "members-unselected" },
+    { receivers: { kind: "outside", type: "lib.Base" }, cause: "receiver-outside" },
+  ];
+  for (const { receivers, cause } of rows) {
+    const [settled] = await bound({ ...world, ...(receivers === undefined ? {} : { receivers: { save: receivers } }) }, "run", [{ name: "factory().save", line: 8, kind: "calls" }]);
+    assert.equal(causeOf(settled!), cause, JSON.stringify(receivers));
+  }
+});
+
+test("a bare name nothing binds, a computed callee and several own overloads state their own cause", async () => {
+  const world: World = { nodes: [fakeNode("run", "function", USE, 5, 9), fakeNode("save", "function", USE, 1, 3), fakeNode("Repo.save", "method", API, 2, 4, "save")] };
+
+  const [bare] = await bound(world, "run", [{ name: "save", line: 6, kind: "calls" }]);
+  const [computed] = await bound(world, "run", [{ name: "handlers[kind]", line: 6, kind: "calls" }]);
+  const [overloaded] = await bound(overloadedOwnCall([false, false, false]), "run", [{ name: "this.save", line: 6, kind: "calls" }]);
+
+  assert.deepEqual([causeOf(bare!), causeOf(computed!), causeOf(overloaded!)], ["callee-unbound", "callee-computed", "members-unselected"]);
+});
+
+test("a receiver proof states the cause it establishes, and a proof the walk can follow states none narrower than unproven", () => {
+  const ref = (path: string, symbol: string, line: number) => ({ path, symbol, line });
+
+  assert.equal(causeOfProof({ link: "none" }), "receiver-untyped");
+  assert.equal(causeOfProof({ link: "field", holds: { class: ref("src/b.ts", "B", 1) } }), "unproven");
+  assert.equal(causeOfProof({ link: "field", holds: { class: ref("src/b.ts", "B", 1) }, replaceable: true }), "unproven");
+  assert.equal(causeOfProof({ link: "local", holds: { external: "lib#B" } }), "unproven");
+  assert.equal(causeOfProof({ link: "syntax", holds: { kind: "computed" } }), "receiver-untyped");
+  assert.equal(causeOfProof({ link: "syntax", holds: { kind: "returned", name: "load", line: 3, column: 2 } }), "receiver-untyped");
+  assert.equal(causeOfProof({ link: "syntax", holds: { kind: "token", name: "S", line: 2, column: 20 } }), "unproven");
+  assert.equal(causeOfProof({ link: "syntax", holds: { kind: "computed" }, replaceable: true }), "unproven");
+  assert.equal(causeOfProof({ link: "member", proof: { receiver: ref("src/a.ts", "a", 1), member: ref("src/b.ts", "B.b", 2) } }), "unproven");
 });
