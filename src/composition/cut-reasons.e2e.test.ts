@@ -69,7 +69,7 @@ export class Flow {
   assert.deepEqual(dispatch?.map(({ kind, reason, subReason }) => ({ kind, reason, subReason })), [{ kind: "unresolved-link", reason: "dispatch", subReason: "capability-absent" }]);
 });
 
-test("a member call whose receiver only the absent receiver stage could settle keeps receiver-unproven and names the absence", async () => {
+test("a member call on a receiver the TypeScript reading does not type is cut as untyped", async () => {
   commit({
     "src/flow.ts": `export class A { save(): void {} }
 export class B { save(): void {} }
@@ -80,10 +80,10 @@ export function run(port: A): void {
   });
   const result = await trace("src/flow.ts:run");
   const call = result.cuts?.filter((cut) => cut.at[0] === "src/flow.ts:4 save");
-  assert.deepEqual(call?.map(({ reason, subReason, reach }) => ({ reason, subReason, reach })), [{ reason: "receiver-unproven", subReason: "capability-absent", reach: { kind: "call-at", place: "src/flow.ts:4 save" } }]);
+  assert.deepEqual(call?.map(({ reason, subReason, reach }) => ({ reason, subReason, reach })), [{ reason: "receiver-unproven", subReason: "receiver-untyped", reach: { kind: "call-at", place: "src/flow.ts:4 save" } }]);
 });
 
-test("a member call the declared-receiver binding leaves unbound names the same absence when its pack cannot read receivers", async () => {
+test("a member call the declared-receiver binding leaves unbound is cut as untyped when its pack cannot read the receiver", async () => {
   commit({
     "src/flow.ts": `export class A { save(): void {} }
 export class B { save(): void {} }
@@ -95,7 +95,7 @@ export function run(): void {
   });
   const result = await trace("src/flow.ts:run");
   const call = result.cuts?.filter((cut) => cut.at[0] === "src/flow.ts:5 holder.port.save");
-  assert.deepEqual(call?.map(({ reason, subReason }) => ({ reason, subReason })), [{ reason: "receiver-unproven", subReason: "capability-absent" }]);
+  assert.deepEqual(call?.map(({ reason, subReason }) => ({ reason, subReason })), [{ reason: "receiver-unproven", subReason: "receiver-untyped" }]);
 });
 
 test("a Java dispatch an aspect may replace keeps the reason the dispatch port gave as its sub-reason", async () => {

@@ -1,5 +1,4 @@
 import ts from "typescript";
-import { CAPABILITY_ABSENT } from "../../domain/shared/fact.ts";
 import type { ImplementingSite, MethodPlace, OutsideSupertypes, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { hasModifier, isStatic, lineOf, propertyNameText, thisClass } from "./syntax.ts";
@@ -18,8 +17,8 @@ export interface ThisReceiverDeps {
   heritageFiles(): readonly string[];
 }
 
-/** A site this reading does not read: the pack has no receiver reading for it. */
-const UNKNOWN: ReceiverMethod = { kind: "unknown", reason: CAPABILITY_ABSENT };
+/** A site this reading does not type: the answer of a reader that establishes no receiver obligation. */
+const UNKNOWN: ReceiverMethod = { kind: "unknown" };
 const UNPROVEN: ReceiverMethod = { kind: "unproven" };
 const UNKNOWN_SUPERTYPES: OutsideSupertypes = { kind: "unknown" };
 
@@ -33,7 +32,7 @@ const UNKNOWN_SUPERTYPES: OutsideSupertypes = { kind: "unknown" };
  * may add members, an index signature or a computed member name that may be the name, or overloads of mixed kinds. A
  * declaration is a method, accessor, property or constructor parameter property of the instance side, overloads by the
  * lines from the first to the last name. Every other site, `this` where it may denote anything but that instance
- * included, is `unknown` as `capability-absent`, the answer the pack gives where it has no receiver reading.
+ * included, is `unknown`, the answer of a reader that establishes no receiver obligation.
  */
 export function createThisReceiverReading({ treeOf, nodesAt, heritage, heritageFiles }: ThisReceiverDeps): {
   receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]>;
