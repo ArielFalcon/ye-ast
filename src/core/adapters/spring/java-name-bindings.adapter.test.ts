@@ -305,3 +305,11 @@ test("a call that reads a member past its platform root is marked past the root,
     [{ kind: "external", module: "java.lang" }, true],
   ]);
 });
+
+test("a single import roots an outside construction and static call under an outside superclass", async () => {
+  const use = java("src/main/java/app/Use.java", ["package app;", "import com.lib.Widget;", "class Use extends com.lib.Base {", " void run() { new Widget(); Widget.open(); }", "}"]);
+  for (const site of [at(use, "new Widget", "instantiates", "Widget"), at(use, "Widget.open", "calls", "open")]) {
+    const root = await rootOf([use], site);
+    assert.deepEqual(root.status === "complete" ? root.value : root, { kind: "external", module: "com.lib" });
+  }
+});

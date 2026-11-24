@@ -13,7 +13,7 @@ import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, re
 import { createExpressionTyping } from "./java-expression-types.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -36,7 +36,7 @@ const UNPROVEN: ReceiverMethod = { kind: "unproven" };
 const UNPROVEN_EVERYWHERE: ReceiverMethod = { kind: "unproven", repositoryWide: true };
 const GENERATED: ReceiverMethod = { kind: "generated" };
 /** A class literal is of the platform's class type (JLS 15.8.2). */
-const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class" };
+const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class", module: "java.lang" };
 /** Receivers that are names, whose binding the name bindings own: a simple or qualified name, or `this`. */
 const NAMES: ReadonlySet<string> = new Set(["identifier", "field_access", "this"]);
 const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
@@ -205,7 +205,7 @@ function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver
   if (named !== undefined && "generated" in named) return GENERATED;
   if (named !== undefined) return { kind: "unproven", candidates: named.candidates, ...(named.open === true ? { open: true as const } : {}) };
   const outside = proves ? resolver.outsideReceiverOf(invocation, source) : undefined;
-  if (outside !== undefined) return { kind: "outside", type: outside };
+  if (outside !== undefined) return { kind: "outside", ...outside };
   if (resolver.hasDeclaredReceiver(invocation, source) || resolver.holdsValue(invocation, source.file)) return UNPROVEN;
   const object = invocation.childForFieldName("object");
   if (object === null || NAMES.has(object.type)) return UNKNOWN;
@@ -874,13 +874,17 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   /** The outside identity of a value receiver or an exact call through a library type name. */
-  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): string | undefined => {
+  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): { type: string; module: string; exact?: true } | undefined => {
     const object = invocation.childForFieldName("object");
     if (object === null || object.type === "this" || object.type === "super") return undefined;
     const held = receiverOf(invocation, source);
-    if (held !== undefined) return held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
+    if (held !== undefined) {
+      const type = held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
+      return type === undefined ? undefined : { type, module: packageOf(type) };
+    }
     const answer = typing.typeOf(object, source.file);
-    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? answer.fqn : undefined;
+    if (answer.kind === "type-name" && answer.names.kind === "library") return { type: answer.names.fqn, module: packageOf(answer.names.fqn), exact: true };
+    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? { type: answer.fqn, module: packageOf(answer.fqn) } : undefined;
   };
 
   /**
@@ -1166,6 +1170,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const creationOf = (creation: Node, file: JavaFile): ReceiverMethod | undefined => {
     const written = creation.childForFieldName("type");
     if (creation.children[0]?.type !== "new" || written === null || creation.namedChildren.some((child) => child?.type === "class_body")) return undefined;
+    const typed = typing.writtenType(written, file);
+    if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
     const type = repositoryType(written, file, written);
     return type === undefined ? undefined : suppliedConstruction(type, argumentCount(creation));
   };
@@ -1174,6 +1180,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const suppliedReference = (reference: Node, file: JavaFile): ReceiverMethod | undefined => {
     const object = reference.namedChildren[0];
     if (!reference.children.some((child) => child?.type === "new") || object === undefined || object === null) return undefined;
+    const typed = typing.writtenType(object, file);
+    if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
     const type = repositoryType(object, file, object);
     if (type === undefined || type.constructors.length > 0) return undefined;
     return suppliedConstruction(type, type.node.type === "record_declaration" ? recordComponents(type.node) : 0);
@@ -1206,7 +1214,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const name = invocation.childForFieldName("name")?.text;
     const above = name === undefined ? undefined : superclassAt(invocation, file);
     if (above === undefined || name === undefined) return UNPROVEN;
-    if ("outside" in above) return { kind: "outside", type: above.outside, exact: true };
+    if ("outside" in above) return { kind: "outside", type: above.outside, module: packageOf(above.outside), exact: true };
     const offered = memberOf(above.type, name, invocation, file, enclosingType(invocation, file, project), false, false);
     if (offered === undefined) return generated && generatedOf({ type: above.type, typeName: false }, name, argumentCount(invocation)) !== undefined ? GENERATED : UNPROVEN;
     return "method" in offered ? { ...placedAt(offered.method), exact: true } : { kind: "unproven", candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
@@ -1285,7 +1293,7 @@ export function invocationsOf(root: Node): ReadonlyMap<string, readonly Node[]> 
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (node.type === "method_invocation" || node.type === "explicit_constructor_invocation" || node.type === "method_reference" || node.type === "object_creation_expression") {
       const constructor = node.type === "method_reference" && node.children.some((child) => child?.type === "new");
-      const member = node.type === "object_creation_expression" ? simpleTypeName(node.childForFieldName("type")) : node.type === "method_reference" ? (constructor ? node.namedChildren[0]?.text.split(".").at(-1) : node.namedChildren.at(-1)?.text) : node.type === "method_invocation" ? node.childForFieldName("name")?.text : node.childForFieldName("constructor")?.text;
+      const member = node.type === "object_creation_expression" ? simpleTypeName(node.childForFieldName("type")) : node.type === "method_reference" ? (constructor ? simpleTypeName(node.namedChildren[0] ?? null) : node.namedChildren.at(-1)?.text) : node.type === "method_invocation" ? node.childForFieldName("name")?.text : node.childForFieldName("constructor")?.text;
       const key = callKey(node.startPosition.row + 1, node.startPosition.column + 1, member ?? "");
       found.set(key, [...(found.get(key) ?? []), node]);
     }
