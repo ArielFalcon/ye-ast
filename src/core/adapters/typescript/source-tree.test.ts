@@ -22,6 +22,15 @@ test("one shared tree serves every reader, so it carries parent pointers", () =>
   assert.equal(tree.statements[0]!.parent, tree);
 });
 
+test("a TypeScript file is parsed once whatever script kind its reader names", () => {
+  const file = { path: "src/once.ts", content: "export const a = 1;\n" };
+  assert.equal(sourceTree(file, ts.ScriptTarget.Latest), sourceTree(file, ts.ScriptTarget.Latest, ts.ScriptKind.TS));
+  const jsx = { path: "src/once.tsx", content: "export const a = 1;\n" };
+  assert.notEqual(sourceTree(jsx, ts.ScriptTarget.Latest), sourceTree(jsx, ts.ScriptTarget.Latest, ts.ScriptKind.TSX));
+  const js = { path: "src/once.js", content: "export const a = 1;\n" };
+  assert.notEqual(sourceTree(js, ts.ScriptTarget.Latest), sourceTree(js, ts.ScriptTarget.Latest, ts.ScriptKind.JS));
+});
+
 test("another file object with the same path and content reuses the tree, as an unchanged file of two revisions does", () => {
   const base = { path: "a.ts", content: "export const x = 1" };
   const tree = sourceTree(base, ts.ScriptTarget.Latest, ts.ScriptKind.TS);
