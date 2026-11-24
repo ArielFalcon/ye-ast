@@ -56,6 +56,21 @@ export function parseHttpRouteName(name: string): Pick<HttpRoute, "method" | "pa
   return { method, path, ...(version === undefined ? {} : { version: version.slice(1) }) };
 }
 
+export type AccessSource = "handler-annotations" | "request-filters";
+
+export interface AccessRule {
+  annotation: string;
+  on: "method" | "class";
+  values: readonly string[] | "unread";
+}
+
+/** Declared access rules and unread sources; declarations do not establish that method security is enabled. */
+export interface RouteAccess {
+  read: readonly AccessSource[];
+  unread: readonly AccessSource[];
+  rules: readonly AccessRule[];
+}
+
 /** `ANY` is a mapping that names no verb. A route is identified by its method, path, version and handler. */
 export interface HttpRoute {
   kind: "http-route";
@@ -69,4 +84,5 @@ export interface HttpRoute {
   /** The parse-strict types the handler declares for the path variables; a variable of any other type, or of a framework that gives none, is absent. */
   parameterTypes?: RouteParameterTypes;
   basePath: Finding<BasePath>;
+  access?: RouteAccess;
 }

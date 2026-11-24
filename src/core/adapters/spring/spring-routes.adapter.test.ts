@@ -87,6 +87,7 @@ test("a route carries the exact span of its handler: the annotations through the
       status: "complete",
       value: {
         kind: "http-route",
+        access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [] },
         name: "GET /orders",
         method: "GET",
         path: "/orders",
@@ -2881,4 +2882,23 @@ test("a JobRunr builder whose job is a lambda is an unknown item at the register
   assert.deepEqual(item.subject, { candidate: "job", symbol: "Sync.init", raisedBy: "org.jobrunr.scheduling.RecurringJobBuilder.withJobLambda" });
   assert.deepEqual(rest, []);
   assert.deepEqual(await extractor.extract([other, MAIN]), []);
+});
+
+test("route access declares method and inherited class rules while request filters stay unread", async () => {
+  const findings = await extractor.extract([app("Orders", `@PreAuthorize("isAuthenticated()") class Base {}
+@RestController class Orders extends Base {
+ @GetMapping("/orders") void list() {}
+ @PreAuthorize("hasRole('ADMIN')") @DeleteMapping("/orders/{id}") void remove() {}
+ @Secured({"ROLE_A", "ROLE_B"}) @PostMapping("/orders") void create() {}
+ @PreAuthorize(Rules.ADMIN) @PutMapping("/orders") void update() {}
+}
+@RestController class Plain { @GetMapping("/plain") void plain() {} }`, "import org.springframework.security.access.prepost.PreAuthorize; import org.springframework.security.access.annotation.Secured; import com.lib.Rules;"), MAIN]);
+  const access = new Map(findings.flatMap((f) => f.status === "complete" && f.value.kind === "http-route" ? [[f.value.name, f.value.access] as const] : []));
+  const pre = "org.springframework.security.access.prepost.PreAuthorize";
+  const inherited = { annotation: pre, on: "class", values: ["isAuthenticated()"] };
+  assert.deepEqual(access.get("GET /orders"), { read: ["handler-annotations"], unread: ["request-filters"], rules: [inherited] });
+  assert.deepEqual(access.get("DELETE /orders/{id}")?.rules, [{ annotation: pre, on: "method", values: ["hasRole('ADMIN')"] }, inherited]);
+  assert.deepEqual(access.get("POST /orders")?.rules, [{ annotation: "org.springframework.security.access.annotation.Secured", on: "method", values: ["ROLE_A", "ROLE_B"] }, inherited]);
+  assert.deepEqual(access.get("PUT /orders")?.rules, [{ annotation: pre, on: "method", values: "unread" }, inherited]);
+  assert.deepEqual(access.get("GET /plain"), { read: ["handler-annotations"], unread: ["request-filters"], rules: [] });
 });

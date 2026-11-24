@@ -455,8 +455,8 @@ Row S4 as built (`core/adapters/spring`, over `core/adapters/tree-sitter`):
   The owned prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`; Jackson is not owned.
 
 
-Later, each detected meanwhile and answered `unknown` with `no-extractor`: Spring Security `SecurityFilterChain` guards
-and `RouterFunction` routes (3-5 days each). Not measured: Kotlin, Gradle multi-module builds, and Boot 4 configuration
+Spring access rules are read from handler and class annotations; request filter chains (`SecurityFilterChain` /
+`HttpSecurity`) remain unread on every route. `RouterFunction` routes remain deferred (3-5 days). Not measured: Kotlin, Gradle multi-module builds, and Boot 4 configuration
 keys beyond the documentation ADR-0014 cites.
 
 Both plugins also depend on [RFC-0003](0003-codegraph-integration.md)'s score for heuristic edges (hours).

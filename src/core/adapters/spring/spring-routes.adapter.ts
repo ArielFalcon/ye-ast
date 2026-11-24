@@ -1,7 +1,7 @@
 import type { LibrarySource } from "../../domain/topology/library-source.ts";
 import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
-import { httpRouteName, requestMethodOf, type BasePath, type HttpMethod } from "../../domain/entrypoints/http-route.ts";
+import { httpRouteName, requestMethodOf, type RouteAccess, type AccessRule, type BasePath, type HttpMethod } from "../../domain/entrypoints/http-route.ts";
 import { isJavaSource, isJvmTestFile } from "../../domain/languages/java.ts";
 import { isSpringConfigFile, resourcesOfSource } from "../../domain/languages/spring-config.ts";
 import { declarationSpan } from "../../domain/shared/fact.ts";
@@ -487,6 +487,23 @@ function findingsOfHandler(controller: Controller, method: MethodDecl): Finding<
   }
 }
 
+function accessOf(method: MethodDecl, controller: TypeDecl, annotations: SpringAnnotations, project: JavaProject): RouteAccess {
+  const types = new Set(SPRING_INVOCATIONS.rows.flatMap((row) => row.by === "annotation" && row.invocation === "access-rule" ? [row.type] : []));
+  const rules: AccessRule[] = [];
+  const read = (node: MethodDecl | TypeDecl, on: AccessRule["on"]): void => {
+    for (const use of annotationUses(node.node, scopeOf("owner" in node ? node.owner : node))) {
+      const annotation = annotations.keyOf(use);
+      if (annotation === undefined || !types.has(annotation)) continue;
+      const values = (use.attributes.get("value") ?? []).map((expression) => project.evaluate(expression));
+      rules.push({ annotation, on, values: values.some((value) => "gap" in value) ? "unread" : values.flatMap((value) => "value" in value ? [value.value] : []) });
+    }
+  };
+  read(method, "method");
+  for (const type of project.classChain(controller)) read(type, "class");
+  rules.sort((a, b) => (a.on === b.on ? 0 : a.on === "method" ? -1 : 1) || compareText(a.annotation, b.annotation) || compareText(JSON.stringify(a.values), JSON.stringify(b.values)));
+  return { read: ["handler-annotations"], unread: ["request-filters"], rules };
+}
+
 function readHandler(controller: Controller, method: MethodDecl): Finding<MappedRoute>[] {
   const lookup = mappingOfMethod(method, controller.project, controller.annotations);
   if (lookup === undefined) {
@@ -498,7 +515,7 @@ function readHandler(controller: Controller, method: MethodDecl): Finding<Mapped
   if ("gap" in lookup) return [unknownAt(method, lookup.gap, "http-route")];
   if (controller.blocking !== undefined) return [unknownAt(method, controller.blocking, "http-route")];
   const classMapping = controller.classMapping !== undefined && "mapping" in controller.classMapping ? controller.classMapping.mapping : undefined;
-  return routesOfHandler(method, lookup.mapping, classMapping, controller.project);
+  return routesOfHandler(method, lookup.mapping, classMapping, controller.project).map((finding) => finding.status === "complete" ? { ...finding, value: { ...finding.value, access: accessOf(method, controller.type, controller.annotations, controller.project) } } : finding);
 }
 
 /**
@@ -522,6 +539,7 @@ function contractJoin(controller: Controller, method: MethodDecl): { operation: 
     value: {
       kind: "http-route",
       name: httpRouteName({ method: operation.method, path }),
+      access: accessOf(method, controller.type, controller.annotations, controller.project),
       method: operation.method,
       path,
       handler: { path: span.path, symbol: `${method.owner.qualifiedName}.${method.name}`, line: span.line, ...declarationSpan(span.line, span.endLine) },
