@@ -4,7 +4,7 @@
  * slot absent here is kept in memory only. Slots keyed by one file's content come first (decision 7).
  */
 export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
-  "ts-member-names": 1,
+  "ts-member-names": 2,
   "java-member-names": 1,
   "ts-binding-uses": 1,
   "ts-script-globals": 1,

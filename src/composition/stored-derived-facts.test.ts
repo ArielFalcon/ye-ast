@@ -80,7 +80,7 @@ const LATER: SourceFile = { path: "src/later.ts", content: "export default class
  * that changes what it derives changes its digest here, and the slot's version is bumped with it (ADR-0077).
  */
 const PINNED: Readonly<Record<string, readonly [version: number, digest: string]>> = {
-  "ts-member-names": [1, "4fb979c9aee25c59bce59a6bef8a4a3a8fb1b594e0dd7ce243f7d93cc0e838f7"],
+  "ts-member-names": [2, "4fb979c9aee25c59bce59a6bef8a4a3a8fb1b594e0dd7ce243f7d93cc0e838f7"],
   "java-member-names": [1, "2731abd79c678021e85543c1643bdd7e85ceb75b8cabe9d2394bf976acca550c"],
   "ts-binding-uses": [1, "8f82a98a0c55b411ab24f9f3420c5162a0625f944447f7c91a5fb160544be31f"],
   "ts-script-globals": [1, "66e1183b6ebfc3a46590953747633de58924ee17f5ddfd3c9a63fd24ca55702e"],

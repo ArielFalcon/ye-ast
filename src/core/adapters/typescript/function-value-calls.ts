@@ -215,8 +215,7 @@ export function localReceivers(tree: ts.SourceFile): LocalReceivers {
     /** A receiver the rules see only through a wrapper binds nothing else they could leave to its root. */
     const wrapped = receiver !== access.expression ? COMPUTED : undefined;
     let holds: ReceiverValue | undefined;
-    if (access.questionDotToken !== undefined) holds = COMPUTED;
-    else if (isThisMember(receiver)) holds = fieldAnnotationOf(receiver) ?? wrapped;
+    if (isThisMember(receiver)) holds = fieldAnnotationOf(receiver) ?? wrapped;
     else if (ts.isIdentifier(receiver)) {
       const binding = bindingOf(receiver);
       holds = (binding?.kind === "declared" ? (valueOf(binding, receiver.text) ?? annotationOf(binding, receiver.text)) : undefined) ?? wrapped;
