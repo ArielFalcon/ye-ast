@@ -14,13 +14,13 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { type Answer, type AnswerComparison, type Expectation, ExpectationError, type Violation, compareAnswers, parseExpectations, violations } from "./corpus-gate-diff.ts";
-import { type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type LedgerDifference, type LedgerValues, cutLedger, cutViolations, ledgerDifference, parseCutExpectations } from "./corpus-gate-ledger.ts";
+import { type CallCauseRow, type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type DeclaredPairRow, type LedgerDifference, type LedgerValues, callCauseRows, cutLedger, cutViolations, declaredArms, declaredPairs, ledgerDifference, parseCutExpectations, reasonsMoved } from "./corpus-gate-ledger.ts";
 import { type ClassCounts, type Lead, type OccurrenceDifferenceRow, type OccurrenceKey, type OccurrenceLedger, OCCURRENCE_CLASSES, type RelationsAt, SET_APART_CLASSES, type SnapshotRelations, type WrittenAt, type WrittenLine, leadsText, occurrenceDifference, occurrenceLedger, occurrenceSnapshots, setApartText } from "./corpus-gate-occurrences.ts";
 import { createJavaImportsReader } from "../src/core/adapters/spring/java-imports.adapter.ts";
 import { withJavaSources } from "../src/core/adapters/spring/java-project.ts";
@@ -40,9 +40,12 @@ const DEFAULT_CONCURRENCY = 3;
 const REPO_PLACEHOLDER = /\{repo:([^}]+)\}/gu;
 /** In a trusted query, the workspace `init` declared, with each member at the absolute path of its clone. */
 const WORKSPACE_PLACEHOLDER = "{workspace}";
+const JDK_PLACEHOLDER = "{jdk}";
+const NODE_MODULES_PLACEHOLDER = /\{node-modules:([^}]+)\}/gu;
+const JAVA_SOURCES_PLACEHOLDER = /\{java-sources:([^}]+)\}/gu;
 const RUNNER_DIGEST = createHash("sha256").update(readFileSync(import.meta.filename)).digest("hex");
 
-export type GateFaultCode = "invalid-manifest" | "missing-revision" | "dependencies-differ" | "no-dependencies" | "no-cli-script" | "busy" | "git-failed" | "unknown-repository" | CutLedgerError["code"];
+export type GateFaultCode = "invalid-manifest" | "missing-revision" | "missing-build-output" | "dependencies-differ" | "no-dependencies" | "no-cli-script" | "busy" | "git-failed" | "unknown-repository" | CutLedgerError["code"];
 
 class UsageError extends Error {}
 
@@ -53,7 +56,14 @@ export class GateFault extends Error {
 }
 
 const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
+/** Declared output paths are absolute or relative to the manifest directory. */
+const BuildOutputsSchema = z.strictObject({
+  jdk: z.string().min(1).optional(),
+  nodeModules: z.record(Id, z.string().min(1)).optional(),
+  javaSources: z.record(Id, z.string().min(1)).optional(),
+});
 const ManifestSchema = z.strictObject({
+  buildOutputs: BuildOutputsSchema.optional(),
   groups: z
     .array(
       z.strictObject({
@@ -66,7 +76,7 @@ const ManifestSchema = z.strictObject({
          * trusted query of a workspace with members may name `{workspace}`.
          */
         /** `candidateArgs` follow the command on the candidate side only: an option the base does not know yet. */
-        queries: z.array(z.strictObject({ id: Id, family: Id, trusted: z.boolean().optional(), argv: z.array(z.string()).min(1), candidateArgs: z.array(z.string()).min(1).optional() })).min(1),
+        queries: z.array(z.strictObject({ id: Id, family: Id, trusted: z.boolean().optional(), argv: z.array(z.string()).min(1), candidateArgs: z.array(z.string()).min(1).optional(), declares: z.strictObject({ of: Id }).optional() })).min(1),
       }),
     )
     .min(1),
@@ -163,6 +173,7 @@ async function gate(options: ReturnType<typeof parseOptions>, io: Io): Promise<n
   const candidate = revision(engineRoot, "candidate", options.candidate);
   for (const side of [base, candidate]) checkDependencies(engineRoot, side);
   checkCorpusRevisions(manifest, dirname(options.corpus));
+  checkBuildOutputs(manifest, dirname(options.corpus));
 
   const release = acquireLock(store);
   try {
@@ -207,9 +218,57 @@ function readManifest(file: string): { manifest: Manifest; digest: string } {
       if (query.trusted === true && workspace === undefined) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: trusted without a workspace`);
       if (query.argv.includes(WORKSPACE_PLACEHOLDER) && (query.trusted !== true || workspace === undefined || workspace.members.length === 0)) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: ${WORKSPACE_PLACEHOLDER} outside a trusted query of a workspace with members`);
       for (const [, id] of query.argv.join(" ").matchAll(REPO_PLACEHOLDER)) if (!repos.has(id as string)) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: no repository ${id}`);
+      checkOutputPlaceholders(manifest, group, query);
     }
+    checkDeclares(group);
   }
   return { manifest, digest: sha256(bytes) };
+}
+
+interface OutputPlaceholders {
+  jdk: boolean;
+  nodeModules: readonly string[];
+  javaSources: readonly string[];
+}
+
+function outputPlaceholders(argv: readonly string[]): OutputPlaceholders {
+  const text = argv.join(" ");
+  return {
+    jdk: text.includes(JDK_PLACEHOLDER),
+    nodeModules: [...text.matchAll(NODE_MODULES_PLACEHOLDER)].map(([, id]) => id as string),
+    javaSources: [...text.matchAll(JAVA_SOURCES_PLACEHOLDER)].map(([, id]) => id as string),
+  };
+}
+
+function holdsOutputPlaceholder(placeholders: OutputPlaceholders): boolean {
+  return placeholders.jdk || placeholders.nodeModules.length > 0 || placeholders.javaSources.length > 0;
+}
+
+function checkOutputPlaceholders(manifest: Manifest, group: Group, query: Group["queries"][number]): void {
+  const placeholders = outputPlaceholders([...query.argv, ...(query.candidateArgs ?? [])]);
+  if (placeholders.jdk && manifest.buildOutputs?.jdk === undefined) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: ${JDK_PLACEHOLDER} without buildOutputs.jdk`);
+  for (const id of placeholders.nodeModules) {
+    if (!group.repos.some((repo) => repo.id === id)) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: no repository ${id}`);
+    if (manifest.buildOutputs?.nodeModules?.[id] === undefined) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: {node-modules:${id}} without buildOutputs.nodeModules.${id}`);
+  }
+  for (const id of placeholders.javaSources) {
+    if (!group.repos.some((repo) => repo.id === id)) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: no repository ${id}`);
+    if (manifest.buildOutputs?.javaSources?.[id] === undefined) throw new GateFault("invalid-manifest", `${group.id}/${query.id}: {java-sources:${id}} without buildOutputs.javaSources.${id}`);
+  }
+}
+
+/** A twin is the declared copy of another query of its group: same family, itself undeclared, and only the twin declares outputs. */
+function checkDeclares(group: Group): void {
+  for (const query of group.queries) {
+    if (query.declares === undefined) continue;
+    const original = group.queries.find((candidate) => candidate.id === query.declares?.of);
+    const prefix = `${group.id}/${query.id}`;
+    if (original === undefined || original.id === query.id) throw new GateFault("invalid-manifest", `${prefix}: declares ${query.declares.of}, not another query of the group`);
+    if (original.family !== query.family) throw new GateFault("invalid-manifest", `${prefix}: declares ${original.id} of another family`);
+    if (original.declares !== undefined) throw new GateFault("invalid-manifest", `${prefix}: declares ${original.id}, which is itself a twin`);
+    if (holdsOutputPlaceholder(outputPlaceholders([...original.argv, ...(original.candidateArgs ?? [])]))) throw new GateFault("invalid-manifest", `${prefix}: declares ${original.id}, which already declares outputs`);
+    if (!holdsOutputPlaceholder(outputPlaceholders(query.argv))) throw new GateFault("invalid-manifest", `${prefix}: declares no output`);
+  }
 }
 
 function duplicates(what: string, ids: readonly string[]): void {
@@ -243,6 +302,19 @@ function checkCorpusRevisions(manifest: Manifest, manifestDirectory: string): vo
       const source = resolve(manifestDirectory, repo.path);
       const found = spawnSync("git", ["cat-file", "-e", `${repo.sha}^{commit}`], { cwd: source, encoding: "utf8" });
       if (found.status !== 0) throw new GateFault("missing-revision", `${group.id}/${repo.id} ${repo.sha}`);
+    }
+  }
+}
+
+function checkBuildOutputs(manifest: Manifest, manifestDirectory: string): void {
+  const outputs = manifest.buildOutputs;
+  if (outputs === undefined) return;
+  if (outputs.jdk !== undefined && !existsSync(join(resolve(manifestDirectory, outputs.jdk), "lib", "ct.sym"))) throw new GateFault("missing-build-output", `jdk ${outputs.jdk}: no lib/ct.sym`);
+  const declared: [string, Readonly<Record<string, string>> | undefined][] = [["nodeModules", outputs.nodeModules], ["javaSources", outputs.javaSources]];
+  for (const [kind, paths] of declared) {
+    for (const [id, path] of Object.entries(paths ?? {})) {
+      const directory = resolve(manifestDirectory, path);
+      if (!existsSync(directory) || !statSync(directory).isDirectory()) throw new GateFault("missing-build-output", `${kind} ${id}: ${path}`);
     }
   }
 }
@@ -383,7 +455,7 @@ async function runQueries(context: Context, side: Revision, sideDirectory: strin
     for (const query of group.queries) {
       const clones = query.trusted === true ? (trusted as Map<string, string>) : untrusted;
       const sideArgv = side.label === "candidate" && query.candidateArgs !== undefined ? [...query.argv.slice(0, 1), ...query.candidateArgs, ...query.argv.slice(1)] : query.argv;
-      const argv = sideArgv.map((argument) => (argument === WORKSPACE_PLACEHOLDER ? (queryWorkspace as string) : argument.replace(REPO_PLACEHOLDER, (_, id: string) => clones.get(id) as string)));
+      const argv = sideArgv.map((argument) => (argument === WORKSPACE_PLACEHOLDER ? (queryWorkspace as string) : expandBuildOutputPlaceholders(argument.replace(REPO_PLACEHOLDER, (_, id: string) => clones.get(id) as string), context.manifest.buildOutputs, context.manifestDirectory)));
       await execute(`${group.id}/${query.id}`, query.family, query.argv, argv);
     }
     return { answers, timings };
@@ -391,6 +463,19 @@ async function runQueries(context: Context, side: Revision, sideDirectory: strin
 
   const groups = await runGroups(context.manifest.groups, concurrency, runGroup);
   return { answers: groups.flatMap((group) => group.answers), timings: groups.flatMap((group) => group.timings) };
+}
+
+function expandBuildOutputPlaceholders(argument: string, outputs: Manifest["buildOutputs"], directory: string): string {
+  const jdk = outputs?.jdk;
+  const expanded = jdk === undefined ? argument : argument.split(JDK_PLACEHOLDER).join(resolve(directory, jdk));
+  return expanded
+    .replace(NODE_MODULES_PLACEHOLDER, (match, id: string) => declaredPath(outputs?.nodeModules, id, directory) ?? match)
+    .replace(JAVA_SOURCES_PLACEHOLDER, (match, id: string) => declaredPath(outputs?.javaSources, id, directory) ?? match);
+}
+
+function declaredPath(paths: Readonly<Record<string, string>> | undefined, id: string, directory: string): string | undefined {
+  const path = paths?.[id];
+  return path === undefined ? undefined : resolve(directory, path);
 }
 
 /** Fresh clones of a group's repositories at their pinned commits; `--shared` writes nothing to the source repository. */
@@ -418,7 +503,8 @@ async function report(context: Context, options: ReturnType<typeof parseOptions>
   const candidateById = new Map(candidateResult.answers.map((answer) => [answer.id, answer]));
   const comparisons = baseResult.answers.map((answer) => compareAnswers(answer, candidateById.get(answer.id) as Answer));
   const found = violations(comparisons, options.expectations);
-  const ledgers = { base: sideLedger(baseResult), candidate: sideLedger(candidateResult) };
+  const twins = declaredTwins(context.manifest);
+  const ledgers = { base: sideLedger(baseResult, twins), candidate: sideLedger(candidateResult, twins) };
   const foundCuts = cutViolations(ledgers.base, ledgers.candidate, options.cutExpectations);
   const verdict = found.length === 0 && foundCuts.length === 0 ? "pass" : "fail";
   const writtenAt = corpusWrittenAt(context);
@@ -441,7 +527,13 @@ async function report(context: Context, options: ReturnType<typeof parseOptions>
     differing,
     cutExpectations: options.cutExpectations,
     cutViolations: foundCuts,
-    ledger: { ...ledgers, difference: ledgerDifference(ledgers.base, ledgers.candidate) },
+    ledger: {
+      ...ledgers,
+      difference: ledgerDifference(ledgers.base, ledgers.candidate),
+      callCauses: { base: callCauseRows(ledgers.base), candidate: callCauseRows(ledgers.candidate) },
+      reasonsMoved: reasonsMoved(ledgers.base, ledgers.candidate),
+    },
+    declared: { base: declaredSection(baseResult, twins), candidate: declaredSection(candidateResult, twins) },
     values: { base: valueLedger(baseResult.answers), candidate: valueLedger(candidateResult.answers), difference: valueDifference(baseResult.answers, candidateResult.answers) },
     occurrences: {
       rows: occurrenceRows(occurrences.base, occurrences.candidate),
@@ -582,14 +674,38 @@ function gitGrep(source: string, commit: string, name: string): WrittenLine[] {
   });
 }
 
-/** A side's cut ledger; a cut reason outside the facts contract is a fault of the run, raised before any report is written. */
-function sideLedger(result: SideResult): CutLedger {
+/** A side's main cut ledger, over the answers no twin replaces; a cut reason outside the facts contract is a fault of the run. */
+function sideLedger(result: SideResult, twins: ReadonlyMap<string, string>): CutLedger {
+  return ledgerOf(result.answers.filter((answer) => !twins.has(answer.id)), result.directory);
+}
+
+function ledgerOf(answers: readonly Answer[], directory: string): CutLedger {
   try {
-    return cutLedger(result.answers);
+    return cutLedger(answers);
   } catch (error) {
-    if (error instanceof CutLedgerError) throw new GateFault(error.code, `${result.directory}: ${error.detail}`);
+    if (error instanceof CutLedgerError) throw new GateFault(error.code, `${directory}: ${error.detail}`);
     throw error;
   }
+}
+
+function declaredTwins(manifest: Manifest): Map<string, string> {
+  const twins = new Map<string, string>();
+  for (const group of manifest.groups) for (const query of group.queries) if (query.declares !== undefined) twins.set(`${group.id}/${query.id}`, `${group.id}/${query.declares.of}`);
+  return twins;
+}
+
+interface DeclaredSection {
+  pairs: number;
+  without: CutLedger;
+  with: CutLedger;
+  rows: DeclaredPairRow[];
+}
+
+function declaredSection(result: SideResult, twins: ReadonlyMap<string, string>): DeclaredSection {
+  const arms = declaredArms(result.answers, twins);
+  const without = ledgerOf(arms.without, result.directory);
+  const withOutputs = ledgerOf(arms.with, result.directory);
+  return { pairs: twins.size, without, with: withOutputs, rows: declaredPairs(without, withOutputs) };
 }
 
 function cutExpectationText(expectation: CutExpectation): string {
@@ -648,7 +764,8 @@ interface ReportBody {
   differing: readonly AnswerComparison[];
   cutExpectations: readonly CutExpectation[];
   cutViolations: readonly CutViolation[];
-  ledger: { base: CutLedger; candidate: CutLedger; difference: LedgerDifference };
+  ledger: { base: CutLedger; candidate: CutLedger; difference: LedgerDifference; callCauses: { base: CallCauseRow[]; candidate: CallCauseRow[] }; reasonsMoved: string[] };
+  declared: { base: DeclaredSection; candidate: DeclaredSection };
   values: { base: ValueLedger; candidate: ValueLedger; difference: ValueDifference };
   occurrences: {
     rows: OccurrenceRow[];
@@ -677,7 +794,7 @@ function readable(body: ReportBody): string {
     lines.push("", "## Violations", "", ...body.violations.map((violation) => `- ${violation.answer} (${violation.family}): ${violation.rule}`));
     lines.push(...body.cutViolations.map((violation) => `- cuts ${violation.reason} (${violation.direction}): ${violation.rule}, ${violation.base} → ${violation.candidate}`));
   }
-  lines.push(...readableLedger(body.ledger), ...readableValues(body.values), ...readableOccurrences(body.occurrences));
+  lines.push(...readableLedger(body.ledger), ...readableDeclared(body.declared), ...readableValues(body.values), ...readableOccurrences(body.occurrences));
   for (const comparison of body.differing) {
     lines.push("", `## ${comparison.id} (${comparison.family})`, "", `exit ${comparison.base.exit} → ${comparison.candidate.exit}, status ${comparison.base.status} → ${comparison.candidate.status}, +${comparison.added} −${comparison.removed} ~${comparison.changed}`);
     lines.push(...comparison.counters.map((counter) => `- ${counter.path}: ${counter.base} → ${counter.candidate}`));
@@ -686,9 +803,15 @@ function readable(body: ReportBody): string {
   return `${lines.join("\n")}\n`;
 }
 
+function statusText(counts: { complete: number; partial: number; unknown: number } | undefined): string {
+  return counts === undefined ? "—" : `${counts.complete}/${counts.partial}/${counts.unknown}`;
+}
+
+function ledgerValuesText(row: LedgerValues | null): string {
+  return row === null ? "—" : `${row.cuts}${row.per100Steps === undefined ? "" : ` (${row.per100Steps ?? "—"}/100 steps)`}`;
+}
+
 function readableLedger(ledger: ReportBody["ledger"]): string[] {
-  const statuses = (counts: { complete: number; partial: number; unknown: number } | undefined) => (counts === undefined ? "—" : `${counts.complete}/${counts.partial}/${counts.unknown}`);
-  const values = (row: LedgerValues | null) => (row === null ? "—" : `${row.cuts}${row.per100Steps === undefined ? "" : ` (${row.per100Steps ?? "—"}/100 steps)`}`);
   const keyCells = (row: { family: string; language: string; kind: string; reason: string; subReason?: string }) => `| ${row.family} | ${row.language} | ${row.kind} | ${row.reason} | ${row.subReason ?? ""} |`;
   const table = ["| Family | Language | Kind | Reason | Sub-reason | Base | Candidate |", "|---|---|---|---|---|---|---|"];
   const families = [...new Set([...ledger.base.families, ...ledger.candidate.families].map((summary) => summary.family))].sort();
@@ -700,11 +823,47 @@ function readableLedger(ledger: ReportBody["ledger"]): string[] {
     "", "## Cut ledger", "",
     "Answers complete/partial/unknown, base → candidate.", "",
     "| Family | Base | Candidate |", "|---|---|---|",
-    ...families.map((family) => `| ${family} | ${statuses(answersOf(ledger.base, family))} | ${statuses(answersOf(ledger.candidate, family))} |`),
+    ...families.map((family) => `| ${family} | ${statusText(answersOf(ledger.base, family))} | ${statusText(answersOf(ledger.candidate, family))} |`),
     "", "### Rows", "", ...table,
-    ...allRows.map((cells) => `${cells} ${values(baseRows.get(cells) ?? null)} | ${values(candidateRows.get(cells) ?? null)} |`),
+    ...allRows.map((cells) => `${cells} ${ledgerValuesText(baseRows.get(cells) ?? null)} | ${ledgerValuesText(candidateRows.get(cells) ?? null)} |`),
     "", `### Difference: cuts ${ledger.difference.totals.base} → ${ledger.difference.totals.candidate}`, "", ...table,
-    ...ledger.difference.rows.map((row) => `${keyCells(row)} ${values(row.base)} | ${values(row.candidate)} |`),
+    ...ledger.difference.rows.map((row) => `${keyCells(row)} ${ledgerValuesText(row.base)} | ${ledgerValuesText(row.candidate)} |`),
+    "", "### Causes of call cuts", "",
+    "The cuts of a call reason by the cause each states; share is the cause's cuts over its reason's.", "",
+    ...causesTable(ledger.callCauses.candidate),
+    "", "#### Base side", "", ...causesTable(ledger.callCauses.base),
+    "", `Reasons whose total moved: ${ledger.reasonsMoved.length === 0 ? "none" : ledger.reasonsMoved.join(", ")}`,
+  ];
+}
+
+function causesTable(rows: readonly CallCauseRow[]): string[] {
+  return [
+    "| Family | Language | Reason | Sub-reason | Cuts | Answers | Share |", "|---|---|---|---|---|---|---|",
+    ...rows.map((row) => `| ${row.family} | ${row.language} | ${row.reason} | ${row.subReason ?? "—"} | ${row.cuts} | ${row.answers} | ${row.share.toFixed(1)}% |`),
+  ];
+}
+
+function readableDeclared(declared: ReportBody["declared"]): string[] {
+  if (declared.candidate.pairs === 0) return ["", "## Declared build outputs", "", "No query declares build outputs."];
+  const familiesTable = (section: DeclaredSection) => {
+    const families = [...new Set([...section.without.families, ...section.with.families].map((summary) => summary.family))].sort();
+    const answersOf = (ledger: CutLedger, family: string) => ledger.families.find((summary) => summary.family === family)?.answers;
+    return [
+      "| Family | Without | With |", "|---|---|---|",
+      ...families.map((family) => `| ${family} | ${statusText(answersOf(section.without, family))} | ${statusText(answersOf(section.with, family))} |`),
+    ];
+  };
+  const rowsTable = (rows: readonly DeclaredPairRow[]) => [
+    "| Family | Language | Kind | Reason | Sub-reason | Without | With |", "|---|---|---|---|---|---|---|",
+    ...rows.map((row) => `| ${row.family} | ${row.language} | ${row.kind} | ${row.reason} | ${row.subReason ?? "—"} | ${ledgerValuesText(row.without)} | ${ledgerValuesText(row.with)} |`),
+  ];
+  return [
+    "", "## Declared build outputs", "",
+    `${declared.candidate.pairs} ${declared.candidate.pairs === 1 ? "query" : "queries"} ran twice, without and with the declared build outputs (candidate side). Answers complete/partial/unknown, without → with.`,
+    "", ...familiesTable(declared.candidate),
+    "", "### Rows", "", ...rowsTable(declared.candidate.rows),
+    "", "### Base side", "", ...familiesTable(declared.base),
+    "", "#### Rows", "", ...rowsTable(declared.base.rows),
   ];
 }
 

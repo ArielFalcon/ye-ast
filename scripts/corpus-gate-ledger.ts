@@ -110,6 +110,35 @@ export function ledgerDifference(base: CutLedger, candidate: CutLedger): LedgerD
   return { rows, totals: { base: totalCuts(base.rows), candidate: totalCuts(candidate.rows) } };
 }
 
+export interface DeclaredArms {
+  without: readonly Answer[];
+  with: readonly Answer[];
+  rest: readonly Answer[];
+}
+
+/** The twins of a side's answers: `twins` maps a twin's answer id to the id of its original. */
+export function declaredArms(answers: readonly Answer[], twins: ReadonlyMap<string, string>): DeclaredArms {
+  const originals = new Set(twins.values());
+  return {
+    without: answers.filter((answer) => originals.has(answer.id)),
+    with: answers.filter((answer) => twins.has(answer.id)),
+    rest: answers.filter((answer) => !twins.has(answer.id) && !originals.has(answer.id)),
+  };
+}
+
+export type DeclaredPairRow = LedgerKey & { without: LedgerValues | null; with: LedgerValues | null };
+
+/** One ledger key's values in the pair of arms; `null` where the arm holds no cut of the key. */
+export function declaredPairs(without: CutLedger, withOutputs: CutLedger): DeclaredPairRow[] {
+  const left = new Map(without.rows.map((row) => [keyText(row), row]));
+  const right = new Map(withOutputs.rows.map((row) => [keyText(row), row]));
+  return [...new Set([...left.keys(), ...right.keys()])].sort(compareText).map((key) => {
+    const before = left.get(key);
+    const after = right.get(key);
+    return { ...keyFields((before ?? after) as LedgerRow), without: before === undefined ? null : valuesOf(before), with: after === undefined ? null : valuesOf(after) };
+  });
+}
+
 /** Parses the `--expect-cuts` values: `<reason>:<+|-|±>` once per reason, each reason one of the facts contract. */
 export function parseCutExpectations(values: readonly string[]): CutExpectation[] {
   return parseDirected(values).map(([reason, direction]) => {
@@ -126,6 +155,53 @@ export function cutViolations(base: CutLedger, candidate: CutLedger, expectation
     const moved = direction === "+" ? after > before : direction === "-" ? after < before : after !== before;
     return moved ? [] : [{ reason, direction, base: before, candidate: after, rule: "cuts-not-as-declared" }];
   });
+}
+
+const CALL_REASONS = ["receiver-unproven", "callee-unknown"] as const;
+
+export interface CallCauseRow {
+  family: string;
+  language: string;
+  reason: string;
+  subReason: string | null;
+  cuts: number;
+  answers: number;
+  share: number;
+}
+
+/** The cuts of the call reasons by the cause each states: `share` is the cause's cuts over its reason's, in percent with one decimal. */
+export function callCauseRows(ledger: CutLedger): CallCauseRow[] {
+  const groups = new Map<string, Omit<CallCauseRow, "share">>();
+  for (const row of ledger.rows) {
+    if (!(CALL_REASONS as readonly string[]).includes(row.reason)) continue;
+    const subReason = row.subReason ?? null;
+    const text = [row.family, row.language, row.reason, subReason ?? ""].join("\0");
+    const group = groups.get(text) ?? { family: row.family, language: row.language, reason: row.reason, subReason, cuts: 0, answers: 0 };
+    groups.set(text, group);
+    group.cuts += row.cuts;
+    group.answers += row.answersWith.complete + row.answersWith.partial + row.answersWith.unknown;
+  }
+  const totals = new Map<string, number>();
+  for (const group of groups.values()) {
+    const text = [group.family, group.language, group.reason].join("\0");
+    totals.set(text, (totals.get(text) ?? 0) + group.cuts);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, share: Math.round((group.cuts * 1000) / (totals.get([group.family, group.language, group.reason].join("\0")) ?? group.cuts)) / 10 }))
+    .sort((a, b) => compareText(a.family, b.family) || compareText(a.language, b.language) || compareText(a.reason, b.reason) || b.cuts - a.cuts || compareText(a.subReason ?? "", b.subReason ?? ""));
+}
+
+/** The reasons whose total cuts differ between two ledgers, sorted. */
+export function reasonsMoved(base: CutLedger, candidate: CutLedger): string[] {
+  const before = cutsByReason(base);
+  const after = cutsByReason(candidate);
+  return [...new Set([...before.keys(), ...after.keys()])].filter((reason) => (before.get(reason) ?? 0) !== (after.get(reason) ?? 0)).sort(compareText);
+}
+
+function cutsByReason(ledger: CutLedger): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const row of ledger.rows) totals.set(row.reason, (totals.get(row.reason) ?? 0) + row.cuts);
+  return totals;
 }
 
 function rowsOf(held: readonly HeldCut[], familiesWithSteps: ReadonlySet<string>): LedgerRow[] {

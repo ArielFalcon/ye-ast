@@ -314,20 +314,25 @@ export function unresolvedLinkCuts(
   ];
 }
 
+/** A reference at head and the removed declaration whose name it spells, as the cut pairs them. */
+export interface RemovalCandidate {
+  reference: UnresolvedUse;
+  declaration: RemovedDeclaration;
+}
+
 /**
- * A declaration removed whole leaves no node for a caller to reach, so a reference at head that never resolved and names
- * it is the only trace: one cut per removed declaration, at every such reference.
+ * Every pair `removedDeclarationCuts` lists before a proof of non-use is applied, in the order the cut visits them.
  */
-export function removedDeclarationCuts(
+export function removalCandidates(
   references: readonly UnresolvedUse[],
   removed: readonly RemovedDeclaration[],
   known: ReadonlySet<string> = new Set(),
   bound: ReadonlyMap<string, string> = new Map(),
   localParameters: ReadonlySet<string> = new Set(),
-): Cut[] {
+): RemovalCandidate[] {
   const unique = uniqueReferenceKeys(references);
   const byName = Map.groupBy(removed, (declaration) => declaration.name);
-  const places = new Map<string, Set<string>>();
+  const candidates: RemovalCandidate[] = [];
   for (const reference of references) {
     if (isKnownReference(reference, known, unique)) continue;
     const key = referenceKey(reference);
@@ -338,9 +343,33 @@ export function removedDeclarationCuts(
       if (!mayReach(reference, declaration.file)) continue;
       if (imported !== undefined && imported !== declaration.file) continue;
       if (proofKey !== undefined && localParameters.has(proofKey) && reference.kind === "calls" && isBareName(reference.name) && reference.file !== declaration.file) continue;
-      const key = declarationAnchor(declaration.file, declaration.name);
-      places.set(key, (places.get(key) ?? new Set()).add(placeAt(reference.file, reference.line)));
+      candidates.push({ reference, declaration });
     }
+  }
+  return candidates;
+}
+
+/**
+ * A declaration removed whole leaves no node for a caller to reach, so a reference at head that never resolved and names
+ * it is the only trace: one cut per removed declaration, at every such reference a proof of non-use does not place
+ * elsewhere.
+ */
+export function removedDeclarationCuts(
+  references: readonly UnresolvedUse[],
+  removed: readonly RemovedDeclaration[],
+  known: ReadonlySet<string> = new Set(),
+  bound: ReadonlyMap<string, string> = new Map(),
+  localParameters: ReadonlySet<string> = new Set(),
+  /** `declarationUseKey(declarationAnchor(removed.file, removed.name), referenceKey(reference))` of every pair a proof says is no use. */
+  notUses: ReadonlySet<string> = new Set(),
+): Cut[] {
+  const unique = uniqueReferenceKeys(references);
+  const places = new Map<string, Set<string>>();
+  for (const { reference, declaration } of removalCandidates(references, removed, known, bound, localParameters)) {
+    const anchor = declarationAnchor(declaration.file, declaration.name);
+    const key = referenceKey(reference);
+    if (key !== undefined && unique.has(key) && notUses.has(declarationUseKey(anchor, key))) continue;
+    places.set(anchor, (places.get(anchor) ?? new Set()).add(placeAt(reference.file, reference.line)));
   }
   return [...places].map(([declaration, at]) => unresolvedLinkAt(declaration, at, "removed-declaration", callersOf([declaration])));
 }
