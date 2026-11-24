@@ -13,7 +13,7 @@ import { javaReceiverBindings, statedType } from "../tree-sitter/java-receiver-b
 import { annotationAt, CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -46,8 +46,7 @@ const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
 const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
-/** Methods every class inherits from `Object` (JLS 4.3.2): a call of one of these names may resolve to `Object`'s. */
-export const OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"]);
+export { OBJECT_METHODS } from "./java-symbols.ts";
 /** Nodes the grammar places among a call's arguments that are no argument. */
 const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
 const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double"]);

@@ -1,0 +1,644 @@
+import type { Node } from "web-tree-sitter";
+import type { LibraryBasis, LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
+import { typeVariableAround, variableInScope } from "../tree-sitter/java-declared-variables.ts";
+import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
+import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
+import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
+import type { GeneratedMember } from "./java-generated-members.ts";
+import { classHead, parseTypeText, typeParameterName, type TypeText } from "./java-library-type-text.ts";
+import { enclosingType, thisType } from "./java-project.ts";
+import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
+import { OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+
+/** Why an expression has no proven type. Closed: a new cause is added here and nowhere else. */
+export const JAVA_TYPE_CAUSES = [
+  "form-not-read",
+  "name-unbound",
+  "declaration-untyped",
+  "type-unresolved",
+  "type-variable",
+  "member-unsettled",
+  "signatures-absent",
+  "inference-needed",
+  "union-type",
+  "recursive",
+] as const;
+export type JavaTypeCause = (typeof JAVA_TYPE_CAUSES)[number];
+
+export const JAVA_PRIMITIVES = ["boolean", "byte", "char", "short", "int", "long", "float", "double"] as const;
+export type JavaPrimitive = (typeof JAVA_PRIMITIVES)[number];
+
+/** A type argument: settled, or `undefined` where the sources or the signatures do not settle it. */
+export type TypeArgument = JavaType | undefined;
+
+/** `bound`: a type variable's one bound stands for it. `exact`: the value is an instance of exactly this class. */
+export interface RepositoryJavaType {
+  kind: "repository";
+  type: TypeDecl;
+  args?: readonly TypeArgument[];
+  bound?: true;
+  exact?: true;
+}
+
+/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. */
+export interface LibraryJavaType {
+  kind: "library";
+  fqn: string;
+  basis: LibraryBasis["basis"] | "named";
+  args?: readonly TypeArgument[];
+  exact?: true;
+}
+
+export type JavaType =
+  | RepositoryJavaType
+  | LibraryJavaType
+  | { kind: "primitive"; name: JavaPrimitive }
+  | { kind: "array"; element: JavaType }
+  | { kind: "null" }
+  | { kind: "unknown"; cause: JavaTypeCause };
+
+/** What an expression is: a value of a type, or the name of a type (the qualifier of a static member). */
+export type JavaExpressionType = JavaType | { kind: "type-name"; names: RepositoryJavaType | LibraryJavaType };
+
+export type Subtyping = "yes" | "no" | "undecided";
+
+export interface ExpressionTypingSources {
+  project: JavaProject;
+  /** The library signatures the host declared; absent when none was. */
+  libraries?: LibraryReading;
+  /** The type and every repository type above it, or `undefined` when one of its supertypes is not a repository type. */
+  ancestors(type: TypeDecl): readonly TypeDecl[] | undefined;
+  /** The type and every repository type above it, whatever else its supertypes include. */
+  above(type: TypeDecl): readonly TypeDecl[];
+  /** The member a repository call names, as the receiver reading selects it; absent for a reader that selects none. */
+  selected?(invocation: Node, file: JavaFile): { method: MethodDecl } | { generated: GeneratedMember } | undefined;
+}
+
+export interface ExpressionTyping {
+  typeOf(expression: Node, file: JavaFile): JavaExpressionType;
+  /** The type a written type node states (`type_identifier`, `scoped_type_identifier`, `generic_type`, `array_type`, a primitive keyword). */
+  writtenType(type: Node, file: JavaFile): JavaType;
+  /** The type of the variable a declaration node of `variableInScope` declares. */
+  variableType(declaration: Node, file: JavaFile): JavaType;
+  isSubtype(type: JavaType, of: JavaType, file: JavaFile): Subtyping;
+}
+
+/** A member of a library type a call of one name may select, with the type variables in scope at it. */
+export interface LibraryCandidate {
+  member: LibraryMember;
+  environment: Environment;
+}
+
+/** The node kinds of the tables that type an expression, which a reader finds a use with. */
+export const EXPRESSION_KINDS: string[] = [
+  "identifier",
+  "this",
+  "super",
+  "field_access",
+  "method_invocation",
+  "object_creation_expression",
+  "cast_expression",
+  "parenthesized_expression",
+  "ternary_expression",
+  "decimal_integer_literal",
+  "hex_integer_literal",
+  "octal_integer_literal",
+  "binary_integer_literal",
+  "decimal_floating_point_literal",
+  "hex_floating_point_literal",
+  "true",
+  "false",
+  "character_literal",
+  "string_literal",
+  "null_literal",
+  "array_access",
+  "array_creation_expression",
+  "class_literal",
+  "binary_expression",
+  "unary_expression",
+  "instanceof_expression",
+  "assignment_expression",
+  "update_expression",
+  "lambda_expression",
+  "method_reference",
+  "switch_expression",
+];
+
+type Environment = ReadonlyMap<string, JavaType | undefined>;
+
+const OBJECT = "java.lang.Object";
+const QUALIFIED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+const PACKAGE_SEGMENT = /^[a-z]/;
+const SIMPLE_NAME = /^[A-Za-z_$][\w$]*$/;
+const NUMBER_LITERALS: ReadonlySet<string> = new Set(["integral_type", "floating_point_type", "boolean_type"]);
+const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
+const EMPTY_TRAIL: ReadonlySet<number> = new Set();
+
+const unknown = (cause: JavaTypeCause): JavaType => ({ kind: "unknown", cause });
+
+function signaturesOf(sources: ExpressionTypingSources, file: JavaFile): LibrarySignatures | undefined {
+  return sources.libraries?.of(file.path);
+}
+
+function libraryOf(sources: ExpressionTypingSources, fqn: string, file: JavaFile): LibraryJavaType {
+  return { kind: "library", fqn, basis: signaturesOf(sources, file)?.typeOf(fqn) === undefined ? "named" : "declared-jdk" };
+}
+
+function agreed(types: readonly JavaType[]): JavaType | undefined {
+  const [first] = types;
+  if (first === undefined) return undefined;
+  if (types.every((type) => keyOf(type) === keyOf(first))) return first;
+  const raw = first.kind === "library" && types.every((type) => type.kind === "library" && type.fqn === first.fqn);
+  return raw ? { kind: "library", fqn: first.fqn, basis: first.basis } : undefined;
+}
+
+function keyOf(type: JavaType | undefined): string {
+  if (type === undefined) return "?";
+  switch (type.kind) {
+    case "repository":
+      return `#${type.type.file.path}:${type.type.fqn}${type.args === undefined ? "" : `<${type.args.map(keyOf).join(",")}>`}`;
+    case "library":
+      return `${type.fqn}${type.args === undefined ? "" : `<${type.args.map(keyOf).join(",")}>`}`;
+    case "primitive":
+      return `p:${type.name}`;
+    case "array":
+      return `${keyOf(type.element)}[]`;
+    case "null":
+      return "null";
+    case "unknown":
+      return `?:${type.cause}`;
+  }
+}
+
+function dimensionCount(node: Node | undefined): number {
+  return node === undefined ? 0 : (node.text.match(/\[\]/g) ?? []).length;
+}
+
+/** The type a written type node states, its type arguments read once per declared type parameter. */
+function writtenTypeOf(sources: ExpressionTypingSources, type: Node, file: JavaFile): JavaType {
+  if (NUMBER_LITERALS.has(type.type)) {
+    const name = type.text;
+    return (JAVA_PRIMITIVES as readonly string[]).includes(name) ? { kind: "primitive", name: name as JavaPrimitive } : unknown("type-unresolved");
+  }
+  if (type.type === "array_type") {
+    const element = type.namedChildren.find((child) => child !== null && child.type !== "dimensions");
+    if (element === undefined) return unknown("type-unresolved");
+    const dimensions = type.namedChildren.find((child) => child !== null && child.type === "dimensions");
+    let result = writtenTypeOf(sources, element, file);
+    for (let count = dimensionCount(dimensions); count > 0; count--) result = { kind: "array", element: result };
+    return result;
+  }
+  if (!TYPE_NAMES.has(type.type) && type.type !== "identifier" && type.type !== "field_access") return unknown("type-unresolved");
+  const written = (type.type === "generic_type" ? type.namedChildren[0] : type)?.text.replace(/\s+/g, "") ?? "";
+  if (written === "var") return unknown("declaration-untyped");
+  const [head = ""] = written.split(".");
+  const variable = typeVariableAround(type, head);
+  if (variable !== undefined) return boundTypeOf(sources, variable, file);
+  const resolved = resolve(type, file, sources.project, enclosingType(type, file, sources.project), type, true);
+  if (resolved?.kind === "repository") {
+    if (resolved.type === undefined) return unknown("type-unresolved");
+    const args = writtenArguments(sources, type, resolved.type.typeVariables.size, file);
+    return { kind: "repository", type: resolved.type, ...(args === undefined ? {} : { args }) };
+  }
+  const imported = resolved === undefined ? singleImportedType(treeOf(type), file, sources) : undefined;
+  if (imported !== undefined) {
+    const args = writtenArguments(sources, type, imported.typeVariables.size, file);
+    return { kind: "repository", type: imported, ...(args === undefined ? {} : { args }) };
+  }
+  const fqn = resolved !== undefined ? resolved.fqn : unimportedLibraryName(type, familyOf(written), restOf(written), file, sources);
+  if (fqn === undefined) return unknown("type-unresolved");
+  const variables = signaturesOf(sources, file)?.typeOf(fqn)?.typeParameters.length;
+  const args = writtenArguments(sources, type, variables, file);
+  return { ...libraryOf(sources, fqn, file), ...(args === undefined ? {} : { args }) };
+}
+
+/** A written name's first segment. */
+function familyOf(written: string): string {
+  return written.split(".")[0] ?? "";
+}
+
+/** A written name's segments after its first. */
+function restOf(written: string): string[] {
+  return written.split(".").slice(1);
+}
+
+/**
+ * The library type a simple name resolves to when the strict reading leaves it unsettled and no single-type import
+ * binds it (ADR-0064): the one package whose declared JDK holds it, or `java.lang`'s when nothing else can offer it.
+ */
+function unimportedLibraryName(type: Node, head: string, rest: readonly string[], file: JavaFile, sources: ExpressionTypingSources): string | undefined {
+  const origin = sources.project.importedTypeSources(head, { file, type: enclosingType(type, file, sources.project), at: type });
+  if (origin === undefined) return libraryClassOf(type, file, sources);
+  if ("type" in origin) return undefined;
+  if ("imported" in origin) return [origin.imported, ...rest].join(".");
+  const named = [...new Set(origin.containers)].map((container) => [container, head, ...rest].join("."));
+  const held = named.filter((fqn) => signaturesOf(sources, file)?.typeOf(fqn) !== undefined);
+  if (held.length === 1) return held[0];
+  return origin.containers.length === 1 && origin.containers[0] === "java.lang" && PLATFORM_TYPE_NAMES.get("java.lang")?.has(head) === true ? named[0] : undefined;
+}
+
+/** The type node a written name states, whatever its generic wrapper. */
+function treeOf(type: Node): Node {
+  return (type.type === "generic_type" ? type.namedChildren[0] : type) ?? type;
+}
+
+/** The type arguments a written type states, one per declared type parameter; `undefined` for none, a diamond and a count that differs. */
+function writtenArguments(sources: ExpressionTypingSources, type: Node, expected: number | undefined, file: JavaFile): readonly TypeArgument[] | undefined {
+  if (type.type !== "generic_type") return undefined;
+  const stated = type.namedChildren.find((child) => child !== null && child.type === "type_arguments")?.namedChildren ?? undefined;
+  if (stated === undefined || stated.length === 0) return undefined;
+  if (expected !== undefined && stated.length !== expected) return undefined;
+  return stated.map((argument) => argument === null || argument.type === "wildcard" ? undefined : writtenTypeOf(sources, argument, file));
+}
+
+/** A type variable's answer: its one bound, marked `bound` for a repository type, or `type-variable`. */
+function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: JavaFile): JavaType {
+  const bounds = parameter.namedChildren.find((child) => child !== null && child.type === "type_bound")?.namedChildren ?? [];
+  if (bounds.length !== 1) return unknown("type-variable");
+  const bound = writtenTypeOf(sources, bounds[0]!, file);
+  return bound.kind === "repository" ? { ...bound, bound: true } : bound;
+}
+
+/**
+ * The library class a written type or a name denotes, when the declared JDK holds it: a qualified name, a single-type
+ * import, `java.lang` or an on-demand import. A name no declaration of the repository binds is assumed not to be
+ * redefined by a supertype outside the repository (ADR-0064), and an on-demand name is the one type exactly one package
+ * offers (ADR-0062 decision 1). Any other name is not read.
+ */
+export function libraryClassOf(type: Node, file: JavaFile, sources: ExpressionTypingSources): string | undefined {
+  if (!TYPE_NAMES.has(type.type) && type.type !== "identifier") return undefined;
+  const signatures = signaturesOf(sources, file);
+  if (signatures === undefined) return undefined;
+  const written = (type.type === "generic_type" ? type.namedChildren[0] : type)?.text.replace(/\s+/g, "") ?? "";
+  if (!QUALIFIED.test(written)) return undefined;
+  const [head = "", ...rest] = written.split(".");
+  if (head === "var" || typeVariableAround(type, head) !== undefined) return undefined;
+  const scope = enclosingType(type, file, sources.project);
+  if (PACKAGE_SEGMENT.test(head)) {
+    const resolved = resolve(type, file, sources.project, scope, type, true);
+    return resolved === undefined || resolved.kind === "repository" || signatures.typeOf(resolved.fqn) === undefined ? undefined : resolved.fqn;
+  }
+  const origin = sources.project.importedTypeSources(head, { file, type: scope, at: type });
+  if (origin === undefined || "type" in origin) return undefined;
+  const named = "imported" in origin ? [[origin.imported, ...rest].join(".")] : [...new Set(origin.containers)].map((container) => [container, head, ...rest].join("."));
+  const held = named.filter((fqn) => signatures.typeOf(fqn) !== undefined);
+  return held.length === 1 ? held[0] : undefined;
+}
+
+/** The repository type a simple name that a single-type import binds denotes: a supertype outside the repository is assumed not to redefine it (ADR-0064 decision 1). */
+function singleImportedType(type: Node, file: JavaFile, sources: ExpressionTypingSources): TypeDecl | undefined {
+  const written = type.text;
+  if (!SIMPLE_NAME.test(written) || typeVariableAround(type, written) !== undefined) return undefined;
+  const origin = sources.project.importedTypeSources(written, { file, type: enclosingType(type, file, sources.project), at: type });
+  return origin !== undefined && "type" in origin ? origin.type : undefined;
+}
+
+export function argumentsOf(invocation: Node): Node[] {
+  return (invocation.childForFieldName("arguments")?.namedChildren ?? []).filter((child): child is Node => child !== null && !COMMENT_NODES.has(child.type));
+}
+
+/**
+ * Every member named `name` that a call with these arguments may select in the class and the types above it (JLS
+ * 15.12.2.1): fixed arity, or variable arity from one argument fewer than the parameters. A class is inherited through
+ * its superclasses and interfaces, an interface's static members only by the interface itself (JLS 8.4.8, 9.4.1), and a
+ * class name selects static members only. The type variables of each declaring type are substituted from the receiver's
+ * type arguments through the supertypes' (JLS 4.5.2), and a member's own from its arguments when a parameter is
+ * exactly that variable. `undefined` when a type of the closure is not held.
+ */
+export function libraryCandidates(receiver: LibraryJavaType, typeName: boolean, name: string, args: readonly Node[], file: JavaFile, sources: ExpressionTypingSources): readonly LibraryCandidate[] | undefined {
+  const closure = libraryTypes(receiver, file, sources);
+  if (closure === undefined) return undefined;
+  const typing = createExpressionTyping(sources);
+  return closure.flatMap(({ fqn, type, environment }) => {
+    const inherited = fqn !== receiver.fqn && (type.kind === "interface" || type.kind === "annotation");
+    return type.members.filter((member) => {
+      const applies = member.parameters.length === args.length || (member.varargs && args.length >= member.parameters.length - 1);
+      return member.name === name && applies && (member.static || !typeName) && !(member.static && inherited);
+    }).map((member) => ({ member, environment: withMemberVariables(member, environment, args, file, typing) }));
+  });
+}
+
+function libraryTypes(receiver: LibraryJavaType, file: JavaFile, sources: ExpressionTypingSources): { fqn: string; type: LibraryType; environment: Environment }[] | undefined {
+  const signatures = signaturesOf(sources, file);
+  if (signatures === undefined) return undefined;
+  const found: { fqn: string; type: LibraryType; environment: Environment }[] = [];
+  const seen = new Set<string>();
+  const pending = [{ fqn: receiver.fqn, environment: environmentOf(receiver.fqn, receiver.args, signatures) }, { fqn: OBJECT, environment: new Map<string, JavaType | undefined>() }];
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    const key = `${next.fqn}|${[...next.environment].map(([variable, bound]) => `${variable}=${keyOf(bound)}`).join(",")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const type = signatures.typeOf(next.fqn);
+    if (type === undefined) return undefined;
+    found.push({ ...next, type });
+    for (const supertype of type.supertypes) {
+      const parsed = parseTypeText(supertype);
+      if (parsed.kind !== "class") return undefined;
+      pending.push({ fqn: parsed.name, environment: environmentOf(parsed.name, parsed.args.map((argument) => receiverFromText(argument, next.environment, sources, file)), signatures) });
+    }
+  }
+  return found;
+}
+
+/** The type variables of a type bound to the arguments a use of it states; every one unknown unless there is one argument per variable. */
+function environmentOf(fqn: string, args: readonly TypeArgument[] | undefined, signatures: LibrarySignatures): Environment {
+  const names = (signatures.typeOf(fqn)?.typeParameters ?? []).map(typeParameterName);
+  return new Map(names.map((variable, index) => [variable, args?.length === names.length ? args[index] : undefined]));
+}
+
+/** A member's own type variables, each the type of the arguments passed as a parameter of exactly that variable, and unknown where those disagree or there is none. */
+function withMemberVariables(member: LibraryMember, environment: Environment, args: readonly Node[], file: JavaFile, typing: ExpressionTyping): Environment {
+  const own = new Set(member.typeParameters.map(typeParameterName));
+  const inferred = new Map<string, JavaType | undefined>();
+  const conflicting = new Set<string>();
+  member.parameters.forEach((parameter, index) => {
+    const parsed = parseTypeText(parameter);
+    const argument = args[index];
+    if (parsed.kind !== "variable" || !own.has(parsed.name) || argument === undefined || (member.varargs && index === member.parameters.length - 1)) return;
+    const typed = typing.typeOf(argument, file);
+    const stated = typed.kind === "type-name" || typed.kind === "unknown" ? undefined : typed;
+    if (!inferred.has(parsed.name)) inferred.set(parsed.name, stated);
+    else if (keyOf(inferred.get(parsed.name)) !== keyOf(stated)) conflicting.add(parsed.name);
+  });
+  const merged = new Map(environment);
+  for (const variable of own) merged.set(variable, conflicting.has(variable) ? undefined : inferred.get(variable));
+  return merged;
+}
+
+function receiverFromText(text: TypeText | "wildcard", environment: Environment, sources: ExpressionTypingSources, file: JavaFile): JavaType | undefined {
+  if (text === "wildcard" || text.kind === "other") return undefined;
+  if (text.kind === "variable") return environment.get(text.name);
+  const args = text.args.length === 0 ? undefined : text.args.map((argument) => receiverFromText(argument, environment, sources, file));
+  return { ...libraryOf(sources, text.name, file), ...(args === undefined ? {} : { args }) };
+}
+
+/** A written return type and the file whose names it is read in. */
+interface WrittenReturn {
+  type: Node;
+  file: JavaFile;
+}
+
+/**
+ * The return types of the methods of the name and arity of a repository type and the types above it, and of the
+ * accessor a record states for a component no method of its name replaces; `undefined` when a supertype is outside the
+ * repository, a method of the name is variable-arity, or none is declared.
+ */
+function declared(type: TypeDecl, name: string, count: number, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
+  const above = sources.ancestors(type);
+  if (above === undefined) return undefined;
+  const named = above.flatMap((ancestor) => ancestor.methods).filter((method) => method.name === name);
+  if (named.some((method) => method.parameterTypes.length !== count && (method.node.childForFieldName("parameters")?.namedChildren ?? []).some((parameter) => parameter?.type === "spread_parameter"))) return undefined;
+  const selected = named.filter((method) => method.parameterTypes.length === count);
+  if (selected.length > 0) {
+    const returns = selected.map((method) => ({ type: method.node.childForFieldName("type"), file: method.owner.file }));
+    return returns.every((entry): entry is WrittenReturn => entry.type !== null) ? returns : undefined;
+  }
+  const component = type.node.type === "record_declaration" && count === 0 && named.length === 0 ? componentOf(type, name) : undefined;
+  return component === undefined ? undefined : [{ type: component, file: type.file }];
+}
+
+/** A call without a receiver: the return types of the innermost enclosing type that has a member of the name (JLS 15.12.1). */
+function unqualified(invocation: Node, name: string, count: number, file: JavaFile, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
+  for (let type = thisType(invocation, file, sources.project); type !== undefined; type = type.outer) {
+    const above = sources.ancestors(type);
+    if (above === undefined) return undefined;
+    if (above.some((ancestor) => ancestor.methods.some((method) => method.name === name))) return declared(type, name, count, sources);
+  }
+  return undefined;
+}
+
+/** `a.m(..)` and `m(..)`: the type of the one value every candidate declaration of the name and arity returns. */
+function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaFile, trail: ReadonlySet<number>): JavaType {
+  const name = invocation.childForFieldName("name")?.text;
+  const object = invocation.childForFieldName("object");
+  const args = argumentsOf(invocation);
+  if (name === undefined || OBJECT_METHODS.has(name)) return unknown("member-unsettled");
+  const receiver = object === null || object.type === "this" ? undefined : typeOfOf(sources, object, file, trail);
+  if (receiver?.kind === "unknown") return receiver;
+  const library = receiver?.kind === "library" ? receiver : receiver?.kind === "type-name" && receiver.names.kind === "library" ? receiver.names : undefined;
+  if (library !== undefined) {
+    if (library.basis === "named") return unknown("signatures-absent");
+    const candidates = libraryCandidates(library, receiver?.kind === "type-name", name, args, file, sources);
+    if (candidates === undefined) return unknown("signatures-absent");
+    if (candidates.length === 0) return unknown("member-unsettled");
+    const returns = candidates.map(({ member, environment }) => receiverFromText(parseTypeText(member.returns), environment, sources, file));
+    if (returns.some((returned) => returned === undefined)) {
+      const variable = candidates.some(({ member }) => parseTypeText(member.returns).kind === "variable");
+      return unknown(variable ? "inference-needed" : "member-unsettled");
+    }
+    return agreed(returns as JavaType[]) ?? unknown("member-unsettled");
+  }
+  const returns =
+    receiver?.kind === "repository"
+      ? declared(receiver.type, name, args.length, sources)
+      : receiver?.kind === "type-name" && receiver.names.kind === "repository"
+        ? declared(receiver.names.type, name, args.length, sources)
+        : object === null || object.type === "this"
+          ? unqualified(invocation, name, args.length, file, sources)
+          : undefined;
+  if (returns === undefined) return unknown("member-unsettled");
+  return agreed(returns.map(({ type, file: declaring }) => typeVariableAround(type) !== undefined ? unknown("type-variable") : writtenTypeOf(sources, type, declaring))) ?? unknown("member-unsettled");
+}
+
+/** A variable the name denotes at its use, by the declarations whose scope holds the use; the class a bare name that no variable can denote names. */
+function variableOrTypeName(sources: ExpressionTypingSources, identifier: Node, file: JavaFile, trail: ReadonlySet<number>): JavaExpressionType {
+  const found = variableInScope(identifier.text, identifier, { stopAtType: true });
+  if (found !== undefined) return "declaration" in found ? variableTypeOf(sources, found.declaration, file, trail) : unknown("name-unbound");
+  for (let parent = identifier.parent; parent !== null && parent.type !== "block"; parent = parent.parent) {
+    if (parent.type === "variable_declarator" && parent.childForFieldName("name")?.text === identifier.text) return variableTypeOf(sources, parent, file, trail);
+  }
+  const field = fieldReceiver(sources, identifier, identifier.text, file);
+  if (field !== undefined) return field;
+  if (declaresFieldAround(sources, identifier, file)) return unknown("member-unsettled");
+  const type = writtenTypeOf(sources, identifier, file);
+  return type.kind === "repository" || type.kind === "library" ? { kind: "type-name", names: type } : unknown("name-unbound");
+}
+
+/** Whether a type around the use, or a repository type above it, declares a field of the name. Fields a supertype outside the repository declares are not read (ADR-0064). */
+function declaresFieldAround(sources: ExpressionTypingSources, identifier: Node, file: JavaFile): boolean {
+  const first = thisType(identifier, file, sources.project);
+  if (first === undefined) return true;
+  for (let type: TypeDecl | undefined = first; type !== undefined; type = type.outer) if (sources.above(type).some((ancestor) => declaredField(ancestor, identifier.text) !== undefined)) return true;
+  return false;
+}
+
+/** The field of the innermost enclosing type that declares or inherits the name, through the types around the use. */
+function fieldReceiver(sources: ExpressionTypingSources, at: Node, name: string | undefined, file: JavaFile): JavaType | undefined {
+  if (name === undefined) return undefined;
+  for (let type = thisType(at, file, sources.project); type !== undefined; type = type.outer) {
+    const own = declaredField(type, name);
+    if (own !== undefined) return own === "untyped" ? undefined : writtenTypeOf(sources, own, type.file);
+    const above = sources.ancestors(type);
+    if (above === undefined || above.some((ancestor) => declaredField(ancestor, name) !== undefined)) return undefined;
+  }
+  return undefined;
+}
+
+/** The written type of a record's component of the name. */
+function componentOf(type: TypeDecl, name: string): Node | undefined {
+  const components = type.node.childForFieldName("parameters")?.namedChildren ?? [];
+  return components.find((component) => component?.childForFieldName("name")?.text === name)?.childForFieldName("type") ?? undefined;
+}
+
+/** The written type of the field or record component a type declares under the name; `untyped` for a declaration that states none. */
+function declaredField(type: TypeDecl, name: string): Node | "untyped" | undefined {
+  const body = type.node.childForFieldName("body");
+  const component = componentOf(type, name);
+  if (component !== undefined) return component;
+  if ((type.node.childForFieldName("parameters")?.namedChildren ?? []).some((candidate) => candidate?.childForFieldName("name")?.text === name)) return "untyped";
+  for (const field of body === null ? [] : fieldsOf(body)) {
+    if (field.childForFieldName("name")?.text !== name) continue;
+    const written = field.parent?.childForFieldName("type");
+    return written === null || written === undefined || field.childForFieldName("dimensions") !== null ? "untyped" : written;
+  }
+  return undefined;
+}
+
+function withoutExact(type: JavaExpressionType): JavaType {
+  if (type.kind === "type-name") return unknown("declaration-untyped");
+  if (type.kind !== "repository" && type.kind !== "library") return type;
+  const { exact, ...declared } = type;
+  return declared;
+}
+
+function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, file: JavaFile, trail: ReadonlySet<number>): JavaType {
+  if (trail.has(declaration.id)) return unknown("recursive");
+  const next = new Set(trail).add(declaration.id);
+  if (declaration.type === "identifier") return unknown("inference-needed");
+  if (declaration.type === "catch_formal_parameter") {
+    const types = declaration.namedChildren.find((child) => child?.type === "catch_type")?.namedChildren ?? [];
+    return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
+  }
+  if (declaration.type === "spread_parameter") {
+    const type = declaration.namedChildren.find((child) => child !== null && TYPE_NAMES.has(child.type));
+    return type === undefined ? unknown("declaration-untyped") : { kind: "array", element: writtenTypeOf(sources, type, file) };
+  }
+  const type = statedType(declaration);
+  if (type === undefined) return unknown("declaration-untyped");
+  if (type.text === "var") {
+    const value = declaration.childForFieldName("value");
+    if (value === null) return unknown("declaration-untyped");
+    const typed = typeOfOf(sources, value, file, next);
+    if (declaration.type === "enhanced_for_statement") {
+      if (typed.kind === "array") return typed.element;
+      const iterable = typed.kind === "library" ? libraryTypes(typed, file, sources)?.find(({ fqn }) => fqn === "java.lang.Iterable") : undefined;
+      const parameter = iterable?.type.typeParameters[0];
+      return parameter === undefined ? unknown("declaration-untyped") : iterable!.environment.get(typeParameterName(parameter)) ?? unknown("declaration-untyped");
+    }
+    return withoutExact(typed);
+  }
+  let result = writtenTypeOf(sources, type, file);
+  const dimensions = declaration.childForFieldName("dimensions");
+  for (let count = dimensionCount(dimensions ?? undefined); count > 0; count--) result = { kind: "array", element: result };
+  return result;
+}
+
+function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: JavaFile, trail: ReadonlySet<number>): JavaExpressionType {
+  switch (expression.type) {
+    case "parenthesized_expression": {
+      const inner = expression.namedChildren[0];
+      return inner == null ? unknown("form-not-read") : typeOfOf(sources, inner, file, trail);
+    }
+    case "null_literal": return { kind: "null" };
+    case "cast_expression": {
+      const types = expression.childrenForFieldName("type");
+      return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
+    }
+    case "object_creation_expression": {
+      const type = expression.childForFieldName("type");
+      if (type === null || expression.namedChildren.some((child) => child?.type === "class_body") || expression.childForFieldName("object") !== null) return unknown("form-not-read");
+      const made = writtenTypeOf(sources, type, file);
+      return made.kind === "repository" || made.kind === "library" ? { ...made, exact: true } : made;
+    }
+    case "identifier": return variableOrTypeName(sources, expression, file, trail);
+    case "field_access": return expression.childForFieldName("object")?.type === "this" ? fieldReceiver(sources, expression, expression.childForFieldName("field")?.text, file) ?? unknown("member-unsettled") : unknown("form-not-read");
+    case "method_invocation": return chainOf(sources, expression, file, trail);
+    default: return unknown("form-not-read");
+  }
+}
+
+function isReference(type: JavaType): boolean {
+  return type.kind === "repository" || type.kind === "library" || type.kind === "array";
+}
+
+function identical(first: JavaType, second: JavaType): boolean {
+  if (first.kind === "primitive" && second.kind === "primitive") return first.name === second.name;
+  if (first.kind === "repository" && second.kind === "repository") return first.type === second.type;
+  if (first.kind === "library" && second.kind === "library") return first.fqn === second.fqn;
+  if (first.kind === "array" && second.kind === "array") return identical(first.element, second.element);
+  return first.kind === "null" && second.kind === "null";
+}
+
+/** The types of the declared closure of a library type; `undefined` when one of them is not held. */
+function libraryClosure(fqn: string, signatures: LibrarySignatures | undefined): ReadonlySet<string> | undefined {
+  if (signatures === undefined) return undefined;
+  const closure = new Set<string>();
+  const pending = [fqn];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if (closure.has(current)) continue;
+    closure.add(current);
+    const type = signatures.typeOf(current);
+    if (type === undefined) return undefined;
+    for (const supertype of type.supertypes) {
+      const head = classHead(supertype);
+      if (head === undefined) return undefined;
+      pending.push(head);
+    }
+  }
+  return closure;
+}
+
+export function createExpressionTyping(sources: ExpressionTypingSources): ExpressionTyping {
+  const typeOf = (expression: Node, file: JavaFile): JavaExpressionType => typeOfOf(sources, expression, file, EMPTY_TRAIL);
+  const writtenType = (type: Node, file: JavaFile): JavaType => writtenTypeOf(sources, type, file);
+  const variableType = (declaration: Node, file: JavaFile): JavaType => variableTypeOf(sources, declaration, file, EMPTY_TRAIL);
+  const isSubtype = (type: JavaType, of: JavaType, file: JavaFile): Subtyping => {
+    if (type.kind === "unknown" || of.kind === "unknown") return "undecided";
+    if (identical(type, of)) return "yes";
+    if (type.kind === "null") return of.kind === "primitive" ? "no" : "yes";
+    if (of.kind === "library" && of.fqn === OBJECT && isReference(type)) return "yes";
+    if (type.kind === "repository" && of.kind === "repository") {
+      if (sources.above(type.type).includes(of.type)) return "yes";
+      return sources.ancestors(type.type) === undefined ? "undecided" : "no";
+    }
+    if (type.kind === "repository" && of.kind === "library") {
+      let undecided = false;
+      for (const owner of sources.above(type.type)) {
+        for (const clause of supertypeClauses(owner)) {
+          const scope = enclosingType(clause.node, owner.file, sources.project);
+          const found = resolve(clause.node, owner.file, sources.project, scope, clause.node, true);
+          if (found === undefined || found.kind === "repository") continue;
+          if (found.fqn === of.fqn) return "yes";
+          const closure = libraryClosure(found.fqn, signaturesOf(sources, owner.file));
+          if (closure === undefined) undecided = true;
+          else if (closure.has(of.fqn)) return "yes";
+        }
+      }
+      if (undecided) return "undecided";
+      if (sources.ancestors(type.type) !== undefined && type.type.kind !== "other" && !RECORD_KINDS.has(type.type.node.type)) return "no";
+      return "undecided";
+    }
+    if (type.kind === "library" && of.kind === "repository") {
+      if (type.basis === "named") return "undecided";
+      const closure = libraryClosure(type.fqn, signaturesOf(sources, file));
+      return closure === undefined ? "undecided" : "no";
+    }
+    if (type.kind === "library" && of.kind === "library") {
+      if (type.basis === "named") return "undecided";
+      const closure = libraryClosure(type.fqn, signaturesOf(sources, file));
+      if (closure === undefined) return "undecided";
+      return closure.has(of.fqn) ? "yes" : "no";
+    }
+    if (type.kind === "array" && of.kind === "array") {
+      if (type.element.kind === "primitive" || of.element.kind === "primitive") return identical(type.element, of.element) ? "yes" : "no";
+      return isSubtype(type.element, of.element, file);
+    }
+    if (type.kind === "array") {
+      if (of.kind === "library" && (of.fqn === "java.lang.Cloneable" || of.fqn === "java.io.Serializable")) return "yes";
+      return "no";
+    }
+    if (type.kind === "primitive" || of.kind === "primitive") return "no";
+    return "undecided";
+  };
+  return { typeOf, writtenType, variableType, isSubtype };
+}
