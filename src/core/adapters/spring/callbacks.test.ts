@@ -35,8 +35,8 @@ for (const name of ["security/bean-implements", "security/no-stereotype", "secur
     }
     assert.deepEqual(actual, expected);
     if (name === "security/lambda-bean" || name === "validation/anonymous") {
-      const unknowns = findings.filter((f) => f.status === "unknown");
       const via = name === "security/lambda-bean" ? "org.springframework.security.core.userdetails.UserDetailsService" : "jakarta.validation.ConstraintValidator";
+      const unknowns = findings.filter((f) => f.status === "unknown" && f.evidence[0]?.via === via);
       const lines = name === "security/lambda-bean" ? [[10, 10], [11, 11]] : [[8, 10]];
       assert.deepEqual(unknowns.map((f) => f.evidence.map(({ line, endLine, via: contract }) => [line, endLine, contract])), lines.map(([line, endLine]) => [[line, endLine, via]]));
     }
@@ -125,7 +125,7 @@ interface UserDetailsService {}
 class Shadow { @Bean UserDetailsService fake() { return name -> null; } }` },
   ];
   const findings = (await createSpringRoutesExtractor(parser).extract(sources)).findings;
-  assert.deepEqual(findings, []);
+  assert.deepEqual(findings.filter((finding) => finding.status !== "unknown" || finding.subject?.raisedBy !== "org.springframework.context.annotation.Bean"), []);
 });
 
 test("a contract member with a library body is an entrypoint only where the repository declares it", async () => {
@@ -232,6 +232,56 @@ import org.springframework.web.filter.OncePerRequestFilter;
   ]);
 
   assert.deepEqual(callbacks(findings), ["org.springframework.web.filter.OncePerRequestFilter.doFilterInternal@Jwt.doFilterInternal:8"]);
+  assert.deepEqual(items(findings), []);
+});
+
+test("annotated methods the framework invokes are callbacks of their registered class", async () => {
+  const findings = await read([
+    {
+      path: "src/main/java/app/Wiring.java",
+      content: `package app;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+@ControllerAdvice class Errors {
+  @ExceptionHandler(IllegalStateException.class) String conflict() { return "conflict"; }
+}
+@Configuration class Wiring {
+  @Bean Object clock() { return new Object(); }
+  @PostConstruct void start() {}
+  @PreDestroy void stop() {}
+}
+class Plain {
+  @PostConstruct void start() {}
+}`,
+    },
+  ]);
+
+  assert.deepEqual(callbacks(findings), [
+    "org.springframework.web.bind.annotation.ExceptionHandler@Errors.conflict:9",
+    "org.springframework.context.annotation.Bean@Wiring.clock:12",
+    "jakarta.annotation.PostConstruct@Wiring.start:13",
+    "jakarta.annotation.PreDestroy@Wiring.stop:14",
+  ]);
+  assert.deepEqual(
+    items(findings).map((item) => [item.reason, item.subject]),
+    [["no-extractor", { candidate: "callback", symbol: "Plain", raisedBy: "jakarta.annotation.PostConstruct" }]],
+  );
+});
+
+test("only autowired methods are initialization callbacks", async () => {
+  const findings = await read([{path: "src/main/java/app/Inject.java", content: `package app;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+@Component class Inject {
+  @Autowired Object field;
+  @Autowired Inject(Object dependency) {}
+  @Autowired void configure(Object dependency) {}
+}`}]);
+  assert.deepEqual(callbacks(findings), ["org.springframework.beans.factory.annotation.Autowired@Inject.configure:7"]);
   assert.deepEqual(items(findings), []);
 });
 

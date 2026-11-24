@@ -62,6 +62,8 @@ framework-owned name is explained, so a scanned bean extending a framework filte
    placed on the route like a guard and joined like a guard by the reached-entrypoint join.
 8. `FrameworkPlugin.deferrals` and `FrameworkDeferrals` are removed; `FrameworkPlugin.invocations` replaces them.
 
+9. `@Autowired` methods are lifecycle callbacks during bean initialization; fields and constructors add no callback row (settled by the lead, 2026-11-24).
+
 ## Consequences
 
 - `callers` and `impact` gain reached entrypoints for code reached only from filters, interceptors, configurers,

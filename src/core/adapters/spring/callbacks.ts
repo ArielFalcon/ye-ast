@@ -206,7 +206,7 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, invocation
     }
     for (const type of types) {
       for (const method of type.methods) {
-        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === "org.springframework.context.annotation.Bean")) continue;
+        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === invocations.flatMap((row) => row.by === "annotation" && row.invocation === "factory" ? [row.type] : [])[0])) continue;
         const written = method.node.childForFieldName("type");
         if (written === null) continue;
         const resolved = resolve(written, type.file, project, type, written, true);

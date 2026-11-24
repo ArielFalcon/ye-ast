@@ -114,7 +114,6 @@ const KNOWN: ReadonlySet<string> = new Set([
   ...VERBS.keys(),
   ...EXCHANGES,
   ALIAS_FOR,
-  "org.springframework.context.annotation.Bean",
   ...invocationAnnotationNames(SPRING_INVOCATIONS),
   ...SCANNED_STEREOTYPES,
   ...FOREIGN_TYPE_ENDPOINTS,

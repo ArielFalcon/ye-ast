@@ -80,6 +80,10 @@ export const SPRING_INVOCATIONS: FrameworkInvocations = {
       members: [{ name: "handle", parameters: ["HttpServletRequest", "HttpServletResponse", "AccessDeniedException"], defaulted: false }],
       registration: "scanned-bean",
     },
+    { by: "annotation", type: "org.springframework.web.bind.annotation.ExceptionHandler", invocation: "exception-handler", registration: { annotations: ["org.springframework.web.bind.annotation.RestController", "org.springframework.stereotype.Controller", "org.springframework.web.bind.annotation.ControllerAdvice", "org.springframework.web.bind.annotation.RestControllerAdvice"] } },
+    ...["jakarta.annotation.PostConstruct", "javax.annotation.PostConstruct", "jakarta.annotation.PreDestroy", "javax.annotation.PreDestroy"].map((type) => ({ by: "annotation" as const, type, invocation: "lifecycle" as const, registration: "scanned-bean" as const })),
+    { by: "annotation", type: "org.springframework.beans.factory.annotation.Autowired", invocation: "lifecycle", registration: "scanned-bean" },
+    { by: "annotation", type: "org.springframework.context.annotation.Bean", invocation: "factory", registration: { annotations: ["org.springframework.context.annotation.Configuration", "org.springframework.stereotype.Component", "org.springframework.stereotype.Service", "org.springframework.stereotype.Repository", "org.springframework.stereotype.Controller", "org.springframework.web.bind.annotation.RestController", "org.springframework.boot.autoconfigure.SpringBootApplication", "org.springframework.boot.SpringBootConfiguration"] } },
   ],
 };
 

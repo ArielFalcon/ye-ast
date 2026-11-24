@@ -1297,7 +1297,11 @@ test("annotations of the platform and of the repository are not library annotati
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(routes(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), [
+    "jakarta.annotation.PostConstruct@Orders.start", "jakarta.annotation.PreDestroy@Orders.stop", "org.springframework.web.bind.annotation.ExceptionHandler@Orders.handle",
+  ]);
 });
 
 test("annotations of java.lang need no import", async () => {
