@@ -1,9 +1,14 @@
 /** A type as the library signatures write it in source form (`java.util.Map<K, ? extends java.lang.Number>`). */
 export type TypeText =
-  | { kind: "class"; name: string; args: readonly (TypeText | "wildcard")[] }
+  | { kind: "class"; name: string; args: readonly (TypeText | Wildcard)[] }
   | { kind: "variable"; name: string }
   /** A primitive, `void` or an array. */
   | { kind: "other" };
+
+export interface Wildcard {
+  kind: "wildcard";
+  bound?: { variance: "extends" | "super"; type: TypeText };
+}
 
 const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double", "void"]);
 
@@ -11,7 +16,7 @@ const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "sho
 export function parseTypeText(text: string): TypeText {
   const cursor = { text, at: 0 };
   const parsed = readType(cursor);
-  return parsed === "wildcard" || cursor.at < text.length ? { kind: "other" } : parsed;
+  return parsed.kind === "wildcard" || cursor.at < text.length ? { kind: "other" } : parsed;
 }
 
 /** The raw class of a type, when it is a class. */
@@ -30,21 +35,22 @@ interface Cursor {
   at: number;
 }
 
-function readType(cursor: Cursor): TypeText | "wildcard" {
+function readType(cursor: Cursor): TypeText | Wildcard {
   if (cursor.text[cursor.at] === "?") {
     cursor.at += 1;
-    const bound = /^ (?:extends|super) /.exec(cursor.text.slice(cursor.at));
+    const bound = /^ (extends|super) /.exec(cursor.text.slice(cursor.at));
     if (bound !== null) {
       cursor.at += bound[0].length;
-      readType(cursor);
+      const type = readType(cursor);
+      return type.kind === "wildcard" ? { kind: "wildcard" } : { kind: "wildcard", bound: { variance: bound[1] as "extends" | "super", type } };
     }
-    return "wildcard";
+    return { kind: "wildcard" };
   }
   const start = cursor.at;
   while (cursor.at < cursor.text.length && !"<,>[ ".includes(cursor.text[cursor.at]!)) cursor.at += 1;
   const name = cursor.text.slice(start, cursor.at);
   if (name === "") return { kind: "other" };
-  const args: (TypeText | "wildcard")[] = [];
+  const args: (TypeText | Wildcard)[] = [];
   if (cursor.text[cursor.at] === "<") {
     cursor.at += 1;
     for (;;) {

@@ -1,5 +1,6 @@
+import { functionalMember } from "./java-library-members.ts";
 import type { Node } from "web-tree-sitter";
-import type { LibraryMember, LibraryReading, LibrarySignatures } from "../../ports/library-signatures.port.ts";
+import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import { classHead, libraryClassOf, libraryParameterClasses, type LibraryCallSources } from "./java-library-calls.ts";
 import { enclosingType, thisType } from "./java-project.ts";
@@ -143,7 +144,7 @@ function libraryResult(target: LibraryTarget, file: JavaFile, sources: FunctionV
   const signatures = librariesFor(file, sources)?.signatures;
   const type = signatures?.typeOf(target.library);
   const method = signatures === undefined || type?.kind !== "interface" ? undefined : functionalMember(target.library, signatures);
-  if (type === undefined || method === undefined) return UNSETTLED;
+  if (type === undefined || method === undefined || typeof method === "string") return UNSETTLED;
   const variable = type.typeParameters.findIndex((parameter) => parameter.split(" ")[0] === method.returns);
   if (variable < 0) {
     const raw = classHead(method.returns);
@@ -152,29 +153,6 @@ function libraryResult(target: LibraryTarget, file: JavaFile, sources: FunctionV
   const argument = target.written?.node.namedChildren.find((child) => child?.type === "type_arguments")?.namedChildren;
   const written = argument?.length === type.typeParameters.length ? argument[variable] : undefined;
   return written === null || written === undefined || target.written === undefined ? UNSETTLED : typeTargets(written, target.written.file, sources);
-}
-
-const OBJECT_MEMBERS: ReadonlySet<string> = new Set(["equals/1", "hashCode/0", "toString/0"]);
-
-/** The one abstract member, by name and arity, of a library interface and the interfaces above it, when the interface declares it and no other declaration of the name and arity is concrete. */
-function functionalMember(fqn: string, signatures: LibrarySignatures): LibraryMember | undefined {
-  const declarations: { owner: string; key: string; member: LibraryMember }[] = [];
-  const seen = new Set<string>();
-  for (const pending = [fqn]; pending.length > 0; ) {
-    const current = pending.pop()!;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    const type = signatures.typeOf(current);
-    if (type === undefined) return undefined;
-    for (const member of type.members) if (!member.static) declarations.push({ owner: current, key: `${member.name}/${member.parameters.length}`, member });
-    for (const supertype of type.supertypes) pending.push(classHead(supertype) ?? supertype);
-  }
-  const abstract = new Set(declarations.filter(({ key, member }) => member.abstract && !OBJECT_MEMBERS.has(key)).map(({ key }) => key));
-  const [key] = abstract;
-  if (abstract.size !== 1 || key === undefined) return undefined;
-  const named = declarations.filter((declaration) => declaration.key === key);
-  const own = named.filter(({ owner }) => owner === fqn);
-  return named.every(({ member }) => member.abstract) && own.length === 1 ? own[0]!.member : undefined;
 }
 
 /** The library signatures of the JDK declared for the file, as the library readers take them. */
