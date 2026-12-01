@@ -23,9 +23,9 @@ interface Context { section: Section; mode: ResponseMode; previousFile?: string;
 const ROLE_ORDER: readonly SectionRole[] = ["answer", "completeness", "context"];
 const indent = (level: number) => "  ".repeat(level);
 const fileKey = (place: Place) => `${place.repo ?? ""}\0${place.path}\0${place.origin ?? ""}`;
-const placeKey = (place: Place) => `${fileKey(place)}\0${place.line ?? ""}\0${place.endLine ?? ""}\0${place.via ?? ""}\0${place.confidence ?? ""}`;
+const placeKey = (place: Place) => `${fileKey(place)}\0${place.line ?? ""}\0${place.column ?? ""}\0${place.endLine ?? ""}\0${place.via ?? ""}\0${place.confidence ?? ""}`;
 const annotationText = (place: Place) => `${place.via === undefined ? "" : ` via ${place.via}`}${place.confidence === undefined ? "" : ` confidence ${place.confidence}`}`;
-const spanText = (place: Place) => place.line === undefined ? "" : place.endLine === undefined ? `${place.line}` : `${place.line}-${place.endLine}`;
+const spanText = (place: Place) => place.line === undefined ? "" : `${place.line}${place.column === undefined ? "" : `:${place.column}`}${place.endLine === undefined ? "" : `-${place.endLine}`}`;
 const fileText = (place: Place) => `${place.origin === undefined ? "" : `@${place.origin} `}${place.repo === undefined ? "" : `${place.repo}:`}${place.path}`;
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 

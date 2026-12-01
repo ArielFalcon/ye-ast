@@ -141,3 +141,16 @@ test("trace row identity survives step renumbering and distinguishes call occurr
   const repeatedKeys = keys(repeated);
   assert.equal(new Set(repeatedKeys).size, repeatedKeys.length);
 });
+
+test("trace effects and parent call sites retain their exact columns", () => {
+  const fixture = TRACE_FIXTURES[0]!.fact;
+  assert.notEqual(fixture.status, "unknown");
+  if (fixture.status === "unknown") return;
+  const steps = fixture.value.steps.map((step, index) => index === 0
+    ? { ...step, effects: [{ kind: "http" as const, line: 15, column: 9, target: { method: "GET" as const, path: "/x" } }] }
+    : index === 1 ? { ...step, at: { line: 15, column: 11 } } : step);
+  const fact = { ...fixture, value: { ...fixture.value, steps } };
+  const text = write(present(fact), "details").text;
+  assert.match(text, /15:9 http GET \/x/);
+  assert.match(text, /at 15:11/);
+});

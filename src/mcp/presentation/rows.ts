@@ -65,7 +65,7 @@ export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts"): S
   return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map(cutRow)) };
 }
 
-const placeOfEvidence = ({ path, line, endLine }: Evidence): Place => ({ path, line, ...(endLine === undefined ? {} : { endLine }) });
+const placeOfEvidence = ({ path, line, column, endLine }: Evidence): Place => ({ path, line, ...(column === undefined ? {} : { column }), ...(endLine === undefined ? {} : { endLine }) });
 
 /** An evidence place with how it was found, when the extractor recorded that. */
 export const evidencePlace = (evidence: Evidence): Place => ({ ...placeOfEvidence(evidence), ...(evidence.via === undefined ? {} : { via: evidence.via }), ...(evidence.confidence === undefined ? {} : { confidence: evidence.confidence }) });
@@ -215,7 +215,7 @@ export function linkRow(link: Link): Row {
   const drift = driftText(link.drift);
   return {
     key, tier: 0,
-    place: { repo: link.from.repo, path: link.from.file, line: link.from.line },
+    place: { repo: link.from.repo, path: link.from.file, line: link.from.line, ...(link.from.column === undefined ? {} : { column: link.from.column }) },
     label: `${link.from.symbol} -> ${link.to.repo} ${link.to.name}`,
     qualifiers: [{ name: link.transport }, { name: link.basis }, ...(link.confidence < 1 ? [{ name: "confidence", value: String(link.confidence) }] : []), ...(link.profiles === undefined ? [] : [{ name: "under", value: link.profiles.join(", ") }]), ...(link.authority === undefined ? [] : [{ name: "base URL undecided" }]), ...(drift === "" ? [] : [{ name: drift }])],
     childrenAreAnswer: true,
@@ -227,14 +227,14 @@ export function linkRow(link: Link): Row {
 export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: string): Row {
   if ("from" in site) return {
     key: canonicalJson([site.from, site.transport, site.method, site.name, site.outcome]),
-    place: { repo: site.from.repo, path: site.from.file, line: site.from.line },
+    place: { repo: site.from.repo, path: site.from.file, line: site.from.line, ...(site.from.column === undefined ? {} : { column: site.from.column }) },
     label: `${site.from.symbol} ${site.transport}${site.method === undefined ? "" : ` ${site.method}`} ${site.name}: ${site.outcome}`,
     qualifiers: [...(site.repos === undefined ? [] : [{ name: "repositories", value: site.repos.join(", ") }]), ...(site.routes === undefined ? [] : [{ name: "routes", value: site.routes.join(", ") }])],
     evidence: (site.propagatedThrough ?? []).map(place => ({ repo: site.from.repo, path: place.file, line: place.line, via: place.kind })),
   };
   return {
-    key: canonicalJson([repo, site.path, site.line, site.symbol, site.transport, site.reason, site.diagnostic]),
-    place: { ...(repo === undefined ? {} : { repo }), path: site.path, line: site.line, ...(site.endLine === undefined ? {} : { endLine: site.endLine }) },
+    key: canonicalJson([repo, site.path, site.line, site.column, site.symbol, site.transport, site.reason, site.diagnostic]),
+    place: { ...(repo === undefined ? {} : { repo }), path: site.path, line: site.line, ...(site.column === undefined ? {} : { column: site.column }), ...(site.endLine === undefined ? {} : { endLine: site.endLine }) },
     label: `${site.symbol} (${site.transport}${site.via === undefined ? "" : `, through ${site.via}`})${site.stated === undefined ? "" : ` ${statedRequestText(site)}`} ${unresolvedLabel(site)}`,
     qualifiers: [{ name: site.reason + (site.diagnostic === undefined ? "" : `/${site.diagnostic.cause}`) }, ...(site.diagnostic?.source === undefined ? [] : [{ name: site.diagnostic.source }]), ...(site.deferred ? [{ name: "deferred" }] : []), ...(site.diagnostic?.alternatives === undefined ? [] : [{ name: "declared alternatives", value: site.diagnostic.alternatives.join(", ") }])],
     evidence: [...site.evidence, ...(site.diagnostic?.unreadableSources ?? [])].map(place => qualifiedEvidence(place, repo)),

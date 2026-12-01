@@ -189,3 +189,13 @@ test("place identity keeps equal coordinates from different revisions and query 
   const summary = write(base([answer(rows)]), "summary").text;
   assert.match(summary, /3 places/);
 });
+
+test("evidence at different columns and a line-only place remain distinct", () => {
+  const place = (column?: number) => ({ path: "src/client.ts", line: 15, ...(column === undefined ? {} : { column }) }) as Place;
+  const rowWithEvidence = row("call", place(9), { evidence: [place(9), place(11), place()] });
+  const summary = write(base([answer([rowWithEvidence])]), "summary").text;
+  const details = write(base([answer([rowWithEvidence])]), "details").text;
+  assert.match(summary, /2 places/);
+  assert.match(details, /15:9 label-call/);
+  assert.match(details, /evidence: :15:11, :15(?:\n|$)/);
+});

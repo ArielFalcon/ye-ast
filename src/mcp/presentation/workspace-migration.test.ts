@@ -25,7 +25,7 @@ function resolver(fact: unknown, tool: "workspace" | "decisions"): (section: str
     if (typeof item["basis"] === "string" && typeof item["repo"] === "string") keys.add(canonicalJson([item["name"], item["repo"], item["basis"]]));
     if (item["from"] && item["to"]) { const key = linkIdentity(node as Link); keys.add(key); keys.add(`${key}\0handler`); }
     if (item["from"] && item["outcome"]) keys.add(canonicalJson([item["from"], item["transport"], item["method"], item["name"], item["outcome"]]));
-    if (item["path"] && item["symbol"]) keys.add(canonicalJson([repo || undefined, item["path"], item["line"], item["symbol"], item["transport"], item["reason"], item["diagnostic"]]));
+    if (item["path"] && item["symbol"]) keys.add(canonicalJson([repo || undefined, item["path"], item["line"], item["column"], item["symbol"], item["transport"], item["reason"], item["diagnostic"]]));
     if (item["at"] && item["reason"]) {
       const key = ["cut", item["kind"], item["reason"], item["subReason"] ?? "", String(item["limit"] ?? ""), (item["at"] as string[]).join("\u0001")].join("\0");
       keys.add(key);

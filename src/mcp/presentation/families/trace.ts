@@ -38,7 +38,7 @@ function externalRow(parent: string, group: ExternalCalls): Row {
 }
 
 function effectRow(parent: string, step: TraceStep, effect: TraceEffect): Row {
-  return { key: childKey(parent, "effect", effect), place: placeOf(step.file, effect.line), label: effectText(effect), qualifiers: [{ name: "step", value: `#${step.id}` }] };
+  return { key: childKey(parent, "effect", effect), place: { ...placeOf(step.file, effect.line), ...(effect.column === undefined ? {} : { column: effect.column }) }, label: effectText(effect), qualifiers: [{ name: "step", value: `#${step.id}` }] };
 }
 
 function alternativeRow(parent: string, alternative: Omit<TraceLeaf, "deferred">): Row {
@@ -53,7 +53,7 @@ function requestRow(parent: string, site: UnresolvedCallSite, step: TraceStep): 
 function stepRow(step: TraceStep, key: string, children: readonly Row[]): Row {
   const qualifiers: Qualifier[] = [
     ...(step.parent === undefined ? [{ name: step.kind }] : []),
-    ...(step.at === undefined ? [] : [{ name: "at", value: String(step.at.line) }]),
+    ...(step.at === undefined ? [] : [{ name: "at", value: `${step.at.line}${step.at.column === undefined ? "" : `:${step.at.column}`}` }]),
     ...(step.via === undefined || step.via === "call" ? [] : [{ name: step.via }]),
     ...(step.deferred === true ? [{ name: "deferred" }] : []),
     ...(step.seen === undefined ? [] : [{ name: "seen", value: `#${step.seen}` }]),

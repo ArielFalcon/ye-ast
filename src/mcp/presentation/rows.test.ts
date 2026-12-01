@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { Cut } from "../../core/domain/shared/fact.ts";
 import type { ReachedEntrypoint } from "../../core/domain/impact/impact-fact.ts";
-import { declarationRow, cutSection, entrypointRow } from "./rows.ts";
+import { declarationRow, cutSection, entrypointRow, callSiteRow, linkRow } from "./rows.ts";
 
 test("overloads, moves and repositories give different declaration keys; the same declaration gives the same key", () => {
   const outline = { kind: "method", name: "save", line: 10, endLine: 12 };
@@ -92,4 +92,15 @@ test("cut causes keep their summary counts and share their evidence in details",
   const details = write(presentation, "details").text;
   assert.equal(details.split("src/my app/a.ts").length - 1, 1);
   assert.match(details, /4,8 via function-value/);
+});
+
+test("call-site rows retain the precise call column", async () => {
+  const { write } = await import("./writer.ts");
+  const from = { repo: "web", file: "src/client.ts", line: 15, column: 9, symbol: "load" };
+  const link = { id: "link", from, to: { repo: "api", kind: "http-route", name: "GET /x", handler: { path: "Controller.java", line: 3, symbol: "get" } }, transport: "http", basis: "exact", confidence: 1 } as const;
+  const unresolved = { path: "src/client.ts", line: 15, column: 11, symbol: "load", transport: "http", reason: "unresolved", evidence: [] } as const;
+  const rows = [linkRow(link), callSiteRow(unresolved, "web")];
+  const text = write({ status: [], snapshots: [], sections: [{ id: "value", title: "calls", role: "answer", layout: "list", rows }] }, "details").text;
+  assert.match(text, /src\/client\.ts:15:9/);
+  assert.match(text, /:15:11/);
 });

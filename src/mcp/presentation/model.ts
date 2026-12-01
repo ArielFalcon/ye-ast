@@ -8,6 +8,7 @@ export interface Place {
   /** Snapshot or query-context label when the same coordinate can belong to distinct origins. */
   origin?: string;
   line?: number;
+  column?: number;
   endLine?: number;
   /** How an evidence place was found and how sure that is; printed only on an evidence place, never on a row's own. */
   via?: string;
