@@ -695,10 +695,18 @@ function isReference(type: JavaType): boolean {
 
 function identical(first: JavaType, second: JavaType): boolean {
   if (first.kind === "primitive" && second.kind === "primitive") return first.name === second.name;
-  if (first.kind === "repository" && second.kind === "repository") return first.type === second.type;
-  if (first.kind === "library" && second.kind === "library") return first.fqn === second.fqn;
+  if (first.kind === "repository" && second.kind === "repository") return first.type === second.type && identicalArguments(first.args, second.args);
+  if (first.kind === "library" && second.kind === "library") return first.fqn === second.fqn && identicalArguments(first.args, second.args);
   if (first.kind === "array" && second.kind === "array") return identical(first.element, second.element);
   return first.kind === "null" && second.kind === "null";
+}
+
+function identicalArguments(first: readonly TypeArgument[] | undefined, second: readonly TypeArgument[] | undefined): boolean {
+  if (first === undefined || second === undefined) return first === second;
+  return first.length === second.length && first.every((argument, index) => {
+    const other = second[index];
+    return argument !== undefined && other !== undefined && identical(argument, other);
+  });
 }
 
 /** The types of the declared closure of a library type; `undefined` when one of them is not held. */
@@ -727,6 +735,7 @@ export function createExpressionTyping(sources: ExpressionTypingSources): Expres
   const isSubtype = (type: JavaType, of: JavaType, file: JavaFile): Subtyping => {
     if (type.kind === "unknown" || of.kind === "unknown") return "undecided";
     if (identical(type, of)) return "yes";
+    if ((type.kind === "repository" || type.kind === "library") && (of.kind === "repository" || of.kind === "library") && of.args !== undefined) return "undecided";
     if (type.kind === "null") return of.kind === "primitive" ? "no" : "yes";
     if (of.kind === "library" && of.fqn === OBJECT && isReference(type)) return "yes";
     if (type.kind === "repository" && of.kind === "repository") {

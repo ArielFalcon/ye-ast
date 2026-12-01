@@ -163,6 +163,26 @@ test("a value is below a type by the declared hierarchy, and undecided where it 
   });
 });
 
+test("generic arguments must agree before conditional types or subtyping are proven", async () => {
+  const box = java("Box.java", ["package app;", "class Box<T> { T get() { return null; } }"]);
+  const use = java("Use.java", [
+    "package app;", "import java.util.List;", "class Use {",
+    " void run(boolean flag, Box<Order> orders, Box<String> strings, Box<Order> same, Box<Order>[] orderArrays, Box<String>[] stringArrays, List<Order> listedOrders, List<String> listedStrings, Box<?> anyOrder, Box<?> anyString) {",
+    "  (flag ? orders : strings).get(); (flag ? orders : same).get();",
+    "  Object array = flag ? orderArrays : stringArrays; Object list = flag ? listedOrders : listedStrings; Object wildcard = flag ? anyOrder : anyString;",
+    " }", "}",
+  ]);
+  await overSources([ORDER, box, use], librariesOf(), ({ typeOf, typing, file }) => {
+    assert.deepEqual(plain(typeOf("flag ? orders : strings")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? orders : same")), { kind: "repository", type: "app.Box", args: [{ kind: "repository", type: "app.Order" }] });
+    assert.deepEqual(plain(typeOf("flag ? orderArrays : stringArrays")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? listedOrders : listedStrings")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? anyOrder : anyString")), { kind: "unknown", cause: "union-type" });
+    assert.notEqual(typing.isSubtype(typeOf("orders") as JavaType, typeOf("strings") as JavaType, file), "yes");
+    assert.notEqual(typing.isSubtype(typeOf("listedOrders") as JavaType, typeOf("listedStrings") as JavaType, file), "yes");
+  });
+});
+
 const U2_USE = java("Use.java", [
   "package app;", "import java.util.List;", "class Use {",
   " void run(Order order, List<Order> orders, Object any) {",
