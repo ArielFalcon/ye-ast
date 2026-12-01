@@ -5,7 +5,7 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LibraryOutcome, LibrarySignatures } from "../../ports/library-signatures.port.ts";
-import { ACC_INTERFACE, ACC_PUBLIC, ACC_SUPER, buildClass } from "./class-file.testing.ts";
+import { ACC_INTERFACE, ACC_PUBLIC, ACC_STATIC, ACC_SUPER, buildClass } from "./class-file.testing.ts";
 import { createJdkLibrarySource } from "./jdk-library.adapter.ts";
 import { FUNCTION_SPEC, OBJECT_SPEC, TEMURIN_RELEASE, writeJdkHome } from "./jdk-home.testing.ts";
 
@@ -30,7 +30,7 @@ function used(outcome: LibraryOutcome): LibrarySignatures {
   return (outcome as Extract<LibraryOutcome, { kind: "used" }>).signatures;
 }
 
-const ENTRY_SPEC = { access: ACC_PUBLIC | ACC_INTERFACE, name: "java/util/Map$Entry", signature: "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;" } as const;
+const ENTRY_SPEC = { access: ACC_PUBLIC | ACC_INTERFACE, name: "java/util/Map$Entry", signature: "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;", fields: [{ flags: ACC_PUBLIC | ACC_STATIC, name: "EMPTY", descriptor: "Ljava/util/Map$Entry;" }] } as const;
 
 test("the module layout and the layout without a module directory both hold java types, and only java types", async () => {
   const withModule = await writeJdkHome(nextDirectory(), {
@@ -51,6 +51,7 @@ test("the module layout and the layout without a module directory both hold java
   const modular = used(source.open({ path: withModule }));
   assert.deepEqual(modular.typeOf("java.util.function.Function")?.members.map((member) => member.name), ["apply"]);
   assert.equal(modular.typeOf("java.util.Map.Entry")?.kind, "interface");
+  assert.deepEqual(modular.typeOf("java.util.Map.Entry")?.fields, [{ name: "EMPTY", type: "java.util.Map.Entry", static: true }]);
   assert.equal(modular.typeOf("jdk.internal.misc.Unsafe"), undefined);
   assert.equal(modular.typeOf("java.util.function.Missing"), undefined);
   assert.equal(used(source.open({ path: without })).typeOf("java.util.function.Function")?.members[0]?.parameters.length, 1);

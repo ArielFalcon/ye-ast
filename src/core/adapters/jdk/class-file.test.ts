@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readClassFile } from "./class-file.ts";
-import { ACC_ABSTRACT, ACC_ANNOTATION, ACC_BRIDGE, ACC_ENUM, ACC_FINAL, ACC_INTERFACE, ACC_MODULE, ACC_PRIVATE, ACC_PUBLIC, ACC_STATIC, ACC_SUPER, ACC_SYNTHETIC, ACC_VARARGS, INTEGER_TAG, LONG_TAG, MAGIC, MAJOR, buildClass, u16, u32, u8, type ClassSpec, type FieldSpec, type MemberSpec } from "./class-file.testing.ts";
+import { ACC_ABSTRACT, ACC_ANNOTATION, ACC_BRIDGE, ACC_ENUM, ACC_FINAL, ACC_INTERFACE, ACC_MODULE, ACC_PRIVATE, ACC_PROTECTED, ACC_PUBLIC, ACC_STATIC, ACC_SUPER, ACC_SYNTHETIC, ACC_VARARGS, INTEGER_TAG, LONG_TAG, MAGIC, MAJOR, buildClass, u16, u32, u8, type ClassSpec, type FieldSpec, type MemberSpec } from "./class-file.testing.ts";
 
 test("a class file states a varargs member, a static interface member and skips a bridge", () => {
   const marker = buildClass({
@@ -44,20 +44,37 @@ test("a class file states a varargs member, a static interface member and skips 
   assert.equal(fill?.varargs, false);
 });
 
-test("a field states no member and does not hide the methods after it", () => {
+test("visible fields retain their declared type and static flag and do not hide methods", () => {
   const bytes = buildClass({
     access: ACC_PUBLIC | ACC_SUPER,
     name: "app/Point",
     fields: [
-      { flags: ACC_PUBLIC | ACC_FINAL, name: "x", descriptor: "I" },
+      { flags: ACC_PUBLIC | ACC_STATIC | ACC_FINAL, name: "x", descriptor: "I" },
+      { flags: ACC_PROTECTED, name: "items", descriptor: "Ljava/util/List;", signature: "Ljava/util/List<Ljava/lang/String;>;" },
+      { flags: ACC_PUBLIC, name: "value", descriptor: "Ljava/lang/Object;", signature: "TT;" },
+      { flags: ACC_PUBLIC, name: "outer", descriptor: "Ljava/lang/Object;", signature: "TX;" },
       { flags: ACC_PRIVATE | ACC_STATIC, name: "origin", descriptor: "Lapp/Point;" },
+      { flags: 0, name: "packageOnly", descriptor: "I" },
     ],
+    signature: "<T:Ljava/lang/Object;>Ljava/lang/Object;",
     members: [{ flags: ACC_PUBLIC, name: "x", descriptor: "()I" }],
   });
 
   const declaration = readClassFile(bytes);
+  assert.deepEqual(declaration?.fields, [
+    { name: "x", type: "int", static: true },
+    { name: "items", type: "java.util.List<java.lang.String>", static: false },
+    { name: "value", type: "T", static: false },
+    { name: "outer", type: "java.lang.Object", static: false },
+  ]);
   assert.deepEqual(declaration?.members.map((member) => member.name), ["x"]);
   assert.equal(declaration?.members[0]?.returns, "int");
+});
+
+test("an unrenderable visible field refuses the whole declaration", () => {
+  const spec = { access: ACC_PUBLIC | ACC_SUPER, name: "app/Point", fields: [{ flags: ACC_PUBLIC, name: "bad", descriptor: "Lbroken" }] };
+  assert.equal(readClassFile(buildClass(spec)), undefined);
+  assert.equal(readClassFile(buildClass({ ...spec, fields: [{ flags: ACC_PUBLIC, name: "bad", descriptor: "Ljava/lang/Object;", signature: "Tbroken" }] })), undefined);
 });
 
 test("a generic class keeps its type variables in the supertypes and in its members' types", () => {

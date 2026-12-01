@@ -5,6 +5,8 @@ import type { ReceiverCallSite } from "../../ports/import-origins.port.ts";
 import { createJavaParser, createJavaTreeHolds } from "../tree-sitter/java-parser.adapter.ts";
 import { createJavaNameBindings } from "./java-name-bindings.adapter.ts";
 import { java, edited, rememberingFacts } from "./remembering-facts.testing.ts";
+import { jdkTypes, librariesOf, withMember } from "./java-library.testing.ts";
+import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 
 const SLOT = "java-receiver-sites";
 const BASE = java("Base", ["package app;", "", "public class Base {", "  public void touch() {}", "}"]);
@@ -24,11 +26,11 @@ const PLACE = (file: SourceFile, member: string): ReceiverCallSite => {
 const SITES = [PLACE(FIRST, "save"), PLACE(SECOND, "save"), PLACE(THIRD, "use")];
 const SITE_FILES = 3;
 
-async function readKept(facts: ReturnType<typeof rememberingFacts>, sources: readonly SourceFile[], sites = SITES, signal?: AbortSignal, around: { paths?: readonly string[]; context?: readonly SourceFile[] } = {}) {
+async function readKept(facts: ReturnType<typeof rememberingFacts>, sources: readonly SourceFile[], sites = SITES, signal?: AbortSignal, around: { paths?: readonly string[]; context?: readonly SourceFile[]; libraries?: LibraryReading } = {}) {
   const holds = createJavaTreeHolds();
   const hold = holds.open();
   try {
-    return await createJavaNameBindings(() => createJavaParser(holds), sources, around.paths ?? sources.map(({ path }) => path), facts, hold, around.context).receiverMethods(sites, signal);
+    return await createJavaNameBindings(() => createJavaParser(holds), sources, around.paths ?? sources.map(({ path }) => path), facts, hold, around.context, around.libraries).receiverMethods(sites, signal);
   } finally {
     hold.release();
   }
@@ -60,6 +62,38 @@ test("an unread source and its changed error line invalidate kept receiver cause
   assert.deepEqual(first, await cold([...SOURCES, broken], [SITES[0]!]));
   assert.deepEqual(second, await cold([...SOURCES, moved], [SITES[0]!]));
   assert.notDeepEqual(second, first);
+});
+
+test("receiver readings are derived again when the signatures for the same source change", async () => {
+  const order = java("Order", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
+  const caller = java("Caller", ["package app;", "", "class Caller {", "  void run(java.util.List<Order> orders) { orders.get(0).ship(); }", "}"]);
+  const sites = [{ file: caller.path, line: 4, column: caller.content.split("\n")[3]!.indexOf("orders.get") + 1, member: "ship" }];
+  const first = librariesOf();
+  const changed = librariesOf(withMember(jdkTypes(), "java.util.List", "get", { returns: "java.lang.String" }));
+  const alternate: LibraryReading = { of: (path) => { const signature = changed.of(path); return signature === undefined ? undefined : { ...signature, basis: { ...signature.basis, digest: "other" } }; } };
+  const facts = rememberingFacts();
+  assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+  assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: alternate }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
+  assert.deepEqual(turn(facts), { hits: 0, misses: 2 });
+  assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+
+  const feature: LibraryReading = { of: (path) => { const signature = changed.of(path); return signature === undefined ? undefined : { ...signature, basis: { ...signature.basis, feature: signature.basis.feature + 1 } }; } };
+  const featureFacts = rememberingFacts();
+  assert.deepEqual(await readKept(featureFacts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+  assert.deepEqual(await readKept(featureFacts, [order, caller], sites, undefined, { libraries: feature }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
+
+  const mapped = (swap: boolean): LibraryReading => ({ of: (path) => (path === caller.path ? (swap ? alternate : first) : (swap ? first : alternate)).of(path) });
+  const mappedFacts = rememberingFacts();
+  assert.deepEqual(await readKept(mappedFacts, [order, caller], sites, undefined, { libraries: mapped(false) }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+  assert.deepEqual(await readKept(mappedFacts, [order, caller], sites, undefined, { libraries: mapped(true) }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
+
+  const factory = java("Factory", ["package app;", "", "class Factory {", "  java.util.List<Order> list() { return null; }", "}"]);
+  const indirect = java("Caller", ["package app;", "", "class Caller {", "  void run(Factory factory) { factory.list().get(0).ship(); }", "}"]);
+  const indirectSite = [{ file: indirect.path, line: 4, column: indirect.content.split("\n")[3]!.indexOf("factory.list") + 1, member: "ship" }];
+  const onFactory = (held: boolean): LibraryReading => ({ of: (path) => path === factory.path && !held ? undefined : first.of(path) });
+  const indirectFacts = rememberingFacts();
+  assert.deepEqual(await readKept(indirectFacts, [order, factory, indirect], indirectSite, undefined, { libraries: onFactory(false) }), [{ kind: "unproven" }]);
+  assert.deepEqual(await readKept(indirectFacts, [order, factory, indirect], indirectSite, undefined, { libraries: onFactory(true) }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
 });
 
 test("the receiver methods kept per file of sites answer the bytes of a read without facts, keyed by the sites asked, and an edit of a file no site read derives none", async () => {

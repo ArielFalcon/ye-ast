@@ -376,6 +376,15 @@ function receiverFromText(text: TypeText | "wildcard", environment: Environment,
   return { ...libraryOf(sources, text.name, file), ...(args === undefined ? {} : { args }) };
 }
 
+function fieldTypeFromText(text: string, environment: Environment, sources: ExpressionTypingSources, file: JavaFile): JavaType | undefined {
+  if (text.endsWith("[]")) {
+    const element = fieldTypeFromText(text.slice(0, -2), environment, sources, file);
+    return element === undefined ? undefined : { kind: "array", element };
+  }
+  if ((JAVA_PRIMITIVES as readonly string[]).includes(text)) return { kind: "primitive", name: text as JavaPrimitive };
+  return receiverFromText(parseTypeText(text), environment, sources, file);
+}
+
 /** A written return type and the file whose names it is read in. */
 interface WrittenReturn {
   type: Node;
@@ -613,6 +622,16 @@ function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: Java
         if (type.node.type === "enum_declaration" && (type.node.childForFieldName("body")?.namedChildren ?? []).some((child) => child?.type === "enum_constant" && child.childForFieldName("name")?.text === name)) return { kind: "repository", type };
         return fieldOn(sources, receiver.names, name) ?? unknown("member-unsettled");
       }
+      if (receiver.kind === "type-name" && receiver.names.kind === "library") {
+        const signatures = signaturesOf(sources, file);
+        const fields = signatures?.typeOf(receiver.names.fqn)?.fields?.filter((candidate) => candidate.name === name) ?? [];
+        if (fields.length > 1) return unknown("member-unsettled");
+        const field = fields[0];
+        if (field?.static === true && signatures !== undefined) {
+          const parsed = parseTypeText(field.type);
+          return fieldTypeFromText(field.type, environmentOf(receiver.names.fqn, receiver.names.args, signatures), sources, file) ?? unknown(parsed.kind === "variable" ? "inference-needed" : "member-unsettled");
+        }
+      }
       const type = writtenTypeOf(sources, expression, file);
       if (type.kind === "repository") return { kind: "type-name", names: type };
       if (type.kind === "library") {
@@ -716,7 +735,7 @@ function identicalArguments(first: readonly TypeArgument[] | undefined, second: 
 }
 
 /** The types of the declared closure of a library type; `undefined` when one of them is not held. */
-function libraryClosure(fqn: string, signatures: LibrarySignatures | undefined): ReadonlySet<string> | undefined {
+export function libraryClosure(fqn: string, signatures: LibrarySignatures | undefined): ReadonlySet<string> | undefined {
   if (signatures === undefined) return undefined;
   const closure = new Set<string>();
   const pending = [fqn];

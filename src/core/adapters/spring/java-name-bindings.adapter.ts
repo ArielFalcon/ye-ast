@@ -64,7 +64,7 @@ export function createJavaNameBindings(parser: () => Promise<JavaParser>, source
     declaredTypes: reads === undefined ? createJavaDeclaredTypes(parser, sources, paths, build) : async (sites, signal) => (unreadJvm || sites.length === 0 || signal?.aborted ? sites.map(() => UNKNOWN_TYPE) : keptDeclaredTypes(reads, { parser, sources, build, over: "sources" }, sites)),
     advice: createJavaAdvice(parser, sources, paths, hold, build, libraries, readHierarchy),
     dispatchTargets: createJavaDispatchTargets(parser, sources, paths, hold, build, libraries),
-    receiverMethods: createJavaReceiverMethods(parser, sources, paths, facts, hold, build, reads),
+    receiverMethods: createJavaReceiverMethods(parser, sources, paths, facts, hold, build, reads, libraries),
     implementedDeclarations: createJavaImplementedDeclarations(parser, sources, paths, hold, build, reads),
     outsideSupertypes: createJavaOutsideSupertypes(parser, sources, paths, hold, build, reads),
     ...createJavaArgumentCounts(parser, sources, paths, hold, build, reads),

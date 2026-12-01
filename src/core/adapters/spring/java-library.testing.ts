@@ -1,4 +1,4 @@
-import type { LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
+import type { LibraryField, LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
 
 interface MemberFlags {
   static?: true;
@@ -17,10 +17,11 @@ interface TypeShape {
   typeParameters?: readonly string[];
   supertypes?: readonly string[];
   members?: readonly LibraryMember[];
+  fields?: readonly LibraryField[];
 }
 
-function type({ kind = "interface", typeParameters = [], supertypes = [], members = [] }: TypeShape): LibraryType {
-  return { kind, abstract: kind === "interface", typeParameters, supertypes, members };
+function type({ kind = "interface", typeParameters = [], supertypes = [], members = [], fields }: TypeShape): LibraryType {
+  return { kind, abstract: kind === "interface", typeParameters, supertypes, members, ...(fields === undefined ? {} : { fields }) };
 }
 
 const OBJECT_MEMBERS = [member("equals", ["java.lang.Object"], "boolean"), member("hashCode", [], "int"), member("toString", [], "java.lang.String")];
@@ -30,6 +31,7 @@ export function jdkTypes(): Record<string, LibraryType> {
   return {
     "java.lang.Object": type({ kind: "class", members: OBJECT_MEMBERS }),
     "java.lang.String": type({ kind: "class", supertypes: ["java.lang.Object"], members: [member("trim", [], "java.lang.String")] }),
+    "java.lang.Boolean": type({ kind: "class", supertypes: ["java.lang.Object"], members: [member("booleanValue", [], "boolean")], fields: [{ name: "TRUE", type: "java.lang.Boolean", static: true }] }),
     "java.lang.Runnable": type({ members: [member("run", [], "void", { abstract: true })] }),
     "java.lang.Iterable": type({ typeParameters: ["T"], members: [member("forEach", ["java.util.function.Consumer<? super T>"], "void")] }),
     "java.util.Collection": type({

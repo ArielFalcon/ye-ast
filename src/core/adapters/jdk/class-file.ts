@@ -1,7 +1,7 @@
 /**
  * Decodes one Java class file (or one `ct.sym` `.sig`, which is a class file without method bodies) into the declaration
  * ADR-0044 decision 10 needs: the type's kind, its `ACC_ABSTRACT` flag, its type parameters and direct supertypes, and
- * the public and protected methods with their generic signatures and their `ACC_STATIC`, `ACC_ABSTRACT` and
+ * the public and protected fields and methods with their generic signatures and their `ACC_STATIC`, `ACC_ABSTRACT` and
  * `ACC_VARARGS` flags (JVMS 4.6). Bridge and synthetic methods are left out.
  *
  * Every type is rendered in Java source form with fully qualified names and the type variables the signature keeps:
@@ -10,6 +10,8 @@
  * undeclared variable (an inner class's artifact) keeps the descriptor's erased types instead. A file this reader cannot
  * state in full answers `undefined`, never a partial declaration.
  */
+
+import type { LibraryField } from "../../ports/library-signatures.port.ts";
 
 export interface ClassMember {
   name: string;
@@ -29,6 +31,7 @@ export interface ClassDeclaration {
   typeParameters: readonly string[];
   supertypes: readonly string[];
   members: readonly ClassMember[];
+  fields: readonly LibraryField[];
 }
 
 /** One class file's declaration; `undefined` when a flag (bridge, synthetic) or an unsupported attribute excludes it. */
@@ -132,7 +135,7 @@ function decode(bytes: Buffer): ClassDeclaration {
   const superIndex = cursor.u2();
   const superName = superIndex === 0 ? undefined : classNameOf(pool, superIndex);
   const interfaces = readClassNames(cursor, pool);
-  skipFields(cursor, pool);
+  const fields = readFields(cursor, pool);
   const methods = readMethods(cursor, pool);
   const attributes = readAttributes(cursor, pool, [SIGNATURE_ATTRIBUTE, RECORD_ATTRIBUTE]);
 
@@ -147,6 +150,7 @@ function decode(bytes: Buffer): ClassDeclaration {
     typeParameters: (classSignature?.typeParameters ?? []).map((parameter) => parameter.text),
     supertypes: supertypesOf(kind, superName, interfaces, classSignature),
     members: methods.map((method) => memberOf(method, declared)),
+    fields: fields.map((field) => fieldOf(field, declared)),
   };
 }
 
@@ -183,15 +187,34 @@ interface RawMember {
   signature: string | undefined;
 }
 
-/** The field table: a field states no member of the declaration, and its structure is skipped whole. */
-function skipFields(cursor: Cursor, pool: readonly (PoolEntry | undefined)[]): void {
+function readFields(cursor: Cursor, pool: readonly (PoolEntry | undefined)[]): readonly RawMember[] {
   const count = cursor.u2();
+  const fields: RawMember[] = [];
   for (let index = 0; index < count; index += 1) {
-    cursor.u2();
-    cursor.u2();
-    cursor.u2();
-    readAttributes(cursor, pool, []);
+    const flags = cursor.u2();
+    const name = utf8Of(pool, cursor.u2());
+    const descriptor = utf8Of(pool, cursor.u2());
+    const attributes = readAttributes(cursor, pool, [SIGNATURE_ATTRIBUTE]);
+    if ((flags & (ACC_PUBLIC | ACC_PROTECTED)) === 0) continue;
+    const signature = attributes.has(SIGNATURE_ATTRIBUTE) ? attributeText(pool, attributes.get(SIGNATURE_ATTRIBUTE)!) : undefined;
+    fields.push({ flags, name, descriptor, signature });
   }
+  return fields;
+}
+
+function fieldOf(field: RawMember, classVariables: ReadonlySet<string>): LibraryField {
+  const descriptor = new TextCursor(field.descriptor);
+  const erased = descriptorType(descriptor, 0);
+  if (!descriptor.done() || erased === "void") fault();
+  let type = erased;
+  if (field.signature !== undefined) {
+    const cursor = new TextCursor(field.signature);
+    const variables = new Set<string>();
+    const stated = signatureType(cursor, variables, 0);
+    if (!cursor.done() || stated === "void") fault();
+    if ([...variables].every((variable) => classVariables.has(variable))) type = stated;
+  }
+  return { name: field.name, type, static: (field.flags & ACC_STATIC) !== 0 };
 }
 
 function readMethods(cursor: Cursor, pool: readonly (PoolEntry | undefined)[]): readonly RawMember[] {
