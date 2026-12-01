@@ -4,6 +4,7 @@ import type { ReceiverBinding } from "../../ports/declared-member-names.port.ts"
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
+import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
@@ -66,11 +67,16 @@ interface ReadFile extends ReceiverSource {
 }
 
 /** Java receiver selection asks the expression-typing owner; declaration selection and runtime dispatch remain separate obligations. */
-export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], facts?: DerivedFacts, hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads): ImportOrigins["receiverMethods"] {
+export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], facts?: DerivedFacts, hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads, libraries?: LibraryReading): ImportOrigins["receiverMethods"] {
   const unreadJvm = paths.some(isUncoveredJvmSource);
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
   const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
   const sourcesByPath = new Map(sources.map((source) => [source.path, source]));
+  const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
+    const digest = libraries.of(path)?.basis.digest;
+    return digest === undefined ? [] : [[path, digest]];
+  });
+  const signatureKey = facts?.fingerprint(signatures);
   let layout: string | undefined;
   const resolved = async (sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]> => {
     const results: ReceiverMethod[] = sites.map(() => UNKNOWN);
@@ -88,7 +94,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
         }
         return known;
       };
-      const resolver = createResolver(project, generated, undefined, (file) => readFile(file.path) ?? { file, bindings: receiverBindingsOf(file, undefined) });
+      const resolver = createResolver(project, generated, undefined, (file) => readFile(file.path) ?? { file, bindings: receiverBindingsOf(file, undefined) }, libraries);
       for (const [index, site] of sites.entries()) {
         if (signal?.aborted) break;
         const source = readFile(site.file);
@@ -117,7 +123,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
       const content = index.answer(questions.file(path));
       if (content === "") continue;
       const places = sortedPlaces(entries.map(([, site]) => site));
-      const subject = { path, content, sites: places, generatesInterfaces: build.generatesInterfaces === true, generated };
+      const subject = { path, content, sites: places, generatesInterfaces: build.generatesInterfaces === true, generated, signatures: signatureKey };
       const placeIndex = new Map(places.map(([line, column, member], at) => [callKey(line, column, member), at]));
       const readings = await kept.ofReads(SITES_SLOT, subject, index, async (record) => {
         const { project, files } = await projectOf();
@@ -131,7 +137,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file, sourcesByPath.get(path), kept);
-          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept));
+          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept), libraries);
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
             return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, proves) ?? UNKNOWN;
@@ -145,7 +151,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   return async (sites, signal) => {
     if (sites.length === 0) return [];
     if (facts === undefined) return resolved(sites, signal);
-    layout ??= facts.fingerprint({ java: sources.map(({ path, content }) => [path, content]), paths, generatesInterfaces: build.generatesInterfaces === true });
+    layout ??= facts.fingerprint({ java: sources.map(({ path, content }) => [path, content]), paths, generatesInterfaces: build.generatesInterfaces === true, libraries: signatures });
     try {
       return await facts.ofInputs(SLOT, { layout, sites }, async () => {
         const results = keeping === undefined ? await resolved(sites, signal) : await keptByReads(sites, signal, keeping);
@@ -595,7 +601,7 @@ function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSourc
  * `generated`: whether the members that a record or a Lombok annotation adds are settled (no `lombok.config` may rename
  * them). `writes`: the files whose declarations write a name, which a read of one derivation answers by recorded questions.
  */
-export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) })) {
+export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) }), libraries?: LibraryReading) {
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
   /** The supertype clauses, by file and offset, that name a platform interface declaring no members. */
   const memberless = new Set<string>();
@@ -850,6 +856,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    */
   const typing = createExpressionTyping({
     project,
+    ...(libraries === undefined ? {} : { libraries }),
     above: (type) => declaredHierarchy(type).types,
     ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
     selected: (invocation, file) => {

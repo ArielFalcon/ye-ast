@@ -5,9 +5,11 @@ import { createJavaNameBindings } from "./java-name-bindings.adapter.ts";
 import { withJavaSources } from "./java-project.ts";
 import { provesBinding } from "./java-receiver-methods.ts";
 import { createJavaProject } from "./java-symbols.ts";
+import { librariesOf } from "./java-library.testing.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { AcceptedCounts, ArgumentCount, OutsideSupertypes, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 
 function javaIn(directory: string, path: string, lines: readonly string[]): SourceFile {
   return { path: `src/main/java/${directory}/${path}`, content: `${lines.join("\n")}\n` };
@@ -34,12 +36,28 @@ async function methodAt(sources: readonly SourceFile[], member = "save", paths?:
   return method!;
 }
 
+async function methodWith(libraries: LibraryReading, sources: readonly SourceFile[], member: string): Promise<ReceiverMethod> {
+  const user = sources.find(({ path }) => path.endsWith("/Use.java"))!;
+  const column = user.content.split("\n")[3]!.indexOf("{ ") + 3;
+  const [answer] = await createJavaNameBindings(createJavaParser, sources, undefined, undefined, undefined, [], libraries).receiverMethods([{ file: user.path, line: 4, column, member }]);
+  return answer!;
+}
+
 const method = (source: SourceFile, line: number): ReceiverMethod => ({ kind: "method", ...place(source, line) });
 
 /** A declaration of `source` starting and naming itself on `line`. */
 const place = (source: SourceFile, line: number) => ({ file: source.path, start: line, nameLine: line });
 
 const KOTLIN = (sources: readonly SourceFile[]) => [...sources.map(({ path }) => path), "src/main/kotlin/Twin.kt"];
+
+test("a chain through library calls names the method of the type the signatures return", async () => {
+  const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
+  const call = use("orders.get(0).ship()", [], "java.util.List<Order> orders");
+  assert.deepEqual(await methodWith(librariesOf(), [order, call], "ship"), method(order, 4));
+  assert.deepEqual(await methodAt([order, call], "ship"), { kind: "unproven" });
+  const text = use("orders.get(0).toString().trim()", [], "java.util.List<Order> orders");
+  assert.deepEqual(await methodWith(librariesOf(), [order, text], "trim"), { kind: "outside", type: "java.lang.String", module: "java.lang" });
+});
 
 test("a call on a parameter, a stated local or a private field names the method its declared repository type offers: the type's own, else the nearest up its class chain", async () => {
   const base = java("Base.java", ["package app;", "", "class Base {", "  void save(String value) {}", "}"]);
