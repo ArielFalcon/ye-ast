@@ -139,6 +139,29 @@ test("a field read past a proven library type is not itself a type name without 
   assert.deepEqual(await typeAt([use], "java.util.Map.Entry", librariesOf(types)), { kind: "type-name", names: { kind: "library", fqn: "java.util.Map.Entry", basis: "declared-jdk" } });
 });
 
+test("only a static field of a library type name is typed from its signatures", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", "  void run(Boolean value) { Boolean.TRUE.booleanValue(); Boolean.COUNT++; Boolean.NAMES.clone(); Boolean.ITEMS.size(); Boolean.AMBIG.toString(); Boolean.instanceField.toString(); value.instanceField.toString(); }", "}"]);
+  const types = jdkTypes();
+  types["java.lang.Boolean"] = { ...types["java.lang.Boolean"]!, fields: [
+    ...types["java.lang.Boolean"]!.fields!,
+    { name: "COUNT", type: "int", static: true },
+    { name: "NAMES", type: "java.lang.String[]", static: true },
+    { name: "ITEMS", type: "java.util.List<java.lang.String>", static: true },
+    { name: "AMBIG", type: "java.lang.String", static: true },
+    { name: "AMBIG", type: "java.lang.Boolean", static: true },
+    { name: "instanceField", type: "java.lang.String", static: false },
+  ] };
+  const libraries = librariesOf(types);
+  assert.deepEqual(await typeAt([use], "Boolean.TRUE", libraries), { kind: "library", fqn: "java.lang.Boolean", basis: "declared-jdk" });
+  assert.deepEqual(await typeAt([use], "Boolean.TRUE"), { kind: "unknown", cause: "signatures-absent" });
+  assert.deepEqual(await typeAt([use], "Boolean.COUNT", libraries), { kind: "primitive", name: "int" });
+  assert.deepEqual(await typeAt([use], "Boolean.NAMES", libraries), { kind: "array", element: { kind: "library", fqn: "java.lang.String", basis: "declared-jdk" } });
+  assert.deepEqual(await typeAt([use], "Boolean.ITEMS", libraries), { kind: "library", fqn: "java.util.List", basis: "declared-jdk", args: [{ kind: "library", fqn: "java.lang.String", basis: "declared-jdk" }] });
+  assert.deepEqual(await typeAt([use], "Boolean.AMBIG", libraries), { kind: "unknown", cause: "member-unsettled" });
+  assert.deepEqual(await typeAt([use], "Boolean.instanceField", libraries), { kind: "unknown", cause: "signatures-absent" });
+  assert.deepEqual(await typeAt([use], "value.instanceField", libraries), { kind: "unknown", cause: "signatures-absent" });
+});
+
 const SUBTYPES = [
   java("Base.java", ["package app;", "", "public class Base {}"]),
   java("Child.java", ["package app;", "", "public class Child extends Base {}"]),

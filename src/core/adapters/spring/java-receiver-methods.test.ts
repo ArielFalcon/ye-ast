@@ -59,6 +59,12 @@ test("a chain through library calls names the method of the type the signatures 
   assert.deepEqual(await methodWith(librariesOf(), [order, text], "trim"), { kind: "outside", type: "java.lang.String", module: "java.lang" });
 });
 
+test("a call on a library constant uses its field signature for the receiver", async () => {
+  const call = use("Boolean.TRUE.booleanValue()", [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [call], "booleanValue"), { kind: "outside", type: "java.lang.Boolean", module: "java.lang" });
+  assert.deepEqual(await methodAt([call], "booleanValue"), { kind: "unproven" });
+});
+
 test("a call on a parameter, a stated local or a private field names the method its declared repository type offers: the type's own, else the nearest up its class chain", async () => {
   const base = java("Base.java", ["package app;", "", "class Base {", "  void save(String value) {}", "}"]);
   const child = java("Child.java", ["package app;", "", "class Child extends Base {}"]);

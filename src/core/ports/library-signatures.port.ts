@@ -13,6 +13,13 @@ export interface LibraryMember {
   varargs: boolean;
 }
 
+/** A public or protected field of a library type, with its type as the generic signature writes it. */
+export interface LibraryField {
+  name: string;
+  type: string;
+  static: boolean;
+}
+
 /** The public and protected declarations of one library type; `typeOf` never answers a partial type. */
 export interface LibraryType {
   kind: "class" | "interface" | "enum" | "record" | "annotation";
@@ -20,6 +27,8 @@ export interface LibraryType {
   typeParameters: readonly string[];
   supertypes: readonly string[];
   members: readonly LibraryMember[];
+  /** Absent where the source reads no fields. */
+  fields?: readonly LibraryField[];
 }
 
 /** Who the signatures came from: the declared JDK, its feature release, and the digest of the archive that was read. */

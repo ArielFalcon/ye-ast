@@ -1,6 +1,7 @@
 /** Builders of class files for tests: hand-written bytes, never JDK-derived ones. */
 export const ACC_PUBLIC = 0x0001;
 export const ACC_PRIVATE = 0x0002;
+export const ACC_PROTECTED = 0x0004;
 export const ACC_STATIC = 0x0008;
 export const ACC_FINAL = 0x0010;
 export const ACC_SUPER = 0x0020;
@@ -95,6 +96,7 @@ export interface FieldSpec {
   flags: number;
   name: string;
   descriptor: string;
+  signature?: string;
 }
 
 export interface ClassSpec {
@@ -122,9 +124,12 @@ export function buildClass(spec: ClassSpec): Buffer {
   const superName = spec.superName === undefined ? "java/lang/Object" : spec.superName;
   const superClass = superName === null ? 0 : pool.classEntry(superName);
   const interfaces = (spec.interfaces ?? []).map((name) => pool.classEntry(name));
-  const fields = (spec.fields ?? []).map((field) =>
-    Buffer.concat([u16(field.flags), u16(pool.utf8(field.name)), u16(pool.utf8(field.descriptor)), u16(0)]),
-  );
+  const fields = (spec.fields ?? []).map((field) => {
+    const name = pool.utf8(field.name);
+    const descriptor = pool.utf8(field.descriptor);
+    const attributes = field.signature === undefined ? [] : [Buffer.concat([u16(pool.utf8("Signature")), u32(2), u16(pool.utf8(field.signature))])];
+    return Buffer.concat([u16(field.flags), u16(name), u16(descriptor), u16(attributes.length), ...attributes]);
+  });
   const members = (spec.members ?? []).map((member) => {
     const name = pool.utf8(member.name);
     const descriptor = pool.utf8(member.descriptor);
