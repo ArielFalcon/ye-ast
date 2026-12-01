@@ -101,6 +101,12 @@ test("a call on a receiver of a declared type that cannot be proven lists only t
   assert.deepEqual(listed(fact.cuts![0]!), ["Detailed", "Problem"]);
 });
 
+test("a call on a receiver open through an outside superclass states hierarchy-open", async () => {
+  const fact = await trace(typed, "Uses", "Uses.merge");
+
+  assert.deepEqual([fact.cuts![0]!.reason, fact.cuts![0]!.subReason], ["receiver-unproven", "hierarchy-open"]);
+});
+
 test("a construction whose written arguments only one constructor accepts is that constructor's step, not a cut", async () => {
   const fact = await trace(typed, "Uses", "Uses.make");
 

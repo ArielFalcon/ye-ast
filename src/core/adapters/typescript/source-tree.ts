@@ -38,10 +38,11 @@ function sourceOf(file: SourceFile): Source {
 
 export function sourceTree(file: SourceFile, target: ts.ScriptTarget, kind?: ts.ScriptKind): ts.SourceFile {
   const source = sourceOf(file);
-  const held = source.parsed.find((parsed) => parsed.target === target && parsed.kind === kind);
+  const scriptKind = kind ?? (/\.[cm]?ts$/.test(file.path) ? ts.ScriptKind.TS : undefined);
+  const held = source.parsed.find((parsed) => parsed.target === target && parsed.kind === scriptKind);
   if (held !== undefined) return held.tree;
-  const tree = ts.createSourceFile(file.path, file.content, target, true, kind);
-  source.parsed.push({ target, kind, tree });
+  const tree = ts.createSourceFile(file.path, file.content, target, true, scriptKind);
+  source.parsed.push({ target, kind: scriptKind, tree });
   return tree;
 }
 

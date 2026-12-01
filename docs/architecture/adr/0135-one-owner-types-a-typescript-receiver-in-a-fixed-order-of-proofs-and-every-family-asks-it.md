@@ -83,7 +83,7 @@ Verified at commit `62a41b28a`:
    assignability, `any` or a cast. This is the limitation ADR-0029 accepts for an annotated receiver; it now holds
    for every declared answer and for no other case. A repository class with any supertype outside the repository
    keeps the call open.
-8. **Framework values are data.** What a framework factory returns, and which members that value offers, is one
+8. **Framework values are data.** [ADR-0055](0055-uncertainty-reaches-a-call-site-only-where-it-can-reach-a-request.md) owns the existing `FrameworkValueCells.runOf` execution reading; `typeOf` extends that same port additively. What a framework factory returns, and which members that value offers, is one
    table owned by the framework's plugin and read through the framework plugin port. The owner reads the composed
    table; no TypeScript adapter names a framework's factory.
 9. **The heritage refusal stays, scoped where provable.** An unproven heritage entry keeps refusing every

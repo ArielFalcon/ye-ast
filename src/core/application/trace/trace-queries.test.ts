@@ -1623,7 +1623,7 @@ test("trace follows a synthesized call edge its source does not write and cuts a
   const fact = await factOf({ nodes, sources: [{ path: A, content: "run" }, { path: B, content: "handler" }], edges, syntaxCalls: { [A]: [alpha] } });
   assert.deepEqual(valueOf(fact).steps.flatMap((step) => step.leaves ?? []).map((leaf) => leaf.symbol), ["handler"]);
   assert.deepEqual(cutsOf(fact), [["unresolved-link", ["src/a.ts:3 alpha"]], ["unresolved-link", ["src/a.ts:3 beta", "src/b.ts::beta"]]]);
-  assert.deepEqual(reasonsOf(fact), [["src/a.ts:3 alpha", "callee-unknown"], ["src/a.ts:3 beta", "contradicted"]]);
+  assert.deepEqual(reasonsOf(fact), [["src/a.ts:3 alpha", "callee-unknown", "callee-unbound"], ["src/a.ts:3 beta", "contradicted"]]);
 });
 
 test("a call record in a source no reader parsed is kept as the index has it, while a parsed source writing no call cuts it", async () => {

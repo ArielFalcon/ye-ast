@@ -67,6 +67,7 @@ import { sortFindings } from "../core/domain/entrypoints/finding-order.ts";
 import { compareCallPlaces, type CallSiteReader } from "../core/domain/topology/call-site.ts";
 import type { EntrypointExtractor, SourceFile } from "../core/ports/entrypoint-extractor.port.ts";
 import { absentCapabilitiesOf, routedReaders } from "../core/application/snapshot/language-packs.ts";
+import type { FrameworkValueCells } from "../core/ports/framework-cells.port.ts";
 import { composeLanguagePacks } from "./language-packs.ts";
 import { createModuleDependenciesReader } from "../core/adapters/typescript/module-dependencies.adapter.ts";
 import { createJavaImportsReader } from "../core/adapters/spring/java-imports.adapter.ts";
@@ -227,7 +228,25 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
   const moduleDependencies = staged(createModuleDependenciesReader(), { extract: "module-dependencies" });
   let javaImportsReader: Promise<ModuleDependenciesReader> | undefined;
   const javaImports = staged<ModuleDependenciesReader>({ extract: async (sources, options) => (await (javaImportsReader ??= javaParser().then(createJavaImportsReader))).extract(sources, options) }, { extract: "java-imports" });
-  const packs = composeLanguagePacks(javaParser, { typescript: moduleDependencies, java: javaImports });
+  const cells = typescriptFrameworks.flatMap((plugin) => plugin.cells ?? []);
+  const composedCells: FrameworkValueCells = {
+    runOf(factory) {
+      for (const cell of cells) {
+        const run = cell.runOf(factory);
+        if (run !== undefined) return run;
+      }
+      return undefined;
+    },
+    typeOf(factory) {
+      for (const cell of cells) {
+        const type = cell.typeOf?.(factory);
+        if (type !== undefined) return type;
+      }
+      return undefined;
+    },
+    projections: new Set(cells.flatMap((cell) => [...cell.projections])),
+  };
+  const packs = composeLanguagePacks(javaParser, { typescript: moduleDependencies, java: javaImports }, composedCells);
   const merged = routedReaders(packs);
   const { sourceTokens, modules: moduleReader } = merged;
   const memberNames = measurement === undefined ? merged.memberNames : measuredTalliedStages(merged.memberNames, { memberNames: "member-names" }, measurement);

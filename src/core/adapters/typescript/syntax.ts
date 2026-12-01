@@ -196,3 +196,13 @@ export function propertyNameText(name: ts.PropertyName): string | undefined {
 export function hasKnownPropertyNames(literal: ts.ObjectLiteralExpression): boolean {
   return literal.properties.every((property) => !ts.isSpreadAssignment(property) && propertyNameText(property.name) !== undefined);
 }
+
+/**
+ * A receiver through the wrappers that keep its value and its type: parentheses, a non-null `!` and `satisfies`. A type
+ * assertion is not seen through, since it states a type the value need not have.
+ */
+export function seenThrough(expression: ts.Expression): ts.Expression {
+  let inner = expression;
+  while (ts.isParenthesizedExpression(inner) || ts.isNonNullExpression(inner) || ts.isSatisfiesExpression(inner)) inner = inner.expression;
+  return inner;
+}

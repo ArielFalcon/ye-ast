@@ -160,8 +160,23 @@ export const CUT_REASONS = [
 ] as const;
 export type CutReason = (typeof CUT_REASONS)[number];
 
-/** What narrows a reason: why a dispatch was not proven, or that the stage which would settle the cut is absent. */
-export const CUT_SUB_REASONS = [...DISPATCH_UNKNOWN_REASONS, "several-bodies", "overridable", "unproven", CAPABILITY_ABSENT] as const;
+/** The binder states these call causes independently of the candidate count (ADR-0130). */
+export const CALL_CAUSES = [
+  "binding-conflict",
+  "repository-wide",
+  "hierarchy-open",
+  "members-unselected",
+  "receiver-outside",
+  "receiver-untyped",
+  "callee-computed",
+  "callee-unbound",
+] as const;
+
+/** The sub-reasons of a call cut; `unproven` states that nothing narrower is established, `capability-absent` that the pack declares the stage absent. */
+export type CallCause = (typeof CALL_CAUSES)[number] | "unproven" | typeof CAPABILITY_ABSENT;
+
+/** What narrows a reason: why a dispatch was not proven, the cause of a call cut, or that the stage which would settle the cut is absent. */
+export const CUT_SUB_REASONS = [...DISPATCH_UNKNOWN_REASONS, "several-bodies", "overridable", ...CALL_CAUSES, "unproven", CAPABILITY_ABSENT] as const;
 export type CutSubReason = (typeof CUT_SUB_REASONS)[number];
 
 /** A function value passed to a library call: the cause a declared JDK may release, since its library signature is unread. */

@@ -1,5 +1,4 @@
 import ts from "typescript";
-import { CAPABILITY_ABSENT } from "../../domain/shared/fact.ts";
 import type { ImplementingSite, MethodPlace, OutsideSupertypes, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { hasModifier, isStatic, lineOf, propertyNameText, thisClass } from "./syntax.ts";
@@ -18,8 +17,8 @@ export interface ThisReceiverDeps {
   heritageFiles(): readonly string[];
 }
 
-/** A site this reading does not read: the pack has no receiver reading for it. */
-const UNKNOWN: ReceiverMethod = { kind: "unknown", reason: CAPABILITY_ABSENT };
+/** A site this reading does not type: the answer of a reader that establishes no receiver obligation. */
+const UNKNOWN: ReceiverMethod = { kind: "unknown" };
 const UNPROVEN: ReceiverMethod = { kind: "unproven" };
 const UNKNOWN_SUPERTYPES: OutsideSupertypes = { kind: "unknown" };
 
@@ -33,11 +32,13 @@ const UNKNOWN_SUPERTYPES: OutsideSupertypes = { kind: "unknown" };
  * may add members, an index signature or a computed member name that may be the name, or overloads of mixed kinds. A
  * declaration is a method, accessor, property or constructor parameter property of the instance side, overloads by the
  * lines from the first to the last name. Every other site, `this` where it may denote anything but that instance
- * included, is `unknown` as `capability-absent`, the answer the pack gives where it has no receiver reading.
+ * included, is `unknown`, the answer of a reader that establishes no receiver obligation.
  */
 export function createThisReceiverReading({ treeOf, nodesAt, heritage, heritageFiles }: ThisReceiverDeps): {
   receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]>;
   outsideSupertypes(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly OutsideSupertypes[]>;
+  candidatesOf(file: string, cls: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, member: string): Promise<readonly MethodPlace[] | undefined>;
+  memberOf(file: string, cls: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, member: string): Promise<ts.Declaration | undefined>;
 } {
   let hierarchy: Promise<Hierarchy | undefined> | undefined;
 
@@ -160,6 +161,57 @@ export function createThisReceiverReading({ treeOf, nodesAt, heritage, heritageF
   }
 
   return {
+    async candidatesOf(file, cls, member) {
+      const read = await (hierarchy ??= hierarchyOf());
+      if (read === undefined) return undefined;
+      const pending = [{ file, node: cls, below: true }];
+      const visited = new Set<string>();
+      const candidates: MethodPlace[] = [];
+      while (pending.length > 0) {
+        const next = pending.pop()!;
+        const key = keyOf(next.file, next.node);
+        if (visited.has(key)) continue;
+        visited.add(key);
+        if (ts.isClassDeclaration(next.node) && mergesOwnName(next.node)) return undefined;
+        if (ts.isClassLike(next.node)) {
+          const found = declaredMember(next.node, member);
+          if (found === "open") return undefined;
+          const implemented = next.node.members.some((entry) => {
+            if (entry.name === undefined || propertyNameText(entry.name) !== member) return false;
+            if (ts.isMethodDeclaration(entry) || ts.isGetAccessorDeclaration(entry) || ts.isSetAccessorDeclaration(entry)) return entry.body !== undefined;
+            return ts.isPropertyDeclaration(entry) && entry.initializer !== undefined;
+          });
+          if (found !== undefined && !found.abstract && implemented) candidates.push({ file: next.file, start: found.start, nameLine: found.nameLine });
+        }
+        if (next.below) pending.push(...(read.below.get(key) ?? []).map((child) => ({ ...child, below: true })));
+        for (const proof of read.supertypes.get(key) ?? []) if (proof !== undefined && typeof proof !== "string") for (const node of proof.declarations) if (ts.isClassLike(node) || ts.isInterfaceDeclaration(node)) pending.push({ file: proof.file, node, below: false });
+      }
+      return candidates.sort((a, b) => compareText(a.file, b.file) || a.start - b.start);
+    },
+    async memberOf(file, cls, member) {
+      const heritageOf = heritage();
+      const seen = new Set<ts.Node>();
+      for (;;) {
+        if (seen.has(cls)) return undefined;
+        seen.add(cls);
+        const found: ts.Declaration[] = cls.members.filter((entry) => !isStatic(entry) && entry.name !== undefined && propertyNameText(entry.name) === member);
+        if (ts.isClassLike(cls)) for (const entry of cls.members) if (ts.isConstructorDeclaration(entry)) found.push(...entry.parameters.filter((parameter) => ts.isParameterPropertyDeclaration(parameter, entry) && ts.isIdentifier(parameter.name) && parameter.name.text === member));
+        if (found.length > 0) return found.length === 1 ? found[0] : undefined;
+        let above: { file: string; node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration } | undefined;
+        for (const clause of cls.heritageClauses ?? []) for (const type of clause.types) {
+          const proof = await heritageOf(file, type.expression);
+          if (proof === undefined) return undefined;
+          if (clause.token === ts.SyntaxKind.ExtendsKeyword && typeof proof !== "string") {
+            const node = proof.declarations[0];
+            if (above !== undefined || proof.declarations.length !== 1 || node === undefined || !ts.isClassLike(node) && !ts.isInterfaceDeclaration(node)) return undefined;
+            above = { file: proof.file, node };
+          }
+        }
+        if (above === undefined) return undefined;
+        file = above.file;
+        cls = above.node;
+      }
+    },
     async receiverMethods(sites, signal) {
       const results: ReceiverMethod[] = [];
       const heritageOf = heritage();

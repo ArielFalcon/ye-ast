@@ -6,7 +6,7 @@ import { declarationAnchor, placeAt } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { branchesOf, declarationPath } from "../../domain/shared/declaration-tree.ts";
 import { joinsFact } from "../../domain/shared/code-node.ts";
-import { boundCut, CAPABILITY_ABSENT, distinctEvidence, type Evidence, type Cut, type CutReason, type CutSubReason } from "../../domain/shared/fact.ts";
+import { boundCut, CAPABILITY_ABSENT, distinctEvidence, type CallCause, type Evidence, type Cut, type CutReason, type CutSubReason } from "../../domain/shared/fact.ts";
 import { calleeOf, compactSpelling, compareOccurrence, receiverOf, type OrderedPlace } from "../../domain/shared/call-place.ts";
 import type { TraceVia } from "../../domain/trace/trace-fact.ts";
 import type { ExternalCall, TraceDeclaration, WalkedStep } from "../../domain/trace/trace-tree.ts";
@@ -20,7 +20,7 @@ import { MEMBER_KINDS, type EdgeTarget, type EdgeTargets, type FollowedEdge } fr
 import type { CallPlace, ReceiverProof } from "../navigation/call-binder.ts";
 import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { callEdgesOf, valueEdgesOf, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
-import { receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding } from "../navigation/call-binding.ts";
+import { causeOfBinding, causeOfProof, causeOfReading, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
 
 type TraceNode = GraphSymbol | ModelDeclaration;
@@ -607,12 +607,13 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         children.push({ declaration, place: { line: reference.line, column: reference.column, spelling: reference.name, target: declaration.id }, via: "call", ...(declaration.deferredFactory ? { deferred: true } : {}) });
         return;
       }
-      const step = (method: GraphSymbol | undefined) => (method === undefined ? settleByName(reference, name, named) : void children.push(childAt(method, reference.line, reference.column, reference.name, "call")));
-      const outside = (holds: string) => leafUnlessReplaced(externalOf(holds, reference.name), rootOfHolds(holds, name), () => settleByName(reference, name, named, true));
+      const why = causeOfProof(proof);
+      const step = (method: GraphSymbol | undefined) => (method === undefined ? settleByName(reference, name, named, false, why) : void children.push(childAt(method, reference.line, reference.column, reference.name, "call")));
+      const outside = (holds: string) => leafUnlessReplaced(externalOf(holds, reference.name), rootOfHolds(holds, name), () => settleByName(reference, name, named, true, why));
       if (proof.link === "member") return step(proof.method);
       if (proof.link === "external") return outside(proof.holds);
       if (proof.link === "field" || proof.link === "local") {
-        if (proof.replaceable === true) return settleByName(reference, name, named);
+        if (proof.replaceable === true) return settleByName(reference, name, named, false, why);
         if ("external" in proof.holds) return outside(proof.holds.external);
         return step(proof.type === undefined ? undefined : await binder?.memberOf(proof.type, name, placeOf(reference)));
       }
@@ -623,21 +624,21 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (holds.kind === "returned" && returned) {
         const result = await returnedMethod(holds, name, reference);
         if (result === undefined || "file" in result) return step(result);
-        return result.kind === "global" ? leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(result.name, name), () => settleByName(reference, name, named, true)) : leafUnlessReplaced({ kind: "import", module: result.module, name: reference.name }, { module: result.module }, () => settleByName(reference, name, named, true));
+        return result.kind === "global" ? leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(result.name, name), () => settleByName(reference, name, named, true, why)) : leafUnlessReplaced({ kind: "import", module: result.module, name: reference.name }, { module: result.module }, () => settleByName(reference, name, named, true, why));
       }
-      if (holds.kind === "literal") return leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(holds.type, name), () => settleByName(reference, name, named, true));
+      if (holds.kind === "literal") return leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(holds.type, name), () => settleByName(reference, name, named, true, why));
       if (holds.kind === "annotated") return void annotated.push({ reference, name, named, holds, type, target, unspelled: returned && proof.unspelled === true });
       if (holds.kind === "constructed" && type === undefined) return void constructed.push({ reference, name, named, holds });
       if (holds.kind === "constructed" || holds.kind === "declared") return step(type === undefined ? undefined : await binder?.memberOf(type, name, placeOf(reference)));
-      return settleByName(reference, name, named);
+      return settleByName(reference, name, named, false, why);
     };
     /**
      * A call the index left without a target, settled by what the base binds it to (ADR-0041 decision 4) and narrowed by
      * execution: a receiver proof by `settleReceiver`, a root outside the repository as a leaf unless the repository
      * replaces it, an unbound member call by its name (R6), and every other unbound call as a cut listing its candidates.
-     * `absent` names why the receiver reading that left it unbound could not answer, on the cut it leaves.
+     * `cause` is the state the receiver reading established, which the cut it leaves states (ADR-0130).
      */
-    const settleBinding = async (reference: GraphUnresolvedReference, binding: CallBinding, absent?: CutSubReason): Promise<void> => {
+    const settleBinding = async (reference: GraphUnresolvedReference, binding: CallBinding, cause?: CallCause): Promise<void> => {
       const callee = calleeOf(reference.name);
       const name = callee.form === "computed" ? reference.name : callee.name;
       if (binding.kind === "declared") return void typed.push({ reference, name: binding.member, named: [], declared: binding });
@@ -652,12 +653,12 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (binding.kind === "receiver") return settleReceiver(reference, name, binding.candidates, binding.proof, binding.target, false, () => undefined, binding.declaration);
       if (binding.kind === "outside") {
         const { origin } = binding;
-        const cut = binding.form === "bare" ? () => void cuts.push(unresolvedAt(reference, declarationsNamed(name, reference.file))) : () => settleByName(reference, name, membersNamed(name, reference.file), true);
+        const cut = binding.form === "bare" ? () => void cuts.push(unresolvedAt(reference, declarationsNamed(name, reference.file), undefined, "unproven")) : () => settleByName(reference, name, membersNamed(name, reference.file), true, "unproven");
         if (origin.kind === "external") return leafUnlessReplaced({ kind: "import", module: origin.module, name: reference.name }, { module: origin.module }, cut);
         return leafUnlessReplaced({ kind: "global", name: reference.name }, binding.form === "bare" ? { path: [origin.name], member: name, open: true } : { path: compactSpelling(reference.name).split("."), member: name }, cut);
       }
-      if (binding.form === "member") return settleByName(reference, name, binding.candidates, false, absent);
-      cuts.push(unresolvedAt(reference, binding.candidates, undefined, absent));
+      if (binding.form === "member") return settleByName(reference, name, binding.candidates, false, cause ?? binding.cause);
+      cuts.push(unresolvedAt(reference, binding.candidates, undefined, cause ?? binding.cause));
     };
     /**
      * A resolved call whose receiver is a value or a field the walk has not proven: settled by what the binder proves the
@@ -669,7 +670,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const named = members.length > 0 ? members : [target];
       const proof = await receiverAt(node, reference, target.name, receiver);
       const binding = await bindings.ofReceiver(proof, target.name, named, placeOf(reference));
-      await settleReceiver(reference, target.name, named, proof, binding.target, true, () => void cuts.push(unresolvedAt(reference, named)), binding.declaration);
+      await settleReceiver(reference, target.name, named, proof, binding.target, true, () => void cuts.push(unresolvedAt(reference, named, undefined, "receiver-untyped")), binding.declaration);
     }
     for (const reference of ambiguous) cuts.push(unresolvedAt(reference, [], "unowned"));
     const references = [...missing, ...deferredOnly].filter((reference) => reference.kind === "references");
@@ -707,7 +708,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const binding = read.kind === "declared" ? bindings.settleDeclared(read, answer) : read;
       const target = binding.kind === "declaration" || binding.kind === "receiver" ? binding.target : undefined;
       if (target !== undefined) children.push(childAt(target, reference.line, reference.column, reference.name, "reference", true));
-      else cuts.push(callCut(placeAt(node.file, reference.line, reference.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : []));
+      else cuts.push(callCut(placeAt(node.file, reference.line, reference.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
     }
     if (constructed.length > 0) {
       const sites = constructed.map(({ reference, holds }): ResolvedNameSite => ({ file: reference.file, line: holds.line, column: holds.column, kind: "instantiates", name: holds.name }));
@@ -715,9 +716,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       for (const [index, { reference, name, named }] of constructed.entries()) {
         const root = roots[index];
         const origin = root?.status === "complete" ? root.value : undefined;
-        if (origin?.kind === "ambient") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(origin.name, name), () => settleByName(reference, name, named, true));
-        else if (origin?.kind === "external") await leafUnlessReplaced({ kind: "import", module: origin.module, name: reference.name }, { module: origin.module }, () => settleByName(reference, name, named, true));
-        else await settleByName(reference, name, named);
+        if (origin?.kind === "ambient") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(origin.name, name), () => settleByName(reference, name, named, true, "unproven"));
+        else if (origin?.kind === "external") await leafUnlessReplaced({ kind: "import", module: origin.module, name: reference.name }, { module: origin.module }, () => settleByName(reference, name, named, true, "unproven"));
+        else await settleByName(reference, name, named, false, "receiver-untyped");
       }
     }
     if (annotated.length > 0) {
@@ -727,9 +728,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         const type = types[index];
         const nominal = type?.kind === "nominal" && bound !== undefined && joinsFact(bound, { path: type.file, line: type.line, symbol: type.name }) && executionProven(bound, name) ? target ?? (unspelled ? (await bindings.memberOfReceiver(bound, name, placeOf(reference))).target : undefined) : undefined;
         if (nominal !== undefined) children.push(childAt(nominal, reference.line, reference.column, reference.name, "call"));
-        else if (type?.kind === "nominal") await settleByName(reference, name, named);
-        else if (type?.kind === "global") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(type.name, name), () => settleByName(reference, name, named, true));
-        else if (type?.kind === "package") await leafUnlessReplaced({ kind: "import", module: type.module, name: reference.name }, { module: type.module }, () => settleByName(reference, name, named, true));
+        else if (type?.kind === "nominal") await settleByName(reference, name, named, false, "unproven");
+        else if (type?.kind === "global") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(type.name, name), () => settleByName(reference, name, named, true, "unproven"));
+        else if (type?.kind === "package") await leafUnlessReplaced({ kind: "import", module: type.module, name: reference.name }, { module: type.module }, () => settleByName(reference, name, named, true, "unproven"));
         else typed.push({ reference, name, named });
       }
     }
@@ -743,8 +744,12 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       ...placedCalls.map(({ edge, target }) => ({ file: node.file, line: edge.line!, column: edge.column! + 1, member: target.name })),
       ...typed.map(({ reference, name }) => ({ file: reference.file, line: reference.line, column: reference.column + 1, member: name })),
     ];
-    const found = receiverSites.length === 0 ? [] : (await origins.receiverMethods(receiverSites, signal)).map(executed);
+    const read = receiverSites.length === 0 ? [] : await origins.receiverMethods(receiverSites, signal);
+    const found = read.map(executed);
+    const formOf = (index: number): DeclaredBinding["form"] => (index < placedCalls.length ? "member" : typed[index - placedCalls.length]!.declared?.form ?? "member");
+    const causes = read.map((answer, index) => causeOfReading(answer, formOf(index)));
     const thisCalls = new Set(((await reconciled.ownedIn(node.file)).get(node.id) ?? []).filter((call) => isThisCall(call.name)).map((call) => `${call.line}:${call.column}`));
+    const causeOf = new Map(placedCalls.map((followed, index) => [followed, causes[index]]));
     const receivers = new Map(placedCalls.map((followed, index): [FollowedEdge, ReceiverMethod] => [followed, found[index] ?? { kind: "unknown" }]));
     for (const [index, followed] of [...called, ...passed].entries()) {
       if (valueRoots.has(index)) continue;
@@ -772,19 +777,19 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         if (receiver !== undefined && receiver.kind !== "unknown" && proven === undefined) {
           const runs = edge.kind === "instantiates" ? undefined : await runsOnly(offeredBy(receiver), thisCall ? entered : undefined);
           if (runs?.to !== undefined) children.push(thisMarked(childAt(runs.to, edge.line, edge.column, target.name, "call"), thisCall));
-          else cuts.push(callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(runs === undefined ? [candidateOf(target), ...declarationsNamed(target.name, node.file).map(candidateOf)] : runs.candidates.map(candidateOf))));
+          else cuts.push(callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(runs === undefined ? [candidateOf(target), ...declarationsNamed(target.name, node.file).map(candidateOf)] : runs.candidates.map(candidateOf)), undefined, causeOf.get(followed)));
         } else children.push(value ? childAt(reached, edge.line, edge.column, target.name, "reference", true) : thisMarked(exactly(childAt(reached, edge.line, edge.column, target.name, "call"), receiver), thisCall || (receiver?.kind === "method" && receiver.exact === true)));
       } else if (verdict.root.kind === "local-parameter" || verdict.root.kind === "lexical") {
-        cuts.push(callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf))));
+        cuts.push(callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf)), undefined, "receiver-untyped"));
       } else {
         const dropped = verdict.root;
-        const place = callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf)));
+        const place = callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf)), undefined, "unproven");
         await leafUnlessReplaced(dropped.kind === "external" ? { kind: "import", module: dropped.module, name: target.name } : { kind: "global", name: target.name }, dropped.kind === "external" ? { module: dropped.module } : { path: ["name" in dropped ? dropped.name : target.name], member: target.name, open: true }, () => cuts.push(place));
       }
     }
     for (const [index, { reference, name, named, declared }] of typed.entries()) {
       const receiver = found[placedCalls.length + index];
-      const absent = receiver?.kind === "unknown" ? receiver.reason : undefined;
+      const cause = causes[placedCalls.length + index]!;
       if (receiver?.kind === "generated") continue;
       if (receiver?.kind === "supplied") {
         if (reference.kind === "instantiates") await suppliedAt(receiver, reference, "call");
@@ -793,18 +798,18 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const runs = reference.kind === "instantiates" || receiver === undefined ? undefined : await runsOnly(offeredBy(receiver), isThisCall(reference.name) ? entered : undefined);
       if (runs !== undefined) {
         if (runs.to !== undefined) children.push(thisMarked(childAt(runs.to, reference.line, reference.column, reference.name, "call"), isThisCall(reference.name)));
-        else cuts.push(unresolvedAt(reference, runs.candidates));
+        else cuts.push(unresolvedAt(reference, runs.candidates, undefined, cause));
         continue;
       }
       if (declared !== undefined) {
         const settled = bindings.settleDeclared(declared, receiver);
         if (settled.kind === "declaration" && reference.kind !== "instantiates" && receiver?.kind === "method" && receiver.exact === true) children.push(thisMarked(exactly(childAt(settled.target, reference.line, reference.column, reference.name, "call"), receiver), true));
-        else await settleBinding(reference, settled, absent);
+        else await settleBinding(reference, settled, cause);
         continue;
       }
       const method = receiver?.kind === "method" ? placedMethod(receiver, CALLABLE_KINDS) : undefined;
       if (method !== undefined) children.push(thisMarked(exactly(childAt(method, reference.line, reference.column, reference.name, "call"), receiver), isThisCall(reference.name) || (receiver?.kind === "method" && receiver.exact === true)));
-      else await settleByName(reference, name, named, false, absent);
+      else await settleByName(reference, name, named, false, cause);
     }
     const sorted = children.sort((a, b) => compareOccurrence(a.place, b.place));
     if (construction === undefined) return { children: sorted, external, cuts };
@@ -828,9 +833,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         body.children.push(symbol === undefined ? { declaration: target as ModelDeclaration, place, via, ...(deferred ? { deferred: true } : {}) } : childAt(symbol, call.line, call.column - 1, call.name, via, deferred));
       } else if (binding.kind === "outside") {
         const root: LeafRoot = binding.origin.kind === "external" ? { module: binding.origin.module } : { path: [binding.origin.name], member: call.callee ?? call.name, open: true };
-        if (await isReplaced(root)) body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), []));
+        if (await isReplaced(root)) body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), [], undefined, "unproven"));
         else body.external.push(binding.origin.kind === "external" ? { kind: "import", module: binding.origin.module, name: call.name } : { kind: "global", name: call.name });
-      } else if (!call.deferred || call.kind === "references") body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : []));
+      } else if (!call.deferred || call.kind === "references") body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
     }
     return body;
   }
@@ -902,7 +907,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const entered = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) ? receiver ?? typeOf(symbol) : undefined;
     const body = symbol === undefined ? await syntaxBody(node as ModelDeclaration) : await bodyOf(symbol, ownsMembers, construction && !ownsMembers ? { implicitSuper: true } : undefined, entered);
     if (body.runs !== undefined) constructions.set(step, body.runs);
-    if ("bindingConflict" in node && node.bindingConflict) body.cuts.push(callCut(placeAt(node.file, node.startLine, node.name), (node.bindingEvidence ?? []).map(({ path, line, via }) => placeAt(path, line, via ?? node.name))));
+    if ("bindingConflict" in node && node.bindingConflict) body.cuts.push(callCut(placeAt(node.file, node.startLine, node.name), (node.bindingEvidence ?? []).map(({ path, line, via }) => placeAt(path, line, via ?? node.name)), undefined, "binding-conflict"));
     if (page) {
       const plan = await pages!.of(symbol);
       if (plan === undefined) {

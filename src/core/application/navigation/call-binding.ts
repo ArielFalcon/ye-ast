@@ -4,6 +4,7 @@ import { isClassKind } from "../../domain/impact/edge-policy.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import { calleeOf, compactSpelling, ownMemberOf, receiverOf } from "../../domain/shared/call-place.ts";
+import { CAPABILITY_ABSENT, type CallCause } from "../../domain/shared/fact.ts";
 import type { CodeGraphReader, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import type { CallBinder, CallPlace, ReceiverProof } from "./call-binder.ts";
@@ -35,14 +36,15 @@ type Outside = Extract<ImportOrigin, { kind: "external" | "ambient" }>;
  *   language's libraries;
  * - `unbound`: nothing binds it, with the declarations of its name the language rule admits (`candidates`) and those
  *   the call is attributed to (`attributed`): the members of `this` it may run, the constructors its chaining may run,
- *   the declarations of its file a bare name may name, or the members of its receiver's proven type.
+ *   the declarations of its file a bare name may name, or the members of its receiver's proven type. `cause` is the state
+ *   the binder or its receiver reading established, which a call cut states as its sub-reason (ADR-0130).
  * `form` tells how the call spells its callee, for a family that settles each form its own way.
  */
 export type CallBinding =
   | { kind: "declaration"; target: GraphSymbol; link: "own-member" | "chain" | "import" | "file" | "declared-receiver" | "bound-receiver" | "overload" }
   | { kind: "receiver"; proof: ReceiverProof; target?: GraphSymbol; declaration?: ModelDeclaration; outside?: true; dispatch?: OutsideDispatch; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[] }
   | { kind: "outside"; form: "bare" | "chain"; origin: Outside }
-  | { kind: "unbound"; form: "own" | "computed" | "bare" | "member" | "chain"; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[] }
+  | { kind: "unbound"; form: "own" | "computed" | "bare" | "member" | "chain"; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[]; cause: CallCause }
   | DeclaredBinding;
 
 /**
@@ -143,6 +145,34 @@ export const CALLABLE_KINDS: readonly string[] = ["method", "function"];
 const PLAIN_CHAIN = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+$/;
 
 const isOutside = (origin: ImportOrigin | undefined): origin is Outside => origin?.kind === "external" || origin?.kind === "ambient";
+
+/** The first cause a raw receiver answer establishes for its call form. */
+export function causeOfReading(answer: ReceiverMethod | undefined, form: DeclaredBinding["form"]): CallCause {
+  if (answer?.kind === "unknown" && answer.reason === CAPABILITY_ABSENT) return CAPABILITY_ABSENT;
+  if (form === "chain") return "unproven";
+  if (answer?.kind === "unproven") {
+    if (answer.repositoryWide === true) return "repository-wide";
+    if (answer.open === true) return "hierarchy-open";
+    if ((answer.candidates?.length ?? 0) > 0) return "members-unselected";
+    return "unproven";
+  }
+  if (answer?.kind === "outside") return "receiver-outside";
+  if (answer === undefined || answer.kind === "unknown") return form === "bare" ? "callee-unbound" : "receiver-untyped";
+  return "unproven";
+}
+
+/** What a receiver proof establishes about a member call the walk could not follow (RFC-0042 S5). */
+export function causeOfProof(proof: ReceiverProof): CallCause {
+  if (proof.link === "none") return "receiver-untyped";
+  if (proof.link === "syntax" && proof.replaceable !== true && (proof.holds.kind === "computed" || proof.holds.kind === "returned")) return "receiver-untyped";
+  return "unproven";
+}
+
+/** What a settled call left unproven, as a cut states it: the cause of an `unbound` binding, or the one its receiver proof or outside dispatch establishes. */
+export function causeOfBinding(binding: Extract<CallBinding, { kind: "unbound" | "receiver" }>): CallCause {
+  if (binding.kind === "unbound") return binding.cause;
+  return binding.outside === true && binding.dispatch !== undefined ? "receiver-outside" : causeOfProof(binding.proof);
+}
 
 export function createCallBindings({ store, navigation, origins, binder, declarations, importedDeclarations, inScope = () => true }: CallBindingsDeps): CallBindings {
   const named = new Map<string, readonly GraphSymbol[]>();
@@ -256,12 +286,12 @@ export function createCallBindings({ store, navigation, origins, binder, declara
       else if (members.length > 1) {
         const [owner] = classesOf(body);
         const overload = owner === undefined ? undefined : await binder.memberOf(owner, own!, { file: reference.file, line: reference.line, column: reference.column + 1 });
-        bindings[index] = overload === undefined ? { kind: "unbound", form: "own", candidates: members, attributed: members } : { kind: "declaration", target: overload, link: "overload" };
+        bindings[index] = overload === undefined ? { kind: "unbound", form: "own", candidates: members, attributed: members, cause: "members-unselected" } : { kind: "declaration", target: overload, link: "overload" };
       }
       else if (isChaining(reference.file, reference.name)) typed.push({ index, member: reference.name, site: call });
       else {
         const callee = calleeOf(reference.name);
-        if (callee.form === "computed") bindings[index] = { kind: "unbound", form: "computed", candidates: [], attributed: [] };
+        if (callee.form === "computed") bindings[index] = { kind: "unbound", form: "computed", candidates: [], attributed: [], cause: "callee-computed" };
         else if (callee.form === "bare") bare.push({ index, name: callee.name });
         else {
           const candidates = namedDeclarations(callee.name, reference.file, true);
@@ -321,7 +351,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
         else if (hasTyping(reference.file, "nominal")) typed.push({ index, member: name, site: calls[index]! });
         else {
           const candidates = namedDeclarations(name, reference.file);
-          bindings[index] = { kind: "unbound", form: "bare", candidates, attributed: candidates.filter((candidate) => candidate.file === reference.file) };
+          bindings[index] = { kind: "unbound", form: "bare", candidates, attributed: candidates.filter((candidate) => candidate.file === reference.file), cause: "callee-unbound" };
         }
       }
     }
@@ -340,11 +370,11 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     if (target !== undefined) return { kind: "declaration", target, link: form === "chain" ? "chain" : method?.kind === "method" && method.bound === true ? "bound-receiver" : "declared-receiver" };
     if (form === "chain") {
       const constructors = chainedConstructors(call.body, member);
-      return method?.kind === "unproven" ? { kind: "unbound", form, candidates: constructors, attributed: constructors } : implicitConstructor(call.body, member) ?? { kind: "unbound", form, candidates: [], attributed: [] };
+      return method?.kind === "unproven" ? { kind: "unbound", form, candidates: constructors, attributed: constructors, cause: causeOfReading(answered, form) } : implicitConstructor(call.body, member) ?? { kind: "unbound", form, candidates: [], attributed: [], cause: causeOfReading(answered, form) };
     }
     const offered = method?.kind === "unproven" && method.candidates !== undefined ? method.candidates.flatMap(({ file, start, nameLine }) => placed(file, start, nameLine) ?? []) : undefined;
     const candidates = offered ?? namedDeclarations(member, call.reference.file, form === "member");
-    return { kind: "unbound", form, candidates, attributed: offered ?? (form === "bare" ? candidates.filter((candidate) => candidate.file === call.reference.file) : []) };
+    return { kind: "unbound", form, candidates, attributed: offered ?? (form === "bare" ? candidates.filter((candidate) => candidate.file === call.reference.file) : []), cause: causeOfReading(answered, form) };
   }
 
   /** A chaining call to a repository class that declares no constructor runs its implicit one: the class itself. */

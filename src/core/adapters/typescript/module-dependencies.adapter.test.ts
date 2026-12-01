@@ -2,7 +2,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import { sourceTree } from "./source-tree.ts";
 import assert from "node:assert/strict";
-import { createModuleDependenciesReader } from "./module-dependencies.adapter.ts";
+import { createModuleDependenciesReader, LOCAL_REQUIRE } from "./module-dependencies.adapter.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { rememberingFacts } from "./remembering-facts.testing.ts";
@@ -186,12 +186,27 @@ test("a default import of a repository file names the declaration that file expo
   assert.equal(await read("const Panel = 1;\nexport default Panel;"), undefined);
 });
 
-test("a require of a string literal stays outside module traversal and carries the file it names", async () => {
-  const result = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: "const lib = require('./lib/item');" }]);
-  assert.deepEqual(result.dependencies, []);
-  assert.deepEqual(result.untraversed, [
-    { file: "src/use.ts", line: 1, offset: 12, form: "require", endLine: 1, specifier: "./lib/item", target: { kind: "repository", file: "src/lib/item.ts" } },
+test("a require of a relative string literal is a module dependency", async () => {
+  const content = "const lib = require('./lib/item');";
+  const result = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content }]);
+  assert.deepEqual(result.untraversed, []);
+  assert.deepEqual(result.dependencies, [
+    { file: "src/use.ts", line: 1, endLine: 1, offset: 12, specifier: "./lib/item", kind: "import", typeOnly: false, form: "require", target: { kind: "repository", file: "src/lib/item.ts" }, bindings: [] },
   ]);
+});
+
+test("a require the file binds, a computed require, or one the snapshot writes the loader from stays outside module traversal", async () => {
+  const own = ["function require(name: string) { return name; }", "require('./lib/item');"].join("\n");
+  const bound = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: own }]);
+  assert.deepEqual(bound.dependencies, []);
+  assert.deepEqual(bound.untraversed, [{ file: "src/use.ts", line: 2, offset: own.indexOf("require('./lib/item')"), form: "require", endLine: 2, specifier: "./lib/item", target: { kind: "unresolved", reason: LOCAL_REQUIRE } }]);
+
+  const written = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: "const lib = require('./lib/item');" }, { path: "src/global.ts", content: "globalThis.require = load;" }]);
+  assert.deepEqual(written.dependencies.filter(({ file }) => file === "src/use.ts"), []);
+  assert.deepEqual((written.untraversed ?? []).filter(({ file }) => file === "src/use.ts"), [{ file: "src/use.ts", line: 1, offset: 12, form: "require", endLine: 1, specifier: "./lib/item", target: { kind: "repository", file: "src/lib/item.ts" } }]);
+
+  const computed = await createModuleDependenciesReader().extract([{ path: "src/use.ts", content: "require(name);" }]);
+  assert.deepEqual(computed.untraversed, [{ file: "src/use.ts", line: 1, offset: 0, form: "require" }]);
 });
 
 test("a selection reads the statements of the selected files only, while every source still resolves them", async () => {
@@ -286,4 +301,15 @@ test("the declaration a target exports as default is read again when the target 
   assert.equal(kept, cold);
   assert.ok(JSON.parse(kept).dependencies.some(({ bindings }: { bindings: { exportedAs?: string }[] }) => bindings.some(({ exportedAs }) => exportedAs === "Renamed")));
   assert.deepEqual(facts.derived.toSorted(), [`ts-default-declaration ${target.path}`, `ts-module-statements ${target.path}`]);
+});
+
+
+test("a loader write in another source invalidates cached relative require syntax", async () => {
+  const facts = rememberingFacts();
+  const sources = [item, { path: "src/use.ts", content: "require('./lib/item');" }];
+  const written = [...sources, { path: "src/global.ts", content: "globalThis.require = load;" }];
+  for (const snapshot of [sources, written, sources]) {
+    const { kept, cold } = await readWith(facts, snapshot);
+    assert.equal(kept, cold);
+  }
 });

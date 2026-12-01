@@ -19,7 +19,7 @@ import { isSeedable, type ComponentRef, type SelectedSeed } from "../../domain/c
 import { changedContracts, servedContracts } from "../../domain/impact/changed-contracts.ts";
 import { EDGE_POLICY, isFileDependent, isJavaTypeKind } from "../../domain/impact/edge-policy.ts";
 import { changedEntrypoints } from "../../domain/impact/changed-entrypoints.ts";
-import { attributedCallCuts, contradictedCallCuts, declarationAnchor, declarationUseKey, fileCut, nameOnlyCallCuts, reassignableCuts, reassignedPlaces, removedDeclarationCuts, unheldCut, unplacedSupertypeCuts, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, unresolvedSpecifierCuts, type UnreadRelation, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
+import { attributedCallCuts, contradictedCallCuts, declarationAnchor, declarationUseKey, fileCut, nameOnlyCallCuts, reassignableCuts, reassignedPlaces, removalCandidates, removedDeclarationCuts, unheldCut, unplacedSupertypeCuts, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, unresolvedSpecifierCuts, type UnreadRelation, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique, type ImportersValue } from "../../domain/impact/importers-fact.ts";
 import { impactFact, impactWalk, type ImpactBudget, type ImpactedSymbol, type ImpactValue, type Seed } from "../../domain/impact/impact-fact.ts";
 import { reachedEntrypoints } from "../../domain/impact/reached-entrypoints.ts";
@@ -55,6 +55,7 @@ import { ABORTED, factBaseOf, trustOf, withScratch, type CommitExtraction, type 
 import { createHeadReader, preparedLive, withLiveCapture, type FactSpec, type HeadIndex, type HeadReaderDeps, type HeadReading, type Revisioned } from "../snapshot/head-reading.ts";
 import { readImporters, type BoundInto } from "./importers.ts";
 import { inboundEdgesOf } from "./inbound-origins.ts";
+import { removedNotUses } from "./removed-uses.ts";
 import type { OriginCalls } from "../navigation/origin-calls.ts";
 import { receiverFitKey, type EdgeCorrections, type InboundEdge, type InboundEdges } from "./inbound-edges.ts";
 import { typedReferencesOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
@@ -713,6 +714,13 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
   /** Both proofs of a known target: an admitted joined settlement and an import that names something outside. */
   const knownPlaces = new Set([...(input.proofs?.external ?? []), ...(typedReferences?.settled ?? [])]);
   const unread = found.flatMap((finding): UnreadRelation[] => (finding.status === "unknown" ? finding.evidence.slice(0, 1).map(({ path, line }) => ({ path, line, reason: finding.reason })) : []));
+  const removalNotUses = await removedNotUses({
+    candidates: removalCandidates(unresolved, selection.removed, knownPlaces, input.proofs?.bound, input.proofs?.localParameters),
+    references: unresolved,
+    bindings: targets?.bindings,
+    store,
+    signal: input.signal,
+  });
 
   const cuts: Cut[] = reassignableCuts([
     ...syntax.cuts,
@@ -730,7 +738,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     ...nameOnlyCallCuts(unproven.filter(({ reason }) => reason === "name-only").map(unprovenCallCut)),
     ...unresolvedLinkCuts(unresolved, walked, loads, inbound.settledUses(walk.expanded, reachedIds), knownPlaces, input.proofs?.bound, inbound.memberProofs(walk.expanded), new Set(await boundUses(references, walk.expanded, reachedIds, implemented, input.reading.origins(), input.signal))),
     ...unresolvedLinkCuts(input.unresolvedRelations ?? [], walked.filter((symbol) => walk.wholeDeclarations.has(symbol.id) && ([...EDGE_POLICY.typeReferences.to, ...EDGE_POLICY.constantReferences.to] as readonly string[]).includes(symbol.kind)), []),
-    ...removedDeclarationCuts(unresolved, selection.removed, knownPlaces, input.proofs?.bound, input.proofs?.localParameters),
+    ...removedDeclarationCuts(unresolved, selection.removed, knownPlaces, input.proofs?.bound, input.proofs?.localParameters, removalNotUses),
     ...unreadRelationCuts(unread, new Set(walked.map((symbol) => symbol.file)), templateOwners(componentsByResource)),
     ...summary.filesNotIndexed.map((file) => fileCut("no-extractor", file, "not-indexed")),
     ...selection.withoutSymbols.map((file) => fileCut("no-extractor", file, "no-symbols")),
