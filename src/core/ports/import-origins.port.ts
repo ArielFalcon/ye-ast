@@ -105,7 +105,8 @@ export interface ImportOrigins {
    * arity (a compact canonical constructor takes the record's components); `unproven` when several or none have that
    * arity, `unknown` when the superclass is outside the repository or the constructor is implicit. `outside` where the
    * reader would answer `unproven` and the receiver's parameter, local, field, type-variable bound or the declared return
-   * type of the repository method a receiver call names is proven to be a type outside the repository (ADR-0079).
+   * type of the repository method a receiver call names is proven to be a type outside the repository (ADR-0079). Trace
+   * settles an outside receiver's execution using its exactness, function-value mark and name closure (ADR-0133).
    */
   receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]>;
   /**
@@ -292,7 +293,7 @@ export type ImplementedDeclarations = { kind: "declarations"; declarations: read
  * makes every class extend, never listed; `static`: the method takes no receiver, so no instance call dispatches to it.
  * `capability-absent`: the language pack of the site's file declares it cannot answer (ADR-0045 decision 12).
  */
-export type OutsideSupertypes = { kind: "types"; types: readonly string[]; root?: string; static?: true } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
+export type OutsideSupertypes = { kind: "types"; types: readonly string[]; root?: string; static?: true; closure?: readonly string[] } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
 /** The number of arguments a call writes. `capability-absent`: the language pack of the site's file declares it cannot answer. */
 export type ArgumentCount = { kind: "count"; count: number } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };

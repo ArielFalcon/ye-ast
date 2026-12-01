@@ -9,6 +9,7 @@ import { placeAt } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { FUNCTION_VALUE_AWAITS_JDK, type CutCause, type DispatchUnknownReason } from "../../domain/shared/fact.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
+import { classHead } from "./java-library-type-text.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { questions } from "./java-declaration-questions.ts";
@@ -196,7 +197,7 @@ function vetoOf(method: MethodDecl, hierarchy: Hierarchy, owner: TypeDecl): Veto
  * hierarchy each method's closure reads (`closureHierarchy`), and the listing only when that closure holds a functional
  * interface.
  */
-export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads): NonNullable<ImportOrigins["outsideSupertypes"]> {
+export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads, libraries?: LibraryReading): NonNullable<ImportOrigins["outsideSupertypes"]> {
   const unreadJvm = paths.some(isUncoveredJvmSource);
   /** Per project, its hierarchy and its methods by place, read once for every site asked of it; `unknown` where the reading proves nothing. */
   const readings = new WeakMap<JavaProject, { hierarchy: Hierarchy; methods: ReadonlyMap<string, readonly MethodDecl[]> } | "unknown">();
@@ -212,14 +213,14 @@ export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, s
   const analyze = (sites: readonly ImplementingSite[], files: readonly JavaFile[], unparsed: readonly UnparsedSource[], project: JavaProject): readonly OutsideSupertypes[] => {
     const reading = readingOf(files, unparsed, project);
     if (reading === "unknown") return sites.map(() => UNKNOWN_OUTSIDE);
-    return sites.map((site) => outsideOf(reading.methods.get(`${site.file}:${site.start}:${site.name}`) ?? [], () => reading.hierarchy));
+    return sites.map((site) => withLibraryClosure(outsideOf(reading.methods.get(`${site.file}:${site.start}:${site.name}`) ?? [], () => reading.hierarchy), libraries, site.file));
   };
   /** Every hierarchy read over a whole project, for the function values a closure with a functional interface reads. */
   const wholeHierarchies = new WeakMap<JavaProject, Hierarchy>();
   return async (sites) => {
     if (sites.length === 0) return [];
     if (reads !== undefined) {
-      return keptByFile(reads, { slot: OUTSIDE_SUPERTYPES_SLOT, parser, sources, build, over: "sources" }, sites, ({ start, name }) => `${start}:${name}`, UNKNOWN_OUTSIDE, ({ project, files, everyFile, asked }, places) => {
+      return keptByFile(reads, { slot: OUTSIDE_SUPERTYPES_SLOT, parser, sources, build, over: "sources", subject: (path) => { const basis = libraries?.of(path)?.basis; return { signatures: basis === undefined ? "" : JSON.stringify([basis.feature, basis.digest]) }; } }, sites, ({ start, name }) => `${start}:${name}`, UNKNOWN_OUTSIDE, ({ project, files, everyFile, asked }, places) => {
         const file = files.get(places[0]!.file);
         const proves = () => build.generatesInterfaces !== true && provesFromIndex(project, asked, (at) => files.get(at)) && (JSON.parse(asked(questions.marked("introduction"))) as string[]).length === 0;
         if (file === undefined || !proves()) return places.map(() => UNKNOWN_OUTSIDE);
@@ -233,14 +234,14 @@ export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, s
         };
         const methods = project.typesOf(file).flatMap((type) => type.methods);
         const closures = new Map<TypeDecl, Hierarchy>();
-        return places.map((site) => outsideOf(methods.filter((method) => placeOf(method).start === site.start && method.name === site.name), (owner) => {
+        return places.map((site) => withLibraryClosure(outsideOf(methods.filter((method) => placeOf(method).start === site.start && method.name === site.name), (owner) => {
           let hierarchy = closures.get(owner);
           if (hierarchy === undefined) {
             hierarchy = closureHierarchy(owner, project, { files, asked }, () => (asked(questions.listing()), whole().functionValues()));
             closures.set(owner, hierarchy);
           }
           return hierarchy;
-        }));
+        }), libraries, site.file));
       });
     }
     const read = await parser();
@@ -251,6 +252,25 @@ export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, s
       return analyze(sites, files, unparsed, createJavaProject(files, build));
     });
   };
+}
+
+function withLibraryClosure(answer: OutsideSupertypes, libraries: LibraryReading | undefined, path: string): OutsideSupertypes {
+  const signatures = libraries?.of(path);
+  if (answer.kind !== "types" || signatures === undefined) return answer;
+  const found = new Set<string>();
+  const pending = [...answer.types];
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    if (found.has(name)) continue;
+    const type = signatures.typeOf(name);
+    if (type === undefined) return answer;
+    found.add(name);
+    for (const supertype of type.supertypes) {
+      const head = classHead(supertype);
+      if (head === undefined) return answer;
+      pending.push(head);
+    }
+  }
+  return { ...answer, closure: [...found].sort() };
 }
 
 /** The answer for the methods at one place, over the hierarchy `hierarchyOf` reads for the method's owner: `unknown` unless exactly one method stands there. */

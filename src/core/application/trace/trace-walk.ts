@@ -20,7 +20,7 @@ import { MEMBER_KINDS, type EdgeTarget, type EdgeTargets, type FollowedEdge } fr
 import type { CallPlace, ReceiverProof } from "../navigation/call-binder.ts";
 import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { callEdgesOf, valueEdgesOf, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
-import { causeOfBinding, causeOfProof, causeOfReading, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding } from "../navigation/call-binding.ts";
+import { causeOfBinding, causeOfProof, causeOfReading, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
 
 type TraceNode = GraphSymbol | ModelDeclaration;
@@ -309,10 +309,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const placed = targets.bodies.map((body) => placedMethod(body));
     return placed.every((symbol) => symbol !== undefined) ? placed : undefined;
   };
-  /** A receiver declared outside the repository settles no step trace reads: it holds it unproven (ADR-0079 decision 4). */
-  const unprovenOutside = (method: ReceiverMethod): ReceiverMethod => (method.kind === "outside" ? { kind: "unproven" } : method);
   /** A method a type variable's bound names proves the dependence, never what runs: trace holds it unproven (RFC-0013 R5). */
-  const executed = (method: ReceiverMethod): ReceiverMethod => (method.kind === "method" && method.bound === true ? { kind: "unproven" } : unprovenOutside(method));
+  const executed = (method: ReceiverMethod): ReceiverMethod => (method.kind === "method" && method.bound === true ? { kind: "unproven" } : method);
   /**
    * The one declaration of `kinds` the index places between a declaration's first token and its name. The index holds a
    * record's methods as functions of no container, so a proof of the method a call names accepts either kind.
@@ -500,6 +498,11 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const values = valueEdgesOf(store, node).filter((edge) => within(edge.line));
     const syntax = await syntaxOf(node.file);
     const calls = await reconciled.callsOf(node);
+    const ownedCalls = (await reconciled.ownedIn(node.file)).get(node.id) ?? [];
+    const writtenAt = Map.groupBy(ownedCalls, (call) => {
+      const callee = calleeOf(call.name);
+      return `${call.line}:${call.column}:${callee.form === "computed" ? "" : callee.name}`;
+    });
     const called = calls.edges.filter(({ edge }) => within(edge.line));
     const placed = (references: readonly GraphUnresolvedReference[]): GraphUnresolvedReference[] => references.filter((reference) => within(reference.line));
     const [indexed, missing, ambiguous, deferredOnly] = [placed(calls.references), placed(calls.writtenOnly), placed(calls.ambiguous), placed(calls.deferredOnly)];
@@ -556,6 +559,33 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const cut = () => cuts.push(callCut(placeAt(reference.file, reference.line, reference.name), sortedUnique([...reference.candidates, ...declared]), undefined, subReason));
       if (declared.length === 0 && !replaced) await leafUnlessReplaced({ kind: "unnamed", name: reference.name }, { path: [], member: name }, cut);
       else cut();
+    };
+    const keptUnder = async (dispatch: OutsideDispatch, name: string, from: string): Promise<readonly GraphSymbol[] | "open"> => {
+      const named = bindings.namedDeclarations(name, from, true);
+      const verdicts = await Promise.all(named.map((declaration) => bindings.mayRunUnder(dispatch, declaration, signal)));
+      const sources = ((await memberDeclarations()).get(name) ?? []).filter((file) => mayRunDeclarationOf(from, file));
+      for (const source of sources) {
+        const callables = (await syntaxIndexOf(source)).callables.get(name) ?? [];
+        const placed = named.filter((declaration) => declaration.file === source);
+        if (callables.length === 0 || callables.some((callable) => !placed.some((declaration) => callable.start <= declaration.startLine && declaration.startLine <= callable.nameLine))) return "open";
+      }
+      return named.filter((_, index) => verdicts[index]);
+    };
+    const settleOutside = async (reference: GraphUnresolvedReference, name: string, outside: Extract<ReceiverMethod, { kind: "outside" }>, referenced = false): Promise<void> => {
+      const spellings = receiverOf(reference.name) === undefined
+        ? [...new Set((writtenAt.get(`${reference.line}:${reference.column + 1}:${name}`) ?? []).map((call) => call.name))]
+        : [reference.name];
+      if (spellings.length === 1) reference = { ...reference, name: spellings[0]! };
+      const kept = outside.exact === true ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
+      if (kept === "open") return void cuts.push(unresolvedAt(reference, membersNamed(name, reference.file)));
+      const held = outside.exact !== true && (await Promise.all(spellings.map(async (spelling) => {
+        const receiver = receiverOf(spelling);
+        return receiver !== undefined && await holdsFunctionValue(reference, receiver, name);
+      }))).some(Boolean);
+      if (kept.length > 0 || held || (outside.exact !== true && outside.noFunctionValue !== true)) return void cuts.push(unresolvedAt(reference, kept));
+      if (referenced) return;
+      const leaf: ExternalCall = outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
+      await leafUnlessReplaced(leaf, outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cuts.push(unresolvedAt(reference, [])));
     };
     /**
      * A construction the receiver reading settles as one the language supplies, of the class at the place it names:
@@ -705,7 +735,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     /** A reference only its declared type settles, such as `T::new`, runs nothing in the repository when the reading answers generated code. */
     const referencedRead = await bindings.bindCalls(references.map((reference) => ({ body: node, reference })), signal);
     const pendingReferences = referencedRead.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
-    const answered = pendingReferences.length === 0 ? [] : (await bindings.receiverMethods(pendingReferences.map(receiverSiteOf), signal)).map(unprovenOutside);
+    const answered = pendingReferences.length === 0 ? [] : await bindings.receiverMethods(pendingReferences.map(receiverSiteOf), signal);
     let nextAnswer = 0;
     for (const [index, reference] of references.entries()) {
       const read = referencedRead[index]!;
@@ -714,6 +744,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         continue;
       }
       const answer = read.kind === "declared" ? answered[nextAnswer++] : undefined;
+      if (answer?.kind === "outside") { await settleOutside(reference, read.kind === "declared" ? read.member : reference.name, answer, true); continue; }
       if (answer?.kind === "generated") continue;
       if (answer?.kind === "supplied") {
         await suppliedAt(answer, reference, "reference", true);
@@ -762,7 +793,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const found = read.map(executed);
     const formOf = (index: number): DeclaredBinding["form"] => (index < placedCalls.length ? "member" : typed[index - placedCalls.length]!.declared?.form ?? "member");
     const causes = read.map((answer, index) => causeOfReading(answer, formOf(index)));
-    const thisCalls = new Set(((await reconciled.ownedIn(node.file)).get(node.id) ?? []).filter((call) => isThisCall(call.name)).map((call) => `${call.line}:${call.column}`));
+    const thisCalls = new Set(ownedCalls.filter((call) => isThisCall(call.name)).map((call) => `${call.line}:${call.column}`));
     const causeOf = new Map(placedCalls.map((followed, index) => [followed, causes[index]]));
     const receivers = new Map(placedCalls.map((followed, index): [FollowedEdge, ReceiverMethod] => [followed, found[index] ?? { kind: "unknown" }]));
     for (const [index, followed] of [...called, ...passed].entries()) {
@@ -772,6 +803,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const value = index >= called.length;
       if (verdict.kind === "keep" || verdict.kind === "redirect") {
         const receiver = value ? undefined : receivers.get(followed);
+        if (receiver?.kind === "outside") { await settleOutside({ from: node.id, file: node.file, line: edge.line!, column: edge.column!, kind: edge.kind, name: target.name, candidates: [] }, target.name, receiver); continue; }
         const proven = receiver?.kind === "method" ? (placedMethod(receiver, CALLABLE_KINDS) ?? placedMember(store, receiver, target.name, MEMBER_KINDS, target)) : undefined;
         if (receiver?.kind === "generated") continue;
         if (receiver?.kind === "supplied") {
@@ -804,6 +836,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     for (const [index, { reference, name, named, declared }] of typed.entries()) {
       const receiver = found[placedCalls.length + index];
       const cause = causes[placedCalls.length + index]!;
+      if (receiver?.kind === "outside") { await settleOutside(reference, name, receiver); continue; }
       if (receiver?.kind === "generated") continue;
       if (receiver?.kind === "supplied") {
         if (reference.kind === "instantiates") await suppliedAt(receiver, reference, "call");

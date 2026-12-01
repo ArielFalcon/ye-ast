@@ -74,7 +74,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  */
 export async function keptByFile<S extends { file: string }, A>(
   kept: KeptReads,
-  reading: { slot: string; parser: () => Promise<JavaParser>; sources: readonly SourceFile[]; build: ProjectBuild; over: ReadOver },
+  reading: { slot: string; parser: () => Promise<JavaParser>; sources: readonly SourceFile[]; build: ProjectBuild; over: ReadOver; subject?: (path: string) => Readonly<Record<string, string>> },
   sites: readonly S[],
   placeOf: (site: S) => string,
   unknown: A,
@@ -88,7 +88,7 @@ export async function keptByFile<S extends { file: string }, A>(
     const content = index.answer(questions.file(path));
     if (content === "") continue;
     const places = [...new Map(entries.map(([, site]) => [placeOf(site), site])).entries()].sort(([a], [b]) => byText(a, b));
-    const subject = { path, content, places: places.map(([place]) => place), generatesInterfaces: reading.build.generatesInterfaces === true };
+    const subject = { path, content, places: places.map(([place]) => place), generatesInterfaces: reading.build.generatesInterfaces === true, ...reading.subject?.(path) };
     const answers = await kept.facts.ofReads(reading.slot, subject, index, (record) => recordedReading(index, projectOf, record, (read) => derive(read, places.map(([, site]) => site))), "request");
     const at = new Map(places.map(([place], position) => [place, position]));
     for (const [position, site] of entries) results[position] = answers[at.get(placeOf(site))!]!;

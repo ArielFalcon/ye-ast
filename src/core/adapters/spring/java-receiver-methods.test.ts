@@ -608,6 +608,22 @@ async function outsideOf(sources: readonly SourceFile[], source: SourceFile, lin
 const API = java("Api.java", ["package app;", "", "public class Api {", "  public String get(String key) { return key; }", "  public static String make(String key) { return key; }", "}"]);
 const types = (...listed: string[]): OutsideSupertypes => ({ kind: "types", types: listed, root: "java.lang.Object" });
 
+test("outside supertypes carry their complete library closure only when every type is held", async () => {
+  const shelf = java("Shelf.java", ["package app;", "", "class Shelf implements java.util.function.Supplier<String> {", "  public String get() { return null; }", "}"]);
+  const site = [{ file: shelf.path, start: 4, name: "get" }];
+  const read = (libraries?: ReturnType<typeof librariesOf>) => createJavaNameBindings(createJavaParser, [shelf], undefined, undefined, undefined, [], libraries).outsideSupertypes!(site);
+  assert.deepEqual(await read(), [types("java.util.function.Supplier")]);
+  assert.deepEqual(await read(librariesOf()), [{ ...types("java.util.function.Supplier"), closure: ["java.util.function.Supplier"] }]);
+  assert.deepEqual(await read(librariesOf({})), [types("java.util.function.Supplier")]);
+  const list = java("Shelf.java", ["package app;", "", "abstract class Shelf implements java.util.List<String> {", "  public String get(int index) { return null; }", "}"]);
+  const listSite = [{ file: list.path, start: 4, name: "get" }];
+  const listRead = (libraries: ReturnType<typeof librariesOf>) => createJavaNameBindings(createJavaParser, [list], undefined, undefined, undefined, [], libraries).outsideSupertypes!(listSite);
+  assert.deepEqual(await listRead(librariesOf()), [{ ...types("java.util.List"), closure: ["java.lang.Iterable", "java.util.Collection", "java.util.List"] }]);
+  const missingParent = jdkTypes();
+  delete missingParent["java.util.Collection"];
+  assert.deepEqual(await listRead(librariesOf(missingParent)), [types("java.util.List")]);
+});
+
 test("the outside supertypes of a method's owner and every type below it are listed by qualified name, a memberless platform interface left out, and a static method takes no receiver (ADR-0079 decision 6)", async () => {
   const map = java("MyMap.java", ["package app;", "", "import java.util.HashMap;", "", "public class MyMap extends HashMap<String, String> {", "  public String get(Object key) { return \"\"; }", "}"]);
   const sub = java("Sub.java", ["package app;", "", "public class Sub extends Api implements java.util.function.Supplier<String>, java.io.Serializable {", "  public String get() { return \"\"; }", "}"]);

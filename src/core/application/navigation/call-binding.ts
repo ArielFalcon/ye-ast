@@ -419,7 +419,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
         outsideOf.set(symbol.id, answer);
       }
       const found = await answer;
-      return found.kind === "unknown" || (found.static !== true && (found.types.length > 0 || type === found.root));
+      return found.kind === "unknown" || (found.static !== true && (type === found.root || (found.closure === undefined ? found.types.length > 0 : found.closure.includes(type))));
     }));
     return runs.includes(true);
   }

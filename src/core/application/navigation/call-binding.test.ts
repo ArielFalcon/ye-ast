@@ -338,6 +338,13 @@ test("a declaration may run under an outside type unless its pack proves it stat
   assert.equal((await mayRun("java.util.Map", undefined)).runs, true);
 });
 
+test("a complete outside supertype closure excludes unrelated receiver types", async () => {
+  const answer: OutsideSupertypes = { kind: "types", types: ["java.util.function.Supplier"], root: "java.lang.Object", closure: ["java.util.function.Supplier"] };
+  assert.equal((await mayRun("java.util.Map", answer)).runs, false);
+  assert.equal((await mayRun("java.util.function.Supplier", answer)).runs, true);
+  assert.equal((await mayRun("java.lang.Object", answer)).runs, true);
+});
+
 test("a declaration its pack excludes may still run under an outside type while a homonym of its file that shares its anchor may", async () => {
   const types = (...listed: string[]): OutsideSupertypes => ({ kind: "types", types: listed, root: "java.lang.Object" });
 
