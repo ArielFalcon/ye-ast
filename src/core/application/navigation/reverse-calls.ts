@@ -122,7 +122,7 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
   async function bindAll(calls: readonly UnboundCall[], signal?: AbortSignal): Promise<readonly ReadBinding[]> {
     const read = await bindings.bindCalls(calls, signal);
     const pending = read.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
-    const found = pending.length === 0 ? [] : await origins.receiverMethods(pending.map(receiverSiteOf), signal);
+    const found = pending.length === 0 ? [] : await bindings.receiverMethods(pending.map(receiverSiteOf), signal);
     let next = 0;
     return read.map((binding) => {
       if (binding.kind !== "declared") return { binding, generated: false };

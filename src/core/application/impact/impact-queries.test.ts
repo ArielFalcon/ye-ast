@@ -846,6 +846,20 @@ test("a requested symbol seeds the walk with the basis requested, and the value 
   assert.deepEqual(answer.snapshot, { repo: "repo", kind: "sha", sha: HEAD });
 });
 
+test("a repository-wide receiver cause makes callers partial while retaining the edge", async () => {
+  const target = "src/Target.java";
+  const caller = "src/Caller.java";
+  const nodes = [fakeNode("save", "method", target, 1, 3), fakeNode("run", "method", caller, 1, 3)];
+  const edges: FakeEdge[] = [{ from: "run", to: "save", kind: "calls", line: 2, column: 4 }];
+  const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3, reach: "repository" as const };
+  const importOrigins: ImportOriginsReader = (sources) => ({ ...origins(() => undefined)(sources), receiverMethods: async (sites) => sites.map(() => ({ kind: "unproven" as const, repositoryWide: true as const, causes: [cause] })) });
+  const answer = callersFact(await setup({ nodes, edges, exports: listingOf([target, caller]), sources: [{ path: caller, content: "class Caller {\n void run() { save(); }\n}" }], importOrigins, written: { [caller]: [{ kind: "calls", line: 2, column: 5, name: "save", callee: "save", owners: [] }] } }).callers({ targets: [{ file: target, symbol: "save" }] }));
+  assert.equal(answer.status, "partial");
+  if (answer.status !== "partial") return;
+  assert.deepEqual(answer.value.symbols.map(({ symbol }) => symbol), ["save", "run"]);
+  assert.deepEqual(answer.cuts.filter(({ subReason }) => subReason === "repository-wide"), [{ kind: "unresolved-link", at: ["src/Broken.java:3"], reason: "receiver-unproven", subReason: "repository-wide", cause: ["src/Broken.java:3 unparsed-source"], reach: { kind: "anything", runtime: "java" } }]);
+});
+
 test("a call the index resolved into an edge of another kind is still a reference whose name tail a reached declaration matches", async () => {
   const nodes = [fakeNode("navigate", "method", "src/B.ts", 1, 3, "navigate"), fakeNode("open", "method", "src/A.ts", 5, 9, "open"), fakeNode("route", "route", "src/routes.ts", 1, 1, "route")];
   const edges: FakeEdge[] = [{ from: "open", to: "route", kind: "navigates", line: 7, column: 4, resolvedFrom: { name: "this.router.navigate", kind: "calls" } }];

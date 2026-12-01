@@ -4,7 +4,7 @@ import type { ReceiverBinding } from "../../ports/declared-member-names.port.ts"
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
-import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
@@ -32,8 +32,6 @@ const BINDING_READINGS = {
 } as const;
 const UNKNOWN: ReceiverMethod = { kind: "unknown" };
 const UNPROVEN: ReceiverMethod = { kind: "unproven" };
-/** What every call reads where the strict binding proves nothing over the sources (`provesBinding`). */
-const UNPROVEN_EVERYWHERE: ReceiverMethod = { kind: "unproven", repositoryWide: true };
 const GENERATED: ReceiverMethod = { kind: "generated" };
 /** A class literal is of the platform's class type (JLS 15.8.2). */
 const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class", module: "java.lang" };
@@ -67,7 +65,8 @@ interface ReadFile extends ReceiverSource {
 
 /** Java receiver selection asks the expression-typing owner; declaration selection and runtime dispatch remain separate obligations. */
 export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], facts?: DerivedFacts, hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads): ImportOrigins["receiverMethods"] {
-  const unreadJvm = paths.some(isUncoveredJvmSource);
+  const unreadJvmPaths = paths.filter(isUncoveredJvmSource).toSorted();
+  const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
   const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
   const sourcesByPath = new Map(sources.map((source) => [source.path, source]));
@@ -75,7 +74,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const resolved = async (sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]> => {
     const results: ReceiverMethod[] = sites.map(() => UNKNOWN);
     const analyze = (files: readonly JavaFile[], unparsed: readonly UnparsedSource[], project: JavaProject): readonly ReceiverMethod[] => {
-      const proves = provesBinding(files, project, unparsed, unreadJvm);
+      const causes = bindingReach(files, project, unparsed, paths);
       const byPath = new Map(files.map((file) => [file.path, file]));
       const readFiles = new Map<string, ReadFile>();
       const readFile = (path: string): ReadFile | undefined => {
@@ -93,7 +92,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
         if (signal?.aborted) break;
         const source = readFile(site.file);
         if (source === undefined) continue;
-        results[index] = receiverMethodAt(source.invocations.get(callKey(site.line, site.column, site.member)), source, resolver, proves) ?? UNKNOWN;
+        results[index] = receiverMethodAt(source.invocations.get(callKey(site.line, site.column, site.member)), source, resolver, causes) ?? UNKNOWN;
       }
       return results;
     };
@@ -117,7 +116,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
       const content = index.answer(questions.file(path));
       if (content === "") continue;
       const places = sortedPlaces(entries.map(([, site]) => site));
-      const subject = { path, content, sites: places, generatesInterfaces: build.generatesInterfaces === true, generated };
+      const subject = { path, content, sites: places, generatesInterfaces: build.generatesInterfaces === true, generated, unreadJvmPaths };
       const placeIndex = new Map(places.map(([line, column, member], at) => [callKey(line, column, member), at]));
       const readings = await kept.ofReads(SITES_SLOT, subject, index, async (record) => {
         const { project, files } = await projectOf();
@@ -127,14 +126,20 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           return answer;
         };
         return project.reading((question) => void asked(question), () => {
-          const proves = provesFromIndex(project, asked, (at) => files.get(at));
+          const unread = index.unread();
+          asked(questions.unread());
+          for (const { path: unreadPath } of unread) asked(questions.file(unreadPath));
+          const marked = [...JSON.parse(asked(questions.marked("call-rewriting"))) as string[], ...JSON.parse(asked(questions.marked("dynamic-implementation"))) as string[]];
+          const markedFiles = [...new Set(marked)].flatMap((at) => { asked(questions.file(at)); return files.get(at) ?? []; });
+          const unparsed = unread.flatMap(({ path: unreadPath, state }) => state.state === "unparsed" || state.state === "declarations-only" ? [{ path: unreadPath, line: state.line }] : []);
+          const causes = bindingReach(markedFiles, project, unparsed, paths);
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file, sourcesByPath.get(path), kept);
           const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept));
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
-            return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, proves) ?? UNKNOWN;
+            return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, causes) ?? UNKNOWN;
           });
         });
       }, "request");
@@ -179,12 +184,30 @@ function sortedPlaces(sites: readonly ReceiverCallSite[]): [line: number, column
 type Resolver = ReturnType<typeof createResolver>;
 
 /** What the invocations that start at a place read: their one reading, or unproven where they differ; none where no invocation starts there. */
-function receiverMethodAt(invocations: readonly Node[] | undefined, source: ReadFile, resolver: Resolver, proves: boolean): ReceiverMethod | undefined {
+function receiverMethodAt(invocations: readonly Node[] | undefined, source: ReadFile, resolver: Resolver, causes: readonly UnprovenCause[]): ReceiverMethod | undefined {
+  const proves = causes.length === 0;
   const readings = (invocations ?? []).map((invocation) => receiverMethodOf(invocation, source, resolver, proves));
   const [first] = readings;
   if (first === undefined) return undefined;
   const reading = readings.every((each) => sameReading(each, first)) ? first : UNPROVEN;
-  return !proves && reading.kind === "unproven" ? UNPROVEN_EVERYWHERE : reading;
+  return !proves && reading.kind === "unproven" ? { kind: "unproven", repositoryWide: true, causes } : reading;
+}
+
+function bindingReach(files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], paths: readonly string[]): readonly UnprovenCause[] {
+  const causes: UnprovenCause[] = [
+    ...unparsed.map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
+    ...paths.filter(isUncoveredJvmSource).map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1, reach: "repository" })),
+    ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1, reach: "repository" })),
+  ];
+  for (const file of files) {
+    const pending = [file.root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (namesDynamicImplementation(node, file, project)) causes.push({ kind: "dynamic-implementation", path: file.path, line: node.startPosition.row + 1, reach: "repository" });
+      if ((node.type === "marker_annotation" || node.type === "annotation") && CALL_REWRITING_ANNOTATIONS.has(node.childForFieldName("name")?.text.split(".").at(-1) ?? "")) causes.push({ kind: "call-rewriting", path: file.path, line: node.startPosition.row + 1, reach: "repository" });
+      for (const child of node.namedChildren) if (child !== null) pending.push(child);
+    }
+  }
+  return [...new Map(causes.map((cause) => [JSON.stringify([cause.path, cause.line, cause.kind]), cause])).values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
 }
 
 function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver, proves: boolean): ReceiverMethod {

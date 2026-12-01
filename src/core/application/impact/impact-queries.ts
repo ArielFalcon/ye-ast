@@ -747,6 +747,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     ...summary.filesNotIndexed.map((file) => fileCut("no-extractor", file, "not-indexed")),
     ...selection.withoutSymbols.map((file) => fileCut("no-extractor", file, "no-symbols")),
     ...input.unmodelled.map((file) => fileCut("no-extractor", file, "unmodelled")),
+    ...(targets?.bindings?.causeCuts() ?? []),
   ], reassignedPlaces(reassignedUses ?? []));
   const value: ImpactRead["value"] = {
     cost: walk.cost,

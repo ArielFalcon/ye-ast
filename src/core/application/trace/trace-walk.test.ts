@@ -108,6 +108,7 @@ test("a construction the index left unresolved that the receiver reading answers
     },
     targets: { verdictsOf: async () => [] },
     bindings: {
+      receiverMethods: async (sites: readonly { member: string }[]) => sites.map((site) => (site.member === "Holder" ? { kind: "supplied", file: placed, start: 2, nameLine: 3 } : { kind: "unknown" })),
       bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map(({ reference }) => (reference.name === "Holder" ? { kind: "declared", member: "Holder", form: "bare", call: calls[0] } : { kind: "outside", form: "chain", origin: { kind: "external", module: "library" } })),
       boundCalls: async () => [], namedDeclarations: () => [],
       settleDeclared: () => ({ kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "unproven" }),
@@ -144,6 +145,7 @@ test("a call cut states the cause its binding states, never one its candidate co
     { from: "run", file: use, name: "b.load", kind: "calls", line: 4, column: 4 },
     { from: "run", file: use, name: "handlers[k]", kind: "calls", line: 5, column: 4 },
     { from: "run", file: use, name: "run", kind: "calls", line: 6, column: 4 },
+    { from: "run", file: use, name: "c.load", kind: "calls", line: 7, column: 4 },
   ]);
   const [run] = store.symbolsInFiles([use]);
   const siblingMethod = store.symbolsInFiles([port]).find((node) => node.id === "Sibling.load")!;
@@ -158,6 +160,7 @@ test("a call cut states the cause its binding states, never one its candidate co
         { kind: "unbound", form: "member", candidates: [siblingMethod], attributed: [], cause: "hierarchy-open" },
         { kind: "unbound", form: "computed", candidates: [], attributed: [], cause: "callee-computed" },
         { kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "callee-unbound" },
+        { kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven", unproven: true },
       ],
       boundCalls: async () => [], namedDeclarations: () => [siblingMethod],
     },
@@ -176,6 +179,7 @@ test("a call cut states the cause its binding states, never one its candidate co
     [`${use}:4 b.load`, "receiver-unproven", "hierarchy-open"],
     [`${use}:5 handlers[k]`, "callee-unknown", "callee-computed"],
     [`${use}:6 run`, "callee-unknown", "callee-unbound"],
+    [`${use}:7 c.load`, "receiver-unproven", "unproven"],
   ]);
 });
 
@@ -188,7 +192,7 @@ test("a resolved edge on a parameter receiver is cut as untyped", async () => {
     store, unresolvedIn: () => [],
     origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }), dispatchTargets: async () => [{ kind: "unknown" }], receiverMethods: async () => [{ kind: "unknown" }] },
     targets: { verdictsOf: async () => [{ kind: "drop", root: { kind: "lexical", name: "p" } }] },
-    bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
@@ -208,7 +212,7 @@ test("a binding conflict is cut as a conflict", async () => {
     store, unresolvedIn: () => [],
     origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }) },
     targets: { verdictsOf: async () => [] },
-    bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
@@ -228,7 +232,7 @@ test("an entrypoint does not prove proxy entry and reports all possible advice",
   const input = {
     store, unresolvedIn: () => [],
     origins: { advice: async () => [{ kind: "read", undecided: [`${aspect}:5 advice`, `${aspect}:7 advice`, `${aspect}:9 advice`], unread: [`${aspect}:11 advice`] }] },
-    targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    targets: { verdictsOf: async () => [] }, bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {}, entered: new Set([place.id]),

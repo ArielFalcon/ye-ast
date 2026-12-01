@@ -659,6 +659,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         if (constructors.length !== 1) return void cuts.push(unresolvedAt(reference, constructors.length > 0 ? constructors : [binding.target], "constructor-unsettled"));
         return void children.push(thisMarked(childAt(constructors[0]!, reference.line, reference.column, reference.name, "call"), !instantiated && isThisCall(reference.name)));
       }
+      if ((binding.kind === "receiver" || binding.kind === "unbound") && binding.unproven === true) return void cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", cause ?? causeOfBinding(binding)));
       if (binding.kind === "receiver") return settleReceiver(reference, name, binding.candidates, binding.proof, binding.target, false, () => undefined, binding.declaration);
       if (binding.kind === "outside") {
         const { origin } = binding;
@@ -679,6 +680,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const named = members.length > 0 ? members : [target];
       const proof = await receiverAt(node, reference, target.name, receiver);
       const binding = await bindings.ofReceiver(proof, target.name, named, placeOf(reference));
+      if (binding.unproven === true) {
+        cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", causeOfBinding(binding)));
+        continue;
+      }
       await settleReceiver(reference, target.name, named, proof, binding.target, true, () => void cuts.push(unresolvedAt(reference, named, undefined, "receiver-untyped")), binding.declaration);
     }
     for (const reference of ambiguous) cuts.push(unresolvedAt(reference, [], "unowned"));
@@ -700,7 +705,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     /** A reference only its declared type settles, such as `T::new`, runs nothing in the repository when the reading answers generated code. */
     const referencedRead = await bindings.bindCalls(references.map((reference) => ({ body: node, reference })), signal);
     const pendingReferences = referencedRead.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
-    const answered = pendingReferences.length === 0 ? [] : (await origins.receiverMethods(pendingReferences.map(receiverSiteOf), signal)).map(unprovenOutside);
+    const answered = pendingReferences.length === 0 ? [] : (await bindings.receiverMethods(pendingReferences.map(receiverSiteOf), signal)).map(unprovenOutside);
     let nextAnswer = 0;
     for (const [index, reference] of references.entries()) {
       const read = referencedRead[index]!;
@@ -717,7 +722,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const binding = read.kind === "declared" ? bindings.settleDeclared(read, answer) : read;
       const target = binding.kind === "declaration" || binding.kind === "receiver" ? binding.target : undefined;
       if (target !== undefined) children.push(childAt(target, reference.line, reference.column, reference.name, "reference", true));
-      else cuts.push(callCut(placeAt(node.file, reference.line, reference.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
+      else cuts.push(callCut(placeAt(node.file, reference.line, reference.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
     }
     if (constructed.length > 0) {
       const sites = constructed.map(({ reference, holds }): ResolvedNameSite => ({ file: reference.file, line: holds.line, column: holds.column, kind: "instantiates", name: holds.name }));
@@ -753,7 +758,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       ...placedCalls.map(({ edge, target }) => ({ file: node.file, line: edge.line!, column: edge.column! + 1, member: target.name })),
       ...typed.map(({ reference, name }) => ({ file: reference.file, line: reference.line, column: reference.column + 1, member: name })),
     ];
-    const read = receiverSites.length === 0 ? [] : await origins.receiverMethods(receiverSites, signal);
+    const read = receiverSites.length === 0 ? [] : await bindings.receiverMethods(receiverSites, signal);
     const found = read.map(executed);
     const formOf = (index: number): DeclaredBinding["form"] => (index < placedCalls.length ? "member" : typed[index - placedCalls.length]!.declared?.form ?? "member");
     const causes = read.map((answer, index) => causeOfReading(answer, formOf(index)));
@@ -844,7 +849,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         const root: LeafRoot = binding.origin.kind === "external" ? { module: binding.origin.module } : { path: [binding.origin.name], member: call.callee ?? call.name, open: true };
         if (await isReplaced(root)) body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), [], undefined, "unproven"));
         else body.external.push(binding.origin.kind === "external" ? { kind: "import", module: binding.origin.module, name: call.name } : { kind: "global", name: call.name });
-      } else if (!call.deferred || call.kind === "references") body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
+      } else if (!call.deferred || call.kind === "references") body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
     }
     return body;
   }

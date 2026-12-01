@@ -38,6 +38,30 @@ const cold = async (sources: readonly SourceFile[], sites = SITES) => createJava
 const turn = (facts: ReturnType<typeof rememberingFacts>) => facts.readsOf(SLOT);
 const without = (...files: SourceFile[]) => SOURCES.filter((file) => !files.includes(file));
 
+test("kept receiver causes follow a renamed unread JVM source", async () => {
+  const facts = rememberingFacts();
+  const paths = SOURCES.map(({ path }) => path);
+  const first = await readKept(facts, SOURCES, [SITES[0]!], undefined, { paths: [...paths, "src/A.kt"] });
+  const moved = [...paths, "src/B.kt"];
+  const second = await readKept(facts, SOURCES, [SITES[0]!], undefined, { paths: moved });
+  const fresh = await createJavaNameBindings(createJavaParser, SOURCES, moved).receiverMethods([SITES[0]!]);
+  assert.notDeepEqual(second, first);
+  assert.deepEqual(second, fresh);
+});
+
+test("an unread source and its changed error line invalidate kept receiver causes", async () => {
+  const facts = rememberingFacts();
+  const broken = java("Broken", ["package app;", "", "class Broken {"]);
+  const moved = java("Broken", ["", "package app;", "", "class Broken {"]);
+  const baseline = await readKept(facts, SOURCES, [SITES[0]!]);
+  const first = await readKept(facts, [...SOURCES, broken], [SITES[0]!]);
+  const second = await readKept(facts, [...SOURCES, moved], [SITES[0]!]);
+  assert.notDeepEqual(first, baseline);
+  assert.deepEqual(first, await cold([...SOURCES, broken], [SITES[0]!]));
+  assert.deepEqual(second, await cold([...SOURCES, moved], [SITES[0]!]));
+  assert.notDeepEqual(second, first);
+});
+
 test("the receiver methods kept per file of sites answer the bytes of a read without facts, keyed by the sites asked, and an edit of a file no site read derives none", async () => {
   const facts = rememberingFacts();
   const first = await readKept(facts, SOURCES);

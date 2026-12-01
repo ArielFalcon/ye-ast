@@ -38,6 +38,7 @@ function setup(nodes: readonly FakeNode[], edges: readonly FakeEdge[], written: 
   const bound: string[] = [];
   const counted: string[] = [];
   const bindings = {
+    receiverMethods: async () => receiverMethods,
     bindCalls: async (calls: readonly UnboundCall[]) => calls.map((call) => (bound.push(call.reference.name), bind(call))),
     settleDeclared: (): SettledBinding => ({ kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven" }),
     mayRunUnder: async (_dispatch: unknown, declaration: GraphSymbol) => runsUnderOutside.has(declaration.id),

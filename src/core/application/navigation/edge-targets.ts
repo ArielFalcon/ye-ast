@@ -356,7 +356,7 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
   async function declaredMethodsOf(edges: readonly FollowedEdge[], signal?: AbortSignal): Promise<ReadonlyMap<FollowedEdge, GraphSymbol | OutsideReceiver | UnprovenCall>> {
     const asked = bindings === undefined ? [] : edges.filter(({ edge }) => edge.kind === "calls");
     if (bindings === undefined || asked.length === 0) return new Map();
-    const found = await origins.receiverMethods(asked.map(({ edge, source, target }) => ({ file: source.file, line: edge.line!, column: edge.column! + 1, member: target.name })), signal);
+    const found = await bindings.receiverMethods(asked.map(({ edge, source, target }) => ({ file: source.file, line: edge.line!, column: edge.column! + 1, member: target.name })), signal);
     const methods = new Map<FollowedEdge, GraphSymbol | OutsideReceiver | UnprovenCall>();
     for (const [index, followed] of asked.entries()) {
       const { edge, source, target } = followed;

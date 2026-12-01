@@ -345,6 +345,20 @@ test("a method a type variable's bound names proves no step, for a resolved call
   assert.deepEqual(cutsOf(bound), cutsOf(unproven));
 });
 
+test("repository-wide receiver causes appear once alongside per-call cuts", async () => {
+  const javaUse = "src/Use.java";
+  const javaRepo = "src/Repo.java";
+  const nodes = [fakeNode("Svc", "class", javaUse, 1, 40), fakeNode("run", "method", javaUse, 5, 20), fakeNode("Repo.save", "method", javaRepo, 3, 5, "save"), fakeNode("Repo.find", "method", javaRepo, 11, 13, "find")];
+  const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3, reach: "repository" as const };
+  const answer = { kind: "unproven" as const, repositoryWide: true as const, causes: [cause] };
+  const fact = await factOf({ nodes, notIndexed: [javaUse, javaRepo], edges: [...CONTAINS, call("run", "Repo.save", 9, 4)], unresolved: [{ from: "run", name: "this.repo.find", kind: "calls", file: javaUse, line: 10, column: 4 }], receivers: { save: answer, find: answer } }, [{ file: javaUse, symbol: "run" }]);
+  assert.equal(fact.status, "partial");
+  if (fact.status !== "partial") return;
+  const causes = fact.cuts.filter((cut) => cut.subReason === "repository-wide" && cut.cause?.includes("src/Broken.java:3 unparsed-source"));
+  assert.equal(causes.length, 1);
+  assert.ok(fact.cuts.some((cut) => cut.at.some((place) => place.includes("this.repo.find"))));
+});
+
 test("a body reads its receivers' declared types once, for its resolved calls and its unsettled member calls together, after the edge reading's own read of the resolved ones", async () => {
   const reads: (readonly string[])[] = [];
   const nodes = [SVC, RUN, fakeNode("Repo.save", "method", B, 3, 5, "save"), fakeNode("Repo.find", "method", B, 11, 13, "find")];

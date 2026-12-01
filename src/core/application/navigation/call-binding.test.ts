@@ -14,6 +14,23 @@ import { createGraphNavigation } from "./graph-navigation.ts";
 const USE = "src/use.ts";
 const API = "src/api.ts";
 
+test("receiver readings record repository causes once and exclude call-scoped causes", async () => {
+  const store = fakeCodeGraph([], []);
+  const navigation = createGraphNavigation(store, () => false);
+  const declarations = createDeclarationModel({ store, declarationsIn: async () => [] });
+  const importedDeclarations = async () => new Map();
+  const binder = createCallBinder({ store, navigation, declarations, importedDeclarations, syntaxIn: async () => ({ receiverBindings: new Map(), callees: new Map() }), proofs: async () => ({ fields: [], locals: [] }), callablesIn: async () => [] });
+  const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3, reach: "repository" as const };
+  const callCause = { kind: "dynamic-implementation" as const, path: "src/Proxy.java", line: 4, reach: "call" as const };
+  const origins = { receiverMethods: async () => [{ kind: "unproven", repositoryWide: true, causes: [cause, cause] }, { kind: "unproven", causes: [callCause] }] } as unknown as ImportOrigins;
+  const bindings = createCallBindings({ store, navigation, declarations, binder, importedDeclarations, origins });
+  assert.deepEqual(bindings.causeCuts(), []);
+  const sites = [{ file: USE, line: 1, column: 1, member: "load" }];
+  await bindings.receiverMethods(sites);
+  await bindings.receiverMethods(sites);
+  assert.deepEqual(bindings.causeCuts(), [{ kind: "unresolved-link", at: ["src/Broken.java:3"], reason: "receiver-unproven", subReason: "repository-wide", cause: ["src/Broken.java:3 unparsed-source"], reach: { kind: "anything", runtime: "java" } }]);
+});
+
 test("a proven syntax-only holder binds through the shared model without inventing an index target", async () => {
   const store = fakeCodeGraph([], []);
   const navigation = createGraphNavigation(store, () => false);
@@ -213,6 +230,16 @@ test("an unproven receiver names the candidates its owner read, never the reposi
   assert.equal(binding.target, undefined);
   assert.deepEqual(binding.candidates.map(({ id }) => id), ["load3"]);
   assert.deepEqual(binding.attributed.map(({ id }) => id), ["load3"]);
+});
+
+test("an unproven receiver without owner candidates does not substitute members by name", async () => {
+  const [unproven] = await bound({ ...nominalReceiver(), receivers: { load: { kind: "unproven" } } }, "run", PORT_CALL);
+  const binding = asReceiver(unproven!);
+  assert.deepEqual(binding.candidates, []);
+  assert.deepEqual(binding.attributed, []);
+  assert.equal(binding.unproven, true);
+  const [unknown] = await bound({ ...nominalReceiver(), receivers: { load: { kind: "unknown" } } }, "run", PORT_CALL);
+  assert.deepEqual(asReceiver(unknown!).candidates.map(({ id }) => id), ["load3", "load4"]);
 });
 
 test("an unsettled receiver's candidates are the members of its type, not the homonyms", async () => {

@@ -1,9 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { declarationUseKey, reassignableCuts, reassignedPlaces, referenceKey, removedDeclarationCuts, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, type UnresolvedUse, type WalkedDeclaration } from "./impact-cuts.ts";
+import { declarationUseKey, reassignableCuts, reassignedPlaces, referenceKey, removedDeclarationCuts, repositoryWideCut, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, type UnresolvedUse, type WalkedDeclaration } from "./impact-cuts.ts";
 import type { Cut } from "../shared/fact.ts";
 
 const SAVE: WalkedDeclaration = { file: "src/Repo.java", name: "save", kind: "method", qualifiedName: "Repo::save" };
+
+test("a repository-wide cut names each cause once in order", () => {
+  const a = { kind: "unparsed-source" as const, path: "src/a/Broken.java", line: 3 };
+  const b = { kind: "unread-source" as const, path: "src/b/Twin.kt", line: 1 };
+  assert.equal(repositoryWideCut([]), undefined);
+  assert.deepEqual(repositoryWideCut([b, a, a]), { kind: "unresolved-link", at: ["src/a/Broken.java:3", "src/b/Twin.kt:1"], reason: "receiver-unproven", subReason: "repository-wide", cause: ["src/a/Broken.java:3 unparsed-source", "src/b/Twin.kt:1 unread-source"], reach: { kind: "anything", runtime: "java" } });
+});
 
 function use(name: string, kind: string, file = "src/Use.java", line = 3): UnresolvedUse {
   return { name, kind, file, line, from: "caller", column: 0 };

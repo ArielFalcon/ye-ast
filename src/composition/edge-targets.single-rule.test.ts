@@ -23,6 +23,8 @@ const RULES: readonly { concept: string; pattern: RegExp; owner: string; pending
   { concept: "the names a reached declaration's calls are looked up by", pattern: /\{ name: chaining\.inherited, files: /, owner: "core/application/navigation/reverse-calls.ts", pending: [] },
   { concept: "the declarations that are classes", pattern: /= \["class", "component"\]/, owner: "core/domain/impact/edge-policy.ts", pending: [] },
   { concept: "the cause a receiver reading's repository-wide flag establishes", pattern: /\.repositoryWide === true/, owner: "core/application/navigation/call-binding.ts", pending: [] },
+  { concept: "the one caller of the receiver reading", pattern: /origins\.receiverMethods\(/, owner: "core/application/navigation/call-binding.ts", pending: [] },
+  { concept: "the declarations a member call may run when its receiver's type is proven", pattern: /binder\.membersAbove\(/, owner: "core/application/navigation/call-binding.ts", pending: [] },
 ];
 
 function sourceFiles(directory: string): string[] {

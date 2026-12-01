@@ -212,6 +212,7 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
             ...handlers.unplaced,
             ...selections.flatMap(({ target, selection }) => (isEntrypointTarget(target) ? unplacedHandlers(handlers.byTarget.get(traceTargetKey(target)) ?? [], selection) : [])),
             ...walk.cuts,
+            ...edgeTargets.bindings.causeCuts(),
             ...effectCuts,
           ];
           const walked: Asserted = { kind: "walk", files: [...new Set([...selections.flatMap(({ target }) => (isEntrypointTarget(target) ? [] : [target.file])), ...steps.map(({ file }) => file)])] };

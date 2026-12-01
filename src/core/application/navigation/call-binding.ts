@@ -1,12 +1,13 @@
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
 import { hasTyping, isChaining } from "../../domain/languages/profiles.ts";
 import { isClassKind } from "../../domain/impact/edge-policy.ts";
+import { placeAt, repositoryWideCut } from "../../domain/impact/impact-cuts.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import { calleeOf, compactSpelling, ownMemberOf, receiverOf } from "../../domain/shared/call-place.ts";
-import { CAPABILITY_ABSENT, type CallCause } from "../../domain/shared/fact.ts";
+import { CAPABILITY_ABSENT, type CallCause, type Cut } from "../../domain/shared/fact.ts";
 import type { CodeGraphReader, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
-import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { CallBinder, CallPlace, ReceiverProof } from "./call-binder.ts";
 import { ownMembersOf, placedBetween, type GraphNavigation } from "./graph-navigation.ts";
 import { indexedDeclaration, type DeclarationModel, type ModelDeclaration } from "./declaration-model.ts";
@@ -42,9 +43,9 @@ type Outside = Extract<ImportOrigin, { kind: "external" | "ambient" }>;
  */
 export type CallBinding =
   | { kind: "declaration"; target: GraphSymbol; link: "own-member" | "chain" | "import" | "file" | "declared-receiver" | "bound-receiver" | "overload" }
-  | { kind: "receiver"; proof: ReceiverProof; target?: GraphSymbol; declaration?: ModelDeclaration; outside?: true; dispatch?: OutsideDispatch; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[] }
+  | { kind: "receiver"; proof: ReceiverProof; target?: GraphSymbol; declaration?: ModelDeclaration; outside?: true; dispatch?: OutsideDispatch; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[]; unproven?: true }
   | { kind: "outside"; form: "bare" | "chain"; origin: Outside }
-  | { kind: "unbound"; form: "own" | "computed" | "bare" | "member" | "chain"; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[]; cause: CallCause }
+  | { kind: "unbound"; form: "own" | "computed" | "bare" | "member" | "chain"; candidates: readonly GraphSymbol[]; attributed: readonly GraphSymbol[]; cause: CallCause; unproven?: true }
   | DeclaredBinding;
 
 /**
@@ -97,10 +98,13 @@ export interface ReceiverMemberAnswer {
   target?: GraphSymbol;
   /** The declarations the receiver's type offers for the member, sorted. */
   candidates: readonly GraphSymbol[];
+  unproven?: true;
 }
 
 /** The one owner of what a call the index left without a target binds to, for every family (ADR-0041 decisions 1 and 4). */
 export interface CallBindings {
+  receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]>;
+  causeCuts(): readonly Cut[];
   /** One binding per call, in the order given; the reads each link needs are made once for all of them, save the receiver methods a `declared` binding waits on. */
   bindCalls(calls: readonly BindingCall[], signal?: AbortSignal): Promise<readonly CallBinding[]>;
   /** What the method a `declared` binding's receiver reading names settles it to. */
@@ -175,6 +179,14 @@ export function causeOfBinding(binding: Extract<CallBinding, { kind: "unbound" |
 }
 
 export function createCallBindings({ store, navigation, origins, binder, declarations, importedDeclarations, inScope = () => true }: CallBindingsDeps): CallBindings {
+  const recorded = new Map<string, UnprovenCause>();
+  async function receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]> {
+    const answers = await origins.receiverMethods(sites, signal);
+    for (const answer of answers) if (answer.kind === "unproven" && answer.repositoryWide === true) {
+      for (const cause of answer.causes ?? []) if (cause.reach === "repository") recorded.set(placeAt(cause.path, cause.line, cause.kind), cause);
+    }
+    return answers;
+  }
   const named = new Map<string, readonly GraphSymbol[]>();
   function namedDeclarations(name: string, from: string, values = false): readonly GraphSymbol[] {
     let found = named.get(name);
@@ -221,7 +233,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     const typed = async (type: GraphSymbol | undefined, holder?: SymbolRef) => {
       if (type !== undefined) {
         const answer = await memberOfReceiver(type, name, place);
-        return { candidates: answer.candidates, ...(answer.target === undefined ? { attributed: answer.candidates } : { target: answer.target, attributed: [] }) };
+        return { candidates: answer.candidates, ...(answer.unproven === true ? { unproven: true as const } : {}), ...(answer.target === undefined ? { attributed: answer.candidates } : { target: answer.target, attributed: [] }) };
       }
       if (holder === undefined) return { attributed: [] };
       const found = (await declarations.select(holder.path, holder.symbol)).filter(({ startLine, endLine }) => holder.line === undefined || startLine <= holder.line && holder.line <= endLine);
@@ -251,12 +263,13 @@ export function createCallBindings({ store, navigation, origins, binder, declara
       const target = await binder.memberOf(type, member, place);
       return { ...(target === undefined ? {} : { target }), candidates: binder.membersAbove(type, member) };
     }
-    const [answered] = await origins.receiverMethods([{ file: place.file, line: place.line, column: place.column, member }]);
+    const [answered] = await receiverMethods([{ file: place.file, line: place.line, column: place.column, member }]);
     if (answered?.kind === "method") {
       const target = placed(answered.file, answered.start, answered.nameLine);
       return { ...(target === undefined ? {} : { target }), candidates: binder.membersAbove(type, member) };
     }
     const offered = answered?.kind === "unproven" && answered.candidates !== undefined ? answered.candidates.flatMap(({ file, start, nameLine }) => placed(file, start, nameLine) ?? []) : undefined;
+    if (answered?.kind === "unproven" && answered.candidates === undefined) return { candidates: [], unproven: true };
     return { candidates: offered ?? binder.membersAbove(type, member) };
   }
 
@@ -307,7 +320,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
       }
     }
     if (unplaced.length > 0) {
-      const found = await origins.receiverMethods(unplaced.map(({ index, member }) => receiverSiteOf({ kind: "declared", member, form: "member", call: calls[index]! })), signal);
+      const found = await receiverMethods(unplaced.map(({ index, member }) => receiverSiteOf({ kind: "declared", member, form: "member", call: calls[index]! })), signal);
       for (const [k, { index }] of unplaced.entries()) {
         const answer = found[k];
         const binding = bindings[index];
@@ -370,11 +383,11 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     if (target !== undefined) return { kind: "declaration", target, link: form === "chain" ? "chain" : method?.kind === "method" && method.bound === true ? "bound-receiver" : "declared-receiver" };
     if (form === "chain") {
       const constructors = chainedConstructors(call.body, member);
-      return method?.kind === "unproven" ? { kind: "unbound", form, candidates: constructors, attributed: constructors, cause: causeOfReading(answered, form) } : implicitConstructor(call.body, member) ?? { kind: "unbound", form, candidates: [], attributed: [], cause: causeOfReading(answered, form) };
+      return method?.kind === "unproven" ? { kind: "unbound", form, candidates: constructors, attributed: constructors, cause: causeOfReading(answered, form), unproven: true } : implicitConstructor(call.body, member) ?? { kind: "unbound", form, candidates: [], attributed: [], cause: causeOfReading(answered, form) };
     }
     const offered = method?.kind === "unproven" && method.candidates !== undefined ? method.candidates.flatMap(({ file, start, nameLine }) => placed(file, start, nameLine) ?? []) : undefined;
     const candidates = offered ?? namedDeclarations(member, call.reference.file, form === "member");
-    return { kind: "unbound", form, candidates, attributed: offered ?? (form === "bare" ? candidates.filter((candidate) => candidate.file === call.reference.file) : []), cause: causeOfReading(answered, form) };
+    return { kind: "unbound", form, candidates, attributed: offered ?? (form === "bare" ? candidates.filter((candidate) => candidate.file === call.reference.file) : []), cause: causeOfReading(answered, form), ...(method?.kind === "unproven" ? { unproven: true } : {}) };
   }
 
   /** A chaining call to a repository class that declares no constructor runs its implicit one: the class itself. */
@@ -441,6 +454,8 @@ export function createCallBindings({ store, navigation, origins, binder, declara
   }
 
   return {
+    receiverMethods,
+    causeCuts: () => { const cut = repositoryWideCut([...recorded.values()]); return cut === undefined ? [] : [cut]; },
     bindCalls,
     settleDeclared,
     namedDeclarations,
@@ -451,7 +466,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     async boundCalls(calls, signal) {
       const bound = await bindCalls(calls, signal);
       const pending = bound.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
-      const found = pending.length === 0 ? [] : await origins.receiverMethods(pending.map(receiverSiteOf), signal);
+      const found = pending.length === 0 ? [] : await receiverMethods(pending.map(receiverSiteOf), signal);
       let next = 0;
       return bound.map((binding) => (binding.kind === "declared" ? settleDeclared(binding, found[next++]) : binding));
     },

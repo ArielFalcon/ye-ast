@@ -186,6 +186,7 @@ export const FUNCTION_VALUE_AWAITS_JDK = "function-value-undeclared-jdk";
 export const CUT_CAUSES = [
   "advice", "annotation", "outside-supertype", "dynamic-implementation", "unsettled-supertype", "unplaced-class",
   "function-value", FUNCTION_VALUE_AWAITS_JDK, "other-type", "no-single-body", "reassignment",
+  "unparsed-source", "unread-source", "unreadable-declaration", "call-rewriting",
 ] as const;
 export type CutCause = (typeof CUT_CAUSES)[number];
 

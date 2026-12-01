@@ -5,7 +5,7 @@ import { JAVA_PROFILE, profileOf } from "../languages/profiles.ts";
 import { compactSpelling, nameTail, withoutTypeArguments } from "../shared/call-place.ts";
 import type { ReassignedMemberUseOrigin } from "../relations/member-use.ts";
 import { compareText } from "../shared/code-node.ts";
-import { CAPABILITY_ABSENT, type Cut, type CutReach, type CutReason } from "../shared/fact.ts";
+import { CAPABILITY_ABSENT, type Cut, type CutCause, type CutReach, type CutReason } from "../shared/fact.ts";
 
 /** A reference the index could not resolve to a declaration. */
 export interface UnresolvedUse {
@@ -70,6 +70,11 @@ export function declarationAnchor(file: string, name: string): string {
 /** An entry of a `Cut.at` after its lead: a line of a file, followed by the reason it is named when there is one. */
 export function placeAt(file: string, line: number, reason?: string): string {
   return reason === undefined ? `${file}:${line}` : `${file}:${line} ${reason}`;
+}
+
+export function repositoryWideCut(causes: readonly { kind: CutCause; path: string; line: number }[]): Cut | undefined {
+  if (causes.length === 0) return undefined;
+  return { kind: "unresolved-link", at: [...new Set(causes.map(({ path, line }) => placeAt(path, line)))].sort(compareText), reason: "receiver-unproven", subReason: "repository-wide", cause: [...new Set(causes.map(({ path, line, kind }) => placeAt(path, line, kind)))].sort(compareText), reach: { kind: "anything", runtime: "java" } };
 }
 
 /** Exact raw graph occurrence; missing or invalid coordinates cannot support a proof. */

@@ -1,6 +1,6 @@
 import type { RootOrigin } from "../domain/impact/edge-policy.ts";
 import type { ImportOrigin } from "../domain/relations/resolved-reference.ts";
-import type { CAPABILITY_ABSENT, DispatchUnknownReason, Finding } from "../domain/shared/fact.ts";
+import type { CAPABILITY_ABSENT, CutCause, DispatchUnknownReason, Finding } from "../domain/shared/fact.ts";
 import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 import type { LibraryReading } from "./library-signatures.port.ts";
@@ -303,6 +303,16 @@ export type ArgumentCount = { kind: "count"; count: number } | { kind: "unknown"
  */
 export type AcceptedCounts = { kind: "counts"; count: number; upward?: true } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
+/** How far a cause of an unproven reading reaches. */
+export type UnprovenReach = "repository" | "call";
+/** A cause of an unproven reading, at a repository-relative path and 1-based line. */
+export interface UnprovenCause {
+  kind: Extract<CutCause, "unparsed-source" | "unread-source" | "unreadable-declaration" | "dynamic-implementation" | "call-rewriting">;
+  path: string;
+  line: number;
+  reach: UnprovenReach;
+}
+
 /**
  * The method declaration a call names, by its file and the 1-based lines from its first token to its name; `unproven`
  * when its value or declared repository receiver has no settled member, so no index edge proves a step; `unknown`
@@ -320,9 +330,9 @@ export type ReceiverMethod =
    * the repository, so a member that type declares may be the one the call binds, whatever the candidates are.
    * `repositoryWide`: the reading proves no call of the
    * repository (a source it does not read, a dynamic implementation, a call-rewriting annotation), so this answer says
-   * nothing of this call in particular.
+   * nothing of this call in particular; `causes` names why.
    */
-  | { kind: "unproven"; candidates?: readonly MethodPlace[]; open?: true; repositoryWide?: true }
+  | { kind: "unproven"; candidates?: readonly MethodPlace[]; open?: true; repositoryWide?: true; causes?: readonly UnprovenCause[] }
   | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT }
   /**
    * A member that no source declares and a record or a processor annotation on the receiver's class adds (an accessor, a
