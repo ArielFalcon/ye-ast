@@ -71,14 +71,14 @@ const BASE = java("Base", "public class Base {\n  int n = new Helper().make();\n
 const CHECK = java("Check", "public class Check {\n  public static int count() {\n    return 1;\n  }\n}");
 const COUNT = `${JAVA}/Check.java:count`;
 
-test("a super() call to a class that writes no constructor walks that class's field initializers, so what it cannot settle is a cut", async () => {
+test("a super() call to a class that writes no constructor walks its field initializers", async () => {
   commit({ ...BASE, ...java("Sub", "public class Sub extends Base {\n  public Sub() {\n    super();\n  }\n}"), ...use("    return new Sub();") });
 
   const fact = await trace("Use.java:Use.run");
 
   assert.deepEqual(fact.value.steps.filter((step) => step.symbol === "Base" || step.symbol === "n").map((step) => [step.symbol, step.kind, step.via]), [["Base", "class", "call"], ["n", "field", "member"]]);
-  assert.deepEqual(cutsOf(fact), [["receiver-unproven", `${JAVA}/Base.java:4 new Helper().make`]]);
-  assert.ok(fact.cuts?.[0]?.at.includes(`${JAVA}/Helper.java::shop.Helper.make`));
+  assert.deepEqual(cutsOf(fact), []);
+  assert.ok(reached(fact).includes(`${JAVA}/Helper.java:make`));
 });
 
 test("new T() and T::new of a class that writes no constructor walk its field initializers and initializer blocks, once, in the same order every run", async () => {

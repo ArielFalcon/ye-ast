@@ -6,7 +6,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import { ancestorsOf, readHierarchy } from "./java-dispatch-targets.ts";
 import { createExpressionTyping, EXPRESSION_KINDS, type JavaExpressionType, type JavaType } from "./java-expression-types.ts";
-import { librariesOf } from "./java-library.testing.ts";
+import { jdkTypes, librariesOf } from "./java-library.testing.ts";
 import { withJavaSources } from "./java-project.ts";
 import { createJavaProject, type JavaFile } from "./java-symbols.ts";
 
@@ -121,6 +121,22 @@ test("an expression's type is a repository type, a library type with its argumen
     basis: "named",
     args: [{ kind: "library", fqn: "java.lang.String", basis: "named" }],
   });
+});
+
+test("a field read past a proven library type is not itself a type name without signatures", async () => {
+  const use = java("Use.java", [
+    "package app;", "import java.lang.System;", "import lib.lowercase;", "class Use {",
+    " void run() { System.out.println(1); java.lang.System.out.println(2); lowercase.field.call(); org.lib.Type.field.call(); java.util.Map.Entry.comparingByKey(); }", "}",
+  ]);
+  for (const expression of ["System.out", "java.lang.System.out", "lowercase.field"]) {
+    assert.deepEqual(await typeAt([use], expression), { kind: "unknown", cause: "signatures-absent" });
+  }
+  assert.equal((await typeAt([use], "org.lib.Type.field") as { kind: string }).kind, "unknown");
+  assert.deepEqual(await typeAt([use], "java.lang.System"), { kind: "type-name", names: { kind: "library", fqn: "java.lang.System", basis: "named" } });
+  const types = jdkTypes();
+  types["java.util.Map"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [] };
+  types["java.util.Map.Entry"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [] };
+  assert.deepEqual(await typeAt([use], "java.util.Map.Entry", librariesOf(types)), { kind: "type-name", names: { kind: "library", fqn: "java.util.Map.Entry", basis: "declared-jdk" } });
 });
 
 const SUBTYPES = [

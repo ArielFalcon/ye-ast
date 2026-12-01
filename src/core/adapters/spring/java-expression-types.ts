@@ -614,7 +614,13 @@ function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: Java
         return fieldOn(sources, receiver.names, name) ?? unknown("member-unsettled");
       }
       const type = writtenTypeOf(sources, expression, file);
-      if (type.kind === "repository" || type.kind === "library") return { kind: "type-name", names: type };
+      if (type.kind === "repository") return { kind: "type-name", names: type };
+      if (type.kind === "library") {
+        const pieces = type.fqn.split(".");
+        const name = pieces.pop();
+        const knownType = [...file.singleImports.values()].includes(type.fqn) || signaturesOf(sources, file)?.typeOf(type.fqn) !== undefined || (name !== undefined && PLATFORM_TYPE_NAMES.get(pieces.join("."))?.has(name) === true);
+        if (knownType) return { kind: "type-name", names: type };
+      }
       return receiver.kind === "unknown" ? receiver : unknown("signatures-absent");
     }
     case "ternary_expression": {

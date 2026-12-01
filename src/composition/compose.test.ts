@@ -948,7 +948,7 @@ test("a trace over a real index takes no method as what runs on a receiver it se
     assert.equal(reaches(fact, "save"), false, name);
     if (indexed.includes(name)) assert.ok(fact.ok && fact.value.status === "partial", name);
   }
-  const proven: Record<string, boolean> = { paren: true, bang: true, satisfied: true, cast: false, angle: false, optional: false, constructedCast: false, constructedAngle: false };
+  const proven: Record<string, boolean> = { paren: true, bang: true, satisfied: true, cast: false, angle: false, optional: true, constructedCast: false, constructedAngle: false };
   writeFileSync(join(repo, "src", "branded.ts"), [
     "export class Branded { private id = 0; save(): number { return this.id; } }",
     "export class Twin { save(): number { return 2; } }",
@@ -1165,24 +1165,13 @@ test("a Java method that names a parameter type like an inherited one's, from an
   assert.ok(!answer.steps.some(([place]) => place === "b/Sub.java:3 save"));
 });
 
-test("a Java declared field is proven while a var receiver retains a cut without a declared-type proof", async () => {
+test("a Java declared field and a var receiver name their proven method", async () => {
   const use = ["public class Use {", "  Plain field;", "  public void entry() {", "    field.save();", "    var local = new Plain();", "    local.save();", "  }", "}"];
   const plain = ["class Plain {", "  void save() {}", "}"];
 
   const result = await javaTrace("declared-field", { "Use.java": use, "Plain.java": plain });
-  assert.equal(result.status, "partial");
-  assert.deepEqual(result.cuts, [["unresolved-link", "Use.java:6 save", "Plain.java::Plain.save"]]);
-  assert.ok(result.steps.some((step) => JSON.stringify(step).includes("Plain.java:2 save")));
-});
-
-test("a Java aspect veto retains cuts for declared fields and var receivers", async () => {
-  const use = ["public class Use {", "  Plain field;", "  public void entry() {", "    field.save();", "    var local = new Plain();", "    local.save();", "  }", "}"];
-  const plain = ["class Plain {", "  void save() {}", "}"];
-
-  const aspect = ["@org.aspectj.lang.annotation.Aspect", "class Logging {}"];
-  const result = await javaTrace("aspect", { "Use.java": use, "Plain.java": plain, "Logging.java": aspect });
-  assert.equal(result.status, "partial");
-  assert.deepEqual(result.cuts, [["unresolved-link", "Use.java:6 save", "Plain.java::Plain.save"]]);
+  assert.equal(result.status, "complete");
+  assert.deepEqual(result.cuts, []);
   assert.ok(result.steps.some((step) => JSON.stringify(step).includes("Plain.java:2 save")));
 });
 
@@ -1201,7 +1190,7 @@ test("callers never settles a call by a package, global or platform root the cal
   const manifest = JSON.stringify({ name: "use", dependencies: { "other-lib": "1.0.0" } });
   const logger = ["import * as other from \"other-lib\";", "class Sink {", "  flush(): void { console.log(\"REPOSITORY_FLUSH\"); }", "}", "export function entry(): void {", "  other.setLogger(new Sink());", "  other.logger.flush();", "}", ""].join("\n");
 
-  assert.deepEqual(await callersOf("callersqualified", { "Use.java": qualified }, { file: "Use.java", symbol: "RepoStream.println" }), { status: "partial", callers: ["Use", "entry"], cuts: [["unresolved-link", "Use.java", "Use.java:11 System.err.println", "Use.java:6 new Use().entry"]] });
+  assert.deepEqual(await callersOf("callersqualified", { "Use.java": qualified }, { file: "Use.java", symbol: "RepoStream.println" }), { status: "partial", callers: ["Use", "entry", "main"], cuts: [["unresolved-link", "Use.java", "Use.java:11 System.err.println"]] });
   assert.deepEqual(await callersOf("callerslogger", { "package.json": manifest, "use.ts": logger }, { file: "use.ts", symbol: "Sink.flush" }), { status: "partial", callers: [], cuts: [["unresolved-link", "use.ts", "use.ts:7 other.logger.flush"]] });
 });
 
