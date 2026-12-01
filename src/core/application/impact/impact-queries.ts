@@ -55,7 +55,7 @@ import { ABORTED, factBaseOf, trustOf, withScratch, type CommitExtraction, type 
 import { createHeadReader, preparedLive, withLiveCapture, type FactSpec, type HeadIndex, type HeadReaderDeps, type HeadReading, type Revisioned } from "../snapshot/head-reading.ts";
 import { readImporters, type BoundInto } from "./importers.ts";
 import { inboundEdgesOf } from "./inbound-origins.ts";
-import { removedNotUses } from "./removed-uses.ts";
+import { createOwnerRelation, removedNotUses } from "./removed-uses.ts";
 import type { OriginCalls } from "../navigation/origin-calls.ts";
 import { receiverFitKey, type EdgeCorrections, type InboundEdge, type InboundEdges } from "./inbound-edges.ts";
 import { typedReferencesOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
@@ -487,14 +487,17 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
       const headSources = new Map(headTree.sources.map((source) => [source.path, source.content]));
       const byPath = Map.groupBy(settledChanges.filter((file) => file.removedNames.length > 0), (file) => file.path);
       const validated = new Map<string, ReadonlySet<string>>();
+      const removedOwners = new Map<string, Readonly<Record<string, readonly string[]>>>();
       for (const [path, files] of byPath) {
         if (deps.declarationEvidence === undefined || signal?.aborted || files.some((file) => file.deleted !== files[0]!.deleted)) continue;
         const names = [...new Set(files.flatMap((file) => file.removedNames))];
-        validated.set(path, new Set(deps.declarationEvidence.validate({ path, base: baseSources.get(path), head: headSources.get(path), deleted: files[0]!.deleted, names })));
+        const evidence = { path, base: baseSources.get(path), head: headSources.get(path), deleted: files[0]!.deleted, names };
+        validated.set(path, new Set(deps.declarationEvidence.validate(evidence)));
+        removedOwners.set(path, Object.fromEntries(deps.declarationEvidence.owners(evidence)));
       }
       const validatedChanges = settledChanges.map((file) => {
         const retained = validated.get(file.path);
-        return retained === undefined ? file : { ...file, removedNames: file.removedNames.filter((name) => retained.has(name)) };
+        return retained === undefined ? file : { ...file, removedNames: file.removedNames.filter((name) => retained.has(name)), removedOwners: removedOwners.get(file.path)! };
       });
       const unmodelled = await unmodelledIn(deps, headTree, validatedChanges.filter((file) => !file.deleted).map(({ path }) => path));
       if (signal?.aborted) return ABORTED;
@@ -718,6 +721,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     candidates: removalCandidates(unresolved, selection.removed, knownPlaces, input.proofs?.bound, input.proofs?.localParameters),
     references: unresolved,
     bindings: targets?.bindings,
+    relation: createOwnerRelation(store, new Set(changes.map(({ path }) => path)), (types) => input.reading.unplacedSupertypes(types)),
     store,
     signal: input.signal,
   });

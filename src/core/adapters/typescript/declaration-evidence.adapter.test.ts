@@ -64,3 +64,13 @@ test("a local variable is no declaration, while a class property is one", () => 
   assert.deepEqual(check("class Home { authStore = inject(Store); }", "class Home {}", ["authStore"]), ["authStore"]);
   assert.deepEqual(check("const limit = 3;", "", ["limit"]), ["limit"]);
 });
+
+test("the owners of a removed member are the named types that declared it", () => {
+  const base = "export class Store {\n  error = 1;\n  load() {}\n}\nexport class Panel {\n  error = 2;\n}\n";
+  const head = "export class Store {\n  load() {}\n}\nexport class Panel {\n  error = 2;\n}\n";
+  assert.deepEqual(reader.owners({ path: "src/a.ts", base, head, names: ["error"], deleted: false }), new Map([["error", ["Store"]]]));
+  assert.deepEqual(reader.owners({ path: "src/a.ts", base: "class Store { config!: { error: number } }", head: "class Store { config!: {} }", names: ["error"], deleted: false }), new Map());
+  assert.deepEqual(reader.owners({ path: "src/a.ts", base: "interface Store { config: { error: number } }", head: "interface Store { config: {} }", names: ["error"], deleted: false }), new Map());
+  assert.deepEqual(reader.owners({ path: "src/a.ts", base: "export const state = { error() {} }; class Store { error() {} }", head: "export const state = {}; class Store {}", names: ["error"], deleted: false }), new Map());
+  assert.deepEqual(reader.owners({ path: "src/a.ts", base, head: "class broken {", names: ["error"], deleted: false }), new Map());
+});

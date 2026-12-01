@@ -271,3 +271,10 @@ for (const { name, file, tokens, symbols = SYMBOLS } of FAIL_CLOSED) {
     assert.deepEqual(runWith(file, tokens, symbols).seeds, ALL_TOP_LEVEL.toSorted());
   });
 }
+
+
+test("removed declarations carry owner evidence only when provided", () => {
+  const files = [change("src/Store.ts", { removedNames: ["error", "load"], removedOwners: { error: ["Store"] } })];
+  const selected = selectSeeds(blastRadius("base", files), new Map(), new Map());
+  assert.deepEqual(selected.removed, [{ file: "src/Store.ts", name: "error", owners: ["Store"] }, { file: "src/Store.ts", name: "load" }]);
+});

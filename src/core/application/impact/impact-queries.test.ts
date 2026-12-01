@@ -1950,7 +1950,7 @@ test("change query uses declaration evidence only for removed candidates without
   const unresolved = ["effect", "save"].map((name, index) => ({ from: "use", name, kind: "calls", file: "src/use.ts", line: index + 1 }));
   const setupOptions = { changes, unresolved, exports: { [HEAD]: { files: [{ path: "src/use.ts", blob: "1", written: true }], skipped: [] } }, nodes: [fakeNode("use", "function", "src/use.ts", 1, 3)], snapshotSources: { [FORK]: [{ path, content: "before" }], [HEAD]: [{ path, content: "after" }] } };
   const baseline = fact(await setup(setupOptions).ask());
-  const answer = fact(await setup({ ...setupOptions, declarationEvidence: { validate: (input) => {
+  const answer = fact(await setup({ ...setupOptions, declarationEvidence: { owners: () => new Map(), validate: (input) => {
     assert.deepEqual(input, { path, base: "before", head: "after", deleted: false, names: ["effect", "save"] });
     return ["save", "not-a-candidate"];
   } } }).ask());
@@ -1970,7 +1970,7 @@ test("cancellation during declaration validation stops the query and closes the 
   const query = setup({
     changes: { ok: true, value: [change("src/a.ts", { removedNames: ["save"] })] },
     signal: controller.signal,
-    declarationEvidence: { validate: ({ names }) => { controller.abort(); return names; } },
+    declarationEvidence: { owners: () => new Map(), validate: ({ names }) => { controller.abort(); return names; } },
   });
   const answer = await query.ask();
   assert.equal(answer.ok, false);
@@ -1982,7 +1982,7 @@ test("multiple change records for one path are validated together once", async (
   let calls = 0;
   const query = setup({
     changes: { ok: true, value: [change("src/a.ts", { removedNames: ["first"] }), change("src/a.ts", { removedNames: ["second"] })] },
-    declarationEvidence: { validate: ({ names }) => { calls++; assert.deepEqual(names, ["first", "second"]); return names; } },
+    declarationEvidence: { owners: () => new Map(), validate: ({ names }) => { calls++; assert.deepEqual(names, ["first", "second"]); return names; } },
   });
   await query.ask();
   assert.equal(calls, 1);
@@ -3069,4 +3069,23 @@ test("scope validation uses the head listing across impact, callers and importer
   const scope = { include: ["missing/**"] };
   const answers = await Promise.all([reader.ask({ scope }), reader.callers({ targets: [], scope }), reader.importers({ files: [], scope })]);
   for (const answer of answers) assert.equal(!answer.ok && answer.fault.kind, "unknown-scope-path");
+});
+
+test("change query applies removed owner evidence to same-anchor member bindings", async () => {
+  const file = "src/store.ts", use = "src/use.ts";
+  const proof = { owner: { path: use, symbol: "User", line: 1 }, receiver: { path: file, symbol: "Panel", line: 10 }, member: { path: file, symbol: "write", line: 12 }, reference: { file: use, line: 4, column: 1, symbol: "write", name: "this.panel.write", kind: "calls" as const } };
+  const exported = { files: [{ path: file, blob: "1", written: true }, { path: use, blob: "2", written: true }], skipped: [] };
+  const query = (owner: string) => setup({
+    changes: { ok: true, value: [change(file, { added: [], removedNames: ["write"] })] },
+    sources: [file, use].map((path) => ({ path, content: "" })),
+    exports: { [HEAD]: exported, [FORK]: exported },
+    nodes: [fakeNode("Store", "class", file, 1, 5), fakeNode("Panel", "class", file, 10, 15), fakeNode("member", "method", file, 12, 12, "write"), fakeNode("User", "class", use, 1, 8), fakeNode("caller", "method", use, 3, 5)],
+    edges: [{ from: "Panel", to: "member", kind: "contains" }, { from: "User", to: "caller", kind: "contains" }],
+    unresolved: [{ from: "caller", file: use, line: 4, column: 0, name: "this.panel.write", kind: "calls" }],
+    importOrigins: origins(() => undefined), syntax: true,
+    relationReader: { language: TYPESCRIPT_PROFILE, extract: async (_sources, options) => ({ relations: [], fields: [], locals: [], memberUses: options?.memberProofs?.completeSource ? [proof] : [] }) },
+    declarationEvidence: { validate: ({ names }) => names, owners: () => new Map([["write", [owner]]]) },
+  });
+  assert.deepEqual(removedCutsOf(fact(await query("Store").ask())), []);
+  assert.equal(removedCutsOf(fact(await query("Panel").ask())).length, 1);
 });

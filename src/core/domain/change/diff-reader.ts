@@ -20,6 +20,7 @@ export interface FileChange {
    * order: an edited signature keeps its name, a rename or a deletion loses it.
    */
   removedNames: readonly string[];
+  removedOwners?: Readonly<Record<string, readonly string[]>>;
   /** The hunks the diff spells out for the file, in diff order; they own the line ranges `added` and `removals` union. */
   hunks: readonly Hunk[];
 }

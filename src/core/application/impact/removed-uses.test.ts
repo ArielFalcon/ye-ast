@@ -6,7 +6,7 @@ import type { GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../p
 import type { CallBindings, SettledBinding } from "../navigation/call-binding.ts";
 import type { ModelDeclaration } from "../navigation/declaration-model.ts";
 import { fakeCodeGraph, fakeNode } from "../navigation/fake-code-graph.testing.ts";
-import { removedNotUses } from "./removed-uses.ts";
+import { createOwnerRelation, removedNotUses } from "./removed-uses.ts";
 
 function symbol(id: string, kind: string, file: string, start: number, end = start, name = id): GraphSymbol {
   return fakeCodeGraph([fakeNode(id, kind, file, start, end, name)], []).symbolsByIds([id as GraphNodeId])[0]!;
@@ -44,4 +44,37 @@ test("a reference the binder places on another declaration, or outside the repos
 
   const anchor = declarationAnchor(removed.file, removed.name);
   assert.deepEqual([...notUses].sort(), [3, 4, 7, 9, 11].map((line) => declarationUseKey(anchor, referenceKey(reference(line))!)).sort());
+});
+
+test("owner evidence distinguishes unrelated receivers and same-anchor homonyms", async () => {
+  const panel = symbol("panel", "class", "src/panel.ts", 1, 10, "Panel");
+  const target = symbol("member", "method", "src/store.ts", 3, 3, "write");
+  const references = [reference(5), reference(6)];
+  const removed: RemovedDeclaration = { file: "src/store.ts", name: "write", owners: ["Store"] };
+  const candidates = references.map((held) => ({ reference: held, declaration: removed }));
+  const bindings = binderAnswering({
+    5: { kind: "receiver", proof: { link: "local", holds: { class: { path: panel.file, symbol: panel.name, line: 1 } }, type: panel }, candidates: [], attributed: [] },
+    6: { kind: "declaration", link: "own-member", target },
+  });
+  const store = fakeCodeGraph([fakeNode("caller", "function", "src/owner.ts", 1, 20)], [], []);
+  const relation = { unrelated: () => true, ownersOf: () => ["Panel"] };
+  const keys = references.map((ref) => declarationUseKey(declarationAnchor(removed.file, removed.name), referenceKey(ref)!));
+  assert.deepEqual([...await removedNotUses({ candidates, references, bindings, store, relation })].sort(), keys.sort());
+  const same = { ...removed, owners: ["Panel"] };
+  assert.deepEqual([...await removedNotUses({ candidates: [{ reference: references[1]!, declaration: same }], references, bindings, store, relation })], []);
+  assert.deepEqual([...await removedNotUses({ candidates, references, bindings, store, relation: { ...relation, unrelated: () => false, ownersOf: () => ["Store"] } })], []);
+});
+
+
+test("owner relation requires unique owners and closed unchanged unrelated hierarchies", () => {
+  const nodes = [fakeNode("store", "class", "src/store.ts", 1, 5, "Store"), fakeNode("panel", "class", "src/panel.ts", 1, 5, "Panel")];
+  const check = (edges: { from: string; to: string; kind: string }[] = [], changed = new Set<string>(), unplaced: readonly unknown[] = [], extra = nodes.slice(0, 0)) =>
+    createOwnerRelation(fakeCodeGraph([...nodes, ...extra], edges), changed, () => unplaced).unrelated("panel" as GraphNodeId, "Store", "src/store.ts");
+  assert.equal(check(), true);
+  assert.equal(check([{ from: "panel", to: "store", kind: "extends" }]), false);
+  assert.equal(check([{ from: "store", to: "panel", kind: "extends" }]), false);
+  assert.equal(check([], new Set(), [{}]), false);
+  assert.equal(check([], new Set(["src/panel.ts"])), false);
+  assert.equal(check([{ from: "panel", to: "parent", kind: "extends" }], new Set(["src/parent.ts"]), [], [fakeNode("parent", "class", "src/parent.ts", 1, 5, "Parent")]), false);
+  assert.equal(check([], new Set(), [], [fakeNode("duplicate", "class", "src/store.ts", 6, 9, "Store")]), false);
 });

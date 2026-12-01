@@ -35,6 +35,7 @@ export interface SeedSelection<S extends SeedSymbol> {
 export interface RemovedDeclaration {
   file: string;
   name: string;
+  owners?: readonly string[];
 }
 
 /** The declarations whose users a change can break; fields, parameters, imports and containers of files are parts of them. */
@@ -96,7 +97,7 @@ export function selectSeeds<S extends SeedSymbol>(
         for (const symbol of topLevelOf(symbols)) take(symbol, "top-level", true);
       }
     }
-    removed.push(...change.removedNames.map((name): RemovedDeclaration => ({ file: change.path, name })));
+    removed.push(...change.removedNames.map((name): RemovedDeclaration => ({ file: change.path, name, ...(change.removedOwners?.[name] === undefined ? {} : { owners: change.removedOwners[name] }) })));
     const touched = change.binary ? [WHOLE_FILE] : change.added;
     if (symbols.length === 0) {
       if (touched.length > 0) withoutSymbols.push(change.path);
