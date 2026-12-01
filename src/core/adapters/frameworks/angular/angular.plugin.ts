@@ -3,7 +3,7 @@ import type { FrameworkPlugin } from "../../../ports/framework-plugin.port.ts";
 import type { ImportedName, RouterVocabulary } from "../../../ports/router-vocabulary.port.ts";
 import type { AngularConsumerSyntaxFactory, InputSyntax } from "../../../ports/angular-consumer-syntax.port.ts";
 import type { FrameworkValueFactory } from "../../../ports/framework-values.port.ts";
-import type { FrameworkValueCells, ValueCellRun } from "../../../ports/framework-cells.port.ts";
+import type { FrameworkValueCells, ValueCellRun, ValueCellType } from "../../../ports/framework-cells.port.ts";
 import type { FrameworkInvocations } from "../../../ports/framework-invocations.port.ts";
 
 const ROUTER_PACKAGE = "@angular/router";
@@ -19,16 +19,25 @@ const CORE_PACKAGE = "@angular/core";
 const INTEROP_PACKAGE = "@angular/core/rxjs-interop";
 const NOTHING: ValueCellRun = { kind: "nothing" };
 const CALLBACK: ValueCellRun = { kind: "callback", argument: 0 };
-const VALUE_CELLS: ReadonlyMap<string, ValueCellRun> = new Map([
-  ...["signal", "input", "input.required", "model", "model.required", "viewChild", "viewChild.required", "viewChildren", "contentChild", "contentChild.required", "contentChildren"].map((name): [string, ValueCellRun] => [`${CORE_PACKAGE}\0${name}`, NOTHING]),
-  [`${INTEROP_PACKAGE}\0toSignal`, NOTHING],
-  [`${CORE_PACKAGE}\0computed`, CALLBACK],
-  [`${CORE_PACKAGE}\0linkedSignal`, CALLBACK],
+const SIGNAL: ValueCellType = { name: "Signal", members: new Set(), callable: true };
+const WRITABLE: ValueCellType = { name: "WritableSignal", members: new Set(["set", "update", "asReadonly"]), callable: true };
+const INPUT: ValueCellType = { name: "InputSignal", members: new Set(), callable: true };
+const MODEL: ValueCellType = { name: "ModelSignal", members: new Set(["set", "update", "asReadonly", "subscribe"]), callable: true };
+const VALUE_CELLS: ReadonlyMap<string, { run?: ValueCellRun; type: ValueCellType }> = new Map<string, { run?: ValueCellRun; type: ValueCellType }>([
+  [`${CORE_PACKAGE}\0signal`, { run: NOTHING, type: WRITABLE }],
+  [`${CORE_PACKAGE}\0computed`, { run: CALLBACK, type: SIGNAL }],
+  [`${CORE_PACKAGE}\0linkedSignal`, { run: CALLBACK, type: WRITABLE }],
+  ...["input", "input.required"].map((name): [string, { run: ValueCellRun; type: ValueCellType }] => [`${CORE_PACKAGE}\0${name}`, { run: NOTHING, type: INPUT }]),
+  ...["model", "model.required"].map((name): [string, { run: ValueCellRun; type: ValueCellType }] => [`${CORE_PACKAGE}\0${name}`, { run: NOTHING, type: MODEL }]),
+  ...["viewChild", "viewChild.required", "viewChildren", "contentChild", "contentChild.required", "contentChildren"].map((name): [string, { run: ValueCellRun; type: ValueCellType }] => [`${CORE_PACKAGE}\0${name}`, { run: NOTHING, type: SIGNAL }]),
+  [`${CORE_PACKAGE}\0output`, { type: { name: "OutputEmitterRef", members: new Set(["emit", "subscribe"]), callable: false } }],
+  [`${INTEROP_PACKAGE}\0toSignal`, { run: NOTHING, type: SIGNAL }],
 ]);
 
 /** The signal family of `@angular/core`: reading one of these fields runs nothing, or the callback it was built from. */
 export const ANGULAR_CELLS: FrameworkValueCells = {
-  runOf: ({ module, path }) => VALUE_CELLS.get(`${module}\0${path.join(".")}`),
+  runOf: ({ module, path }) => VALUE_CELLS.get(`${module}\0${path.join(".")}`)?.run,
+  typeOf: ({ module, path }) => VALUE_CELLS.get(`${module}\0${path.join(".")}`)?.type,
   projections: new Set(["asReadonly"]),
 };
 

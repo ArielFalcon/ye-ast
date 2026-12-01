@@ -12,7 +12,8 @@ const ANGULAR_PLUGIN = "core/adapters/frameworks/angular/angular.plugin.ts";
 const REGISTRY = "composition/framework-plugins.ts";
 
 /** Each word of a framework's vocabulary, with its one owner, the plugin (ADR-0045 decision 12); `pending` only shrinks. */
-const VOCABULARY: readonly { concept: string; pattern: RegExp; pending: readonly string[] }[] = [
+const VOCABULARY: readonly { concept: string; pattern: RegExp; pending: readonly string[]; scope?: string }[] = [
+  { concept: "the Angular value factories and projections", scope: "core/adapters/", pattern: /["'](?:signal|linkedSignal|toSignal|asReadonly)["']/, pending: ["core/adapters/typescript/consumer-flow.holders.ts", "core/adapters/typescript/consumer-flow.callees.ts", "core/adapters/typescript/request-summaries.ts"] },
   { concept: "the Angular router's package", pattern: /["']@angular\/router["']/, pending: ["core/adapters/typescript/angular-projects.ts"] },
   { concept: "the Angular router's configuration calls", pattern: /["'](?:RouterModule\.)?(?:provideRouter|forRoot|forChild)["']/, pending: [] },
   { concept: "the Angular router's module", pattern: /["']RouterModule["']/, pending: [] },
@@ -32,9 +33,9 @@ const isProduction = (file: string): boolean => !file.endsWith(".test.ts") && !f
 const holders = (files: readonly string[], pattern: RegExp): string[] => files.filter((file) => pattern.test(readFileSync(join(SOURCE, file), "utf8"))).sort();
 const ALL = sourceFiles(SOURCE);
 
-for (const { concept, pattern, pending } of VOCABULARY) {
+for (const { concept, pattern, pending, scope } of VOCABULARY) {
   test(`${concept} is declared only in its plugin`, () => {
-    assert.deepEqual(holders(ALL.filter(isProduction), pattern), [ANGULAR_PLUGIN, ...pending].sort());
+    assert.deepEqual(holders(ALL.filter((file) => isProduction(file) && (scope === undefined || file.startsWith(scope))), pattern), [ANGULAR_PLUGIN, ...pending].sort());
   });
 }
 

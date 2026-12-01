@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ImportedName, RouterVocabulary } from "../../../ports/router-vocabulary.port.ts";
-import { createAngularPlugin } from "./angular.plugin.ts";
+import { ANGULAR_CELLS, createAngularPlugin } from "./angular.plugin.ts";
 
 /** The vocabulary the plugin hands the route reader it wraps. */
 function router(): RouterVocabulary {
@@ -36,4 +36,28 @@ test("a name another module binds, or no import binds, is never a router name", 
   const unbound: ImportedName = { members: ["provideRouter"] };
 
   assert.deepEqual([ROUTER.configurationOf(foreign), ROUTER.configurationOf(unbound), ROUTER.isRouterModule(foreign)], [undefined, undefined, false]);
+});
+
+test("each cell factory declares its type and preserves its execution rule", () => {
+  for (const [module, path, name, members, callable, run] of [
+    ["@angular/core", "signal", "WritableSignal", ["set", "update", "asReadonly"], true, "nothing"],
+    ["@angular/core", "computed", "Signal", [], true, "callback"],
+    ["@angular/core", "linkedSignal", "WritableSignal", ["set", "update", "asReadonly"], true, "callback"],
+    ["@angular/core", "input", "InputSignal", [], true, "nothing"],
+    ["@angular/core", "input.required", "InputSignal", [], true, "nothing"],
+    ["@angular/core", "model", "ModelSignal", ["set", "update", "asReadonly", "subscribe"], true, "nothing"],
+    ["@angular/core", "model.required", "ModelSignal", ["set", "update", "asReadonly", "subscribe"], true, "nothing"],
+    ["@angular/core", "viewChild", "Signal", [], true, "nothing"],
+    ["@angular/core", "viewChild.required", "Signal", [], true, "nothing"],
+    ["@angular/core", "viewChildren", "Signal", [], true, "nothing"],
+    ["@angular/core", "contentChild", "Signal", [], true, "nothing"],
+    ["@angular/core", "contentChild.required", "Signal", [], true, "nothing"],
+    ["@angular/core", "contentChildren", "Signal", [], true, "nothing"],
+    ["@angular/core", "output", "OutputEmitterRef", ["emit", "subscribe"], false, undefined],
+    ["@angular/core/rxjs-interop", "toSignal", "Signal", [], true, "nothing"],
+  ] as const) {
+    const factory = { module, path: path.split(".") };
+    assert.deepEqual(ANGULAR_CELLS.typeOf?.(factory), { name, members: new Set(members), callable }, path);
+    assert.deepEqual(ANGULAR_CELLS.runOf(factory), run === undefined ? undefined : run === "nothing" ? { kind: "nothing" } : { kind: "callback", argument: 0 }, path);
+  }
 });

@@ -52,6 +52,16 @@ function declarationLine(path: string, lines: readonly string[], name: string, n
   return binding.kind === "declared" ? bound.tree.getLineAndCharacterOfPosition(binding.declarations[0]!.getStart(bound.tree)).line + 1 : undefined;
 }
 
+test("a file is bound once per content", () => {
+  const path = "src/once.ts";
+  const content = ["const held = 1;", "export function run(): number { return held; }"].join("\n");
+  const first = bindFile(path, content);
+
+  assert.equal(bindFile(path, content), first);
+  assert.notEqual(bindFile(path, `${content} `), first);
+  assert.notEqual(bindFile("src/other.ts", content), first);
+});
+
 test("a destructuring default reads the binding it names, while the key and the bound name are no read", () => {
   const lines = ["const fallback = 1;", "function run(fallback: number) {", "  const { fallback: kept = fallback } = {} as { fallback?: number };", "  return kept;", "}"];
 
