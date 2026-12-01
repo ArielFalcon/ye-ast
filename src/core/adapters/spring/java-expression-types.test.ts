@@ -6,7 +6,8 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import { ancestorsOf, readHierarchy } from "./java-dispatch-targets.ts";
 import { createExpressionTyping, EXPRESSION_KINDS, type JavaExpressionType, type JavaType } from "./java-expression-types.ts";
-import { jdkTypes, librariesOf } from "./java-library.testing.ts";
+import { jdkTypes, librariesOf, member } from "./java-library.testing.ts";
+import { parseTypeText } from "./java-library-type-text.ts";
 import { withJavaSources } from "./java-project.ts";
 import { createJavaProject, type JavaFile } from "./java-symbols.ts";
 
@@ -35,6 +36,7 @@ const DECLARATIONS: ReadonlySet<string> = new Set([
 /** Whether the node is a value or a type written where an expression may stand, not the name a declaration states. */
 function isUse(node: Node): boolean {
   const parent = node.parent;
+  if (parent?.type === "inferred_parameters" || (parent?.type === "lambda_expression" && parent.childForFieldName("parameters")?.id === node.id)) return false;
   return !(parent !== null && DECLARATIONS.has(parent.type) && parent.childForFieldName("name")?.id === node.id);
 }
 
@@ -80,6 +82,71 @@ function typeAt(sources: readonly SourceFile[], text: string, libraries?: Librar
 }
 
 const ORDER = java("Order.java", ["package app;", "", "public class Order {", "  public java.util.List<String> lines() { return null; }", "}"]);
+
+test("library wildcard text preserves variance and bound only inside type arguments", () => {
+  assert.deepEqual(parseTypeText("java.util.Map<? super T, ? extends java.lang.String>"), { kind: "class", name: "java.util.Map", args: [
+    { kind: "wildcard", bound: { variance: "super", type: { kind: "variable", name: "T" } } },
+    { kind: "wildcard", bound: { variance: "extends", type: { kind: "class", name: "java.lang.String", args: [] } } },
+  ] });
+  assert.deepEqual(parseTypeText("? super T"), { kind: "other" });
+});
+
+test("lambda parameters use all potentially compatible declared targets and wildcard bounds", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", "  void run(java.util.List<Order> orders, java.util.Tester tester) {",
+    "    orders.forEach(a -> a.lines());",
+    "    java.util.function.Consumer<? super Order> c = b -> b.lines();",
+    "    java.util.function.Consumer<? extends Order> d = e -> e.lines();",
+    "    java.util.function.Consumer<?> raw = f -> f.toString();",
+    "    tester.same(g -> g.toString()); tester.different(h -> h.toString()); tester.generic(i -> i.toString());",
+    "    java.util.Bounded<? extends Order> bounded = j -> j.lines();",
+    "    java.util.Bounded<? super Order> lower = k -> k.lines();",
+    "    ((java.util.function.Consumer<Order>) (l -> l.lines())).toString();",
+    "    tester.ambiguous(m -> m.toString()); tester.many(n -> n.toString()); tester.filtered(o -> o.toString());",
+    "    accept(p -> p.lines()); generic(q -> q.toString()); tester.upper(r -> r.toString()); tester.bounded(s -> s.toString()); tester.missing(t -> t.toString());",
+    "    java.util.Wrapper<?> wrapper = u -> u.toString(); tester.conflict(v -> v.toString());",
+    "    tester.genericArguments(w -> w.toString()); tester.sameArguments(x -> x.toString());",
+    "  }", "  void accept(java.util.function.Consumer<Order> action) {}", "  <T> void generic(T action) {}", "}"]);
+  const types = jdkTypes();
+  types["java.util.Other"] = { kind: "interface", abstract: true, typeParameters: ["T"], supertypes: [], members: [member("accept", ["T"], "void", { abstract: true })] };
+  types["java.util.Tester"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [
+    member("same", ["java.util.function.Consumer<java.lang.String>"], "void"),
+    member("same", ["java.lang.String"], "void"),
+    member("different", ["java.util.function.Consumer<java.lang.String>"], "void"),
+    member("different", ["java.util.Other<java.lang.Boolean>"], "void"),
+    member("generic", ["T"], "void", { typeParameters: ["T"] }),
+    member("generic", ["java.util.function.Consumer<java.lang.String>"], "void"),
+    member("ambiguous", ["java.util.Ambiguous<java.lang.String>"], "void"),
+    member("many", ["java.util.function.Consumer<? super java.lang.String>[]"], "void", { varargs: true }),
+    member("filtered", ["java.util.function.Consumer<java.lang.String>"], "void"),
+    member("filtered", ["java.util.NotFunctional"], "void"),
+    member("filtered", ["java.util.ObjectLike"], "void"),
+    member("upper", ["java.util.function.Consumer<? extends java.lang.String>"], "void"),
+    member("bounded", ["java.util.Bounded<? extends java.lang.String>"], "void"),
+    member("missing", ["java.util.Unavailable"], "void"),
+    member("conflict", ["java.util.ChildFn"], "void"),
+    member("conflict", ["java.util.function.Consumer<java.lang.String>"], "void"),
+    member("genericArguments", ["java.util.function.Consumer<java.util.List<java.lang.String>>"], "void"),
+    member("genericArguments", ["java.util.Other<java.util.List<java.lang.Boolean>>"], "void"),
+    member("sameArguments", ["java.util.function.Consumer<java.util.List<java.lang.String>>"], "void"),
+    member("sameArguments", ["java.util.Other<java.util.List<java.lang.String>>"], "void"),
+  ] };
+  types["java.util.Bounded"] = { kind: "interface", abstract: true, typeParameters: ["T extends java.lang.Object"], supertypes: [], members: [member("accept", ["T"], "void", { abstract: true })] };
+  types["java.util.Ambiguous"] = { kind: "interface", abstract: true, typeParameters: ["T"], supertypes: [], members: [member("accept", ["T"], "void", { abstract: true }), member("accept", ["java.lang.String"], "void", { abstract: true })] };
+  types["java.util.NotFunctional"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [member("first", ["java.lang.String"], "void", { abstract: true }), member("second", ["java.lang.String"], "void", { abstract: true })] };
+  types["java.util.ObjectLike"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [member("accept", ["java.lang.Boolean"], "void", { abstract: true }), member("equals", ["java.lang.String"], "boolean", { abstract: true })] };
+  types["java.util.Wrapper"] = { kind: "interface", abstract: true, typeParameters: ["T"], supertypes: [], members: [member("accept", ["java.util.List<T>"], "void", { abstract: true })] };
+  types["java.util.BaseFn"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [member("accept", ["java.lang.Boolean"], "void", { abstract: true })] };
+  types["java.util.ChildFn"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: ["java.util.BaseFn"], members: [member("accept", ["java.lang.String"], "void", { abstract: true })] };
+  const libs = librariesOf(types);
+  for (const name of ["a", "b", "e", "k", "l", "p"]) assert.deepEqual(await typeAt([ORDER, use], name, libs), { kind: "repository", type: "app.Order" });
+  for (const name of ["f", "h", "i", "j", "m", "q", "s", "u", "v", "w"]) assert.deepEqual(await typeAt([ORDER, use], name, libs), { kind: "unknown", cause: "inference-needed" });
+  assert.deepEqual(await typeAt([ORDER, use], "x", libs), { kind: "library", fqn: "java.util.List", basis: "declared-jdk", args: [{ kind: "library", fqn: "java.lang.String", basis: "declared-jdk" }] });
+  assert.deepEqual(await typeAt([ORDER, use], "g", libs), { kind: "library", fqn: "java.lang.String", basis: "declared-jdk" });
+  assert.deepEqual(await typeAt([ORDER, use], "n", libs), { kind: "library", fqn: "java.lang.String", basis: "declared-jdk" });
+  assert.deepEqual(await typeAt([ORDER, use], "o", libs), { kind: "library", fqn: "java.lang.String", basis: "declared-jdk" });
+  assert.deepEqual(await typeAt([ORDER, use], "r", libs), { kind: "library", fqn: "java.lang.String", basis: "declared-jdk" });
+  assert.deepEqual(await typeAt([ORDER, use], "t", libs), { kind: "unknown", cause: "signatures-absent" });
+});
 const U1_USE = java("Use.java", [
   "package app;",
   "import java.util.List;",

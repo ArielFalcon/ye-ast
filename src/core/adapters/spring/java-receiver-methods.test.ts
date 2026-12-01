@@ -52,6 +52,17 @@ const place = (source: SourceFile, line: number) => ({ file: source.path, start:
 const KOTLIN = (sources: readonly SourceFile[]) => [...sources.map(({ path }) => path), "src/main/kotlin/Twin.kt"];
 const unreadKotlin = { kind: "unproven", repositoryWide: true, causes: [{ kind: "unread-source", path: "src/main/kotlin/Twin.kt", line: 1, reach: "repository" }] };
 
+test("a lambda parameter without a type is typed by the functional interface of the library method it is passed to", async () => {
+  const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
+  const each = use("orders.forEach(o -> o.ship())", [], "java.util.List<Order> orders");
+  assert.deepEqual(await methodWith(librariesOf(), [order, each], "ship", "o.ship"), method(order, 4));
+  assert.deepEqual(await methodAt([order, each], "ship", undefined, "o.ship"), { kind: "unproven" });
+  const stated = use("java.util.function.Consumer<Order> c = o -> o.ship()", [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [order, stated], "ship", "o.ship"), method(order, 4));
+  const raw = use("orders.forEach(o -> o.ship())", [], "java.util.List orders");
+  assert.deepEqual(await methodWith(librariesOf(), [order, raw], "ship", "o.ship"), { kind: "unproven" });
+});
+
 test("a chain through library calls names the method of the type the signatures return", async () => {
   const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
   const call = use("orders.get(0).ship()", [], "java.util.List<Order> orders");

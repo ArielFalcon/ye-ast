@@ -178,7 +178,6 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a primitive parameter": "void run(List<String> items) { items.get(() -> 1); }",
     "a receiver of a type outside the declared JDK": "void run(org.other.Mapper mapper) { mapper.map(x -> x); }",
     "a receiver imported from outside the JDK": "void run(Mapper mapper) { mapper.map(x -> x); }",
-    "a lambda parameter receiver": "void run(List<List<String>> lists) { lists.forEach(inner -> inner.removeIf(x -> true)); }",
     "a result that is a wildcard argument": "void run(List<? extends List<String>> lists) { lists.get(0).removeIf(x -> true); }",
     "a result that is a raw type's variable": "void run(List lists) { lists.get(0).removeIf(x -> true); }",
     "a result whose argument is a type variable": "<T> void run(List<T> lists) { lists.get(0).removeIf(x -> true); }",
@@ -198,6 +197,7 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a var declaration (fixture 5)": "void run() { var p = x -> null; }",
   };
   for (const [context, member] of Object.entries(kept)) assert.deepEqual(await answer(member, librariesOf(), [...WILDCARDS, "import org.other.Mapper;"]), VETOED, context);
+  assert.deepEqual(await answer("void run(List<List<String>> lists) { lists.forEach(inner -> inner.removeIf(x -> true)); }", librariesOf(), WILDCARDS), BODIES);
   assert.deepEqual(await answer("void run() { var items = new ArrayList<String>(); items.removeIf(x -> true); }", librariesOf(), WILDCARDS), BODIES);
   assert.deepEqual(await answer("void run(Object o) { if (o instanceof List<?> items) { items.removeIf(x -> true); } }", librariesOf(), WILDCARDS), BODIES);
 });

@@ -5,7 +5,8 @@ import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
-import { classHead, parseTypeText, typeParameterName, type TypeText } from "./java-library-type-text.ts";
+import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
+import { functionalMember } from "./java-library-members.ts";
 import { enclosingType, thisType } from "./java-project.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
@@ -369,8 +370,8 @@ function withMemberVariables(member: LibraryMember, environment: Environment, ar
   return merged;
 }
 
-function receiverFromText(text: TypeText | "wildcard", environment: Environment, sources: ExpressionTypingSources, file: JavaFile): JavaType | undefined {
-  if (text === "wildcard" || text.kind === "other") return undefined;
+function receiverFromText(text: TypeText | Wildcard, environment: Environment, sources: ExpressionTypingSources, file: JavaFile): JavaType | undefined {
+  if (text.kind === "wildcard" || text.kind === "other") return undefined;
   if (text.kind === "variable") return environment.get(text.name);
   const args = text.args.length === 0 ? undefined : text.args.map((argument) => receiverFromText(argument, environment, sources, file));
   return { ...libraryOf(sources, text.name, file), ...(args === undefined ? {} : { args }) };
@@ -554,10 +555,129 @@ function withoutExact(type: JavaExpressionType): JavaType {
   return declared;
 }
 
+type LambdaTarget =
+  | { kind: "written"; type: LibraryJavaType }
+  | { kind: "signature"; type: LibraryJavaType; environment: Environment; text: Extract<TypeText, { kind: "class" }> }
+  | "inference-needed" | "signatures-absent" | "incompatible";
+
+function lambdaTargetFromText(text: string, environment: Environment, sources: ExpressionTypingSources, file: JavaFile): LambdaTarget {
+  const parsed = parseTypeText(text);
+  if (parsed.kind === "variable") return "inference-needed";
+  if (parsed.kind !== "class") return "incompatible";
+  return { kind: "signature", type: libraryOf(sources, parsed.name, file), environment, text: parsed };
+}
+
+function lambdaTargetFromWritten(node: Node, file: JavaFile, sources: ExpressionTypingSources): LambdaTarget {
+  if (typeVariableAround(node, treeOf(node).text) !== undefined) return "inference-needed";
+  const type = writtenTypeOf(sources, node, file);
+  if (type.kind === "unknown") return "inference-needed";
+  if (type.kind !== "library") return type.kind === "repository" ? "inference-needed" : "incompatible";
+  const declaration = signaturesOf(sources, file)?.typeOf(type.fqn);
+  if (declaration === undefined) return "signatures-absent";
+  const written = node.type === "generic_type" ? node.namedChildren.find((child) => child?.type === "type_arguments")?.namedChildren : undefined;
+  if (written === undefined || written.length !== declaration.typeParameters.length) return { kind: "written", type };
+  const args = written.map((arg, index) => {
+    if (arg === null) return undefined;
+    if (arg.type !== "wildcard") return writtenTypeOf(sources, arg, file);
+    const bound = arg.namedChildren.find((child) => child !== null && (TYPE_NAMES.has(child.type) || child.type === "array_type"));
+    if (bound === undefined || (!/^\?\s*super\b/.test(arg.text) && (declaration.typeParameters[index] !== typeParameterName(declaration.typeParameters[index]!) || !/^\?\s*extends\b/.test(arg.text)))) return undefined;
+    return writtenTypeOf(sources, bound, file);
+  });
+  return { kind: "written", type: { ...type, args } };
+}
+
+function lambdaParameterTarget(target: LambdaTarget, index: number, count: number, file: JavaFile, sources: ExpressionTypingSources): JavaType | "incompatible" {
+  if (typeof target === "string") return target === "incompatible" ? target : unknown(target);
+  const signatures = signaturesOf(sources, file);
+  const declaration = signatures?.typeOf(target.type.fqn);
+  if (signatures === undefined || declaration === undefined) return unknown("signatures-absent");
+  if (declaration.kind !== "interface") return "incompatible";
+  const member = functionalMember(target.type.fqn, signatures);
+  if (member === "not-functional") return "incompatible";
+  if (member === "signatures-absent") return unknown("signatures-absent");
+  if (member === undefined) return unknown("inference-needed");
+  if (member.parameters.length !== count) return "incompatible";
+  let args = target.type.args;
+  if (target.kind === "signature") {
+    args = target.text.args.length === declaration.typeParameters.length ? target.text.args.map((arg, position) => {
+      if (arg.kind !== "wildcard") return receiverFromText(arg, target.environment, sources, file);
+      if (arg.bound === undefined || (arg.bound.variance === "extends" && declaration.typeParameters[position] !== typeParameterName(declaration.typeParameters[position]!))) return undefined;
+      return receiverFromText(arg.bound.type, target.environment, sources, file);
+    }) : undefined;
+  }
+  const environment = environmentOf(target.type.fqn, args, signatures);
+  const result = fieldTypeFromText(member.parameters[index]!, environment, sources, file);
+  return result !== undefined && settledArguments(result) ? result : unknown("inference-needed");
+}
+
+function settledArguments(type: JavaType): boolean {
+  if (type.kind === "unknown") return false;
+  if (type.kind === "array") return settledArguments(type.element);
+  return (type.kind !== "library" && type.kind !== "repository") || type.args === undefined || type.args.every((arg) => arg !== undefined && settledArguments(arg));
+}
+
+function lambdaParameterType(sources: ExpressionTypingSources, parameter: Node, file: JavaFile, trail: ReadonlySet<number>): JavaType {
+  const holder = parameter.parent;
+  const lambda = holder?.type === "lambda_expression" ? holder : holder?.parent;
+  if (lambda?.type !== "lambda_expression") return unknown("inference-needed");
+  const parameters = lambda.childForFieldName("parameters");
+  if (parameters === null) return unknown("inference-needed");
+  const all = parameters.type === "identifier" ? [parameters] : parameters.namedChildren.filter((child): child is Node => child !== null && !COMMENT_NODES.has(child.type));
+  const index = all.findIndex((child) => child.id === parameter.id);
+  if (index < 0) return unknown("inference-needed");
+  let context = lambda;
+  while (context.parent?.type === "parenthesized_expression") context = context.parent;
+  const parent = context.parent;
+  let targets: LambdaTarget[];
+  if (parent?.type === "variable_declarator" && parent.childForFieldName("value")?.id === context.id) {
+    const type = statedType(parent);
+    targets = type === undefined || type.text === "var" ? ["inference-needed"] : [lambdaTargetFromWritten(type, file, sources)];
+  } else if (parent?.type === "cast_expression" && parent.childForFieldName("value")?.id === context.id) {
+    const types = parent.childrenForFieldName("type");
+    targets = types.length === 1 ? [lambdaTargetFromWritten(types[0]!, file, sources)] : ["inference-needed"];
+  } else if (parent?.type === "argument_list" && parent.parent?.type === "method_invocation") {
+    const invocation = parent.parent;
+    const args = argumentsOf(invocation);
+    const position = args.findIndex((arg) => arg.id === context.id);
+    const object = invocation.childForFieldName("object");
+    const name = invocation.childForFieldName("name")?.text;
+    if (position < 0 || name === undefined) return unknown("inference-needed");
+    const receiver = object === null ? thisType(invocation, file, sources.project) : undefined;
+    const typed = object === null ? (receiver === undefined ? unknown("name-unbound") : { kind: "repository" as const, type: receiver }) : typeOfOf(sources, object, file, trail);
+    const value = typed.kind === "type-name" ? typed.names : typed;
+    if (value.kind === "library") {
+      const candidates = libraryCandidates(value, typed.kind === "type-name", name, args, file, sources);
+      if (candidates === undefined) return unknown("signatures-absent");
+      targets = candidates.map(({ member, environment }) => {
+        const parameterIndex = member.varargs ? Math.min(position, member.parameters.length - 1) : position;
+        let text = member.parameters[parameterIndex];
+        if (text === undefined) return "incompatible";
+        if (member.varargs && parameterIndex === member.parameters.length - 1 && text.endsWith("[]")) text = text.slice(0, -2);
+        return lambdaTargetFromText(text, environment, sources, file);
+      });
+    } else if (value.kind === "repository") {
+      const ancestors = sources.ancestors(value.type);
+      if (ancestors === undefined) return unknown("inference-needed");
+      targets = ancestors.flatMap((owner) => owner.methods.filter((method) => method.name === name).flatMap((method) => {
+        const params = method.node.childForFieldName("parameters")?.namedChildren.filter((child): child is Node => child !== null && !COMMENT_NODES.has(child.type)) ?? [];
+        const varargs = params.at(-1)?.type === "spread_parameter";
+        if (params.length !== args.length && !(varargs && args.length >= params.length - 1)) return [];
+        const param = params[varargs ? Math.min(position, params.length - 1) : position];
+        const type = param?.childForFieldName("type") ?? param?.namedChildren.find((child) => child !== null && TYPE_NAMES.has(child.type));
+        return [type == null ? "inference-needed" : lambdaTargetFromWritten(type, owner.file, sources)];
+      }));
+    } else return unknown(value.kind === "unknown" && value.cause === "signatures-absent" ? "signatures-absent" : "inference-needed");
+  } else return unknown("inference-needed");
+  const types = targets.map((target) => lambdaParameterTarget(target, index, all.length, file, sources)).filter((type): type is JavaType => type !== "incompatible");
+  if (types.some((type) => type.kind === "unknown")) return types.every((type) => type.kind === "unknown" && type.cause === "signatures-absent") ? unknown("signatures-absent") : unknown("inference-needed");
+  const first = types[0];
+  return first !== undefined && types.every((type) => identical(first, type)) ? first : unknown("inference-needed");
+}
+
 function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, file: JavaFile, trail: ReadonlySet<number>): JavaType {
   if (trail.has(declaration.id)) return unknown("recursive");
   const next = new Set(trail).add(declaration.id);
-  if (declaration.type === "identifier") return unknown("inference-needed");
+  if (declaration.type === "identifier") return lambdaParameterType(sources, declaration, file, next);
   if (declaration.type === "catch_formal_parameter") {
     const types = declaration.namedChildren.find((child) => child?.type === "catch_type")?.namedChildren ?? [];
     return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
