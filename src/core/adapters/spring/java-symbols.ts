@@ -1120,4 +1120,12 @@ function dimensionsOf(node: Node): number {
   return (dimensions?.text.match(/\[/g) ?? []).length;
 }
 
+/** The package of a qualified type name, before its first uppercase segment. */
+export function packageOf(fqn: string): string {
+  const segments = fqn.split(".");
+  const first = segments.findIndex((segment) => !PACKAGE_SEGMENT.test(segment));
+  return segments.slice(0, first < 0 ? -1 : first).join(".");
+}
 
+/** Methods every class inherits from `Object` (JLS 4.3.2): a call of one of these names may resolve to `Object`'s. */
+export const OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"]);

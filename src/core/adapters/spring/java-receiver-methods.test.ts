@@ -50,7 +50,7 @@ test("a call on a parameter, a stated local or a private field names the method 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(/* one */ \"x\")")]), method(STORE, 4));
   assert.deepEqual(await methodAt([STORE, JDBC, use("this.kept.save(\"x\")", ["  private Store kept;"], "")]), method(STORE, 4));
   assert.deepEqual(await methodAt([STORE, JDBC, use("Store local = store; local.save(\"x\")")], "save", undefined, "local.save"), method(STORE, 4));
-  assert.deepEqual(await methodAt([STORE, JDBC, use("var local = store; local.save(\"x\")")], "save", undefined, "local.save"), { kind: "unproven" });
+  assert.deepEqual(await methodAt([STORE, JDBC, use("var local = store; local.save(\"x\")")], "save", undefined, "local.save"), method(STORE, 4));
   assert.deepEqual(await methodAt([base, child, use("child.save(\"x\")", [], "Child child")]), method(base, 4));
   assert.deepEqual(await methodAt([base, own, use("child.save(\"x\")", [], "Child child")]), method(own, 4));
 });
@@ -77,8 +77,8 @@ test("a place several calls of the name start at that read alike keeps their rea
 });
 
 test("a receiver that is an expression other than a name is unproven where the reading settles nothing, a class literal is the platform's class type, and a name another reader owns stays unknown", async () => {
-  assert.deepEqual(await methodAt([STORE, JDBC, use("((Store) value).save(\"x\")", [], "Object value")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([STORE, JDBC, use("Use.class.getName()", ["  String getName() { return null; }"])], "getName"), { kind: "outside", type: "java.lang.Class" });
+  assert.deepEqual(await methodAt([STORE, JDBC, use("((Store) value).save(\"x\")", [], "Object value")]), method(STORE, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use("Use.class.getName()", ["  String getName() { return null; }"])], "getName"), { kind: "outside", type: "java.lang.Class", module: "java.lang" });
   const plain = java("Plain.java", ["package app;", "", "class Plain {}"]);
   assert.deepEqual(await methodAt([STORE, JDBC, plain, use("new Plain() { void save(String v) {} void go() { this.save(\"x\"); } }")], "save", undefined, "this.save"), { kind: "unknown" });
 });
@@ -88,8 +88,8 @@ test("a call on super is read in the direct superclass and runs without dispatch
   const extending = (header: string, call = "super.save(\"x\")") => java("Use.java", ["package app;", "", `class Use ${header} {`, `  void run() { ${call}; }`, "  void save(String value) {}", "}"]);
 
   assert.deepEqual(await methodAt([base, extending("extends Base")]), { ...method(base, 4), exact: true });
-  assert.deepEqual(await methodAt([base, extending("extends com.lib.Base")]), { kind: "outside", type: "com.lib.Base", exact: true });
-  assert.deepEqual(await methodAt([base, extending("")]), { kind: "outside", type: "java.lang.Object", exact: true });
+  assert.deepEqual(await methodAt([base, extending("extends com.lib.Base")]), { kind: "outside", type: "com.lib.Base", module: "com.lib", exact: true });
+  assert.deepEqual(await methodAt([base, extending("")]), { kind: "outside", type: "java.lang.Object", module: "java.lang", exact: true });
   assert.deepEqual(await methodAt([base, extending("extends Base", "Use.super.save(\"x\")")]), { kind: "unproven" });
 });
 
@@ -160,12 +160,12 @@ test("a call on a receiver a type variable types names, as a dependence only, th
   assert.deepEqual(await methodAt([STORE, JDBC, generic]), { ...method(STORE, 4), bound: true });
   assert.deepEqual(await methodAt([STORE, JDBC, named, typed("<T extends Store & Named>")]), { kind: "unproven" });
   assert.deepEqual(await methodAt([STORE, JDBC, typed("<T>")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([STORE, JDBC, typed("<T extends Runnable>", "item.run()")], "run"), { kind: "outside", type: "java.lang.Runnable" });
+  assert.deepEqual(await methodAt([STORE, JDBC, typed("<T extends Runnable>", "item.run()")], "run"), { kind: "outside", type: "java.lang.Runnable", module: "java.lang" });
 });
 
 test("a call on a parameter, a stated local, a field or a repository method's declared return of a type outside the repository is that type, by its qualified name (ADR-0079 decision 4)", async () => {
   const lib = java("Lib.java", ["package app;", "", "class Lib {", "  java.util.Map<String, String> values() { return null; }", "}"]);
-  const outside = (type: string) => ({ kind: "outside", type });
+  const outside = (type: string) => ({ kind: "outside", type, module: type.slice(0, type.lastIndexOf(".")) });
 
   assert.deepEqual(await methodAt([use("map.get(\"k\")", [], "java.util.Map<String, String> map")], "get"), outside("java.util.Map"));
   assert.deepEqual(await methodAt([use("node.get()", [], "com.lib.Node node")], "get"), outside("com.lib.Node"));
@@ -175,7 +175,7 @@ test("a call on a parameter, a stated local, a field or a repository method's de
 });
 
 test("a static call on a type name outside the repository, an array receiver and a read that proves no binding are no outside receiver", async () => {
-  assert.deepEqual(await methodAt([use("java.nio.file.Paths.get(\"a\")", [], "")], "get"), { kind: "unproven" });
+  assert.deepEqual(await methodAt([use("java.nio.file.Paths.get(\"a\")", [], "")], "get"), { kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file", exact: true });
   assert.deepEqual(await methodAt([use("lib.names().clone()", [], "Lib lib"), java("Lib.java", ["package app;", "", "class Lib {", "  String[] names() { return null; }", "}"])], "clone"), { kind: "unproven" });
   assert.deepEqual(await methodAt([use("map.get(\"k\")", [], "java.util.Map<String, String> map")], "get", KOTLIN([use("x", [], "")])), { kind: "unproven", repositoryWide: true });
 });
@@ -184,10 +184,13 @@ test("a receiver declared as a platform interface that declares no member is no 
   assert.deepEqual(await methodAt([use("id.toString()", [], "java.io.Serializable id")], "toString"), { kind: "unproven" });
 });
 
-test("an enum names no method, since a constant may declare its own body", async () => {
+test("an enum without bodied constants names its method, and a bodied constant keeps it unproven", async () => {
   const kinds = java("Kinds.java", ["package app;", "", "enum Kinds {", "  ONE;", "  void save(String value) {}", "}"]);
 
-  assert.deepEqual(await methodAt([kinds, use("kinds.save(\"x\")", [], "Kinds kinds")]), { kind: "unproven" });
+  assert.deepEqual(await methodAt([kinds, use("kinds.save(\"x\")", [], "Kinds kinds")]), method(kinds, 5));
+  assert.deepEqual(await methodAt([kinds, use("Kinds.ONE.save(\"x\")", [], "")]), method(kinds, 5));
+  const bodied = { ...kinds, content: kinds.content.replace("ONE;", "ONE { void save(String value) {} };") };
+  assert.deepEqual(await methodAt([bodied, use("kinds.save(\"x\")", [], "Kinds kinds")]), { kind: "unproven" });
 });
 
 test("an unread supertype withholds declaration selection; runtime replacements and aspects are dispatch obligations", async () => {
@@ -785,11 +788,13 @@ test("an interface whose hierarchy only types outside the repository leave open 
     anonymous: java("Wiring.java", ["package app;", "", "class Wiring {", "  Items make() { return new Items() {}; }", "}"]),
     varargs: java("Custom.java", ["package app;", "", "interface Custom {", "  String getById(Long id, String... at);", "}"]),
     spread: java("Spread.java", ["package app;", "", "abstract class Spread implements Items {", "  public String getById(Object... any) { return null; }", "}"]),
-    enumerated: java("Kinds.java", ["package app;", "", "enum Kinds implements Items {", "  ONE;", "}"]),
+
     reference: java("Refs.java", ["package app;", "", "class Refs {", "  Object ref(Other other) { java.util.function.BiFunction<Long, String, String> made = other::getById; return made; }", "}"]),
   };
 
   assert.deepEqual(await methodAt([custom, items, stored, other, call], "getById"), { kind: "unproven", candidates: [place(custom, 4), place(stored, 4)], open: true });
+  const enumerated = java("Kinds.java", ["package app;", "", "enum Kinds implements Items {", "  ONE;", "}"]);
+  assert.deepEqual(await methodAt([custom, items, stored, other, call, enumerated], "getById"), { kind: "unproven", candidates: [place(custom, 4), place(stored, 4)], open: true });
   for (const [condition, added] of Object.entries(withholding)) {
     const replacing = [added].flat();
     const sources = [custom, items, stored, other, call].filter(({ path }) => !replacing.some((source) => source.path === path));
@@ -809,13 +814,13 @@ test("a receiver whose hierarchy only one type outside the repository leaves ope
   const twice = java("Courses.java", ["package app;", "", "interface Courses extends com.lib.Outside<String, Long>, com.lib.Paged {}"]);
   const course = java("Course.java", ["package app;", "", "class Course extends com.lib.Entity {}"]);
 
-  assert.deepEqual(await methodAt([courses, port, call], "findById"), { kind: "outside", type: "com.lib.Outside" });
+  assert.deepEqual(await methodAt([courses, port, call], "findById"), { kind: "outside", type: "com.lib.Outside", module: "com.lib" });
   assert.deepEqual(await methodAt([courses, port, stored, call], "findById"), { kind: "unproven", candidates: [place(stored, 4)], open: true });
   assert.deepEqual(await methodAt([courses, port, anonymous, call], "findById"), { kind: "unproven" });
   assert.deepEqual(await methodAt([unsettled, first, second, port, call], "findById"), { kind: "unproven" });
   assert.deepEqual(await methodAt([twice, port, call], "findById"), { kind: "unproven" });
   assert.deepEqual(await methodAt([courses, port, java("Kept.java", ["package app;", "", "record Kept(String code) implements Courses {}"]), use("courses.code()", [], "Courses courses")], "code"), { kind: "unproven" });
-  assert.deepEqual(await methodAt([course, port, use("course.findById(1L)", [], "Course course")], "findById"), { kind: "outside", type: "com.lib.Entity" });
+  assert.deepEqual(await methodAt([course, port, use("course.findById(1L)", [], "Course course")], "findById"), { kind: "outside", type: "com.lib.Entity", module: "com.lib" });
 });
 
 test("the proof that binding may prove anything reads the sources of one project once, whichever reader asks, and reads them again for other inputs", async () => {
@@ -842,4 +847,28 @@ test("the proof that binding may prove anything reads the sources of one project
     assert.equal(provesBinding(files.slice(0, 2), project, unparsed, false), true);
     assert.equal(provesBinding(files, project, unparsed, false), false);
   });
+});
+
+test("constructed, cast, parenthesized and conditional receivers use their expression type", async () => {
+  assert.deepEqual(await methodAt([STORE, JDBC, use('new Jdbc().save("x")', [], "")]), { ...method(JDBC, 4), exact: true });
+  assert.deepEqual(await methodAt([STORE, JDBC, use('((Jdbc) store).save("x")')]), method(JDBC, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('(store).save("x")')]), method(STORE, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('(flag ? jdbc : store).save("x")', [], "Store store, Jdbc jdbc, boolean flag")]), method(STORE, 4));
+  assert.deepEqual(await methodAt([STORE, JDBC, use('new Jdbc() { }.save("x")', [], "")]), { kind: "unproven" });
+});
+
+test("a reference to a record accessor names generated code", async () => {
+  const item = java("Item.java", ["package app;", "", "public record Item(String slug) {}"]);
+  const call = use("java.util.function.Function<Item, String> f = Item::slug", [], "");
+  assert.deepEqual(await methodAt([item, call], "slug", undefined, "Item::slug"), { kind: "generated" });
+});
+
+test("library static calls, constructions and constructor references are exact outside calls", async () => {
+  assert.deepEqual(await methodAt([use('java.nio.file.Paths.get("a")', [], "")], "get"), { kind: "outside", type: "java.nio.file.Paths", exact: true, module: "java.nio.file" });
+  assert.deepEqual(await methodAt([use('new java.util.ArrayList<String>()', [], "")], "ArrayList"), { kind: "outside", type: "java.util.ArrayList", exact: true, module: "java.util" });
+  assert.deepEqual(await methodAt([use('java.util.function.Supplier<java.util.ArrayList<String>> f = java.util.ArrayList<String>::new', [], "")], "ArrayList", undefined, "java.util.ArrayList<String>::new"), { kind: "outside", type: "java.util.ArrayList", exact: true, module: "java.util" });
+  const inherited = java("Use.java", ["package app;", "import com.lib.Widget;", "class Use extends com.lib.Base {", " void run() { new Widget(); }", "}"]);
+  assert.deepEqual(await methodAt([inherited], "Widget"), { kind: "outside", type: "com.lib.Widget", exact: true, module: "com.lib" });
+  const anonymous = use("new java.util.ArrayList<String>() {}", [], "");
+  assert.deepEqual(await methodAt([anonymous], "ArrayList"), { kind: "unknown" });
 });

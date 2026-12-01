@@ -93,7 +93,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-relations": [1, "44a95dcd724d82e01cf726296313a3daebdeb01f5dda377fb39806c7dd0b85c7"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
-  "java-receiver-sites": [1, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
+  "java-receiver-sites": [2, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
   "java-argument-counts": [1, "470a1bdbb5025f531531f3b6c7e47a35c2060b9f9e79b42e8c51156198208b84"],
   "java-import-statements": [1, "fe7cb1f88d1be1da7a34da4ce94417c360d8c286d8c4ae1a0b09b70e33907a7d"],
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],

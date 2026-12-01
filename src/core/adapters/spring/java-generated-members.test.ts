@@ -139,7 +139,7 @@ test("a member Lombok generates for a field of a class of the sources is settled
   assert.deepEqual(await callOf("libbed.setTitle", "setTitle"), GENERATED);
   assert.deepEqual(await callOf("libbedChild.getTitle", "getTitle"), GENERATED);
   assert.deepEqual(await callOf("Libbuilt.builder().title", "builder"), GENERATED);
-  assert.deepEqual(await callOf("libbed.getParentOnly", "getParentOnly"), { kind: "outside", type: "external.lib.Thing" });
+  assert.deepEqual(await callOf("libbed.getParentOnly", "getParentOnly"), { kind: "outside", type: "external.lib.Thing", module: "external.lib" });
 });
 
 test("an outside supertype that does not resolve to a known type, or an outside interface, keeps the members unsettled", async () => {

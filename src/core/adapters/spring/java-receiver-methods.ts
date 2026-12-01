@@ -6,14 +6,14 @@ import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
-import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
-import { javaReceiverBindings, statedType } from "../tree-sitter/java-receiver-bindings.ts";
-import { annotationAt, CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
+import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
+import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
+import { createExpressionTyping } from "./java-expression-types.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -36,7 +36,7 @@ const UNPROVEN: ReceiverMethod = { kind: "unproven" };
 const UNPROVEN_EVERYWHERE: ReceiverMethod = { kind: "unproven", repositoryWide: true };
 const GENERATED: ReceiverMethod = { kind: "generated" };
 /** A class literal is of the platform's class type (JLS 15.8.2). */
-const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class" };
+const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class", module: "java.lang" };
 /** Receivers that are names, whose binding the name bindings own: a simple or qualified name, or `this`. */
 const NAMES: ReadonlySet<string> = new Set(["identifier", "field_access", "this"]);
 const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
@@ -46,8 +46,7 @@ const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
 const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
-/** Methods every class inherits from `Object` (JLS 4.3.2): a call of one of these names may resolve to `Object`'s. */
-export const OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"]);
+export { OBJECT_METHODS } from "./java-symbols.ts";
 /** Nodes the grammar places among a call's arguments that are no argument. */
 const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
 const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double"]);
@@ -66,43 +65,7 @@ interface ReadFile extends ReceiverSource {
   invocations: ReadonlyMap<string, readonly Node[]>;
 }
 
-/**
- * `ImportOrigins.receiverMethods` for Java sources. Java types nominally, so a value a declaration states the type of is
- * an instance of that type or of a type below it, and the call names the type's method of the call's signature; dispatch
- * then decides the body (RFC-0013 R7). The receiver's type is the repository type a parameter, a local or a private field
- * states, as the receiver bindings read it (ADR-0029 decision 9), or the declared return type of the repository method
- * that a receiver call names in the same way, the enclosing class's for `f()` and `this.f()` (R5): an overriding method
- * may only return a subtype, which dispatch covers. A type variable with one bound the repository declares as a class or
- * an interface types the receiver as that bound (JLS 4.4): the method is its bound's, marked `bound`, a dependence whose
- * execution any type below the bound may replace. No method, beyond what `dispatchTargets` refuses, when the type is a
- * type variable with no bound or several, an enum or an annotation type; when a type at or above it is outside the repository, whose members the
- * sources do not state, unless it is a platform interface that declares none (`MEMBERLESS_PLATFORM_INTERFACES`); when its
- * members of the name, its own and inherited, offer no single signature for the call — a member whose stated parameter
- * types equal the arguments' settled signature binds it, since an exact match is the most specific applicable method
- * (JLS 15.12.2.5), and otherwise every member of the call's arity must state the same signature, with no varargs and no
- * inaccessible private declaration, a `protected` member of another package withholds the selection (JLS 6.6), and a
- * static call names no instance method — or the name is one of `Object`'s methods; when a call without a receiver or
- * on `this` sits in an anonymous or a local class that declares the name or has a supertype whose members the sources
- * do not settle (`searchedType`); when a source holds an annotation by which a processor adds overloads or rewrites calls
- * (`CALL_REWRITING_ANNOTATIONS`); or when the declared hierarchy does not settle the member. Declaration selection and
- * runtime dispatch are separate obligations. An unproven value receiver or declared repository member remains a cut,
- * naming the declarations of the call's arity its type offers where the whole hierarchy was read, and, for a class or an
- * interface whose hierarchy only types outside the repository leave open, those with the ones the types below it may run
- * where every type below it is placed (`runnableAmong`, ADR-0089 decision 2); no name-only index target proves it. Where
- * the strict binding proves and no repository type types the receiver, a receiver the same declarations type with a
- * platform or library type answers `outside` with that type's qualified name (ADR-0079), and so does a receiver of a
- * repository type whose call no repository declaration can run, by the one outside type its hierarchy is open through
- * (`outsideMemberOf`); a class literal answers the platform's class type. `unknown` is kept for what another reader of the binding chain owns
- * (ADR-0087): a receiver that is a name or `this`, a call without a receiver whose search finds no type, a source the
- * reader holds no tree for, and a place no invocation starts at. A call on `super` runs without dispatch (JLS 15.12.4.4)
- * and is read in the direct superclass of the type `this` denotes there, an anonymous class's being the type it creates:
- * a repository class names the member the selection of a declared receiver settles, and a type outside the repository
- * the name resolves, or the root class a class that names none extends, is the outside receiver, both marked `exact`;
- * `T.super` and `Outer.this` are not read. Any other receiver the reading settles nothing for (`super` whose superclass
- * or member no selection settles, a parenthesized, cast, conditional or `switch` expression, an array element, a
- * literal, an object creation) is `unproven`, and so is a place several invocations start at whose readings differ;
- * invocations of one place that read alike keep that reading.
- */
+/** Java receiver selection asks the expression-typing owner; declaration selection and runtime dispatch remain separate obligations. */
 export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], facts?: DerivedFacts, hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads): ImportOrigins["receiverMethods"] {
   const unreadJvm = paths.some(isUncoveredJvmSource);
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
@@ -125,7 +88,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
         }
         return known;
       };
-      const resolver = createResolver(project, generated);
+      const resolver = createResolver(project, generated, undefined, (file) => readFile(file.path) ?? { file, bindings: receiverBindingsOf(file, undefined) });
       for (const [index, site] of sites.entries()) {
         if (signal?.aborted) break;
         const source = readFile(site.file);
@@ -168,7 +131,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file, sourcesByPath.get(path), kept);
-          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)));
+          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept));
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
             return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, proves) ?? UNKNOWN;
@@ -230,7 +193,7 @@ function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver
   if (supplied !== undefined) return supplied;
   if (invocation.type === "method_reference") {
     const named = proves ? resolver.referenceOf(invocation, source.file) : undefined;
-    return named === undefined ? UNPROVEN : "method" in named ? placedAt(named.method) : { kind: "unproven", candidates: named.candidates.map(placeOf).sort(byPlace) };
+    return named === undefined ? UNPROVEN : "method" in named ? placedAt(named.method) : "generated" in named ? GENERATED : { kind: "unproven", candidates: named.candidates.map(placeOf).sort(byPlace) };
   }
   if (invocation.type === "explicit_constructor_invocation") {
     const chained = resolver.constructorOf(invocation, source.file);
@@ -238,13 +201,12 @@ function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver
   }
   if (invocation.childForFieldName("object")?.type === "super") return proves ? resolver.superMethodOf(invocation, source.file) : UNPROVEN;
   const named = proves ? resolver.methodOf(invocation, source) : undefined;
-  if (named !== undefined && "method" in named) return { ...placedAt(named.method), ...(named.bound ? { bound: true as const } : {}) };
+  if (named !== undefined && "method" in named) return { ...placedAt(named.method), ...(named.bound ? { bound: true as const } : {}), ...(named.exact === true ? { exact: true as const } : {}) };
   if (named !== undefined && "generated" in named) return GENERATED;
   if (named !== undefined) return { kind: "unproven", candidates: named.candidates, ...(named.open === true ? { open: true as const } : {}) };
-  if (resolver.hasDeclaredReceiver(invocation, source) || resolver.holdsValue(invocation, source.file)) {
-    const outside = proves ? resolver.outsideReceiverOf(invocation, source) : undefined;
-    return outside === undefined ? UNPROVEN : { kind: "outside", type: outside };
-  }
+  const outside = proves ? resolver.outsideReceiverOf(invocation, source) : undefined;
+  if (outside !== undefined) return { kind: "outside", ...outside };
+  if (resolver.hasDeclaredReceiver(invocation, source) || resolver.holdsValue(invocation, source.file)) return UNPROVEN;
   const object = invocation.childForFieldName("object");
   if (object === null || NAMES.has(object.type)) return UNKNOWN;
   return object.type === "class_literal" && proves ? CLASS_LITERAL : UNPROVEN;
@@ -633,7 +595,7 @@ function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSourc
  * `generated`: whether the members that a record or a Lombok annotation adds are settled (no `lombok.config` may rename
  * them). `writes`: the files whose declarations write a name, which a read of one derivation answers by recorded questions.
  */
-export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project)) {
+export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) })) {
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
   /** The supertype clauses, by file and offset, that name a platform interface declaring no members. */
   const memberless = new Set<string>();
@@ -789,7 +751,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const runnableAmong = (type: TypeDecl, offered: readonly MethodDecl[], name: string, arity: number): { candidates: readonly MethodDecl[] } | undefined => {
     const below = typesBelow(type);
     if ([type, ...below].some(hasUnplacedBelow)) return undefined;
-    if (below.some((subtype) => subtype.kind === "other" || !openOnlyOutside(declaredHierarchy(subtype)) || generatedMember(subtype, project, name, arity) !== undefined)) return undefined;
+    if (below.some((subtype) => (subtype.kind === "other" && !isPlainEnum(subtype)) || !openOnlyOutside(declaredHierarchy(subtype)) || generatedMember(subtype, project, name, arity) !== undefined)) return undefined;
     if ([type, ...below].some(mayBeFunctional) && isReferenced(name)) return undefined;
     const above = new Set(declaredHierarchy(type).types);
     const runnable = new Set(offered);
@@ -886,58 +848,43 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * `typeName` when the receiver is a name that denotes the type itself, so the call must name a static method. `builder`
    * when the receiver is the generated builder of the type.
    */
-  const receiverOf = (invocation: Node, source: ReceiverSource): { type: TypeDecl; bound: boolean; typeName: boolean; builder?: true } | "unproven" | undefined => {
+  const typing = createExpressionTyping({
+    project,
+    above: (type) => declaredHierarchy(type).types,
+    ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
+    selected: (invocation, file) => {
+      const selected = methodNamed(invocation, sourceOf(file));
+      return selected !== undefined && ("method" in selected || "generated" in selected) ? selected : undefined;
+    },
+  });
+  const receiverOf = (invocation: Node, source: ReceiverSource): { type: TypeDecl; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
     const object = invocation.childForFieldName("object");
-    const declared = (type: TypeDecl | undefined, bound = false, typeName = false) => (type === undefined ? undefined : { type, bound, typeName });
     if (object === null || object.type === "this") {
       const searched = searchedType(invocation, source.file, object === null);
-      return searched === "unproven" || searched === undefined ? searched : declared(searched.type, false, searched.typeName);
+      return searched === "unproven" || searched === undefined ? searched : { type: searched.type, bound: false, typeName: searched.typeName };
     }
     if (object.type === "method_invocation") {
       const called = methodNamed(object, source);
-      if (called !== undefined && "generated" in called) return generatedResult(called.generated);
-      return called === undefined || !("method" in called) ? undefined : declared(returnTypeOf(called.method), called.bound);
+      if (called !== undefined && "generated" in called && called.generated.kind === "builder") return generatedResult(called.generated);
     }
-    const binding = source.bindings.get(callKey(invocation.startPosition.row + 1, invocation.startPosition.column + 1, invocation.childForFieldName("name")?.text ?? ""));
-    const receiver = object.type === "identifier" ? object.text : object.type === "field_access" ? object.childForFieldName("field")?.text : undefined;
-    if (binding === undefined || binding.receiver !== receiver || binding.holds.kind !== "annotated") {
-      return object.type === "identifier" && localBinding(object) === undefined && !fieldAround(object, source.file, project) ? declared(repositoryType(object, source.file, object), false, true) : undefined;
-    }
-    const name = annotationAt(source.file.root, binding.holds.line, binding.holds.column, binding.holds.type);
-    if (name === undefined) return undefined;
-    const variable = typeVariableAround(name);
-    if (variable === undefined) return declared(repositoryType(name, source.file, name));
-    const bounds = variable.namedChildren.find((child) => child?.type === "type_bound")?.namedChildren ?? [];
-    return bounds.length === 1 ? declared(repositoryType(bounds[0]!, source.file, bounds[0]!), true) : undefined;
+    const answer = typing.typeOf(object, source.file);
+    const type = answer.kind === "type-name" ? answer.names : answer;
+    if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface" && !isPlainEnum(type.type))) return undefined;
+    return { type: type.type, bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
   };
 
-  /**
-   * The type outside the repository the receiver of an invocation is declared to hold, by its qualified name, where no
-   * repository type is: the type its parameter, local or field states, the one bound of the type variable that types it,
-   * or the declared return type of the repository method a receiver call names. Where a repository type is, the outside
-   * type whose member the call runs (`outsideMemberOf`), unless a type variable types the receiver or the receiver is a
-   * generated builder. None for a name that denotes a type, an array, `this` or `super`.
-   */
-  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): string | undefined => {
+  /** The outside identity of a value receiver or an exact call through a library type name. */
+  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): { type: string; module: string; exact?: true } | undefined => {
     const object = invocation.childForFieldName("object");
     if (object === null || object.type === "this" || object.type === "super") return undefined;
     const held = receiverOf(invocation, source);
-    if (held !== undefined) return held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
-    if (object.type === "method_invocation") {
-      const called = methodNamed(object, source);
-      if (called === undefined || !("method" in called)) return undefined;
-      const type = called.method.node.childForFieldName("type");
-      return type === null ? undefined : outsideType(type, called.method.owner.file);
+    if (held !== undefined) {
+      const type = held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
+      return type === undefined ? undefined : { type, module: packageOf(type) };
     }
-    const binding = source.bindings.get(callKey(invocation.startPosition.row + 1, invocation.startPosition.column + 1, invocation.childForFieldName("name")?.text ?? ""));
-    const receiver = object.type === "identifier" ? object.text : object.type === "field_access" ? object.childForFieldName("field")?.text : undefined;
-    if (binding === undefined || binding.receiver !== receiver || binding.holds.kind !== "annotated") return undefined;
-    const name = annotationAt(source.file.root, binding.holds.line, binding.holds.column, binding.holds.type);
-    if (name === undefined) return undefined;
-    const variable = typeVariableAround(name);
-    if (variable === undefined) return outsideType(name, source.file);
-    const bounds = variable.namedChildren.find((child) => child?.type === "type_bound")?.namedChildren ?? [];
-    return bounds.length === 1 ? outsideType(bounds[0]!, source.file) : undefined;
+    const answer = typing.typeOf(object, source.file);
+    if (answer.kind === "type-name" && answer.names.kind === "library") return { type: answer.names.fqn, module: packageOf(answer.names.fqn), exact: true };
+    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? { type: answer.fqn, module: packageOf(answer.fqn) } : undefined;
   };
 
   /**
@@ -968,19 +915,10 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   /**
-   * The qualified name of the platform or library type a written type names; none for an array, a primitive, a repository
-   * type, or a platform interface `outsideSupertypes` leaves out of its list, below which no class would be seen.
-   */
-  const outsideType = (name: Node, file: JavaFile): string | undefined => {
-    const resolved = resolve(name, file, project, enclosingType(name, file, project), name, true);
-    return (resolved?.kind === "platform" || resolved?.kind === "library") && !MEMBERLESS_PLATFORM_INTERFACES.has(resolved.fqn) ? resolved.fqn : undefined;
-  };
-
-  /**
    * The one method of the name that the receiver's declared type offers for the call's arguments, or the declarations of
    * the call's arity it cannot single one out of.
    */
-  const methodNamed = (invocation: Node, source: ReceiverSource): { method: MethodDecl; bound: boolean } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
+  const methodNamed = (invocation: Node, source: ReceiverSource): { method: MethodDecl; bound: boolean; exact?: true } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
     const held = receiverOf(invocation, source);
     const name = invocation.childForFieldName("name")?.text;
     if (held === undefined || held === "unproven" || name === undefined) return undefined;
@@ -991,13 +929,13 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const caller = enclosingType(invocation, source.file, project);
     const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held.type, name, invocation, caller);
     if (supplied !== undefined) return "method" in supplied ? { method: supplied.method, bound: false } : { generated: PROXIED };
-    const offered = memberOf(held.type, name, invocation, source.file, caller, held.typeName);
+    const offered = memberOf(held.type, name, invocation, source.file, caller, held.typeName, held.exact !== true);
     if (offered === undefined) {
       const made = generated && !held.bound ? generatedOf(held, name, argumentCount(invocation)) : undefined;
       return made === undefined ? undefined : { generated: made };
     }
     if ("candidates" in offered) return { candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
-    return held.typeName && !offered.method.modifiers.includes("static") ? undefined : { method: offered.method, bound: held.bound };
+    return held.typeName && !offered.method.modifiers.includes("static") ? undefined : { method: offered.method, bound: held.exact === true ? false : held.bound, ...(held.exact === true && offered.method.hasBody ? { exact: true } : {}) };
   };
 
   /**
@@ -1050,40 +988,31 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return type === undefined ? undefined : { type, bound: false, typeName: false };
   };
 
-  const referenceOf = (reference: Node, file: JavaFile): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
+  const referenceOf = (reference: Node, file: JavaFile): { method: MethodDecl } | { generated: GeneratedMember } | { candidates: readonly MethodDecl[] } | undefined => {
     const object = reference.namedChildren[0];
     if (object === undefined || object === null) return undefined;
     const constructor = reference.children.some((child) => child?.type === "new");
     const name = constructor ? undefined : reference.namedChildren.at(-1)?.text;
-    let type: TypeDecl | undefined;
-    if (object.type === "this") type = thisType(reference, file, project);
-    else {
-      const local = object.type === "identifier" ? localBinding(object) : undefined;
-      const fieldName = object.type === "field_access" && object.childForFieldName("object")?.type === "this" ? object.childForFieldName("field")?.text : object.type === "identifier" ? object.text : undefined;
-      const field = local === undefined && fieldName !== undefined ? fieldsOf(enclosingBody(object) ?? file.root).filter((candidate) => candidate.childForFieldName("name")?.text === fieldName) : [];
-      const declaration = local ?? (field.length === 1 ? field[0] : undefined);
-      const annotation = local !== undefined ? statedType(local) : declaration?.type === "variable_declarator" ? declaration.parent?.childForFieldName("type") : declaration?.childForFieldName("type");
-      type = annotation == null ? (declaration === undefined ? repositoryType(object, file, object) : undefined) : repositoryType(annotation, file, annotation);
-    }
+    const answer = typing.typeOf(object, file);
+    const typed = answer.kind === "type-name" ? answer.names : answer;
+    const type = typed.kind === "repository" ? typed.type : undefined;
     if (type === undefined) return undefined;
     if (!constructor && (name === undefined || OBJECT_METHODS.has(name))) return undefined;
     const above = declaredHierarchy(type);
     const candidates = constructor ? type.constructors : above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     if (!constructor && hierarchyOpen(above, candidates)) return undefined;
+    if (!constructor && candidates.length === 0 && generated && name !== undefined) {
+      const made = generatedOf({ type, typeName: false }, name, 0) ?? generatedOf({ type, typeName: false }, name, 1);
+      if (made !== undefined) return { generated: made };
+    }
     if (candidates.some((method) => reachability(method, file) === "unknown" || (method.modifiers.includes("private") && method.owner !== enclosingType(reference, file, project)))) return undefined;
     const reachable = candidates.filter((method) => reachability(method, file) === "reachable");
     return reachable.length === 1 ? { method: reachable[0]! } : { candidates: reachable };
   };
 
-  /** The repository type a method declares it returns: none for a type variable, an array, a primitive or a type outside the repository. */
-  const returnTypeOf = (method: MethodDecl): TypeDecl | undefined => {
-    const type = method.node.childForFieldName("type");
-    return type === null ? undefined : repositoryType(type, method.owner.file, type);
-  };
-
   const repositoryType = (name: Node, file: JavaFile, at: Node): TypeDecl | undefined => {
     const resolved = resolve(name, file, project, enclosingType(at, file, project), at);
-    return resolved?.kind === "repository" && resolved.type !== undefined && (resolved.type.kind === "class" || resolved.type.kind === "interface") ? resolved.type : undefined;
+    return resolved?.kind === "repository" && resolved.type !== undefined && (resolved.type.kind === "class" || resolved.type.kind === "interface" || isPlainEnum(resolved.type)) ? resolved.type : undefined;
   };
 
   /**
@@ -1241,6 +1170,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const creationOf = (creation: Node, file: JavaFile): ReceiverMethod | undefined => {
     const written = creation.childForFieldName("type");
     if (creation.children[0]?.type !== "new" || written === null || creation.namedChildren.some((child) => child?.type === "class_body")) return undefined;
+    const typed = typing.writtenType(written, file);
+    if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
     const type = repositoryType(written, file, written);
     return type === undefined ? undefined : suppliedConstruction(type, argumentCount(creation));
   };
@@ -1249,6 +1180,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const suppliedReference = (reference: Node, file: JavaFile): ReceiverMethod | undefined => {
     const object = reference.namedChildren[0];
     if (!reference.children.some((child) => child?.type === "new") || object === undefined || object === null) return undefined;
+    const typed = typing.writtenType(object, file);
+    if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
     const type = repositoryType(object, file, object);
     if (type === undefined || type.constructors.length > 0) return undefined;
     return suppliedConstruction(type, type.node.type === "record_declaration" ? recordComponents(type.node) : 0);
@@ -1281,7 +1214,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const name = invocation.childForFieldName("name")?.text;
     const above = name === undefined ? undefined : superclassAt(invocation, file);
     if (above === undefined || name === undefined) return UNPROVEN;
-    if ("outside" in above) return { kind: "outside", type: above.outside, exact: true };
+    if ("outside" in above) return { kind: "outside", type: above.outside, module: packageOf(above.outside), exact: true };
     const offered = memberOf(above.type, name, invocation, file, enclosingType(invocation, file, project), false, false);
     if (offered === undefined) return generated && generatedOf({ type: above.type, typeName: false }, name, argumentCount(invocation)) !== undefined ? GENERATED : UNPROVEN;
     return "method" in offered ? { ...placedAt(offered.method), exact: true } : { kind: "unproven", candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
@@ -1360,7 +1293,7 @@ export function invocationsOf(root: Node): ReadonlyMap<string, readonly Node[]> 
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (node.type === "method_invocation" || node.type === "explicit_constructor_invocation" || node.type === "method_reference" || node.type === "object_creation_expression") {
       const constructor = node.type === "method_reference" && node.children.some((child) => child?.type === "new");
-      const member = node.type === "object_creation_expression" ? simpleTypeName(node.childForFieldName("type")) : node.type === "method_reference" ? (constructor ? node.namedChildren[0]?.text.split(".").at(-1) : node.namedChildren.at(-1)?.text) : node.type === "method_invocation" ? node.childForFieldName("name")?.text : node.childForFieldName("constructor")?.text;
+      const member = node.type === "object_creation_expression" ? simpleTypeName(node.childForFieldName("type")) : node.type === "method_reference" ? (constructor ? simpleTypeName(node.namedChildren[0] ?? null) : node.namedChildren.at(-1)?.text) : node.type === "method_invocation" ? node.childForFieldName("name")?.text : node.childForFieldName("constructor")?.text;
       const key = callKey(node.startPosition.row + 1, node.startPosition.column + 1, member ?? "");
       found.set(key, [...(found.get(key) ?? []), node]);
     }
@@ -1457,4 +1390,8 @@ export function receiverBindingsOf(file: JavaFile, source: SourceFile | undefine
 
 export function callKey(line: number, column: number, member: string): string {
   return `${line}:${column}:${member}`;
+}
+
+function isPlainEnum(type: TypeDecl): boolean {
+  return type.node.type === "enum_declaration" && !namedChildren(type.node.childForFieldName("body") ?? type.node).some((constant) => constant.type === "enum_constant" && constant.childForFieldName("body") !== null);
 }

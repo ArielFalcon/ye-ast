@@ -17,7 +17,7 @@ import { declaredVariablesOnce, declaresAnyVariable, type DeclaredVariables } fr
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { withJavaSources } from "./java-project.ts";
-import { createJavaProject, isTypeDeclaration, platformTypeName, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, platformTypeName, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import { projectBuildIn } from "./api-delegates.ts";
 
@@ -164,9 +164,11 @@ function chainRootOf(spelled: Spelled, file: JavaFile, project: JavaProject, var
   const scope = { file, type: enclosing[0], at: spelled.node };
   const bound = project.bindName(head, scope, "strict");
   if (typeof bound === "object") return "local" in bound ? undefined : { origin: declaredBy(bound), bare };
-  if (bound !== undefined) return undefined;
   const imported = file.singleImports.get(head);
-  const platform = imported !== undefined ? (project.isPlatformName(imported) ? imported : undefined) : spelled.runsType && proves() ? platformTypeName(head, scope, project) : undefined;
+  const outsideImport = imported !== undefined && project.lookupType(imported, scope) === undefined;
+  const executing = spelled.runsType === true || (!spelled.typePosition && segments.length > 1);
+  if (bound !== undefined && !(bound === "unsettled" && outsideImport && executing && proves())) return undefined;
+  const platform = imported !== undefined ? (project.isPlatformName(imported) || (executing && outsideImport && proves()) ? imported : undefined) : spelled.runsType && proves() ? platformTypeName(head, scope, project) : undefined;
   return platform === undefined ? undefined : { origin: { kind: "external", module: packageOf(platform) }, bare };
 }
 
@@ -254,11 +256,4 @@ function packageQualified(segments: readonly string[], typePosition: boolean, fi
 
 function declaredBy(type: TypeDecl): ImportOrigin {
   return { kind: "repository", file: type.file.path, declared: type.fqn };
-}
-
-/** The package of a qualified type name: the segments before the first one that starts uppercase. */
-function packageOf(fqn: string): string {
-  const segments = fqn.split(".");
-  const first = segments.findIndex((segment) => !PACKAGE_SEGMENT.test(segment));
-  return segments.slice(0, first < 0 ? -1 : first).join(".");
 }

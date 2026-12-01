@@ -337,7 +337,7 @@ export type ReceiverMethod =
    * a repository type whose call can bind only a member of `type`, the one outside supertype its hierarchy is open
    * through; `exact` when the call runs the member that type holds, never one that overrides it below (a call on `super`).
    */
-  | { kind: "outside"; type: string; exact?: true };
+  | { kind: "outside"; type: string; exact?: true; module?: string };
 
 /** A place a declaration uses a name, where the index places the use: repository-relative and 1-based. */
 export interface UseSite {
