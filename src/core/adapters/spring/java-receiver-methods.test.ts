@@ -5,7 +5,7 @@ import { createJavaNameBindings } from "./java-name-bindings.adapter.ts";
 import { withJavaSources } from "./java-project.ts";
 import { provesBinding } from "./java-receiver-methods.ts";
 import { createJavaProject } from "./java-symbols.ts";
-import { librariesOf } from "./java-library.testing.ts";
+import { jdkTypes, librariesOf, member } from "./java-library.testing.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { AcceptedCounts, ArgumentCount, OutsideSupertypes, ReceiverMethod } from "../../ports/import-origins.port.ts";
@@ -36,9 +36,10 @@ async function methodAt(sources: readonly SourceFile[], member = "save", paths?:
   return method!;
 }
 
-async function methodWith(libraries: LibraryReading, sources: readonly SourceFile[], member: string): Promise<ReceiverMethod> {
+async function methodWith(libraries: LibraryReading, sources: readonly SourceFile[], member: string, start = ""): Promise<ReceiverMethod> {
   const user = sources.find(({ path }) => path.endsWith("/Use.java"))!;
-  const column = user.content.split("\n")[3]!.indexOf("{ ") + 3;
+  const line = user.content.split("\n")[3]!;
+  const column = start === "" ? line.indexOf("{ ") + 3 : line.indexOf(start) + 1;
   const [answer] = await createJavaNameBindings(createJavaParser, sources, undefined, undefined, undefined, [], libraries).receiverMethods([{ file: user.path, line: 4, column, member }]);
   return answer!;
 }
@@ -56,12 +57,12 @@ test("a chain through library calls names the method of the type the signatures 
   assert.deepEqual(await methodWith(librariesOf(), [order, call], "ship"), method(order, 4));
   assert.deepEqual(await methodAt([order, call], "ship"), { kind: "unproven" });
   const text = use("orders.get(0).toString().trim()", [], "java.util.List<Order> orders");
-  assert.deepEqual(await methodWith(librariesOf(), [order, text], "trim"), { kind: "outside", type: "java.lang.String", module: "java.lang" });
+  assert.deepEqual(await methodWith(librariesOf(), [order, text], "trim"), { kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true });
 });
 
 test("a call on a library constant uses its field signature for the receiver", async () => {
   const call = use("Boolean.TRUE.booleanValue()", [], "");
-  assert.deepEqual(await methodWith(librariesOf(), [call], "booleanValue"), { kind: "outside", type: "java.lang.Boolean", module: "java.lang" });
+  assert.deepEqual(await methodWith(librariesOf(), [call], "booleanValue"), { kind: "outside", type: "java.lang.Boolean", module: "java.lang", noFunctionValue: true });
   assert.deepEqual(await methodAt([call], "booleanValue"), { kind: "unproven" });
 });
 
@@ -895,4 +896,58 @@ test("library static calls, constructions and constructor references are exact o
   assert.deepEqual(await methodAt([inherited], "Widget"), { kind: "outside", type: "com.lib.Widget", exact: true, module: "com.lib" });
   const anonymous = use("new java.util.ArrayList<String>() {}", [], "");
   assert.deepEqual(await methodAt([anonymous], "ArrayList"), { kind: "unknown" });
+});
+
+test("library value receivers prove absence of function values only with a complete signature closure", async () => {
+  const libs = librariesOf();
+  const optional = use("maybe.get()", [], "java.util.Optional<String> maybe");
+  assert.deepEqual(await methodWith(libs, [optional], "get"), { kind: "outside", type: "java.util.Optional", module: "java.util", noFunctionValue: true });
+  assert.deepEqual(await methodAt([optional], "get"), { kind: "outside", type: "java.util.Optional", module: "java.util" });
+  assert.deepEqual(await methodWith(libs, [use("task.run()", [], "Runnable task")], "run"), { kind: "outside", type: "java.lang.Runnable", module: "java.lang" });
+  assert.deepEqual(await methodWith(libs, [use('items.add("x")', [], "java.util.List<String> items")], "add"), { kind: "outside", type: "java.util.List", module: "java.util", noFunctionValue: true });
+  const types = jdkTypes();
+  delete types["java.util.Collection"];
+  assert.deepEqual(await methodWith(librariesOf(types), [use('items.add("x")', [], "java.util.List<String> items")], "add"), { kind: "outside", type: "java.util.List", module: "java.util" });
+  const inherited = jdkTypes();
+  inherited["java.util.Task"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: ["java.lang.Runnable"], members: [] };
+  assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util" });
+  inherited["java.util.Task"] = { ...inherited["java.util.Task"]!, supertypes: [], members: [member("run", ["java.lang.String[]"], "void", { abstract: true, varargs: true })] };
+  assert.deepEqual(await methodWith(librariesOf(inherited), [use('task.run("a", "b")', [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util" });
+  inherited["java.util.Task"] = { ...inherited["java.util.Task"]!, members: [member("equals", ["int"], "boolean", { abstract: true })] };
+  assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.equals(1)", [], "java.util.Task task")], "equals"), { kind: "outside", type: "java.util.Task", module: "java.util" });
+  inherited["java.util.Task"] = { ...inherited["java.util.Task"]!, members: [member("run", [], "void", { abstract: true }), member("equals", ["java.lang.Object"], "boolean", { abstract: true })] };
+  assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util" });
+  inherited["java.util.Task"] = { ...inherited["java.util.Task"]!, members: [member("run", ["int"], "void", { abstract: true }), member("run", [], "void")] };
+  assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util", noFunctionValue: true });
+});
+
+test("library method references are exact only when every named member in the held closure is static", async () => {
+  const statik = use("java.util.function.Function<Object,Object> f = java.util.Objects::requireNonNull", [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [statik], "requireNonNull", "java.util.Objects::"), { kind: "outside", type: "java.util.Objects", module: "java.util", exact: true });
+  assert.deepEqual(await methodAt([statik], "requireNonNull", undefined, "java.util.Objects::"), { kind: "outside", type: "java.util.Objects", module: "java.util" });
+  const virtual = use("java.util.function.Function<String,String> f = String::trim", [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [virtual], "trim", "String::"), { kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true });
+  const generic = use("java.util.function.BiFunction<java.util.List<String>,Integer,String> f = java.util.List<String>::get", [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [generic], "get", "java.util.List<String>::"), { kind: "outside", type: "java.util.List", module: "java.util", noFunctionValue: true });
+  const mixed = jdkTypes();
+  mixed["java.util.Objects"] = { ...mixed["java.util.Objects"]!, members: [...mixed["java.util.Objects"]!.members, member("requireNonNull", [], "java.lang.Object")] };
+  assert.deepEqual(await methodWith(librariesOf(mixed), [statik], "requireNonNull", "java.util.Objects::"), { kind: "outside", type: "java.util.Objects", module: "java.util", noFunctionValue: true });
+});
+
+test("an anonymous library class calls its inherited member only with a complete closure and no local declaration", async () => {
+  const source = use('new java.util.ArrayList<String>() { { add("x"); } }', [], "");
+  assert.deepEqual(await methodWith(librariesOf(), [source], "add", "add("), { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true });
+  assert.deepEqual(await methodAt([source], "add", undefined, "add("), { kind: "unproven" });
+  const missing = jdkTypes();
+  delete missing["java.util.Collection"];
+  assert.deepEqual(await methodWith(librariesOf(missing), [source], "add", "add("), { kind: "unproven" });
+  const shadowed = use('new java.util.ArrayList<String>() { { add("x"); } }', ["  void add(String s) {}"], "");
+  assert.deepEqual(await methodWith(librariesOf(missing), [shadowed], "add", 'add("x")'), { kind: "unproven" });
+  const outer = use("new java.util.ArrayList<String>() { { touch(); } }", ["  void touch() {}"], "");
+  assert.deepEqual(await methodWith(librariesOf(), [outer], "touch", "touch()"), method(outer, 5));
+  const withStatic = jdkTypes();
+  withStatic["java.util.ArrayList"] = { ...withStatic["java.util.ArrayList"]!, members: [member("touch", [], "void", { static: true })] };
+  assert.deepEqual(await methodWith(librariesOf(withStatic), [outer], "touch", "touch()"), { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true });
+  const own = use('new java.util.ArrayList<String>() { boolean add(String s) { return true; } void go() { add("x"); } }', [], "");
+  assert.notEqual((await methodWith(librariesOf(), [own], "add", 'add("x")')).kind, "outside");
 });

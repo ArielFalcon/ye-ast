@@ -735,7 +735,7 @@ function identicalArguments(first: readonly TypeArgument[] | undefined, second: 
 }
 
 /** The types of the declared closure of a library type; `undefined` when one of them is not held. */
-function libraryClosure(fqn: string, signatures: LibrarySignatures | undefined): ReadonlySet<string> | undefined {
+export function libraryClosure(fqn: string, signatures: LibrarySignatures | undefined): ReadonlySet<string> | undefined {
   if (signatures === undefined) return undefined;
   const closure = new Set<string>();
   const pending = [fqn];

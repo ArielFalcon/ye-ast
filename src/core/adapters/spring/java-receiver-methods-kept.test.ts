@@ -49,14 +49,19 @@ test("receiver readings are derived again when the signatures for the same sourc
   const alternate: LibraryReading = { of: (path) => { const signature = changed.of(path); return signature === undefined ? undefined : { ...signature, basis: { ...signature.basis, digest: "other" } }; } };
   const facts = rememberingFacts();
   assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
-  assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: alternate }), [{ kind: "outside", type: "java.lang.String", module: "java.lang" }]);
+  assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: alternate }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
   assert.deepEqual(turn(facts), { hits: 0, misses: 2 });
   assert.deepEqual(await readKept(facts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+
+  const feature: LibraryReading = { of: (path) => { const signature = changed.of(path); return signature === undefined ? undefined : { ...signature, basis: { ...signature.basis, feature: signature.basis.feature + 1 } }; } };
+  const featureFacts = rememberingFacts();
+  assert.deepEqual(await readKept(featureFacts, [order, caller], sites, undefined, { libraries: first }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
+  assert.deepEqual(await readKept(featureFacts, [order, caller], sites, undefined, { libraries: feature }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
 
   const mapped = (swap: boolean): LibraryReading => ({ of: (path) => (path === caller.path ? (swap ? alternate : first) : (swap ? first : alternate)).of(path) });
   const mappedFacts = rememberingFacts();
   assert.deepEqual(await readKept(mappedFacts, [order, caller], sites, undefined, { libraries: mapped(false) }), [{ kind: "method", file: order.path, start: 4, nameLine: 4 }]);
-  assert.deepEqual(await readKept(mappedFacts, [order, caller], sites, undefined, { libraries: mapped(true) }), [{ kind: "outside", type: "java.lang.String", module: "java.lang" }]);
+  assert.deepEqual(await readKept(mappedFacts, [order, caller], sites, undefined, { libraries: mapped(true) }), [{ kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true }]);
 
   const factory = java("Factory", ["package app;", "", "class Factory {", "  java.util.List<Order> list() { return null; }", "}"]);
   const indirect = java("Caller", ["package app;", "", "class Caller {", "  void run(Factory factory) { factory.list().get(0).ship(); }", "}"]);

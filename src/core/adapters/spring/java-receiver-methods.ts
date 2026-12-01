@@ -4,14 +4,14 @@ import type { ReceiverBinding } from "../../ports/declared-member-names.port.ts"
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
-import type { LibraryReading } from "../../ports/library-signatures.port.ts";
+import type { LibraryReading, LibraryType } from "../../ports/library-signatures.port.ts";
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
-import { createExpressionTyping } from "./java-expression-types.ts";
+import { createExpressionTyping, libraryClosure } from "./java-expression-types.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
@@ -53,6 +53,7 @@ const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comme
 const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double"]);
 /** Platform classes a signature names that declare no type parameter, so a value of one is never raw. */
 const ROOT_CLASS = "java.lang.Object";
+const PUBLIC_OBJECT_SIGNATURES: ReadonlySet<string> = new Set(["equals(java.lang.Object):boolean", "hashCode():int", "toString():java.lang.String"]);
 const PLAIN_PLATFORM_TYPES: ReadonlySet<string> = new Set([ROOT_CLASS, "java.lang.String"]);
 
 /** One Java source as the resolver reads it: its description, and its receiver bindings by the call's place, member and receiver. */
@@ -73,8 +74,8 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
   const sourcesByPath = new Map(sources.map((source) => [source.path, source]));
   const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
-    const digest = libraries.of(path)?.basis.digest;
-    return digest === undefined ? [] : [[path, digest]];
+    const basis = libraries.of(path)?.basis;
+    return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
   });
   const signatureKey = facts?.fingerprint(signatures);
   let layout: string | undefined;
@@ -198,6 +199,8 @@ function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver
   const supplied = proves && invocation.type === "method_reference" ? resolver.suppliedReference(invocation, source.file) : undefined;
   if (supplied !== undefined) return supplied;
   if (invocation.type === "method_reference") {
+    const outside = proves ? resolver.outsideReferenceOf(invocation, source.file) : undefined;
+    if (outside !== undefined) return outside;
     const named = proves ? resolver.referenceOf(invocation, source.file) : undefined;
     return named === undefined ? UNPROVEN : "method" in named ? placedAt(named.method) : "generated" in named ? GENERATED : { kind: "unproven", candidates: named.candidates.map(placeOf).sort(byPlace) };
   }
@@ -774,19 +777,29 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return { candidates: [...runnable] };
   };
 
-  /**
-   * The type a call written without a receiver (`outward`), or on `this`, searches for its name (JLS 15.12.1). On `this`,
-   * the type of the project whose body holds it, through lambdas. Without a receiver, the innermost type around the call
-   * of which a method of the name is a member (`hasMember`); a type of the project whose members the sources do not settle
-   * and that declares none of the name is `unproven`. Past the outermost type, the one type a single-static-import of the
-   * name imports is searched by its name (JLS 6.4.1, 7.5.3), and anything else is `unproven`. An anonymous or a local class
-   * on the way, which the project does not hold, is searched by its own declarations and the members of its supertypes:
-   * none of the name sends a call without a receiver to the class around it, and the one supertype that has the name is
-   * the type searched. None when such a class declares the one method of the name its members hold, which the project
-   * does not place; `unproven` when it declares the name beside others, inherits it from several supertypes, or has a
-   * supertype whose members the sources do not settle. The members an enum constant's body inherits are its enum's.
-   */
-  const searchedType = (invocation: Node, file: JavaFile, outward: boolean): { type: TypeDecl; typeName: boolean } | "unproven" | undefined => {
+  const heldLibraryTypes = (fqn: string, file: JavaFile): LibraryType[] | undefined => {
+    const signatures = libraries?.of(file.path);
+    const closure = libraryClosure(fqn, signatures);
+    return signatures === undefined || closure === undefined ? undefined : [...closure].map((name) => signatures.typeOf(name)!);
+  };
+
+  const outsideValue = (fqn: string, file: JavaFile, name: string | undefined, arity: number | undefined): { type: string; module: string; noFunctionValue?: true } => {
+    const closure = heldLibraryTypes(fqn, file);
+    const first = closure?.[0];
+    let safe = first !== undefined && fqn !== ROOT_CLASS && (first.kind === "class" || first.kind === "enum" || first.kind === "record");
+    if (first !== undefined && (first.kind === "interface" || first.kind === "annotation") && name !== undefined) {
+      const methods = closure!.flatMap((type) => type.members.filter((member) => !member.static && !PUBLIC_OBJECT_SIGNATURES.has(`${member.name}(${member.parameters.join(",")}):${member.returns}`)));
+      const abstract = new Set(methods.filter((member) => member.abstract).map((member) => `${member.name}/${member.parameters.length}`));
+      const namedAbstract = methods.some((member) => member.abstract && member.name === name && (arity === undefined || member.parameters.length === arity || (member.varargs && arity >= member.parameters.length - 1)));
+      const distinct = new Set([...abstract].map((item) => item.split("/")[0]));
+      const conflict = methods.some((member) => !member.abstract && abstract.has(`${member.name}/${member.parameters.length}`));
+      safe = !namedAbstract || (distinct.size > 1 && !conflict);
+    }
+    return { type: fqn, module: packageOf(fqn), ...(safe ? { noFunctionValue: true as const } : {}) };
+  };
+
+  /** The type a call searches, or the library type an anonymous class inherits its named member from. */
+  const searchedType = (invocation: Node, file: JavaFile, outward: boolean): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" | undefined => {
     const name = invocation.childForFieldName("name")?.text;
     for (let body = enclosingBody(invocation); body !== undefined; body = enclosingBody(body)) {
       const holder = body.parent;
@@ -797,6 +810,16 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       if (holder.type === "enum_constant") {
         const constant = thisType(holder, file, project);
         return constant === undefined ? "unproven" : { type: constant, typeName: false };
+      }
+      if (outward && name !== undefined && holder.type === "object_creation_expression" && declaredMethods(body, name) === 0) {
+        const written = holder.childForFieldName("type");
+        const typed = written === null ? undefined : typing.writtenType(written, file);
+        if (typed?.kind === "library") {
+          const closure = heldLibraryTypes(typed.fqn, file);
+          if (closure === undefined) return "unproven";
+          if (closure.some((type) => type.members.some((member) => member.name === name && (!member.static || (type.kind !== "interface" && type.kind !== "annotation"))))) return { outside: typed.fqn };
+          continue;
+        }
       }
       const supertypes = name === undefined ? undefined : unheldSupertypes(holder, file);
       if (name === undefined || supertypes === undefined) return "unproven";
@@ -868,7 +891,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const object = invocation.childForFieldName("object");
     if (object === null || object.type === "this") {
       const searched = searchedType(invocation, source.file, object === null);
-      return searched === "unproven" || searched === undefined ? searched : { type: searched.type, bound: false, typeName: searched.typeName };
+      return searched === "unproven" || searched === undefined ? searched : "outside" in searched ? undefined : { type: searched.type, bound: false, typeName: searched.typeName };
     }
     if (object.type === "method_invocation") {
       const called = methodNamed(object, source);
@@ -881,9 +904,13 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   /** The outside identity of a value receiver or an exact call through a library type name. */
-  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): { type: string; module: string; exact?: true } | undefined => {
+  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): { type: string; module: string; exact?: true; noFunctionValue?: true } | undefined => {
     const object = invocation.childForFieldName("object");
-    if (object === null || object.type === "this" || object.type === "super") return undefined;
+    if (object === null) {
+      const searched = searchedType(invocation, source.file, true);
+      return typeof searched === "object" && searched !== undefined && "outside" in searched ? { type: searched.outside, module: packageOf(searched.outside), exact: true } : undefined;
+    }
+    if (object.type === "this" || object.type === "super") return undefined;
     const held = receiverOf(invocation, source);
     if (held !== undefined) {
       const type = held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
@@ -891,7 +918,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     }
     const answer = typing.typeOf(object, source.file);
     if (answer.kind === "type-name" && answer.names.kind === "library") return { type: answer.names.fqn, module: packageOf(answer.names.fqn), exact: true };
-    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? { type: answer.fqn, module: packageOf(answer.fqn) } : undefined;
+    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? outsideValue(answer.fqn, source.file, invocation.childForFieldName("name")?.text, argumentCount(invocation)) : undefined;
   };
 
   /**
@@ -993,6 +1020,22 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (made.kind === "built") return { type: made.of, bound: false, typeName: false };
     const type = made.kind === "accessor" && made.type !== undefined ? repositoryType(made.type, made.file, made.type) : undefined;
     return type === undefined ? undefined : { type, bound: false, typeName: false };
+  };
+
+  const outsideReferenceOf = (reference: Node, file: JavaFile): ReceiverMethod | undefined => {
+    const object = reference.namedChildren[0];
+    const name = reference.namedChildren.at(-1)?.text;
+    if (object === undefined || object === null || name === undefined) return undefined;
+    const written = object.type === "generic_type" || object.type === "type_identifier" || object.type === "scoped_type_identifier" ? typing.writtenType(object, file) : undefined;
+    const answer = written?.kind === "library" ? { kind: "type-name" as const, names: written } : typing.typeOf(object, file);
+    const type = answer.kind === "type-name" ? answer.names : answer;
+    if (type.kind !== "library" || MEMBERLESS_PLATFORM_INTERFACES.has(type.fqn)) return undefined;
+    const closure = heldLibraryTypes(type.fqn, file);
+    const named = closure?.flatMap((entry) => entry.members.filter((member) => member.name === name)) ?? [];
+    if (answer.kind === "type-name" && closure !== undefined && named.length > 0 && named.every((member) => member.static)) {
+      return { kind: "outside", type: type.fqn, module: packageOf(type.fqn), exact: true };
+    }
+    return { kind: "outside", ...outsideValue(type.fqn, file, name, undefined) };
   };
 
   const referenceOf = (reference: Node, file: JavaFile): { method: MethodDecl } | { generated: GeneratedMember } | { candidates: readonly MethodDecl[] } | undefined => {
@@ -1232,6 +1275,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     creationOf,
     superMethodOf,
     suppliedReference,
+    outsideReferenceOf,
     referenceOf,
     /** Whether every supertype of the interface outside the sources is a Spring Data repository interface of the closed vocabulary. */
     isDataRepository: (type: TypeDecl): boolean => dataRepositoryHierarchy(type) !== undefined,

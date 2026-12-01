@@ -336,8 +336,10 @@ export type ReceiverMethod =
    * A receiver whose declared type is the type outside the repository named by its qualified name `type`, or a receiver of
    * a repository type whose call can bind only a member of `type`, the one outside supertype its hierarchy is open
    * through; `exact` when the call runs the member that type holds, never one that overrides it below (a call on `super`).
+   * `noFunctionValue` proves that no function value can be the receiver where the call names this member. `module` names
+   * the module under which an external call of the type is listed.
    */
-  | { kind: "outside"; type: string; exact?: true; module?: string };
+  | { kind: "outside"; type: string; exact?: true; module?: string; noFunctionValue?: true };
 
 /** A place a declaration uses a name, where the index places the use: repository-relative and 1-based. */
 export interface UseSite {
