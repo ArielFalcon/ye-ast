@@ -36,7 +36,7 @@ test("a complete collection with unknown items states how many are undecided, an
 
   const consequences = renderContractConsequences(complete<ConsequencesValue>({ repositorySnapshots: [], answers: [answer([unknownFinding])] }), "details").split("\n");
   assert.equal(consequences[0], "status: complete (1 undecided)");
-  assert.match(consequences.find((line) => line.startsWith("  1. "))!, /: complete \(1 undecided\)$/);
+  assert.match(consequences.find((line) => line.startsWith("  GET "))!, /: complete \(1 undecided\)$/);
 });
 
 test("a composite whose only cut is one unknown section prints that section's status and reason", () => {

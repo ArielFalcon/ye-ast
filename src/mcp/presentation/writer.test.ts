@@ -172,3 +172,20 @@ test("an evidence place that adds how it was found is printed with it, even when
     assert.match(text, /a:x\.ts:5 label-4/);
   }
 });
+
+test("place identity keeps equal coordinates from different revisions and query contexts separate", () => {
+  const place = (origin: string) => ({ repo: "api", path: "openapi.yaml", line: 12, origin }) as Place;
+  const basePlace = place("base");
+  const headPlace = place("head");
+  const contextPlace = place("context-S1");
+  const livePlace = place("live-V2");
+  const rows = [row("change", headPlace, { evidence: [basePlace, headPlace, contextPlace, livePlace] }), row("other", basePlace)];
+  const details = write(base([answer(rows)]), "details").text;
+  assert.match(details, /@head api:openapi\.yaml/);
+  assert.match(details, /@base api:openapi\.yaml/);
+  assert.match(details, /@context-S1 api:openapi\.yaml/);
+  assert.match(details, /@live-V2 api:openapi\.yaml/);
+  assert.equal(occurrences(details, "evidence:"), 1);
+  const summary = write(base([answer(rows)]), "summary").text;
+  assert.match(summary, /3 places/);
+});

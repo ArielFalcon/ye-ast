@@ -2,7 +2,7 @@ import { dependencyDiagnosticText, driftText, statedRequestText, unresolvedLabel
 import { canSelect, categoryRecovery, literalSelection, sharedLookup } from "./presentation-guidance.ts";
 import type { ImpactOwner } from "./select-evidence.ts";
 import type { CutOwner } from "../core/domain/composition/source-read.ts";
-import { renderFactHeader as headerLines, renderFactStatus as statusLines, evidenceText, cutsByKind, cutCounts, cutReasonText, cutRowLabel, completeText, undecidedOf, subjectText, type StatusContext } from "./presentation-context.ts";
+import { evidenceText, cutsByKind, cutReasonText, cutRowLabel, type StatusContext } from "./presentation-context.ts";
 import type { RenderDetail, RenderContext } from "./presentation.ts";
 import type { Handler } from "../core/domain/entrypoints/http-route.ts";
 import type { ChangedContract } from "../core/domain/impact/changed-contracts.ts";
@@ -11,22 +11,20 @@ import type { ImportedFile, ImportersValue } from "../core/domain/impact/importe
 import type { OutlineValue } from "../core/domain/outline/outline-fact.ts";
 import type { IssuingPlace, TraceLinked, TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { EntrypointMap } from "../core/domain/map/entrypoint-map.ts";
-import type { ChangeFrontier, ClassifiedDifference, ConsequenceFinding, ConsequencesValue, HypothesisAnswer, ProducerConsequence, UseConsequence } from "../core/domain/contracts/consequence-fact.ts";
+import type { ConsequencesValue } from "../core/domain/contracts/consequence-fact.ts";
 import { compareText } from "../core/domain/shared/code-node.ts";
 import type { Cut, Fact, SnapshotRef, WalkBounds } from "../core/domain/shared/fact.ts";
 import type { LiveStaleNotice } from "../core/ports/live-queries.port.ts";
-import type { RepositoryEvidence } from "../core/domain/shared/repository-evidence.ts";
 import type { WorkspaceRefresh, WorkspaceValue } from "../core/ports/workspace-queries.port.ts";
 import type { DecisionValue } from "../core/ports/decision-queries.port.ts";
 import { compareUnresolvedCallSites, httpTargetOf, inheritedCallerCount, statedRequestsOf, type CallSite, type InheritedCaller, type InheritedGap, type UnresolvedCallSite } from "../core/domain/topology/call-site.ts";
-import type { ImpactedLink, Link, UnlinkedCallSite } from "../core/domain/topology/link.ts";
+import type { ImpactedLink, Link } from "../core/domain/topology/link.ts";
 import type { RepositoryResolution } from "../core/domain/topology/remote-snapshot.ts";
 import type { RepoImpact, WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import type { WorkspaceSource } from "../core/ports/workspace-repos.port.ts";
 import { FIXED_LAYER_DIRECTORY } from "../core/ports/fixed-layer-store.port.ts";
 import { WORKSPACE_MANIFEST_FILE } from "../core/ports/workspace-defaults.port.ts";
-import { canonicalJson } from "../core/domain/shared/canonical-json.ts";
-import { blockBytes as size, preferShorterText, shareExactContext } from "./presentation-sharing.ts";
+import { blockBytes as size } from "./presentation-sharing.ts";
 import { LISTED_ITEMS } from "./render-budget.ts";
 import { present as presentTrace } from "./presentation/families/trace.ts";
 import { present as presentOutline } from "./presentation/families/outline.ts";
@@ -36,7 +34,8 @@ import { present as presentWorkspace } from "./presentation/families/workspace.t
 import { present as presentDecisions } from "./presentation/families/decisions.ts";
 import { write } from "./presentation/writer.ts";
 import { present as presentImpact, presentWorkspace as presentWorkspaceImpact } from "./presentation/families/impact.ts";
-import { cutSection } from "./presentation/rows.ts";
+import { present as presentConsequences, ROOT_PATH_TEXT } from "./presentation/families/consequences.ts";
+export { ROOT_PATH_TEXT };
 
 const NONE = "  (none)";
 const ROW_NUMBER_NOTE = "select entrypoint-evidence: findingIndex is the row number";
@@ -699,10 +698,6 @@ export function renderWorkspace(fact: Fact<Omit<WorkspaceValue, "repositories">>
   return [write(presentWorkspace(fact), detail).text, ...(fact.status === "unknown" ? [] : [...(fact.value.unserved.length === 0 ? [] : [DECISIONS_HINT]), REQUEST_SITE_GUIDE])].join("\n");
 }
 
-function repositoryEvidenceText(evidence: RepositoryEvidence): string {
-  return `${evidence.repo}:${evidenceText(evidence)}`;
-}
-
 export function renderDecisions(fact: Fact<DecisionValue>, detail: RenderDetail = "summary"): string {
   if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : "Select value.decisions by kind and subject; inspect evidence, options[].basis and options[].recommended; value.undecidedBase lists the names written only after an undecided base, which raise no decision. Match evidence repositories to value.repositories snapshots.";
   return write(presentDecisions(fact), detail).text;
@@ -710,110 +705,7 @@ export function renderDecisions(fact: Fact<DecisionValue>, detail: RenderDetail 
 
 const CONSEQUENCES_FULL_GUIDE = "Match value.answers by index (the order asked, or sorted by operation and property for a change) and check each answer's status, reason and cuts; findings[].value.chain and verdict.witness hold the chains and witnesses, and an unknown finding carries its reason and places. A change's value.change.derivation holds every classified difference (rule, level, operation, property, places) and the derivation frontiers; answers[].derivedFrom.rules names the rules a derived answer follows; value.repositorySnapshots names the snapshot of every repository read.";
 
-/** The counted text when it is no longer than listing what it counts, the listing otherwise; a tie keeps the count (RFC-0017 section 1). Details always lists. */
-function elided(counts: readonly string[], listing: readonly string[], detail: RenderDetail): string[] {
-  return detail === "details" || size(listing) < size(counts) ? [...listing] : [...counts];
-}
-
-function hypothesisText(hypothesis: HypothesisAnswer["hypothesis"]): string {
-  const entries = (Array.isArray(hypothesis.change) ? hypothesis.change : [hypothesis.change]) as readonly unknown[];
-  return `${hypothesis.method} ${hypothesis.path} ${hypothesis.target} ${hypothesis.property} ${entries.map((entry) => (typeof entry === "string" ? entry : canonicalJson(entry))).join(" + ")}`;
-}
-
-function countedBy(labels: readonly string[]): string {
-  return [...Map.groupBy(labels, (label) => label)].toSorted(([a, ofA], [b, ofB]) => ofB.length - ofA.length || compareText(a, b)).map(([label, group]) => `${group.length} ${label}`).join(", ");
-}
-
-const findingKind = (finding: ConsequenceFinding<UseConsequence | ProducerConsequence>): string =>
-  finding.status === "unknown" ? `unknown (${finding.reason})` : finding.value.verdict.kind;
-
-/** How an answer names the empty access path, which is the body itself. */
-export const ROOT_PATH_TEXT = "(whole body)";
-const accessPathText = (path: string): string => (path === "" ? ROOT_PATH_TEXT : path);
-
-/** The places of a finding, the first ones listed and the rest counted with the mode that lists every one. */
-function findingPlaces(evidence: readonly RepositoryEvidence[]): string {
-  const left = evidence.length - LISTED_ITEMS;
-  return `${evidence.slice(0, LISTED_ITEMS).map(repositoryEvidenceText).join(", ")}${left > 0 ? `, and ${left} more places (answer.json lists every one)` : ""}`;
-}
-
-function findingLine(finding: ConsequenceFinding<UseConsequence | ProducerConsequence>): string {
-  const places = findingPlaces(finding.evidence);
-  if (finding.status === "unknown") return `    - unknown (${finding.reason})${places === "" ? "" : ` at ${places}`}`;
-  const { value } = finding;
-  const call = `${value.link.call.file}:${value.link.call.line} ${value.link.call.symbol} -> ${value.link.handler.repo}:${placeText(value.link.handler.path, value.link.handler.line)} ${value.link.handler.symbol}`;
-  if ("operation" in value) {
-    const { verdict } = value;
-    return `    - use ${verdict.kind}${verdict.kind === "review" ? ` (${verdict.reason})` : ""} at ${places}; reads ${accessPathText(value.path)}, changed ${accessPathText(value.changed)}; via ${call}${verdict.kind === "incompatible" ? `; witness ${verdict.witness}` : ""}`;
-  }
-  const { verdict } = value;
-  const witness = verdict.kind === "incompatible" ? `; witness ${verdict.witness.value} at ${verdict.witness.at.path}:${verdict.witness.at.line}` : "";
-  return `    - producer ${verdict.kind}${verdict.kind === "review" ? ` (${verdict.reason})` : ""} at ${places || value.repo}; writes ${accessPathText(value.path)}; via ${call}${witness}`;
-}
-
-/** The line of a finding, or a pointer to the earlier finding it repeats when the pointer is the shorter text. */
-function findingListed(finding: ConsequenceFinding<UseConsequence | ProducerConsequence>, label: string, seen: Map<string, string>): string {
-  const line = findingLine(finding);
-  const key = canonicalJson(finding);
-  const first = seen.get(key);
-  if (first === undefined) { seen.set(key, label); return line; }
-  const pointer = `    - same as ${first}`;
-  return size([pointer]) < size([line]) ? pointer : line;
-}
-
-function answerLines(answer: HypothesisAnswer, index: number, detail: RenderDetail, seen: Map<string, string>): string[] {
-  const head = `  ${index + 1}. ${hypothesisText(answer.hypothesis)}`;
-  if (answer.status === "unknown") return [`${head}: unknown (${answer.reason}): ${answer.detail}`];
-  const status = answer.status === "partial" ? `partial (cuts: ${cutCounts(answer.cuts)})` : completeText(undecidedOf(answer.findings));
-  const open = `${head}: ${status}${answer.silent === undefined ? "" : `; ${answer.silent} silent uses`}`;
-  const listing = [open, ...(answer.findings.length === 0 ? ["    (no findings)"] : answer.findings.map((finding, at) => findingListed(finding, `answer ${index + 1}, finding ${at + 1}`, seen)))];
-  const counts = [`${open}; ${answer.findings.length === 0 ? "no findings" : `${answer.findings.length} findings: ${countedBy(answer.findings.map(findingKind))}`}${answer.findings.length === 0 ? "" : `; ${categoryRecovery({ details: "lists each with its place", answerJson: "retains the chains and witnesses" })}`}`];
-  return elided(counts, listing, detail);
-}
-
-function frontierLine(frontier: ChangeFrontier): string {
-  const subject = [frontier.operation, frontier.target, frontier.property, frontier.side === undefined ? undefined : `at ${frontier.side}`].filter((part) => part !== undefined && part !== "").join(" ");
-  return `    - ${frontier.kind} (${frontier.reason})${subject === "" ? "" : ` ${subject}`}${frontier.detail === undefined ? "" : `: ${frontier.detail}`}${frontier.evidence.length === 0 ? "" : ` at ${frontier.evidence.map(repositoryEvidenceText).join(", ")}`}`;
-}
-
-function differenceLine({ level, rule, operation, property, subject, base, head, places }: ClassifiedDifference): string {
-  const value = (written: unknown) => (written === undefined ? "absent" : JSON.stringify(written));
-  const about = subject === undefined ? "" : base === undefined && head === undefined ? ` (${subject})` : ` (${subject}: ${value(base)} -> ${value(head)})`;
-  return `    - ${level} ${rule} ${operation}${property ? ` ${property}` : ""}${about} at ${repositoryEvidenceText((places.head ?? places.base)!)}`;
-}
-
-function derivationLines(value: NonNullable<ConsequencesValue["change"]>, detail: RenderDetail): string[] {
-  const { derivation } = value;
-  const lines = [`change: ${value.base} -> ${value.head} (commits ${value.snapshots.base} -> ${value.snapshots.head})`, "derivation:", ...statusLines(derivation, "  ")];
-  if (derivation.status === "unknown") return lines;
-  const { differences, frontiers } = derivation.value;
-  const classified = [`  differences (${differences.length}): ${countedBy(differences.map(({ level }) => level))}; ${categoryRecovery({ details: "lists each with its rule and place" })}`];
-  lines.push(...(differences.length === 0 ? ["  differences (0):"] : elided(classified, [`  differences (${differences.length}):`, ...differences.map(differenceLine)], detail)));
-  const counts = [`  frontiers (${frontiers.length}): ${countedBy(frontiers.map((frontier) => `${frontier.kind} (${frontier.reason})`))}; ${categoryRecovery({ details: "lists them with their places" })}`];
-  lines.push(...(frontiers.length === 0 ? ["  frontiers (0):"] : elided(counts, [`  frontiers (${frontiers.length}):`, ...frontiers.map(frontierLine)], detail)));
-  return lines;
-}
-
-/** The undecided findings of every answer, and the reason of the answer or derivation section a section cut names. */
-function consequencesStatus(value: ConsequencesValue): StatusContext {
-  const sections = new Map<string, { status: string; reason?: string }>(value.answers.map((answer, index) => [`answers.${index}`, answer]));
-  if (value.change !== undefined) sections.set("change.derivation", value.change.derivation);
-  return {
-    undecided: value.answers.reduce((total, answer) => total + (answer.status === "unknown" ? 0 : undecidedOf(answer.findings)), 0),
-    unknownSection: (name) => { const section = sections.get(name); return section?.status === "unknown" ? section.reason : undefined; },
-  };
-}
-
-/** One composite answer: the hypotheses (or the change) of one workspace read, each with its verdicts and the places it could not follow. */
 export function renderContractConsequences(fact: Fact<ConsequencesValue>, detail: RenderDetail = "summary"): string {
   if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : CONSEQUENCES_FULL_GUIDE;
-  const lines = headerLines(fact, fact.status === "unknown" ? {} : consequencesStatus(fact.value));
-  if (fact.status === "unknown") return lines.join("\n");
-  const { value } = fact;
-  lines.push(counted("repositories", value.repositorySnapshots.map(({ repo, snapshot }) => `${repo}@${snapshot.kind === "sha" ? snapshot.sha : snapshot.stateId}`)));
-  if (value.change !== undefined) lines.push(...derivationLines(value.change, detail));
-  const seen = new Map<string, string>();
-  lines.push(`answers (${value.answers.length}):`, ...(value.answers.length === 0 ? [NONE] : value.answers.flatMap((answer, index) => answerLines(answer, index, detail, seen))));
-  lines.push(...cutsBlock(cutsOf(fact), detail));
-  return lines.join("\n");
+  return write(presentConsequences(fact), detail).text;
 }

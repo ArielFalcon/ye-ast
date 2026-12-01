@@ -5,6 +5,8 @@ export type SectionRole = "answer" | "completeness" | "context";
 export interface Place {
   repo?: string;
   path: string;
+  /** Snapshot or query-context label when the same coordinate can belong to distinct origins. */
+  origin?: string;
   line?: number;
   endLine?: number;
   /** How an evidence place was found and how sure that is; printed only on an evidence place, never on a row's own. */

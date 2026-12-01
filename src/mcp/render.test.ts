@@ -359,92 +359,94 @@ function consequences(findings: object[]): Fact<ConsequencesValue> {
     repositorySnapshots: [{ repo: "api", snapshot: base.snapshot }, { repo: "web", snapshot: { ...base.snapshot, repo: "web" } }],
     answers: [
       { hypothesis: HYPOTHESIS, oldContract: "present-and-non-null", status: "complete", findings },
-      { hypothesis: { ...HYPOTHESIS, path: "/vets" }, oldContract: "present-and-non-null", status: "unknown", reason: "no-project", detail: "no repository serves GET /vets" },
+      { hypothesis: { ...HYPOTHESIS, path: "/vets" }, oldContract: "present-and-non-null", status: "unknown", reason: "no-project", detail: "no repository serves GET /vets", findings: [] },
     ],
     change: { base: "main", head: "feature", snapshots: { base: "b".repeat(40), head: "c".repeat(40) }, derivation },
   };
   return { ...base, status: "partial", cuts: [{ kind: "section", at: ["change.derivation"], reason: "section-partial", reach: { kind: "anything" } }], value } as unknown as Fact<ConsequencesValue>;
 }
 
-test("a finding two answers share is listed once and the later answer says which it repeats, and a place list beyond what a text lists is counted with the mode that lists it", () => {
+test("shared findings are stated once and every evidence place remains available", () => {
   const places = Array.from({ length: LISTED_ITEMS + 30 }, (_, index) => ({ repo: "web", path: `src/auth/use-${index}.ts`, line: index + 1 }));
   const shared = { status: "unknown", reason: "unresolved", evidence: places };
-  const own = { status: "unknown", reason: "unresolved", evidence: [{ repo: "web", path: "src/own.ts", line: 4 }] };
-  const value = {
-    repositorySnapshots: [],
-    answers: [
-      { hypothesis: HYPOTHESIS, oldContract: "present-and-non-null", status: "complete", findings: [own, shared] },
-      { hypothesis: { ...HYPOTHESIS, path: "/vets" }, oldContract: "present-and-non-null", status: "complete", findings: [shared, { ...own, evidence: [{ repo: "web", path: "src/own.ts", line: 5 }] }] },
-    ],
-  };
-  const fact = { ...base, status: "complete", value } as unknown as Fact<ConsequencesValue>;
-  const details = renderContractConsequences(fact, "details");
-  assert.equal(details.split("src/auth/use-0.ts:1").length - 1, 1, "the shared places are printed once");
-  assert.match(details, /^ {4}- same as answer 1, finding 2$/m);
-  assert.match(details, /src\/own\.ts:5/);
-  assert.match(details, new RegExp(`src/auth/use-${LISTED_ITEMS - 1}\\.ts:${LISTED_ITEMS}`));
-  assert.equal(details.includes(`src/auth/use-${LISTED_ITEMS}.ts`), false, "a place beyond the listed ones is not printed");
-  assert.match(details, /and 30 more places \(answer\.json lists every one\)/);
+  const fact = consequences([shared]);
+  if (fact.status === "unknown") throw new Error("fixture has no value");
+  const answer = fact.value.answers[0]!;
+  const duplicated = { ...fact, value: { ...fact.value, answers: [answer, { ...answer, hypothesis: { ...answer.hypothesis, path: "/vets" } }] } };
+  const details = renderContractConsequences(duplicated, "details");
+  assert.equal(details.split("src/auth/use-0.ts:1").length - 1, 1);
+  assert.match(details, /same as answer 1, finding 1/);
+  assert.ok(details.includes(`src/auth/use-${LISTED_ITEMS + 29}.ts:${LISTED_ITEMS + 30}`));
 });
 
-test("a contract consequences summary counts each answer's verdicts and keeps its unknown reasons, derivation cuts and frontier counts, while details lists every finding with its place", () => {
+test("consequences retain verdicts, places, frontiers and unknown statuses", () => {
   const verdicts = [{ kind: "incompatible", witness: "null", at: 1, failing: {}, capability: "member" }, { kind: "admits", guards: [] }, { kind: "review", reason: "consumed" }];
-  const findings = [
-    ...Array.from({ length: 12 }, (_, index) => useAt(index + 1, verdicts[index % 3]!)),
-    { status: "unknown", reason: "source-unreadable", evidence: [{ repo: "web", path: "src/broken.ts", line: 99 }] },
-  ];
+  const findings = [...Array.from({ length: 12 }, (_, index) => useAt(index + 1, verdicts[index % 3]!)), { status: "unknown", reason: "source-unreadable", evidence: [{ repo: "web", path: "src/broken.ts", line: 99 }] }];
   const fact = consequences(findings);
-  const summary = renderContractConsequences(fact, "summary");
-  const details = renderContractConsequences(fact, "details");
-
-  for (const text of [summary, details]) {
-    assert.match(text, /unknown \(no-project\): no repository serves GET \/vets/);
-    assert.match(text, /status: partial \(cuts: 1 deadline\)/);
+  for (const mode of ["summary", "details"] as const) {
+    const text = renderContractConsequences(fact, mode);
+    assert.match(text, /unknown \(no-project\)/);
     assert.match(text, /unserved-operation \(unresolved\)/);
     assert.match(text, /unreadable-contract \(source-unreadable\)/);
-    assert.match(text, /status: partial \(cuts: 1 section section-partial: change.derivation\)/);
+    assert.match(text, /section section-partial: change.derivation/);
+    for (let n = 1; n <= 12; n++) assert.ok(text.includes(`src/use-${n}.ts:${n}`));
+    assert.ok(text.includes("src/broken.ts:99"));
+    assert.ok(text.includes("src/client.ts:3"));
+    assert.ok(text.includes("src/OwnerController.java:30"));
+    assert.equal(text.split("src/client.ts:3").length - 1, 1);
+    assert.equal(text.split("src/OwnerController.java:30").length - 1, 1);
+    assert.ok(text.includes("response-property-became-nullable"));
   }
-  assert.match(summary, /13 findings: 4 admits, 4 incompatible, 4 review, 1 unknown \(source-unreadable\)/);
-  assert.doesNotMatch(summary, /src\/use-1\.ts/);
-  assert.match(summary, /differences \(3\): 2 compatible, 1 breaking/);
-  assert.doesNotMatch(summary, /response-property-became-nullable/);
-  assert.ok(details.includes("    - breaking response-property-became-nullable GET /pets name at api:openapi.yaml:12"));
-  assert.ok(details.includes("    - compatible response-property-constraint-narrowed GET /pets name (maxLength: 9 -> 3) at api:openapi.yaml:14"));
-  assert.ok(details.includes("    - compatible operation-added GET /new at api:openapi.yaml:30"));
-  assert.match(summary, /frontiers \(3\): 1 unreadable-contract \(source-unreadable\), 1 unserved-operation \(unresolved\), 1 unsupported-delta \(unresolved\)/);
-  assert.ok(details.includes("    - unsupported-delta (unresolved) POST /pets request at api:openapi.yaml:20"));
-  for (let n = 1; n <= 12; n++) assert.ok(details.includes(`at web:src/use-${n}.ts:${n};`), `finding ${n}`);
-  assert.ok(details.includes("at web:src/broken.ts:99"));
-  assert.ok(details.includes("api:openapi.yaml:12"));
-  assert.ok(Buffer.byteLength(summary) <= Buffer.byteLength(details));
+  assert.match(renderContractConsequences(fact, "details"), /src\/Gone\.java/);
 });
 
-test("a contract consequences finding on the body root names the whole body instead of an empty path", () => {
+test("a difference retains equal base and head coordinates from distinct snapshots", () => {
+  const fact = consequences([]);
+  if (fact.status === "unknown" || fact.value.change === undefined || fact.value.change.derivation.status === "unknown") throw new Error("fixture has no derivation");
+  const difference = fact.value.change.derivation.value.differences[1]!;
+  assert.deepEqual(difference.places.base, difference.places.head);
+  const details = renderContractConsequences(fact, "details");
+  assert.match(details, /@base api:openapi\.yaml:12/);
+  assert.match(details, /@head api:openapi\.yaml/);
+  fact.value.change.snapshots.base = fact.value.change.snapshots.head;
+  const same = renderContractConsequences(fact, "details");
+  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+});
+
+test("derivation frontier places retain the revision side", () => {
+  const fact = consequences([]);
+  if (fact.status === "unknown" || fact.value.change === undefined || fact.value.change.derivation.status === "unknown") throw new Error("fixture has no derivation");
+  const derivation = fact.value.change.derivation.value;
+  const evidence = [{ repo: "api", path: "openapi.yaml", line: 42 }];
+  derivation.differences = [];
+  derivation.frontiers = [
+    { status: "unknown", reason: "unresolved", kind: "unknown-shape", side: "base", evidence },
+    { status: "unknown", reason: "unresolved", kind: "unknown-shape", side: "head", evidence },
+  ];
+  const details = renderContractConsequences(fact, "details");
+  assert.match(details, /@base api:openapi\.yaml/);
+  assert.match(details, /@head api:openapi\.yaml/);
+  fact.value.change.snapshots.base = fact.value.change.snapshots.head;
+  const same = renderContractConsequences(fact, "details");
+  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+});
+
+test("body root, empty answers and unavailable derivations remain explicit", () => {
   const root = useAt(1, { kind: "review", reason: "consumed" });
   const producer = { ...root, value: { ...root.value, operation: undefined, path: "", verdict: { kind: "admits" } } };
   delete (producer.value as { operation?: unknown }).operation;
   const details = renderContractConsequences(consequences([{ ...root, value: { ...root.value, path: "", changed: "" } }, producer]), "details");
-
-  assert.ok(details.includes(`reads ${ROOT_PATH_TEXT}, changed ${ROOT_PATH_TEXT};`), details);
-  assert.ok(details.includes(`writes ${ROOT_PATH_TEXT};`), details);
-});
-
-test("a contract consequences answer with no findings says so and an unknown fact keeps only its header", () => {
+  assert.ok(details.includes(`reads ${ROOT_PATH_TEXT}, changed ${ROOT_PATH_TEXT}`));
+  assert.ok(details.includes(`writes ${ROOT_PATH_TEXT}`));
   const empty = consequences([]);
   assert.match(renderContractConsequences(empty, "summary"), /no findings/);
   const unknown = { ...base, status: "unknown", reason: "index-unavailable", evidence: [] } as unknown as Fact<ConsequencesValue>;
-  const text = renderContractConsequences(unknown, "details");
-  assert.match(text, /status: unknown \(index-unavailable\)/);
-  assert.doesNotMatch(text, /answers \(/);
-});
-
-test("a contract consequences change whose derivation could not be computed keeps its reason and the answers beside it", () => {
-  const fact = consequences([]);
-  const change = (fact as unknown as { value: { change: { derivation: unknown } } }).value.change;
+  assert.match(renderContractConsequences(unknown, "details"), /status: unknown \(index-unavailable\)/);
+  const change = (empty as unknown as { value: { change: { derivation: unknown } } }).value.change;
   change.derivation = { ...base, status: "unknown", reason: "revision-unavailable", evidence: [] };
-  const text = renderContractConsequences(fact, "summary");
-  assert.match(text, /derivation:\n  status: unknown \(revision-unavailable\)/);
-  assert.match(text, /unknown \(no-project\): no repository serves GET \/vets/);
+  const text = renderContractConsequences(empty, "summary");
+  assert.match(text, /derivation unknown \(revision-unavailable\)/);
+  assert.match(text, /unknown \(no-project\)/);
 });
 
 test("data effects render access and operation with optional proven targets in summaries and step details", () => {
