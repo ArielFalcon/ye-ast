@@ -599,12 +599,11 @@ class Other { void create(String value) {} }
   assert.equal(unknown.status, "partial");
   assert.deepEqual(unknown.value.steps.map((step) => step.symbol), ["unknown"]);
   const shadow = await trace("src/Flow.java:Flow.shadow");
-  assert.equal(shadow.status, "partial");
-  assert.ok(!shadow.value.steps.some((step) => step.symbol === "create"));
-  assert.ok(!shadow.value.steps.flatMap((step) => step.leaves ?? []).some((leaf) => leaf.symbol === "create"));
+  assert.equal(shadow.status, "complete");
+  assert.ok(shadow.value.steps.some((step) => step.file === "src/Flow.java" && step.symbol === "create") || shadow.value.steps.flatMap((step) => step.leaves ?? []).some((leaf) => leaf.file === "src/Flow.java" && leaf.symbol === "create"));
   const inheritedShadow = await trace("src/Flow.java:Flow.inheritedShadow");
-  assert.equal(inheritedShadow.status, "partial");
-  assert.ok(!inheritedShadow.value.steps.some((step) => step.symbol === "create"));
+  assert.equal(inheritedShadow.status, "complete");
+  assert.ok(inheritedShadow.value.steps.some((step) => step.file === "src/base/Other.java" && step.symbol === "create") || inheritedShadow.value.steps.flatMap((step) => step.leaves ?? []).some((leaf) => leaf.file === "src/base/Other.java" && leaf.symbol === "create"));
 });
 
 test("a Java client method root retains its own effect or effect cut even when another method calls it", async () => {

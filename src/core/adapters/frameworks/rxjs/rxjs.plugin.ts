@@ -1,17 +1,21 @@
+import type { FrameworkInvocations, InvocationRow } from "../../../ports/framework-invocations.port.ts";
 import type { FrameworkPlugin } from "../../../ports/framework-plugin.port.ts";
-import type { FrameworkDeferrals } from "../../../ports/framework-deferrals.port.ts";
 
 const RXJS_PACKAGE = "rxjs";
 const OPERATORS_MODULE = "rxjs/operators";
-const FIRST_ARGUMENT = { argument: 0 } as const;
-const FUNCTION_TAKERS = new Set(["defer", "switchMap", "mergeMap", "concatMap", "exhaustMap"]);
+const COMBINATORS = ["defer", "switchMap", "mergeMap", "concatMap", "exhaustMap", "map", "filter", "catchError", "finalize"];
+const OBSERVER_KEYS = ["next", "error", "complete", "subscribe", "unsubscribe", "finalize"];
 
-/** The RxJS combinators that run the function they are given when something subscribes, if anything does. */
-export const RXJS_DEFERRALS: FrameworkDeferrals = {
-  runOf: ({ module, path }) => ((module === RXJS_PACKAGE || module === OPERATORS_MODULE) && path.length === 1 && FUNCTION_TAKERS.has(path[0]!) ? FIRST_ARGUMENT : undefined),
+/** The RxJS exports that run the function or the observer object they are given when something subscribes, if anything does. */
+export const RXJS_INVOCATIONS: FrameworkInvocations = {
+  owns: [],
+  rows: [RXJS_PACKAGE, OPERATORS_MODULE].flatMap((module): InvocationRow[] => [
+    ...COMBINATORS.map((name) => ({ by: "argument" as const, module, path: [name], argument: 0, observerKeys: [] })),
+    { by: "argument", module, path: ["tap"], argument: 0, observerKeys: OBSERVER_KEYS },
+  ]),
 };
 
 /** RxJS over the TypeScript pack: its deferring combinators own the requests their function values make. */
 export function createRxjsPlugin(): FrameworkPlugin {
-  return { languages: ["typescript"], signal: { dependency: RXJS_PACKAGE, module: RXJS_PACKAGE }, deferrals: RXJS_DEFERRALS };
+  return { languages: ["typescript"], signal: { dependency: RXJS_PACKAGE, module: RXJS_PACKAGE }, invocations: RXJS_INVOCATIONS };
 }

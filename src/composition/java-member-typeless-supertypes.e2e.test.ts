@@ -8,13 +8,6 @@ import { EXIT_CODE } from "../cli/main.ts";
 import type { Cut } from "../core/domain/shared/fact.ts";
 import { composeCli } from "./compose.ts";
 
-/**
- * A simple type name written below a supertype outside the repository could be a member type that supertype declares
- * (JLS 6.4.1, 8.5), so the strict reading leaves it unsettled. A platform type known to declare no member type
- * (`java.lang.Comparable`, `java.util.Comparator`) cannot, whether a class or an anonymous class implements it: a call on
- * a variable declared with an imported repository type below it steps into that type's method. Any other supertype outside
- * the repository keeps the name, and the call, unproven.
- */
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" };
 const JAVA = "src/main/java/p";
 const SOURCES: Readonly<Record<string, string>> = {
@@ -154,7 +147,7 @@ test("an imported type inside an anonymous java.util.Comparator is the type its 
   assert.deepEqual(await trace("Sorter.java:compare"), { steps: ["Item.java:isMain@12"], cuts: [] });
 });
 
-test("below a supertype outside the repository that the platform does not describe, the call stays unproven", async () => {
-  assert.deepEqual(await trace("Handler.java:pick"), { steps: [], cuts: [`receiver-unproven ${JAVA}/Handler.java:8 isMain`] });
-  assert.deepEqual(await trace("Sorter.java:accept"), { steps: [], cuts: [`receiver-unproven ${JAVA}/Sorter.java:20 isMain`] });
+test("a single-type import binds beneath an outside supertype", async () => {
+  assert.deepEqual(await trace("Handler.java:pick"), { steps: ["Item.java:isMain@8"], cuts: [] });
+  assert.deepEqual(await trace("Sorter.java:accept"), { steps: ["Item.java:isMain@20"], cuts: [] });
 });

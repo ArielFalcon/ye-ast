@@ -118,15 +118,20 @@ const changedOperation = {
 const protocol = z.enum(["kafka", "rabbit", "jms", "event", "nats"]);
 export const entrypointKind = z.enum(["http-route", "ui-route", "listener", "job", "callback"]);
 const basePathKeys = z.strictObject({ contextPath: z.string().exactOptional(), servletPath: z.string().exactOptional(), webfluxBasePath: z.string().exactOptional() });
+const routeGuard = z.strictObject({ name: z.string(), path: z.string().exactOptional(), external: z.literal(true).exactOptional() });
+const accessSource = z.enum(["handler-annotations", "request-filters"]);
 const entryData = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("http-route"), name: z.string(), method: httpMethod, path: z.string(), version: z.string().exactOptional(),
     handler: ids.anchor, basePath: evidenceFinding(z.strictObject({ default: basePathKeys, profiles: z.record(z.string(), basePathKeys) })),
+    access: z.strictObject({ read: z.array(accessSource), unread: z.array(accessSource), rules: z.array(z.strictObject({ annotation: z.string(), on: z.enum(["method", "class"]), values: z.union([z.array(z.string()), z.literal("unread")]) })) }).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal("ui-route"), name: z.string(), path: z.string(), outlet: z.string().exactOptional(),
     component: z.union([ids.anchor, z.literal("unknown")]),
-    guards: z.array(z.strictObject({ name: z.string(), path: z.string().exactOptional(), external: z.literal(true).exactOptional() })),
+    guards: z.array(routeGuard),
+    resolvers: z.array(routeGuard).exactOptional(),
+    exitGuards: z.array(routeGuard).exactOptional(),
   }),
   z.strictObject({ kind: z.literal("listener"), name: z.string(), protocol, destination: z.string(), handler: ids.anchor }),
   z.strictObject({ kind: z.literal("job"), name: z.string(), trigger: z.strictObject({ attribute: z.string(), value: z.string() }), handler: ids.anchor }),

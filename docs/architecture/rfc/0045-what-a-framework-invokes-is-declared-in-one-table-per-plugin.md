@@ -672,6 +672,7 @@ rows stay unexplained and, when their package is owned, are reported by R3.
 | `com.netflix.graphql.dgs.DgsData` | resolver | `{ annotations: ["com.netflix.graphql.dgs.DgsComponent"] }` | U1 |
 | `org.springframework.web.bind.annotation.ExceptionHandler` | exception-handler | `{ annotations: ["org.springframework.web.bind.annotation.RestController", "org.springframework.stereotype.Controller", "org.springframework.web.bind.annotation.ControllerAdvice", "org.springframework.web.bind.annotation.RestControllerAdvice"] }` | U3 |
 | `jakarta.annotation.PostConstruct`, `javax.annotation.PostConstruct`, `jakarta.annotation.PreDestroy`, `javax.annotation.PreDestroy` | lifecycle | scanned-bean | U3 |
+| `org.springframework.beans.factory.annotation.Autowired` (methods only; [Spring API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/annotation/Autowired.html)) | lifecycle | scanned-bean | U3 |
 | `org.springframework.context.annotation.Bean` | factory | `{ annotations: ["org.springframework.context.annotation.Configuration", "org.springframework.stereotype.Component", "org.springframework.stereotype.Service", "org.springframework.stereotype.Repository", "org.springframework.stereotype.Controller", "org.springframework.web.bind.annotation.RestController", "org.springframework.boot.autoconfigure.SpringBootApplication", "org.springframework.boot.SpringBootConfiguration"] }` | U3 |
 | `org.springframework.transaction.annotation.Transactional`, `org.springframework.scheduling.annotation.Async`, `org.springframework.cache.annotation.Cacheable`, `…CachePut`, `…CacheEvict`, `…Caching`, `org.springframework.security.access.prepost.PreFilter`, `…PostFilter`, `org.springframework.validation.annotation.Validated`, `org.springframework.retry.annotation.Retryable` | intercepts-call | none | U5 |
 | `org.springframework.security.access.prepost.PreAuthorize`, `…PostAuthorize`, `org.springframework.security.access.annotation.Secured`, `jakarta.annotation.security.RolesAllowed`, `…PermitAll`, `…DenyAll`, `javax.annotation.security.RolesAllowed`, `…PermitAll`, `…DenyAll` | access-rule | none | U5 |
@@ -872,6 +873,11 @@ rows stay unexplained and, when their package is owned, are reported by R3.
 - **Acceptance, corpus gate, risk, stop conditions:** as U2 (`--expect entrypoints:+ --expect callers:+ --expect impact:+`).
 
 ### U5 — Known rows and the never-silent rule
+
+Measured on 2026-11-24: U0 bounds by workspace shape A/B/C/D are 14/1/10/12; the implemented R3 reports 5/0/0/2.
+All 1,557 Java files parsed. The remaining items are unexplained contracts; no known name is reported.
+The prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`; Jackson remains outside `owns`.
+
 
 - **Goal:** R3 reports every owned supertype and method annotation no row explains.
 - **Prerequisites:** U0 (its decisions), U2, U3, U4.

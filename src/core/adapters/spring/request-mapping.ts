@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { HttpMethod } from "../../domain/entrypoints/http-route.ts";
 import { externalNames, namedChildren, scopeOf, type Expr, type Gap, type GapReason, type JavaProject, type Scope, type TypeDecl } from "./java-symbols.ts";
+import { invocationAnnotationNames, SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
 export type Attributes = ReadonlyMap<string, readonly Expr[]>;
 
@@ -107,15 +108,17 @@ export const FOREIGN_METHOD_ENDPOINTS: ReadonlySet<string> = new Set([
   ...micronaut(["Get", "Post", "Put", "Delete", "Patch", "Head", "Options", "Trace"]),
   ...["Route", "Routes"].map((name) => `io.quarkus.vertx.web.${name}`),
 ]);
+export const ENTRYPOINT_ANNOTATIONS: ReadonlySet<string> = new Set([
+  ...VERBS.keys(), ...EXCHANGES, KAFKA_LISTENER, RABBIT_LISTENER, JMS_LISTENER,
+  ...EVENT_LISTENERS, SCHEDULED, ...LISTENER_CONTAINERS, ...FOREIGN_LISTENERS, ...FOREIGN_METHOD_ENDPOINTS,
+]);
 const KNOWN: ReadonlySet<string> = new Set([
   ...CONTROLLERS,
   ...UNMODELLED_HANDLERS,
   ...VERBS.keys(),
   ...EXCHANGES,
   ALIAS_FOR,
-  "org.springframework.context.annotation.Bean",
-  "com.netflix.graphql.dgs.DgsData",
-  "com.netflix.graphql.dgs.DgsComponent",
+  ...invocationAnnotationNames(SPRING_INVOCATIONS),
   ...SCANNED_STEREOTYPES,
   ...FOREIGN_TYPE_ENDPOINTS,
   ...FOREIGN_METHOD_ENDPOINTS,

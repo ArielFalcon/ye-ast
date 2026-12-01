@@ -1,3 +1,4 @@
+import { unexplainedOfFile } from "./unexplained-contracts.ts";
 import type { Node } from "web-tree-sitter";
 import { callbackName, type FrameworkCallback } from "../../domain/entrypoints/entrypoint.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
@@ -7,18 +8,26 @@ import { methodSite, spanOf, subjectOf, unknown } from "./findings.ts";
 import { FUNCTION_VALUES, isAnonymous, resolve, supertypesOf } from "./java-declared-types.ts";
 import { enclosingType } from "./java-project.ts";
 import { supertypeClausesOf } from "./java-dispatch-targets.ts";
-import { isTypeDeclaration, scopeOf, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, scopeOf, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 import { annotationUses, isScannedBean, type SpringAnnotations, type AnnotationUse } from "./request-mapping.ts";
-import type { InvokedContract, Registration } from "./invoked-contracts.ts";
+import { ENTRY_INVOCATIONS, type FrameworkInvocations, type InvocationRow, type InvokedMember, type Registration } from "../../ports/framework-invocations.port.ts";
 
-function contractSubject(row: InvokedContract, symbol: string | undefined): UnknownSubject {
+type CallbackRow = Extract<InvocationRow, { by: "supertype" }> | Extract<InvocationRow, { by: "annotation" }>;
+
+/** The rows that make a method an entrypoint of kind `callback`: supertype rows, and annotation rows whose invocation is an entry. */
+export function callbackRowsOf(rows: readonly InvocationRow[]): readonly CallbackRow[] {
+  return rows.filter((row): row is CallbackRow => row.by === "supertype" || (row.by === "annotation" && ENTRY_INVOCATIONS.includes(row.invocation)));
+}
+
+function contractSubject(row: CallbackRow, symbol: string | undefined): UnknownSubject {
   return subjectOf("callback", symbol, row.type);
 }
 
 function registered(type: TypeDecl, registration: Registration, annotations: SpringAnnotations): boolean {
   if (registration === "none") return true;
   if (registration === "scanned-bean") return isScannedBean(type, annotations);
-  return annotationUses(type.node, scopeOf(type)).some((use) => annotations.keyOf(use) === registration.annotation);
+  const uses = annotationUses(type.node, scopeOf(type));
+  return registration.annotations.some((name) => uses.some((use) => annotations.keyOf(use) === name));
 }
 
 /** What the clauses of one declaration say about its supertypes, read through the recording project. */
@@ -69,13 +78,15 @@ function supertypeEdges(project: JavaProject): { of(type: TypeDecl): SupertypeEd
 
 type Edges = ReturnType<typeof supertypeEdges>;
 
-function memberOf(type: TypeDecl, name: string, arity: number, edges: Edges): { methods: MethodDecl[]; outside: boolean } {
+function memberOf(type: TypeDecl, member: InvokedMember, edges: Edges): { methods: MethodDecl[]; outside: boolean } {
+  const matches = (method: MethodDecl): boolean =>
+    method.name === member.name && method.parameterTypes.length === member.parameters.length && member.parameters.every((parameter, index) => parameter === "*" || parameter === method.parameterTypes[index]);
   const classes = new Set<TypeDecl>();
   let current: TypeDecl | "none" | "outside" = type;
   while (typeof current === "object") {
     if (classes.has(current)) return { methods: [], outside: true };
     classes.add(current);
-    const methods = current.methods.filter((m) => m.name === name && m.parameterTypes.length === arity);
+    const methods = current.methods.filter(matches);
     if (methods.length > 0) return { methods, outside: false };
     current = edges.of(current).superclass;
   }
@@ -89,11 +100,29 @@ function memberOf(type: TypeDecl, name: string, arity: number, edges: Edges): { 
     if (level.length === 0) break;
     level.forEach((t) => visited.add(t));
     outside ||= level.some((t) => edges.of(t).outside);
-    const methods = level.filter((t) => t.kind === "interface").flatMap((t) => t.methods.filter((m) => m.name === name && m.parameterTypes.length === arity));
+    const methods = level.filter((t) => t.kind === "interface").flatMap((t) => t.methods.filter(matches));
     if (methods.length > 0) return { methods, outside };
     frontier = level.flatMap((t) => edges.of(t).supertypes);
   }
   return { methods: [], outside };
+}
+
+/**
+ * Whether a member the class does not declare can only run the contract's own body: every outside supertype of the class
+ * and of its repository ancestors is the row's type or a memberless platform interface, and no clause is unsettled.
+ */
+function onlyContractHoldsBody(type: TypeDecl, contract: string, edges: Edges): boolean {
+  const visited = new Set<TypeDecl>();
+  const pending = [type];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const { invoked, unsettled, supertypes } = edges.of(current);
+    if (unsettled.length > 0) return false;
+    if (invoked.some((name) => name !== contract && !MEMBERLESS_PLATFORM_INTERFACES.has(name))) return false;
+    pending.push(...supertypes);
+  }
+  return true;
 }
 
 function returnedValues(method: MethodDecl): Node[] {
@@ -115,6 +144,7 @@ function returnedValues(method: MethodDecl): Node[] {
 
 /** What one Java file contributes to the callbacks of its project, per invoked contract: plain data, which a read of the project merges. */
 export interface FileCallbacks {
+  unexplained: Finding<never>[];
   rows: { findings: Finding<FrameworkCallback>[]; found: { value: FrameworkCallback; evidence: Evidence[] }[] }[];
 }
 
@@ -131,11 +161,11 @@ function declarationsIn(file: JavaFile, project: JavaProject): { node: Node; dec
 }
 
 /** The callbacks the declarations of one file register; every read of another file goes through the project's recorded questions, and no state is shared with the derivation of another file. */
-export function callbacksOfFile(file: JavaFile, project: JavaProject, contracts: readonly InvokedContract[], annotations: SpringAnnotations): FileCallbacks {
+export function callbacksOfFile(file: JavaFile, project: JavaProject, invocations: FrameworkInvocations, annotations: SpringAnnotations): FileCallbacks {
   const edges = supertypeEdges(project);
   const types = project.typesOf(file);
   const declarations = declarationsIn(file, project);
-  const rows = contracts.map((row) => {
+  const rows = callbackRowsOf(invocations.rows).map((row) => {
     const findings: Finding<FrameworkCallback>[] = [];
     const found: { value: FrameworkCallback; evidence: Evidence[] }[] = [];
     if (row.by === "annotation") {
@@ -178,7 +208,7 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, contracts:
     }
     for (const type of types) {
       for (const method of type.methods) {
-        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === "org.springframework.context.annotation.Bean")) continue;
+        if (!annotationUses(method.node, scopeOf(type)).some((use) => annotations.keyOf(use) === invocations.rows.flatMap((row) => row.by === "annotation" && row.invocation === "factory" ? [row.type] : [])[0])) continue;
         const written = method.node.childForFieldName("type");
         if (written === null) continue;
         const resolved = resolve(written, type.file, project, type, written, true);
@@ -199,31 +229,34 @@ export function callbacksOfFile(file: JavaFile, project: JavaProject, contracts:
         findings.push(unknown("no-extractor", [at], contractSubject(row, type.qualifiedName)));
         continue;
       }
-      const { methods, outside } = memberOf(type, row.member.name, row.member.arity, edges);
-      if (methods.length !== 1 || !methods[0]?.hasBody) {
-        const reason = methods.length > 1 || !outside ? "unresolved" : "no-extractor";
-        findings.push({ status: "unknown", reason, evidence: [at, ...methods.map((method) => ({ ...spanOf(method.owner.file.path, method.node), via: row.type }))], subject: contractSubject(row, type.qualifiedName) });
-        continue;
+      for (const member of row.members) {
+        const { methods, outside } = memberOf(type, member, edges);
+        if (methods.length !== 1 || !methods[0]?.hasBody) {
+          if (methods.length === 0 && member.defaulted && onlyContractHoldsBody(type, row.type, edges)) continue;
+          const reason = methods.length > 1 || !outside ? "unresolved" : "no-extractor";
+          findings.push({ status: "unknown", reason, evidence: [at, ...methods.map((method) => ({ ...spanOf(method.owner.file.path, method.node), via: row.type }))], subject: contractSubject(row, type.qualifiedName) });
+          continue;
+        }
+        const handler = methodSite(methods[0]).handler;
+        const value: FrameworkCallback = { kind: "callback", name: callbackName(row.type, member.name), contract: { type: row.type, member: member.name }, handler };
+        const scope = enclosingType(type.node.parent ?? type.node, type.file, project);
+        const evidence = supertypesOf(type.node).filter((node) => {
+          const resolved = resolve(node, type.file, project, scope, node, true);
+          return resolved?.kind === "repository" ? resolved.type !== undefined && edges.invokes(resolved.type, row.type) : (resolved?.kind === "library" || resolved?.kind === "platform") && resolved.fqn === row.type;
+        }).map((node) => spanOf(type.file.path, node));
+        found.push({ value, evidence: evidence.length ? evidence : [spanOf(type.file.path, type.node)] });
       }
-      const handler = methodSite(methods[0]).handler;
-      const value: FrameworkCallback = { kind: "callback", name: callbackName(row.type, row.member.name), contract: { type: row.type, member: row.member.name }, handler };
-      const scope = enclosingType(type.node.parent ?? type.node, type.file, project);
-      const evidence = supertypesOf(type.node).filter((node) => {
-        const resolved = resolve(node, type.file, project, scope, node, true);
-        return resolved?.kind === "repository" ? resolved.type !== undefined && edges.invokes(resolved.type, row.type) : (resolved?.kind === "library" || resolved?.kind === "platform") && resolved.fqn === row.type;
-      }).map((node) => spanOf(type.file.path, node));
-      found.push({ value, evidence: evidence.length ? evidence : [spanOf(type.file.path, type.node)] });
     }
     return { findings, found };
   });
-  return { rows };
+  return { rows, unexplained: unexplainedOfFile(file, project, invocations, annotations) };
 }
 
 /** The callbacks of the project: each contract's findings in the order of the files, and the callbacks of equal value grouped across files. */
-export function mergeCallbacks(reads: readonly FileCallbacks[], contracts: readonly InvokedContract[]): Finding<FrameworkCallback>[] {
-  const findings: Finding<FrameworkCallback>[] = [];
+export function mergeCallbacks(reads: readonly FileCallbacks[], invocations: readonly InvocationRow[]): Finding<FrameworkCallback>[] {
+  const findings: Finding<FrameworkCallback>[] = reads.flatMap((read) => read.unexplained);
   const grouped = new Map<string, { value: FrameworkCallback; evidence: Evidence[] }>();
-  contracts.forEach((_, index) => {
+  callbackRowsOf(invocations).forEach((_, index) => {
     for (const { rows } of reads) {
       findings.push(...rows[index]!.findings);
       for (const { value, evidence } of rows[index]!.found) {

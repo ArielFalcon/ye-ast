@@ -188,6 +188,8 @@ function withoutRepeats(guards: readonly RouteGuard[]): RouteGuard[] {
 }
 
 function uiRoute(entry: RouteEntry, component: UiRoute["component"], path: string, outlet: string | undefined, guards: readonly RouteGuard[]): UiRoute {
+  const resolvers = withoutRepeats(entry.resolvers);
+  const exitGuards = withoutRepeats(entry.exitGuards);
   return {
     kind: "ui-route",
     name: outlet === undefined ? path : `${path} (${outlet})`,
@@ -195,6 +197,8 @@ function uiRoute(entry: RouteEntry, component: UiRoute["component"], path: strin
     ...(outlet !== undefined ? { outlet } : {}),
     component,
     guards,
+    ...(resolvers.length > 0 ? { resolvers } : {}),
+    ...(exitGuards.length > 0 ? { exitGuards } : {}),
   };
 }
 

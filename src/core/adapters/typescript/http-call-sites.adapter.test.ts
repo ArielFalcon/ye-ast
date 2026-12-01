@@ -7,7 +7,7 @@ import { handlerKey, reachedBy } from "../../domain/topology/link-graph.ts";
 import type { CallSite } from "../../domain/topology/call-site.ts";
 import { createDeferredValueReader, createHttpCallSites, createRequestCallLookup } from "./http-call-sites.adapter.ts";
 import type { FrameworkValueCells } from "../../ports/framework-cells.port.ts";
-import type { FrameworkDeferrals } from "../../ports/framework-deferrals.port.ts";
+import type { FrameworkInvocations } from "../../ports/framework-invocations.port.ts";
 
 const reader = createHttpCallSites();
 
@@ -1786,7 +1786,7 @@ test("a gap inside the request call itself or the receiver that enters the calle
   assert.ok(page.every((site) => site.stated?.method === "GET"));
 });
 
-const DEFERRALS: FrameworkDeferrals = { runOf: ({ module, path }) => (module === "later-lib" && path.length === 1 && path[0] === "later" ? { argument: 1 } : undefined) };
+const DEFERRALS: FrameworkInvocations = { owns: [], rows: [{ by: "argument", module: "later-lib", path: ["later"], argument: 1, observerKeys: [] }] };
 const LATER_PACKAGE = source("package.json", '{"dependencies":{"later-lib":"1"}}');
 
 async function deferredSpans(content: string, packaged = true): Promise<readonly number[]> {
@@ -1821,6 +1821,25 @@ test("an import the file does not make from a package, shadows, rebinds or only 
 
 test("without a vocabulary no function value is deferred", async () => {
   assert.deepEqual(await createDeferredValueReader([])([LATER_PACKAGE, source("later.ts", "import { later } from 'later-lib'\nlater(1, () => 1)")]).of("later.ts"), []);
+});
+
+const OBSERVERS: FrameworkInvocations = { owns: [], rows: [{ by: "argument", module: "later-lib", path: ["later"], argument: 0, observerKeys: ["next", "error"] }] };
+
+test("an observer object at a listed argument defers the functions of its listed keys", async () => {
+  const content = "import { later } from 'later-lib'\nlater({\n  next: () => 1,\n  'error'() { return 2 },\n  other: () => 3,\n})";
+  const spans = await createDeferredValueReader([OBSERVERS])([LATER_PACKAGE, source("later.ts", content)]).of("later.ts");
+  assert.deepEqual(spans.map(({ start }) => start.line), [3, 4]);
+});
+
+test("a value cell that runs a callback defers its argument and only that one", async () => {
+  const cells: FrameworkValueCells = {
+    runOf: ({ module, path }) =>
+      module !== "later-lib" ? undefined : path[0] === "cell" ? { kind: "callback", argument: 0 } : path[0] === "later" ? { kind: "callback", argument: 1 } : path[0] === "box" ? { kind: "nothing" } : undefined,
+    projections: new Set(),
+  };
+  const content = "import { cell, later, box } from 'later-lib'\ncell(() => 1)\nlater(0, () => 2)\nbox(() => 3)";
+  const spans = await createDeferredValueReader([], [cells])([LATER_PACKAGE, source("later.ts", content)]).of("later.ts");
+  assert.deepEqual(spans.map(({ start }) => start.line), [2, 3]);
 });
 
 const PARTIAL_REST_CLIENT = [

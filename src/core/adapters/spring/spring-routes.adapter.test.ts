@@ -87,6 +87,7 @@ test("a route carries the exact span of its handler: the annotations through the
       status: "complete",
       value: {
         kind: "http-route",
+        access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [] },
         name: "GET /orders",
         method: "GET",
         path: "/orders",
@@ -798,7 +799,7 @@ test("a mapping annotation that two files declare makes the handler an unknown i
     const findings = await extractor.extract(files);
 
     assert.deepEqual(routes(findings), []);
-    assert.deepEqual(gaps(findings), ["unresolved@5"]);
+    assert.deepEqual(gaps(findings), ["no-extractor@5", "unresolved@5"]);
   }
 });
 
@@ -880,7 +881,8 @@ test("interfaces of the platform packages are not gaps", async () => {
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), ["org.springframework.beans.factory.InitializingBean.afterPropertiesSet@Plain.afterPropertiesSet"]);
 });
 
 test("a repository under a platform package owns its own packages, not the platform's", async () => {
@@ -897,7 +899,7 @@ import org.springframework.samples.shop.rest.api.OrdersApi; import org.springfra
     ),
   ]);
 
-  assert.deepEqual(gaps(findings), ["no-extractor@4", "no-extractor@5", "no-extractor@6"]);
+  assert.deepEqual(gaps(findings), ["no-extractor@4", "no-extractor@4", "no-extractor@5", "no-extractor@6"]);
 });
 
 test("a repository under a platform package does not claim the platform's other packages", async () => {
@@ -913,7 +915,8 @@ import org.springframework.beans.factory.InitializingBean;
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), ["org.springframework.beans.factory.InitializingBean.afterPropertiesSet@Plain.afterPropertiesSet"]);
 });
 
 test("a method returning Spring's RouterFunction is an unknown item, imported or fully qualified", async () => {
@@ -1297,7 +1300,11 @@ test("annotations of the platform and of the repository are not library annotati
     ),
   ]);
 
-  assert.deepEqual(findings, []);
+  assert.deepEqual(unknowns(findings), []);
+  assert.deepEqual(routes(findings), []);
+  assert.deepEqual(findings.flatMap((f) => f.status === "complete" && f.value.kind === "callback" ? [`${f.value.name}@${f.value.handler.symbol}`] : []), [
+    "jakarta.annotation.PostConstruct@Orders.start", "jakarta.annotation.PreDestroy@Orders.stop", "org.springframework.web.bind.annotation.ExceptionHandler@Orders.handle",
+  ]);
 });
 
 test("annotations of java.lang need no import", async () => {
@@ -1325,7 +1332,7 @@ test("a name that a library wildcard import may supply is a library annotation a
     app("Orders", `@RestController class Orders {\n  @Operation void x() {}\n}`, "import io.swagger.v3.oas.annotations.*;"),
   ]);
 
-  assert.deepEqual(gaps(findings), ["no-extractor@5"]);
+  assert.deepEqual(gaps(findings), ["no-extractor@5", "no-extractor@5"]);
 });
 
 test("an HTTP interface annotation on the class of a controller leaves its mapped handlers unknown items", async () => {
@@ -1827,7 +1834,7 @@ test("a path prefix added in configurePathMatch makes every route an unknown ite
 
   assert.deepEqual(routes(findings), []);
   assert.deepEqual(
-    unknowns(findings).map((finding) => [finding.reason, ...finding.evidence.map((evidence) => `${evidence.path.split("/").pop()}:${evidence.line}`)]),
+    unknowns(findings).filter((finding) => finding.subject?.candidate !== "callback").map((finding) => [finding.reason, ...finding.evidence.map((evidence) => `${evidence.path.split("/").pop()}:${evidence.line}`)]),
     [
       ["no-extractor", "Users.java:5", "WebConfig.java:6"],
       ["no-extractor", "Users.java:6", "WebConfig.java:6"],
@@ -2875,4 +2882,23 @@ test("a JobRunr builder whose job is a lambda is an unknown item at the register
   assert.deepEqual(item.subject, { candidate: "job", symbol: "Sync.init", raisedBy: "org.jobrunr.scheduling.RecurringJobBuilder.withJobLambda" });
   assert.deepEqual(rest, []);
   assert.deepEqual(await extractor.extract([other, MAIN]), []);
+});
+
+test("route access declares method and inherited class rules while request filters stay unread", async () => {
+  const findings = await extractor.extract([app("Orders", `@PreAuthorize("isAuthenticated()") class Base {}
+@RestController class Orders extends Base {
+ @GetMapping("/orders") void list() {}
+ @PreAuthorize("hasRole('ADMIN')") @DeleteMapping("/orders/{id}") void remove() {}
+ @Secured({"ROLE_A", "ROLE_B"}) @PostMapping("/orders") void create() {}
+ @PreAuthorize(Rules.ADMIN) @PutMapping("/orders") void update() {}
+}
+@RestController class Plain { @GetMapping("/plain") void plain() {} }`, "import org.springframework.security.access.prepost.PreAuthorize; import org.springframework.security.access.annotation.Secured; import com.lib.Rules;"), MAIN]);
+  const access = new Map(findings.flatMap((f) => f.status === "complete" && f.value.kind === "http-route" ? [[f.value.name, f.value.access] as const] : []));
+  const pre = "org.springframework.security.access.prepost.PreAuthorize";
+  const inherited = { annotation: pre, on: "class", values: ["isAuthenticated()"] };
+  assert.deepEqual(access.get("GET /orders"), { read: ["handler-annotations"], unread: ["request-filters"], rules: [inherited] });
+  assert.deepEqual(access.get("DELETE /orders/{id}")?.rules, [{ annotation: pre, on: "method", values: ["hasRole('ADMIN')"] }, inherited]);
+  assert.deepEqual(access.get("POST /orders")?.rules, [{ annotation: "org.springframework.security.access.annotation.Secured", on: "method", values: ["ROLE_A", "ROLE_B"] }, inherited]);
+  assert.deepEqual(access.get("PUT /orders")?.rules, [{ annotation: pre, on: "method", values: "unread" }, inherited]);
+  assert.deepEqual(access.get("GET /plain"), { read: ["handler-annotations"], unread: ["request-filters"], rules: [] });
 });

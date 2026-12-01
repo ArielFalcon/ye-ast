@@ -347,7 +347,7 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
   const operation = createWorkspaceReadOperation(workspaceDeps);
   const traceDeps: TraceQueriesDeps = {
     frameworks,
-    deferredValues: createDeferredValueReader(typescriptFrameworks.flatMap((plugin) => plugin.deferrals ?? [])),
+    deferredValues: createDeferredValueReader(typescriptFrameworks.flatMap((plugin) => plugin.invocations ?? []), typescriptFrameworks.flatMap((plugin) => plugin.cells ?? [])),
     workspace: operation,
     holds,
     ...snapshotCache,

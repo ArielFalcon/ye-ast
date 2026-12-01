@@ -4,6 +4,7 @@ import type { ImportedName, RouterVocabulary } from "../../../ports/router-vocab
 import type { AngularConsumerSyntaxFactory, InputSyntax } from "../../../ports/angular-consumer-syntax.port.ts";
 import type { FrameworkValueFactory } from "../../../ports/framework-values.port.ts";
 import type { FrameworkValueCells, ValueCellRun, ValueCellType } from "../../../ports/framework-cells.port.ts";
+import type { FrameworkInvocations } from "../../../ports/framework-invocations.port.ts";
 
 const ROUTER_PACKAGE = "@angular/router";
 const ROUTER_MODULE = "RouterModule";
@@ -40,6 +41,9 @@ export const ANGULAR_CELLS: FrameworkValueCells = {
   projections: new Set(["asReadonly"]),
 };
 
+/** The `@angular/core` export that runs the function it is given when the signal the function reads changes. */
+export const ANGULAR_INVOCATIONS: FrameworkInvocations = { owns: [], rows: [{ by: "argument", module: CORE_PACKAGE, path: ["effect"], argument: 0, observerKeys: [] }] };
+
 /** The export of the router a name reaches, then the members written after it; none for a name the router does not bind. */
 function routerPathOf({ binding, members }: ImportedName): readonly string[] | undefined {
   if (binding?.module !== ROUTER_PACKAGE) return undefined;
@@ -75,7 +79,7 @@ export interface AngularReaders {
 
 /** Angular over the TypeScript pack: its route tables are its entrypoints, read in the projects that depend on its router. */
 export function createAngularPlugin(readers: AngularReaders): FrameworkPlugin {
-  return { languages: ["typescript"], signal: ANGULAR_ROUTER.signal, entrypoints: readers.routes(ANGULAR_ROUTER), cells: ANGULAR_CELLS, ...(readers.values === undefined ? {} : { values: readers.values }), ...(readers.consumer === undefined ? {} : { consumer: {
+  return { languages: ["typescript"], signal: ANGULAR_ROUTER.signal, entrypoints: readers.routes(ANGULAR_ROUTER), cells: ANGULAR_CELLS, invocations: ANGULAR_INVOCATIONS, ...(readers.values === undefined ? {} : { values: readers.values }), ...(readers.consumer === undefined ? {} : { consumer: {
     signals: [{ dependency: "@angular/core", module: "@angular/core" }],
     async prepare(reading, repo) {
       const syntax = await readers.consumer!(reading, repo, ANGULAR_ROUTER);

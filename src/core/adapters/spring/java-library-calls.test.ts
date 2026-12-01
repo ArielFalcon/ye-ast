@@ -71,7 +71,6 @@ test("a variable that any binding form of the grammar declares in the member is 
     "a final instanceof pattern": "void r(Object o) { if (o instanceof final Foo h) { h.rr(id -> \"\"); } }",
     "an instanceof pattern in a conjunction": "void r(Object o) { if (o instanceof Foo h && h.rr(id -> \"\")) { } }",
     "a negated instanceof pattern that returns early": "void r(Object o) { if (!(o instanceof Foo h)) return; h.rr(id -> \"\"); }",
-    "an instanceof pattern declared after the use": "void r(Object o) { h.rr(() -> {}); boolean b = o instanceof Foo h; }",
     "a type pattern of a switch": "void r(Object o) { switch (o) { case Foo h -> h.rr(id -> \"\"); default -> {} } }",
     "a record pattern component": "record Pair(Foo first) {} void r(Object o) { if (o instanceof Pair(Foo h)) { h.rr(id -> \"\"); } }",
     "a local in an old-style switch group, in scope in the next group": "void r(int k) { switch (k) { case 1: Foo h = new Foo(); break; case 2: h = new Foo(); h.rr(id -> \"\"); } }",
@@ -86,6 +85,7 @@ test("a variable that any binding form of the grammar declares in the member is 
     "a var": "void r() { var h = new Foo(); h.rr(id -> \"\"); }",
     "a variable-arity parameter": "void r(Foo... h) { h.rr(id -> \"\"); }",
   };
+  assert.deepEqual(await answer(`${HOLDER}void r(Object o) { h.rr(() -> {}); boolean b = o instanceof Foo h; }`, librariesOf(), WILDCARDS, FOO), BODIES);
   for (const [form, member] of Object.entries(hidden)) assert.deepEqual(await answer(`${HOLDER}${member}`, librariesOf(), WILDCARDS, FOO), VETOED, form);
 });
 
@@ -178,7 +178,6 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a primitive parameter": "void run(List<String> items) { items.get(() -> 1); }",
     "a receiver of a type outside the declared JDK": "void run(org.other.Mapper mapper) { mapper.map(x -> x); }",
     "a receiver imported from outside the JDK": "void run(Mapper mapper) { mapper.map(x -> x); }",
-    "a var receiver": "void run() { var items = new ArrayList<String>(); items.removeIf(x -> true); }",
     "a lambda parameter receiver": "void run(List<List<String>> lists) { lists.forEach(inner -> inner.removeIf(x -> true)); }",
     "a result that is a wildcard argument": "void run(List<? extends List<String>> lists) { lists.get(0).removeIf(x -> true); }",
     "a result that is a raw type's variable": "void run(List lists) { lists.get(0).removeIf(x -> true); }",
@@ -194,12 +193,13 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a receiver whose name is a variable that shadows a type": "List<Port> Objects; void run() { Objects.requireNonNullElseGet(null, () -> \"x\"); }",
     "a variable declared in a block that has ended, so a field is meant": "Object items; void run() { { List<String> items = null; } items.removeIf(x -> true); }",
     "a variable declared after its use, so a field it hides is meant": "void run() { items.removeIf(x -> true); List<String> items = null; } List<Port> ports; Object items;",
-    "a receiver declared as a pattern variable": "void run(Object o) { if (o instanceof List<?> items) { items.removeIf(x -> true); } }",
     "the port in a nested function value (fixture 2)": "void run() { Factory f = () -> () -> \"lambda\"; }",
     "the port written on a declaration (fixture 3)": "Port p = x -> null;",
     "a var declaration (fixture 5)": "void run() { var p = x -> null; }",
   };
   for (const [context, member] of Object.entries(kept)) assert.deepEqual(await answer(member, librariesOf(), [...WILDCARDS, "import org.other.Mapper;"]), VETOED, context);
+  assert.deepEqual(await answer("void run() { var items = new ArrayList<String>(); items.removeIf(x -> true); }", librariesOf(), WILDCARDS), BODIES);
+  assert.deepEqual(await answer("void run(Object o) { if (o instanceof List<?> items) { items.removeIf(x -> true); } }", librariesOf(), WILDCARDS), BODIES);
 });
 
 test("fixtures 1 to 6 of ADR-0044 stay vetoed with a JDK declared", async () => {

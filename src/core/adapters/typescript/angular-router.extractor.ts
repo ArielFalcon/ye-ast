@@ -35,7 +35,7 @@ export interface RawChildRef {
 export interface RawEntry {
   line: number;
   endLine: number;
-  resolvers?: readonly { key: string; name?: string; member?: string; line: number; offset: number }[];
+  resolvers?: readonly { key: string; name?: string; member?: string; line: number; offset: number; ref?: RawGuard }[];
   resolversUnreadable?: true;
   path?: RawValue;
   outlet?: RawValue;
@@ -46,6 +46,8 @@ export interface RawEntry {
   guards: RawGuard[];
   /** `canActivateChild`: it guards what is beneath the entry, never the entry. */
   childGuards: RawGuard[];
+  /** `canDeactivate`: it runs when the entry is left. */
+  exitGuards: RawGuard[];
   children?: RawEntry[];
   childRef?: RawChildRef;
   /** The element is a spread: `childRef` names the table whose entries it puts here, and nothing else of the entry is set. */
@@ -110,6 +112,8 @@ const ROUTE_KEYS: ReadonlySet<string> = new Set([
 const GUARD_KEYS: readonly string[] = ["canMatch", "canActivate", "canLoad"];
 /** The key whose guards apply beneath an entry only. */
 const CHILD_GUARD_KEY = "canActivateChild";
+/** The key whose guards run when the entry is left. */
+const EXIT_GUARD_KEY = "canDeactivate";
 
 const propName = (p: ts.ObjectLiteralElementLike, sf: ts.SourceFile): string | undefined =>
   (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name !== undefined ? p.name.getText(sf).replace(/^['"]|['"]$/g, "") : undefined;
@@ -256,11 +260,10 @@ export function readAngularRouteFile(sf: ts.SourceFile, router?: RouterVocabular
     }
     const b = unwrapped(e);
     if (isFunction(b)) return [{ inline: true, at }];
-    const callee = ts.isCallExpression(b) ? unwrapped(b.expression) : b;
-    if (!ts.isIdentifier(callee)) return [{ unreadable: true, at }];
-    const bound = imports.get(callee.text);
+    if (!ts.isIdentifier(b)) return [{ unreadable: true, at }];
+    const bound = imports.get(b.text);
     /* A name is the export it takes from its module, not the local alias it is bound to. */
-    return [{ name: bound?.imported ?? callee.text, local: declared.has(callee.text), ...(bound !== undefined ? { module: bound.module } : {}), at }];
+    return [{ name: bound?.imported ?? b.text, local: declared.has(b.text), ...(bound !== undefined ? { module: bound.module } : {}), at }];
   };
   /* The guards a `canX` value stands for: an array of guards, a named array, or one function. */
   const guardsOfList = (list: ts.Expression): RawGuard[] => {
@@ -278,7 +281,7 @@ export function readAngularRouteFile(sf: ts.SourceFile, router?: RouterVocabular
   }
   const nested = new Set<ts.Node>();
   const spanOf = (node: ts.Node): { line: number; endLine: number } => ({ line: line(node.getStart(sf)), endLine: line(node.end) });
-  const blank = (node: ts.Node): RawEntry => ({ ...spanOf(node), matcher: false, redirect: false, guards: [], childGuards: [] });
+  const blank = (node: ts.Node): RawEntry => ({ ...spanOf(node), matcher: false, redirect: false, guards: [], childGuards: [], exitGuards: [] });
   const entryOf = (obj: ts.ObjectLiteralExpression): RawEntry => {
     const props = new Map<string, ts.ObjectLiteralElementLike>();
     for (const p of obj.properties) {
@@ -302,6 +305,7 @@ export function readAngularRouteFile(sf: ts.SourceFile, router?: RouterVocabular
       redirect: props.has("redirectTo"),
       guards: guardsOfKeys(GUARD_KEYS),
       childGuards: guardsOfKeys([CHILD_GUARD_KEY]),
+      exitGuards: guardsOfKeys([EXIT_GUARD_KEY]),
     };
     const resolve = init("resolve");
     if (resolve !== undefined && ts.isObjectLiteralExpression(resolve)) {
@@ -319,7 +323,9 @@ export function readAngularRouteFile(sf: ts.SourceFile, router?: RouterVocabular
         const value = ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
         const named = value !== undefined ? unwrapped(value) : undefined;
         const namespace = named !== undefined && ts.isPropertyAccessExpression(named) && ts.isIdentifier(named.expression) ? named : undefined;
-        return [{ key, ...(named !== undefined && ts.isIdentifier(named) ? { name: named.text } : namespace !== undefined && ts.isIdentifier(namespace.expression) ? { name: namespace.expression.text, member: namespace.name.text } : {}), line: line(property.getStart(sf)), offset: property.getStart(sf) }];
+        const propertyLine = line(property.getStart(sf));
+        const ref = value === undefined ? undefined : guardsOfElement(value, { line: propertyLine, endLine: line(property.end) })[0];
+        return [{ key, ...(named !== undefined && ts.isIdentifier(named) ? { name: named.text } : namespace !== undefined && ts.isIdentifier(namespace.expression) ? { name: namespace.expression.text, member: namespace.name.text } : {}), line: propertyLine, offset: property.getStart(sf), ...(ref === undefined ? {} : { ref }) }];
       });
     } else if (resolve !== undefined) entry.resolversUnreadable = true;
     const component = init("component");

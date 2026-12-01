@@ -83,7 +83,7 @@ test("a third process after an edit derives the files whose recorded answers cha
 test("a reader version bump discards what the old version stored", async () => {
   const directory = cacheDirectory("bumped");
   await readInNewProcess(directory, SOURCES);
-  const bumped = await readInNewProcess(directory, SOURCES, { ...STORED_DERIVED_FACT_VERSIONS, "java-relations": 2, "java-entrypoints": 2 });
+  const bumped = await readInNewProcess(directory, SOURCES, { ...STORED_DERIVED_FACT_VERSIONS, "java-relations": STORED_DERIVED_FACT_VERSIONS["java-relations"]! + 1, "java-entrypoints": STORED_DERIVED_FACT_VERSIONS["java-entrypoints"]! + 1 });
   assert.equal(bumped.tally.misses, SOURCES.length * 2);
   assert.equal(bumped.tally.diskHits, SOURCES.length * 2);
 });

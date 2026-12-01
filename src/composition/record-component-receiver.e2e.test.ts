@@ -91,6 +91,6 @@ test("a method reference on a record component inside the record body is selecte
 
   const record = answer(await trace("Order.java:total"));
 
-  assert.deepEqual(record.reached, [`${JAVA}/Delivery.java:fee`]);
+  assert.deepEqual(record.reached, [`${JAVA}/Delivery.java:fee`, `${JAVA}/Helper.java:go`]);
   assert.deepEqual(record, answer(await trace("Cart.java:total")));
 });

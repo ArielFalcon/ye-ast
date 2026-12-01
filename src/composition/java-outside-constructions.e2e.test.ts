@@ -96,13 +96,13 @@ test("a reference to a member of a platform type keeps its cut, since an instanc
   assert.deepEqual(cutsOf(fact).map(([, place]) => place).sort(), [`${JAVA}/Use.java:8 println`, `${JAVA}/Use.java:9 toString`]);
 });
 
-test("a construction of a type no import, package or platform names keeps its cut", async () => {
+test("a construction of an unnamed type keeps its cut while a single import names an external constructor", async () => {
   commit(use("    return new Mystery();\n  }\n\n  public Object library() {\n    return new LibThing();", "import org.lib.LibThing;\n"));
 
   const [unknown, library] = await Promise.all([trace("Use.java:run"), trace("Use.java:library")]);
 
   assert.deepEqual(cutsOf(unknown), [["callee-unknown", `${JAVA}/Use.java:9 Mystery`]]);
-  assert.deepEqual(cutsOf(library), [["callee-unknown", `${JAVA}/Use.java:13 LibThing`]]);
+  assert.deepEqual([library.status, cutsOf(library), externalOf(library)], ["complete", [], ["org.lib:LibThing"]]);
 });
 
 test("a repository type of the package named like a java.lang type is constructed as the repository's, never as an external call", async () => {

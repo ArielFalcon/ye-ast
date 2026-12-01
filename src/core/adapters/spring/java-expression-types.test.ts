@@ -1,0 +1,245 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Node } from "web-tree-sitter";
+import { createJavaParser } from "../tree-sitter/java-parser.adapter.ts";
+import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
+import type { LibraryReading } from "../../ports/library-signatures.port.ts";
+import { ancestorsOf, readHierarchy } from "./java-dispatch-targets.ts";
+import { createExpressionTyping, EXPRESSION_KINDS, type JavaExpressionType, type JavaType } from "./java-expression-types.ts";
+import { jdkTypes, librariesOf } from "./java-library.testing.ts";
+import { withJavaSources } from "./java-project.ts";
+import { createJavaProject, type JavaFile } from "./java-symbols.ts";
+
+function java(path: string, lines: readonly string[]): SourceFile {
+  return { path: `src/main/java/app/${path}`, content: `${lines.join("\n")}\n` };
+}
+
+const DECLARATIONS: ReadonlySet<string> = new Set([
+  "variable_declarator",
+  "formal_parameter",
+  "spread_parameter",
+  "catch_formal_parameter",
+  "resource",
+  "enhanced_for_statement",
+  "instanceof_expression",
+  "type_pattern",
+  "record_pattern_component",
+  "method_declaration",
+  "constructor_declaration",
+  "class_declaration",
+  "interface_declaration",
+  "enum_declaration",
+  "record_declaration",
+]);
+
+/** Whether the node is a value or a type written where an expression may stand, not the name a declaration states. */
+function isUse(node: Node): boolean {
+  const parent = node.parent;
+  return !(parent !== null && DECLARATIONS.has(parent.type) && parent.childForFieldName("name")?.id === node.id);
+}
+
+interface Read {
+  file: JavaFile;
+  typing: ReturnType<typeof createExpressionTyping>;
+  typeOf(text: string): JavaExpressionType;
+}
+
+/** Reads `Use.java` over `sources` and `libraries` while the trees are held. */
+async function overSources<T>(sources: readonly SourceFile[], libraries: LibraryReading | undefined, use: (read: Read) => T): Promise<T> {
+  const parser = await createJavaParser();
+  return withJavaSources(parser, (parse) => {
+    const { files } = parse(sources);
+    const project = createJavaProject(files);
+    const hierarchy = readHierarchy(files, project, libraries);
+    const typing = createExpressionTyping({
+      project,
+      ...(libraries === undefined ? {} : { libraries }),
+      above: (type) => ancestorsOf(type, hierarchy),
+      ancestors: (type) => {
+        const above = ancestorsOf(type, hierarchy);
+        return above.some((ancestor) => hierarchy.outside.has(ancestor)) ? undefined : above;
+      },
+    });
+    const file = files.find(({ path }) => path.endsWith("/Use.java"))!;
+    const typeOf = (text: string): JavaExpressionType => {
+      const node = file.root.descendantsOfType(EXPRESSION_KINDS).filter((candidate) => candidate !== null && candidate.text === text && isUse(candidate))[0];
+      assert.ok(node !== undefined, `${text} is not a use of ${file.path}`);
+      return typing.typeOf(node, file);
+    };
+    return use({ file, typing, typeOf });
+  });
+}
+
+/** A type with each `TypeDecl` replaced by its qualified name, so `deepEqual` compares data. */
+const plain = (type: unknown): unknown =>
+  JSON.parse(JSON.stringify(type, (key, value) => (key === "type" && typeof value === "object" && value !== null && "fqn" in value ? value.fqn : value)));
+
+/** The type of the first use of `Use.java` whose text is `text`, read over `sources` and `libraries`. */
+function typeAt(sources: readonly SourceFile[], text: string, libraries?: LibraryReading): Promise<unknown> {
+  return overSources(sources, libraries, ({ typeOf }) => plain(typeOf(text)));
+}
+
+const ORDER = java("Order.java", ["package app;", "", "public class Order {", "  public java.util.List<String> lines() { return null; }", "}"]);
+const U1_USE = java("Use.java", [
+  "package app;",
+  "import java.util.List;",
+  "import java.util.Optional;",
+  "class Use {",
+  "  List<String> items;",
+  "  void run(Order order, Optional<Order> maybe, Object any) {",
+  "    order.lines();",
+  "    maybe.get();",
+  "    ((List<String>) any).stream();",
+  "    new java.util.ArrayList<String>();",
+  "    missing.call();",
+  "  }",
+  "}",
+]);
+
+test("an expression's type is a repository type, a library type with its arguments, or unknown with its cause", async () => {
+  const libs = librariesOf();
+  const sources = [ORDER, U1_USE];
+
+  assert.deepEqual(await typeAt(sources, "order", libs), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt(sources, "order.lines()", libs), {
+    kind: "library",
+    fqn: "java.util.List",
+    basis: "declared-jdk",
+    args: [{ kind: "library", fqn: "java.lang.String", basis: "declared-jdk" }],
+  });
+  assert.deepEqual(await typeAt(sources, "maybe.get()", libs), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt(sources, "((List<String>) any).stream()", libs), {
+    kind: "library",
+    fqn: "java.util.stream.Stream",
+    basis: "declared-jdk",
+    args: [{ kind: "library", fqn: "java.lang.String", basis: "declared-jdk" }],
+  });
+  assert.deepEqual(await typeAt(sources, "missing", libs), { kind: "unknown", cause: "name-unbound" });
+  assert.deepEqual(await typeAt(sources, "order.lines()"), {
+    kind: "library",
+    fqn: "java.util.List",
+    basis: "named",
+    args: [{ kind: "library", fqn: "java.lang.String", basis: "named" }],
+  });
+});
+
+test("a field read past a proven library type is not itself a type name without signatures", async () => {
+  const use = java("Use.java", [
+    "package app;", "import java.lang.System;", "import lib.lowercase;", "class Use {",
+    " void run() { System.out.println(1); java.lang.System.out.println(2); lowercase.field.call(); org.lib.Type.field.call(); java.util.Map.Entry.comparingByKey(); }", "}",
+  ]);
+  for (const expression of ["System.out", "java.lang.System.out", "lowercase.field"]) {
+    assert.deepEqual(await typeAt([use], expression), { kind: "unknown", cause: "signatures-absent" });
+  }
+  assert.equal((await typeAt([use], "org.lib.Type.field") as { kind: string }).kind, "unknown");
+  assert.deepEqual(await typeAt([use], "java.lang.System"), { kind: "type-name", names: { kind: "library", fqn: "java.lang.System", basis: "named" } });
+  const types = jdkTypes();
+  types["java.util.Map"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [] };
+  types["java.util.Map.Entry"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: [] };
+  assert.deepEqual(await typeAt([use], "java.util.Map.Entry", librariesOf(types)), { kind: "type-name", names: { kind: "library", fqn: "java.util.Map.Entry", basis: "declared-jdk" } });
+});
+
+const SUBTYPES = [
+  java("Base.java", ["package app;", "", "public class Base {}"]),
+  java("Child.java", ["package app;", "", "public class Child extends Base {}"]),
+  java("Open.java", ["package app;", "", "public class Open extends com.lib.Thing {}"]),
+  java("Use.java", [
+    "package app;",
+    "class Use {",
+    "  void run(Base base, Child child, Open open, String text) {",
+    "    Object nothing = null;",
+    "    base.toString();",
+    "    child.toString();",
+    "    open.toString();",
+    "    text.trim();",
+    "    nothing.toString();",
+    "  }",
+    "}",
+  ]),
+];
+
+test("a value is below a type by the declared hierarchy, and undecided where it is open", async () => {
+  await overSources(SUBTYPES, librariesOf(), ({ typeOf, typing, file }) => {
+    const base = typeOf("base") as JavaType;
+    const child = typeOf("child") as JavaType;
+    const open = typeOf("open") as JavaType;
+    const text = typeOf("text") as JavaType;
+    const nothing = typeOf("null") as JavaType;
+
+    assert.equal(typing.isSubtype(child, base, file), "yes");
+    assert.equal(typing.isSubtype(base, child, file), "no");
+    assert.equal(typing.isSubtype(open, base, file), "undecided");
+    assert.equal(typing.isSubtype(nothing, base, file), "yes");
+    assert.equal(typing.isSubtype(text, base, file), "no");
+  });
+  await overSources(SUBTYPES, undefined, ({ typeOf, typing, file }) => {
+    const base = typeOf("base") as JavaType;
+    const text = typeOf("text") as JavaType;
+    assert.equal(typing.isSubtype(text, base, file), "undecided");
+  });
+});
+
+test("generic arguments must agree before conditional types or subtyping are proven", async () => {
+  const box = java("Box.java", ["package app;", "class Box<T> { T get() { return null; } }"]);
+  const use = java("Use.java", [
+    "package app;", "import java.util.List;", "class Use {",
+    " void run(boolean flag, Box<Order> orders, Box<String> strings, Box<Order> same, Box<Order>[] orderArrays, Box<String>[] stringArrays, List<Order> listedOrders, List<String> listedStrings, Box<?> anyOrder, Box<?> anyString) {",
+    "  (flag ? orders : strings).get(); (flag ? orders : same).get();",
+    "  Object array = flag ? orderArrays : stringArrays; Object list = flag ? listedOrders : listedStrings; Object wildcard = flag ? anyOrder : anyString;",
+    " }", "}",
+  ]);
+  await overSources([ORDER, box, use], librariesOf(), ({ typeOf, typing, file }) => {
+    assert.deepEqual(plain(typeOf("flag ? orders : strings")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? orders : same")), { kind: "repository", type: "app.Box", args: [{ kind: "repository", type: "app.Order" }] });
+    assert.deepEqual(plain(typeOf("flag ? orderArrays : stringArrays")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? listedOrders : listedStrings")), { kind: "unknown", cause: "union-type" });
+    assert.deepEqual(plain(typeOf("flag ? anyOrder : anyString")), { kind: "unknown", cause: "union-type" });
+    assert.notEqual(typing.isSubtype(typeOf("orders") as JavaType, typeOf("strings") as JavaType, file), "yes");
+    assert.notEqual(typing.isSubtype(typeOf("listedOrders") as JavaType, typeOf("listedStrings") as JavaType, file), "yes");
+  });
+});
+
+const U2_USE = java("Use.java", [
+  "package app;", "import java.util.List;", "class Use {",
+  " void run(Order order, List<Order> orders, Object any) {",
+  "  var kept = order; kept.lines();",
+  "  for (Order each : orders) { each.lines(); }",
+  "  if (any instanceof Order typed) { typed.lines(); }",
+  "  try { any.hashCode(); } catch (IllegalStateException | IllegalArgumentException failed) { failed.getMessage(); }",
+  "  var self = self;", " }", "}",
+]);
+
+test("a local's type is its declaration's, and a var local's its initializer's", async () => {
+  for (const name of ["kept", "each", "typed"]) assert.deepEqual(await typeAt([ORDER, U2_USE], name), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt([ORDER, U2_USE], "failed"), { kind: "unknown", cause: "union-type" });
+  assert.deepEqual(await typeAt([ORDER, U2_USE], "self"), { kind: "unknown", cause: "recursive" });
+});
+
+test("each expression form has one rule", async () => {
+  const shelf = java("Shelf.java", ["package app;", "public class Shelf {", " public static final Order FIRST = null;", " public Order top;", " public Order[] all;", "}"]);
+  const use = java("Use.java", ["package app;", "class Use {", " void run(Shelf shelf, boolean flag, int count) {", " shelf.top.lines(); Shelf.FIRST.lines(); shelf.all[0].lines();", " (flag ? shelf.top : null).lines();", " String text = \"a\" + count; long total = count + 1L;", " shelf.toString().trim(); new Order().lines(); new Order() { }.lines();", " }", "}"]);
+  const sources = [ORDER, shelf, use];
+  for (const text of ["shelf.top", "Shelf.FIRST", "shelf.all[0]", "(flag ? shelf.top : null)"]) assert.deepEqual(await typeAt(sources, text), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt(sources, '\"a\" + count'), { kind: "library", fqn: "java.lang.String", basis: "named" });
+  assert.deepEqual(await typeAt(sources, "count + 1L"), { kind: "primitive", name: "long" });
+  assert.deepEqual(await typeAt(sources, "shelf.toString()"), { kind: "library", fqn: "java.lang.String", basis: "named" });
+  assert.deepEqual(await typeAt(sources, "new Order()"), { kind: "repository", type: "app.Order", exact: true });
+  assert.deepEqual(await typeAt(sources, "new Order() { }"), { kind: "unknown", cause: "form-not-read" });
+});
+
+test("variable forms preserve array dimensions and infer enhanced-for elements", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", " void run(Order[] orders, java.util.List<Order> listed, Order... rest) {", " Order local[] = orders; local.clone(); rest.clone();", " for (var each : orders) { each.lines(); }", " for (var item : listed) { item.lines(); }", " }", "}"]);
+  assert.deepEqual(await typeAt([ORDER, use], "local"), { kind: "array", element: { kind: "repository", type: "app.Order" } });
+  assert.deepEqual(await typeAt([ORDER, use], "rest"), { kind: "array", element: { kind: "repository", type: "app.Order" } });
+  assert.deepEqual(await typeAt([ORDER, use], "each"), { kind: "repository", type: "app.Order" });
+  assert.deepEqual(await typeAt([ORDER, use], "item", librariesOf()), { kind: "repository", type: "app.Order" });
+});
+
+test("numeric, boolean, array and wrapper expressions follow their language rules", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", " void run(int count, long wide, boolean flag) {", " Object[] values = new Order[2][];", " Object a = count << wide; Object b = -count; Object c = !flag;", " Object d = count == wide; Object e = count++; Object f = count = 2;", " Object g = Order.class; Object h = 'x'; Object i = 2.0f;", " Object j = new Order[2][];", " }", "}"]);
+  for (const expression of ["count << wide", "-count", "count++", "count = 2"]) assert.deepEqual(await typeAt([ORDER, use], expression), { kind: "primitive", name: "int" });
+  for (const expression of ["!flag", "count == wide"]) assert.deepEqual(await typeAt([ORDER, use], expression), { kind: "primitive", name: "boolean" });
+  assert.deepEqual(await typeAt([ORDER, use], "'x'"), { kind: "primitive", name: "char" });
+  assert.deepEqual(await typeAt([ORDER, use], "2.0f"), { kind: "primitive", name: "float" });
+  assert.deepEqual(await typeAt([ORDER, use], "new Order[2][]"), { kind: "array", element: { kind: "array", element: { kind: "repository", type: "app.Order" } } });
+});

@@ -284,8 +284,9 @@ test("a name read after the scope of the pattern variable ends is the field agai
   assert.deepEqual(await trace("afterSwitch"), { steps: ["Store.java:save@125", "Other.java:save@128"], cuts: [] });
 });
 
-test("a var, a multi-catch variable and a pattern variable after a statement whose completion the reading does not decide bind no guessed type", async () => {
-  for (const [method, line] of [["inferred", 113], ["catchMulti", 107], ["instanceofUndecided", 69]] as const) {
+test("a var takes its initializer type while multi-catch and undecided pattern variables stay unproven", async () => {
+  assert.deepEqual(await trace("inferred"), { steps: ["Store.java:save@113"], cuts: [] });
+  for (const [method, line] of [["catchMulti", 107], ["instanceofUndecided", 69]] as const) {
     assert.deepEqual(await trace(method), { steps: [], cuts: [`receiver-unproven ${JAVA}/Use.java:${line} save`] }, method);
   }
 });
