@@ -1,6 +1,6 @@
 import type { Evidence } from "../shared/fact.ts";
 
-export type RelationKind = "references" | "injects" | "uses-component" | "uses-directive" | "uses-pipe";
+export type RelationKind = "references" | "injects" | "uses-component" | "uses-directive" | "uses-pipe" | "advised-by";
 
 /** A declaration, placed by its file, its simple name and the line of its name. */
 export interface SymbolRef {

@@ -89,6 +89,7 @@ export interface ImportOrigins {
    * does not settle, an anonymous or local class, a lambda where the owner is functional, a generator or a proxy that may
    * implement the owner, or a class that inherits the method from outside the repository.
    */
+  advice?(sites: readonly AdvisedSite[], signal?: AbortSignal): Promise<readonly AdviceAt[]>;
   dispatchTargets(sites: readonly DispatchSite[], signal?: AbortSignal): Promise<readonly DispatchTargets[]>;
   /**
    * One entry per site, in the order received: the method a member call names by the type the sources declare its
@@ -195,6 +196,11 @@ export interface ReplacedRoots {
  * a subclass fits the annotation (an `any` or a cast aside), at the line of its name.
  */
 export type DeclaredType = { kind: "global"; name: string } | { kind: "package"; module: string; name: string } | { kind: "nominal"; file: string; name: string; line: number } | { kind: "unknown" };
+
+/** A method body by its file, name, and a line from its declaration start to its name. */
+export interface AdvisedSite { file: string; line: number; name: string }
+/** Annotation places of readable pointcuts that may select the body and unread pointcuts. */
+export type AdviceAt = { kind: "read"; undecided: readonly string[]; unread: readonly string[] } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
 /** A body-less method by its file, a 1-based line from its declaration's first token to its name, and its name. */
 export interface DispatchSite {

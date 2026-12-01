@@ -42,6 +42,7 @@ export const EDGE_POLICY = {
    * so each is as certain as a resolved edge.
    */
   relations: { kinds: ["injects", "uses-component", "uses-directive", "uses-pipe"], from: CLASS_KINDS, to: CLASS_KINDS, confidence: 1 },
+  advice: { kinds: ["advised-by"], from: ["method"], to: ["method"], confidence: 1 },
   /** A member stands for the type that declares it, at the same depth. */
   ownerKinds: TYPE_KINDS,
   /**
@@ -125,6 +126,7 @@ export function referenceRow(targetKind: string): { from: readonly string[]; to:
 }
 
 export function followsRelation({ kind, sourceKind, targetKind }: PolicyEdge): boolean {
+  if (kind === "advised-by") return (EDGE_POLICY.advice.from as readonly string[]).includes(sourceKind) && (EDGE_POLICY.advice.to as readonly string[]).includes(targetKind);
   if (kind === "references") {
     const row = referenceRow(targetKind);
     return row.from.includes(sourceKind) && row.to.includes(targetKind);

@@ -30,3 +30,7 @@ test("owned prefixes are package boundaries and annotation rows enter the known 
   const names = invocationAnnotationNames(SPRING_INVOCATIONS);
   for (const row of SPRING_INVOCATIONS.rows) if (row.by === "annotation") assert.ok(names.includes(row.type));
 });
+
+test("advice kinds are named only in the invocation table", () => {
+  for (const name of ["Around", "Before", "AfterReturning", "AfterThrowing", "After", "DeclareParents", "DeclareMixin"]) assert.deepEqual(holders(name), []);
+});

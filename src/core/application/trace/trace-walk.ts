@@ -5,7 +5,7 @@ import { CALL_EDGE_KINDS, EDGE_POLICY, FIELD_KINDS, isClassKind } from "../../do
 import { declarationAnchor, placeAt } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { branchesOf, declarationPath } from "../../domain/shared/declaration-tree.ts";
-import { joinsFact } from "../../domain/shared/code-node.ts";
+import { compareText, joinsFact } from "../../domain/shared/code-node.ts";
 import { boundCut, CAPABILITY_ABSENT, distinctEvidence, type CallCause, type Evidence, type Cut, type CutReason, type CutSubReason } from "../../domain/shared/fact.ts";
 import { calleeOf, compactSpelling, compareOccurrence, receiverOf, type OrderedPlace } from "../../domain/shared/call-place.ts";
 import type { TraceVia } from "../../domain/trace/trace-fact.ts";
@@ -72,6 +72,7 @@ export interface TraceWalkInput {
    */
   syntaxOf: (file: string) => Promise<DeclaredMemberNames>;
   budget: TraceBudget;
+  entered?: ReadonlySet<GraphNodeId>;
   /** The supertype methods each method implements or overrides, as the reading's language packs prove them, read when dispatch first needs it. */
   implemented?: () => Promise<ReadonlyMap<GraphNodeId, ImplementedDeclarations>>;
   /** The roots an entrypoint starts at, of which a class (a UI route's component) runs as a page (R9), and what a component runs as one; absent without such a root. */
@@ -139,6 +140,8 @@ function externalOf(holds: string, name: string): ExternalCall {
   return module === "global" ? { kind: "global", name } : { kind: "import", module, name };
 }
 
+type JoinPoint = "unproven" | "none";
+
 type Child = ({ symbol: GraphSymbol; declaration?: never } | { declaration: ModelDeclaration; symbol?: never }) & {
   place: OrderedPlace;
   via: TraceVia;
@@ -149,6 +152,12 @@ type Child = ({ symbol: GraphSymbol; declaration?: never } | { declaration: Mode
   exact?: true;
   /** A call on `this`, bare or on `super`: the receiver of the body that makes it is the one the declaration runs on. */
   thisCall?: true;
+}
+
+function joinPointOf(child: Child, parent: JoinPoint): JoinPoint {
+  if (child.construction) return "none";
+  if (child.via === "dispatch") return parent;
+  return "unproven";
 }
 
 interface Body {
@@ -846,6 +855,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   const stopped = { depth: new Set<string>(), expansions: new Set<string>() };
   const cuts: Cut[] = [];
   const constructions = new Map<WalkedStep, readonly number[]>();
+  const undecidedAdvice = new Map<string, Set<string>>();
+  const unreadAdvice = new Set<string>();
+  const adviceRead = new Map<string, boolean>();
   /** The steps expanded for a call that is not virtual, by declaration, whose dispatch a later virtual call still owes. */
   const dispatchOwed = new Map<string, { step: WalkedStep; depth: number }>();
   let expansions = 0;
@@ -873,10 +885,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if (dispatch?.to === undefined) return;
     const walked = stepOf(dispatch.to, { via: "dispatch" });
     owed.step.children.push(walked);
-    await visit(walked, dispatch.to, owed.depth + 1, undefined, undefined, receiverIn(receiver, typeOf(dispatch.to)));
+    await visit(walked, dispatch.to, owed.depth + 1, undefined, undefined, receiverIn(receiver, typeOf(dispatch.to)), "unproven");
   }
 
-  async function visit(step: WalkedStep, node: TraceNode, depth: number, construction?: true, exact?: true, receiver?: GraphSymbol): Promise<void> {
+  async function visit(step: WalkedStep, node: TraceNode, depth: number, construction?: true, exact?: true, receiver?: GraphSymbol, joinPoint: JoinPoint = "none"): Promise<void> {
     if (signal?.aborted) return;
     const symbol = indexedDeclaration(node);
     const declaration = symbol ?? node;
@@ -893,7 +905,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     /** A body entered through a receiver no earlier expansion covers runs its `this` calls on that receiver: it is expanded again. */
     const owed = exact === undefined && symbol !== undefined && dispatchOwed.has(declaration.id);
     const entersUncovered = exact === undefined && symbol !== undefined && !owed && !dispatchReadFor(declaration.id, receiver);
-    if (first !== undefined && !owesMembers && !entersUncovered) {
+    const owesAdvice = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) && construction === undefined && joinPoint !== "none" && origins.advice !== undefined && !adviceRead.has(declaration.id);
+    if (first !== undefined && !owesMembers && !entersUncovered && !owesAdvice) {
       step.seen = first;
       if (owed) await readOwedDispatch(declaration.id, symbol!, receiver);
       return;
@@ -920,8 +933,18 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if (dispatch?.cut !== undefined) body.cuts.push(dispatch.cut);
     if (dispatch?.alternatives !== undefined) step.alternatives = dispatch.alternatives.map(declarationOf);
     if (dispatch?.to !== undefined) body.children.push(childAt(dispatch.to, null, null, dispatch.to.name, "dispatch"));
+    if (owesAdvice && symbol !== undefined && origins.advice !== undefined) {
+      const answer = (await origins.advice([{ file: symbol.file, line: symbol.startLine, name: symbol.name }], signal))[0];
+      const anchor = placeAt(symbol.file, symbol.startLine, symbol.name);
+      const note = (place: string): void => { const anchors = undecidedAdvice.get(place) ?? new Set<string>(); anchors.add(anchor); undecidedAdvice.set(place, anchors); step.unsettled = true; };
+      if (answer?.kind === "read") {
+        for (const place of answer.undecided) note(place);
+        for (const place of answer.unread) { unreadAdvice.add(place); step.unsettled = true; }
+      } else if (answer?.kind === "unknown" && answer.reason !== CAPABILITY_ABSENT) body.cuts.push(callCut(anchor, [], "advice-undecided"));
+      adviceRead.set(declaration.id, step.unsettled || (answer?.kind === "unknown" && answer.reason !== CAPABILITY_ABSENT));
+    } else if (joinPoint !== "none" && adviceRead.get(declaration.id)) step.unsettled = true;
     step.external = body.external;
-    step.unsettled = body.cuts.length > 0;
+    step.unsettled ||= body.cuts.length > 0;
     cuts.push(...body.cuts);
     for (const child of body.children) {
       const { line, column } = child.place;
@@ -933,7 +956,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       });
       step.children.push(walked);
       const childReceiver = child.symbol === undefined ? undefined : child.via === "dispatch" ? receiverIn(receiver, typeOf(child.symbol)) : child.thisCall === true ? receiverIn(entered, typeOf(child.symbol)) : undefined;
-      await visit(walked, next, depth + 1, child.construction, child.exact, childReceiver);
+      await visit(walked, next, depth + 1, child.construction, child.exact, childReceiver, joinPointOf(child, joinPoint));
     }
   }
 
@@ -941,13 +964,19 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   for (const root of roots) {
     const step = stepOf(root, {});
     walked.push(step);
-    await visit(step, root, 0);
+    const symbol = indexedDeclaration(root);
+    await visit(step, root, 0, undefined, undefined, undefined, symbol !== undefined && input.entered?.has(symbol.id) ? "unproven" : "none");
   }
   if (signal?.aborted) return "aborted";
   const boundCuts = (kind: "depth" | "caller-budget", anchors: ReadonlySet<string>, limit: number | undefined): Cut[] => [...anchors].sort().map((anchor) => boundCut(kind, anchor, limit as number));
+  const adviceCuts: Cut[] = [
+    ...[...undecidedAdvice].map(([place, anchors]): Cut => ({ kind: "unresolved-link", at: [place, ...[...anchors].sort()], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } })),
+    ...[...unreadAdvice].map((place): Cut => ({ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } })),
+  ];
+  adviceCuts.sort((a, b) => compareText(a.at[0]!, b.at[0]!));
   return {
     roots: walked,
-    cuts: [...cuts, ...boundCuts("depth", stopped.depth, budget.depth), ...boundCuts("caller-budget", stopped.expansions, budget.expansions)],
+    cuts: [...cuts, ...adviceCuts, ...boundCuts("depth", stopped.depth, budget.depth), ...boundCuts("caller-budget", stopped.expansions, budget.expansions)],
     expanded: expansions,
     evidence: distinctEvidence(evidence),
     constructions,

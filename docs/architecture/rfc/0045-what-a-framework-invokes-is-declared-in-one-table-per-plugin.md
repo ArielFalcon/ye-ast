@@ -3,6 +3,7 @@
 - Status: Accepted, 2026-11-17. Owner, 2026-11-17: "acepto las sugerencias para las decisiones pendientes" (I accept the suggestions for the pending decisions); every question is settled as its "Resolved questions" table states.
 - Related: [ADR-0137](../adr/0137-what-a-framework-invokes-without-a-written-call-is-a-row-of-one-table-per-plugin-and-an-unexplained-contract-is-never-silent.md),
   [ADR-0138](../adr/0138-an-advice-a-read-pointcut-selects-is-a-trace-step-at-the-join-point-and-an-unreadable-one-is-a-cut.md),
+  [ADR-0165](../adr/0165-advice-steps-require-evidence-that-a-call-enters-a-proxy.md),
   [ADR-0139](../adr/0139-access-rules-a-framework-declares-for-a-route-are-its-guards-read-from-the-sources-or-reported-as-unread.md),
   [RFC-0026](0026-framework-invoked-entrypoints.md) and [ADR-0048](../adr/0048-a-framework-invoked-implementation-is-an-entrypoint.md)
   (the `callback` kind this RFC extends), [ADR-0044](../adr/0044-one-implementation-closure-with-scoped-vetoes.md) and
@@ -19,7 +20,7 @@ advice, a function passed to a framework call — becomes a row of one declarati
 one port (`FrameworkInvocations`) that names no framework; the Java callbacks reader, the advice reader and the
 TypeScript deferred-value reader all read it, and a framework-owned supertype or method annotation that no row explains
 is an `unknown` entrypoint item instead of silence. It replaces `INVOKED_CONTRACTS`, `FrameworkDeferrals` and the row
-names duplicated in `KNOWN`, and adds advice steps to `trace`, advice dependence to `callers`/`impact`, route-run
+names duplicated in `KNOWN`, and adds explicit advice cuts to `trace`, advice dependence to `callers`/`impact`, route-run
 resolvers to Angular routes and handler access rules to Spring routes. It moves the "reached entrypoints (0)" answers of
 `callers`/`impact` for code only a framework reaches, adds the cut row `advice-undecided`, and lowers TypeScript
 `effect-unplaced`.
@@ -134,9 +135,8 @@ export type AnnotationInvocation =
 /** The annotation invocations that make the annotated method an entrypoint of kind `callback`. */
 export const ENTRY_INVOCATIONS: readonly AnnotationInvocation[] = ["exception-handler", "lifecycle", "factory", "request-preparation", "resolver"];
 
-/** When an advice runs relative to the join point it selects, in the order a trace lists them. */
-export const ADVICE_RUNS = ["around", "before", "after-returning", "after-throwing", "after"] as const;
-export type AdviceRuns = (typeof ADVICE_RUNS)[number];
+/** When an advice runs relative to the join point it selects. */
+export type AdviceRuns = "around" | "before" | "after-returning" | "after-throwing" | "after";
 
 /** One thing a framework runs without a written call, or one name it reads and runs nothing for. */
 export type InvocationRow =
@@ -225,8 +225,6 @@ before).
 
 #### Trace, cuts and relations
 
-- `src/core/domain/trace/trace-fact.ts`: `TraceVia` gains `"advice"` (a step an advice selects at the join point of its
-  parent step; no `at`).
 - `src/core/domain/shared/fact.ts`: `CUT_REASONS` gains `"advice-undecided"` as its **last** member (after
   `"section-unknown"`), so no existing rank changes.
 - `src/core/domain/relations/relation.ts`: `RelationKind` gains `"advised-by"` (from an advised method to the advice
@@ -241,30 +239,15 @@ export interface AdvisedSite {
   name: string;
 }
 
-/** An advice method the reading proves runs at a site, and the annotation that makes it an advice. */
-export interface AdviceBody {
-  runs: AdviceRuns;
-  file: string;
-  start: number;
-  nameLine: number;
-  /** `<path>:<line> advice`, the place of the advice annotation. */
-  place: string;
-}
-
-/**
- * What runs at the execution of a site besides its body. `advice`: proven to run, sorted by `ADVICE_RUNS` order, then
- * file, then start. `undecided`: places of advice whose pointcut may select the site and is not proven to. `unread`:
- * places of advice whose pointcut the reading cannot read, which may select any site. `capability-absent`: the language
- * pack reads no advice.
- */
+/** Advice whose selection is possible and advice whose pointcut cannot be read, by annotation place. */
 export type AdviceAt =
-  | { kind: "read"; advice: readonly AdviceBody[]; undecided: readonly string[]; unread: readonly string[] }
+  | { kind: "read"; undecided: readonly string[]; unread: readonly string[] }
   | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 ```
 
 and `ImportOrigins` gains the optional member
 `advice?(sites: readonly AdvisedSite[], signal?: AbortSignal): Promise<readonly AdviceAt[]>` (one entry per site, in the
-order received). `AdviceRuns` is imported from `framework-invocations.port.ts`.
+order received).
 
 ### Rules
 
@@ -349,33 +332,22 @@ An advice whose pointcut `parsePointcut` rejects is *unread*. The proof is addit
 unread `around` advice is the aspect's escape; any escape gives the repository-wide veto; otherwise the scoped advice of
 the veto is every readable `around` advice, and `advisedBy` keeps today's boolean (`selection !== "no"`).
 
-#### R6 — Advice steps in trace (ADR-0138 decisions 1, 2, 4)
+#### R6 — Advice at a join point (ADR-0138 decision 4, as narrowed by ADR-0165)
 
-The walk asks `origins.advice` for a step whose declaration is an indexed callable (`CALLABLE_KINDS`) and is not a
-construction, with a *join point* computed from how the step was reached:
+A step is asked for advice when it is an indexed callable reached as an entrypoint handler or as a child other than a
+construction. A dispatch child inherits its parent's classification; a dispatch read late is unproven. A root that is
+not an entrypoint target and a construction are not asked. The current readers do not prove proxy entry: a handler,
+non-`this` call, receiver type or bean annotation alone is not that proof. Self-invocation is also unproven.
 
-| How the step was reached | Join point |
-|---|---|
-| a root that is the handler of an entrypoint target (`TraceWalkInput.entered` holds its id) | `proxied` |
-| a child with `via: "call"` and no `thisCall` | `proxied` |
-| a child with `via: "dispatch"` | the join point of its parent step |
-| a child with `via` `"own-member"`, `"reference"`, `"member"`, `"template"`, a child with `thisCall`, or a dispatch read late (`readOwedDispatch`) | `self` |
-| any other root; a construction; an advice step itself | `none` (advice is not asked) |
+For every asked step, a readable advice whose pointcut selects or may select the body is recorded as undecided; an
+unreadable advice is recorded as unread. An unknown answer without a reason is an `advice-undecided` call cut at the
+step; an absent capability is ignored. At the end, one cut per undecided advice has `at: [place, ...sorted step
+anchors]`, reason `advice-undecided`, and reach `{ kind: "anything", runtime: "java" }`. One cut per unread advice has
+`at: [place]` and the same reason and reach. Cuts are sorted by `at[0]`.
 
-| Answer | Join point `proxied` | Join point `self` |
-|---|---|---|
-| `read`, each `advice` body the store places (`placedMethod`) | a child step `via: "advice"`; `around` and `before` bodies before the step's own children, `after-returning`, `after-throwing` and `after` bodies after them (after the dispatch child too), each group in the answer's order | its `place` is recorded as undecided for this step |
-| `read`, an `advice` body the store does not place | its `place` is recorded as undecided for this step | same |
-| `read`, `undecided` | each place recorded as undecided for this step | same |
-| `read`, `unread` | each place recorded as unread | same |
-| `unknown` without reason | one cut `callCut(placeAt(file, startLine, name), [], "advice-undecided")` at the step | same |
-| `unknown` with `capability-absent`, or `origins.advice` absent | nothing | nothing |
-
-At the end of the walk: one cut per undecided advice place, `{ kind: "unresolved-link", at: [place, ...sorted step
-anchors], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } }`, the anchors being
-`placeAt(file, startLine, name)` of every step it was recorded for; and one cut per unread place,
-`{ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } }`.
-Cuts are sorted by `at[0]`. An advice step is walked like any child (depth, budget, `seen`).
+This delivery emits no definite advice steps. A future proof that an execution enters a proxy is required before a
+selected advice may become a step; no such proof is available from the current producers. The static trace continues to
+read all branches, including both after-returning and after-throwing advice where a future proof permits their steps.
 
 #### R7 — Advice dependence (ADR-0138 decision 5)
 
@@ -428,9 +400,9 @@ For a route of a handler method `m` of controller class `c` (`readHandler` and `
 | R1 defaulted | No finding only when nothing but the contract itself or a memberless platform interface can hold a body: the body that runs is the library's, which is no repository code. | An unread superclass that overrides the member: excluded, because any outside supertype other than the row's type keeps the `no-extractor` item. |
 | R2 | Unchanged from RFC-0026: a callback needs the annotation resolved to the row's FQN and the registration proof. | — |
 | R3 | It only adds `unknown` items; it never asserts an entrypoint. | — (noise is bounded by U0's decision table, not by soundness) |
-| R4 `selects` | Each proof is a case where AspectJ weaving and a Spring proxy agree that the advice runs at the execution: `execution` with return `*` and parameters `..` matches every method of a matching declaring type; `@annotation` with a qualified name present on the very body; `within`/`@within` on a type with no subtype, so the target class is the declaring class. A private, static or final method, or an aspect that is not a bean, would be advised only by a weaver, so the proof is refused. | An `execution` whose return or parameter pattern narrows (`void`, `(String)`): stays `may`. A `@within` on a base class with a subclass in another package (a proxy matches on the subclass): `belowOf` is not empty, so `may`. A self-invocation (`this.m()`), which a proxy does not advise: join point `self`, so undecided. |
+| R4 `selects` | The selection proof establishes the pointcut match, not proxy entry; if a proxy entry is independently proven, weaving and the proxy agree that the advice runs: `execution` with return `*` and parameters `..` matches every method of a matching declaring type; `@annotation` with a qualified name present on the very body; `within`/`@within` on a type with no subtype, so the target class is the declaring class. A private, static or final method, or an aspect that is not a bean, would be advised only by a weaver, so the proof is refused. | An `execution` whose return or parameter pattern narrows (`void`, `(String)`): stays `may`. A `@within` on a base class with a subclass in another package (a proxy matches on the subclass): `belowOf` is not empty, so `may`. A self-invocation (`this.m()`), which a proxy does not advise, is undecided. |
 | R4 `no` | `no` is today's veto test answering false; that test is already the over-approximation ADR-0044 decision 5 relies on for soundness of the veto. | — |
-| R6 | A step `via: "advice"` is added only for a `selects` answer at a `proxied` join point, where both weaving modes run it. Every other selection is a cut, never silence. | Ordering between two aspects is not established (`@Order` is not read); the RFC states the listing order only. |
+| R6 | A pointcut selection is not evidence that a call enters a proxy. Current join points lack that proof, so each possible advice is a cut, never an asserted step. | A direct `new` call, an ordinary field and an entrypoint handler do not establish proxy entry. |
 | R7 | Dependence families are "may depend" answers; a relation for `may` adds a possible dependent and never removes one. An unread pointcut is a cut, not a relation to every method. | — |
 | R8 | An export listed as running its argument later runs it only when the observable is subscribed or the signal is read: "later, if at all" is the stated meaning of `deferred` (`trace-fact.ts:31-34`). | `map` imported from a package other than `rxjs`/`rxjs/operators`: `packageExportOf` names the real module, so the row does not match. `Array.prototype.map`: a member call, never a package export. |
 | R9 | A resolver and a leave guard run only on navigation to or from the route; joining them to the route adds the route as a reached entrypoint of code they run. | — |
@@ -456,7 +428,7 @@ For a route of a handler method `m` of controller class `c` (`readHandler` and `
 | U4 | Application and configuration contracts: application listeners, servlet context listeners, initializing beans, security configurer adapter, JSON serializers | ~220 | `entrypoints:+ callers:+ impact:+` |
 | U5 | Known rows and the never-silent rule | ~350 | `entrypoints:± callers:± impact:±` |
 | U6 | One advice reader with three-valued selection; the veto unchanged | ~250 | `--expect none` |
-| U7 | Advice is a trace step at a proxied join point; undecided and unread advice are cuts | ~350 | `trace:+`, `--expect-cuts advice-undecided:+` |
+| U7 | Possible and unread advice are trace cuts until proxy entry is proven | ~350 | `--expect-cuts advice-undecided:+` |
 | U8 | An advised method depends on its advice in `callers` and `impact` | ~250 | `callers:+ impact:+`, `--expect-cuts advice-undecided:+` |
 | U9 | RxJS and Angular argument rows; value cells that run a callback defer it | ~200 | `trace:+`, `--expect-cuts effect-unplaced:-` |
 | U10 | Angular resolvers and leave guards are on their route and join it | ~250 | `entrypoints:± callers:+ impact:+` |
@@ -1006,54 +978,17 @@ The prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`
 - **Risk:** item 3 (the reader behind trace's dispatch veto moves).
 - **Stop conditions:** any dispatch answer differs (a dispatch test, or the gate).
 
-### U7 — Advice steps in trace
+### U7 — Advice cuts in trace
 
-- **Goal:** R6.
-- **Prerequisites:** U6.
-- **Locate:** `TraceVia`, `CUT_REASONS`, `ImportOrigins`, `DispatchSite`, `walkTrace`, `visit`, `readOwedDispatch`,
-  `childAt`, `placedMethod`, `pageRoots`, `createJavaNameBindings`, `importOrigins` (in `language-packs.ts`),
-  `outsideSupertypes` routing.
-- **Files to edit:**
-  - `src/core/domain/trace/trace-fact.ts` (`TraceVia` gains `"advice"`; update its doc comment).
-  - `src/core/domain/shared/fact.ts` (`CUT_REASONS` gains `"advice-undecided"` last).
-  - `src/core/ports/import-origins.port.ts` (`AdvisedSite`, `AdviceBody`, `AdviceAt`, `advice?`).
-  - `src/core/application/snapshot/language-packs.ts` (route `advice` exactly like `outsideSupertypes`, default
-    `{ kind: "unknown", reason: CAPABILITY_ABSENT }`).
-  - `src/core/adapters/spring/java-advice.ts` (`createJavaAdvice(parser, sources, paths, hold, build, libraries):
-    NonNullable<ImportOrigins["advice"]>`, built like `createJavaDispatchTargets`: parse or hold, `readHierarchy`,
-    `readAspects`; per site, the method with a body of a type of `site.file` whose declaration spans `site.line` and
-    whose name is `site.name` (`spansLine`), else `{ kind: "unknown" }`; a read with no aspect answers
-    `{ kind: "read", advice: [], undecided: [], unread: [] }` for every site; otherwise for each readable advice,
-    `selects` → `advice`, `may` → `undecided`, and every unread advice place → `unread`).
-  - `src/core/adapters/spring/java-name-bindings.adapter.ts` (add `advice: createJavaAdvice(...)`).
-  - `src/core/application/trace/trace-walk.ts`: `TraceWalkInput` gains `entered?: ReadonlySet<GraphNodeId>`; `Child`
-    keeps `thisCall`; `visit` gains a last parameter `joinPoint: "proxied" | "self" | "none" = "none"`; after the line
-    that pushes the dispatch child, compose `body.children = [...before, ...body.children, ...after]` from the advice
-    answer as R6 states; the children loop computes each child's join point by R6's first table; `readOwedDispatch`
-    passes `"self"`; the root loop passes `input.entered?.has(root.id) ? "proxied" : "none"`; the walk collects
-    undecided and unread places and returns their cuts with the others.
-  - `src/core/application/trace/trace-queries.ts` (pass `entered: pageRoots` to `walkTrace`).
-  - `src/mcp/composition-schema-parts.ts:335` (`via` enum gains `"advice"`).
-- **RED tests** (`trace-walk.test.ts`, built on the input of "a written reference is deferred…"): a store with
-  `fakeNode("place", "method", use, 1, 3)` and `fakeNode("before", "method", aspect, 5, 5, "before")`,
-  `fakeNode("after", "method", aspect, 7, 7, "after")` (`aspect = "src/main/java/p/AuditAspect.java"`); `origins.advice`
-  answers `[{ kind: "read", advice: [{ runs: "before", file: aspect, start: 5, nameLine: 5, place: `${aspect}:5 advice` },
-  { runs: "after", file: aspect, start: 7, nameLine: 7, place: `${aspect}:7 advice` }], undecided: [`${aspect}:9 advice`], unread: [`${aspect}:11 advice`] }]`
-  and counts its calls.
-  1. "an advice a pointcut selects at an entered handler is a step around its body": `entered: new Set([place.id])`.
-     After: `result.roots[0].children.map((c) => [c.declaration.name, c.via])` is `[["before", "advice"], ["after", "advice"]]`;
-     cuts with reason `advice-undecided` are `[[`${aspect}:11 advice`], [`${aspect}:9 advice`, `${use}:1 place`]]`
-     (sorted by `at[0]`). Today: no children, no such cut.
-  2. "a root that is no entrypoint asks no advice": no `entered`. After: no children, no cut, advice asked 0 times.
-  3. In `java-advice.test.ts`: `createJavaAdvice` over U6's sources answers, for the site of `place` (line 4),
-     `advice` with `[before (line 5), after (line 7)]` in that order, `undecided` `["src/main/java/app/AuditAspect.java:8 advice"]`,
-     `unread` `["src/main/java/app/AuditAspect.java:9 advice"]`.
-- **Acceptance:** owner `walkTrace` for steps, `java-advice.ts` for selections; contract `AdviceAt` separates proven,
-  undecided and unread; no second path; fitness: the U6 test; the walk's join-point table is one function
-  (`joinPointOf(child, parent)`), unit-tested by test 1 and 2.
-- **Corpus gate:** `--expect trace:+ --expect-cuts advice-undecided:+`; `workspace`, `decisions` and
-  `contract-consequences` read Java flow through the adapter, not the trace walk, so they must not move.
-- **Risk:** item 3 (published trace schema gains a `via` member and a cut reason).
+- **Goal:** R6, as narrowed by ADR-0165: report every advice that may run without asserting proxy entry.
+- **Prerequisite:** U6. The Java advice reader and language-pack route return `AdviceAt`; the trace walk asks it for
+  entered callables and aggregates one cut per advice place. `CUT_REASONS` gains `advice-undecided`.
+- **Verification:** a handler, an ordinary field call, a directly constructed receiver and a self-invocation each keep
+  possible advice as a cut; a root that is not an entrypoint target asks no advice. An unread pointcut is a cut at its
+  annotation. A language without the capability adds no cut. No current join point emits an advice step.
+- **Acceptance:** `walkTrace` owns join-point classification and cut aggregation; `java-advice.ts` owns selection. A
+  future proxy-entry proof must reach the walk before it can produce a definite advice step.
+- **Corpus gate:** `--expect-cuts advice-undecided:+`; inspect all other differences.
 - **Stop conditions:** a dispatch cut changes; a non-Java trace gains an advice cut.
 
 ### U8 — Advice dependence in callers and impact
@@ -1226,7 +1161,7 @@ The prefixes are `org.springframework.`, `jakarta.servlet.` and `javax.servlet.`
 | Angular lifecycle hooks | already steps of a page in the framework's order (`page-plans.ts:59-60`) | Delivered by RFC-0013 R9 |
 | `canActivateChild` | not joined to the entry | It guards what is beneath the entry (`angular-router.extractor.ts:47-48`) |
 | Advice at a root that is not an entrypoint target | no advice step and no cut | The question asks what the body runs, not what wraps a call to it |
-| Order between aspects (`@Order`, `Ordered`) | steps listed by `ADVICE_RUNS` order, then file, then line | Not read |
+| Order between aspects (`@Order`, `Ordered`) | no advice steps are asserted without a proxy-entry proof | Not read |
 | Whether method security is enabled | rules reported as declared | `RouteAccess` doc states it |
 
 ## Resolved questions

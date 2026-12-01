@@ -452,3 +452,25 @@ test("the derivation of one file enumerates no type of the project: a read of an
   assert.ok(derivation.length > 1000);
   assert.doesNotMatch(derivation, /\bproject\.types\b/);
 });
+
+test("an advised method depends on advice that may select it, and an unread pointcut cuts advice callers", async () => {
+  const subject = [
+    { path: "app/Service.java", content: "package app; class Service { public void run() {} private void check() {} }" },
+    { path: "app/Aspect.java", content: `package app;
+import org.aspectj.lang.annotation.*;
+@Aspect class Aspect {
+  @Before("execution(* app.Service.*(..))") void before() {}
+  @After("bean(any)") void unreadable() {}
+}` },
+  ];
+  const reader = createJavaRelations(createJavaParser);
+  const answer = await reader.extract(subject);
+  const holds = createJavaTreeHolds();
+  const hold = holds.open();
+  try {
+    const cached = await createJavaRelations(() => createJavaParser(holds)).extract(subject, { hold, facts: rememberingFacts() });
+    assert.deepEqual(cached, answer);
+  } finally { hold.release(); }
+  assert.deepEqual(answer.relations.flatMap((finding) => finding.status === "complete" && finding.value.kind === "advised-by" ? [[finding.value.from.symbol, finding.value.to.symbol]] : []).sort(), [["check", "before"], ["run", "before"]]);
+  assert.deepEqual(answer.cuts.filter(({ reason }) => reason === "advice-undecided"), [{ kind: "unresolved-link", at: ["app/Aspect.java:5 advice"], reason: "advice-undecided", reach: { kind: "callers-of", declarations: ["app/Aspect.java::unreadable"] } }]);
+});

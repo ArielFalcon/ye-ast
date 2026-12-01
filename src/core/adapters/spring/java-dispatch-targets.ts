@@ -1,3 +1,6 @@
+import type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
+import { advisedCallOf, belowOf, readAspects, type Advice } from "./java-advice.ts";
+import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import type { Node } from "web-tree-sitter";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -12,8 +15,8 @@ import { questions } from "./java-declaration-questions.ts";
 import { keptByFile, type KeptReads } from "./java-kept-reads.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { methodsByPlace, placeOf, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
-import { FUNCTION_VALUES, INTRODUCTIONS, isAnonymous, isAspect, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
-import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionTargets, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
+import { FUNCTION_VALUES, isAnonymous, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
+import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
 import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, readSignature, sameSignature, type Signature, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const UNKNOWN: DispatchTargets = { kind: "unknown", reason: "dispatch not proven" };
@@ -22,8 +25,6 @@ const OUTSIDE_SUPERTYPES_SLOT = "java-outside-supertypes";
 /** The class every Java class extends when it writes no superclass (JLS 8.1.4). */
 const ROOT_TYPE = "java.lang.Object";
 const ASPECT_REASON = "aspect may replace the body" satisfies DispatchUnknownReason;
-/** The one advice kind that receives the join point and decides whether the body runs; the other kinds run beside it (ADR-0091). */
-const BODY_REPLACING_ADVICE = "Around";
 const PARAMETERS: ReadonlySet<string> = new Set(["formal_parameter", "spread_parameter"]);
 /** Annotations the language itself defines, which no generator or proxy reads to implement a type. */
 const LANGUAGE_ANNOTATIONS: ReadonlySet<string> = new Set(["Override", "Deprecated", "SuppressWarnings", "FunctionalInterface"]);
@@ -39,41 +40,12 @@ interface Veto {
 const veto = (reason: DispatchUnknownReason, cause: readonly string[]): Veto => ({ reason, cause: sortedUnique(cause) });
 
 /** A place of `Cut.cause`: the line of a node and the construct that stands there. */
-const causeAt = (file: string, node: Node, cause: CutCause): string => placeAt(file, node.startPosition.row + 1, cause);
+export const causeAt = (file: string, node: Node, cause: CutCause): string => placeAt(file, node.startPosition.row + 1, cause);
 
 /** A type's declaration, at the line of its name. */
 const causeOfType = (type: TypeDecl, cause: CutCause): string => causeAt(type.file.path, type.node.childForFieldName("name") ?? type.node, cause);
 
-/** A class's superclass as the strict reading settles it: a repository type, none written, or one outside the repository or unsettled. */
-export type Superclass = TypeDecl | "none" | "outside";
-
-/** A function value's targets and its place; `awaitsJdk` when its context is a library call that a declared JDK would settle. */
-export interface ReadFunctionValue {
-  targets: FunctionTargets;
-  file: string;
-  line: number;
-  awaitsJdk: boolean;
-}
-
-/** The declared hierarchy of the sources, by the strict reading of every supertype a declaration writes. */
-export interface Hierarchy {
-  subtypes: ReadonlyMap<TypeDecl, readonly TypeDecl[]>;
-  /** The repository types each type extends or implements directly. */
-  supertypes: ReadonlyMap<TypeDecl, readonly TypeDecl[]>;
-  superclasses: ReadonlyMap<TypeDecl, Superclass>;
-  /** Types with a supertype that is not a repository type: a platform or dependency type, or one the reading leaves unsettled. */
-  outside: ReadonlySet<TypeDecl>;
-  /** The simple names of supertypes the strict reading leaves unsettled, anywhere in the sources, with the clauses that write each. */
-  unsettled: ReadonlyMap<string, readonly string[]>;
-  invokedSupertypes: ReadonlyMap<string, readonly TypeDecl[]>;
-  unsettledSupertypes: ReadonlyMap<TypeDecl, readonly string[]>;
-  /** Anonymous and local classes, which the project does not place: the repository types they extend or implement and the unsettled names. */
-  unplaced: readonly { file: JavaFile; node: Node; types: readonly TypeDecl[]; names: readonly string[]; fqns: readonly string[] }[];
-  /** What each lambda and method reference of the sources may implement: a functional interface no declaration names (ADR-0044 decision 5). */
-  functionValues(): readonly ReadFunctionValue[];
-  /** A method's parameter types as the strict reading settles them; `undefined` when one of them is not settled. */
-  signatureOf(method: MethodDecl): Signature | undefined;
-}
+export type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
 
 /**
  * `ImportOrigins.dispatchTargets` for Java sources: the body each concrete class below the method's owner runs, its own
@@ -144,7 +116,7 @@ export function dispatchReadingOf(files: readonly JavaFile[], project: JavaProje
         const method = project.types.flatMap((type) => (type.file.path === site.file ? type.methods : [])).find((candidate) => candidate.name === site.name && !candidate.hasBody && spansLine(candidate.node, site.line));
         if (method === undefined) continue;
         const targets = targetsOf(method, hierarchy);
-        const selecting = targets.kind === "bodies" ? advisedBy(method, hierarchy, advice) : [];
+        const selecting = targets.kind === "bodies" ? advisedBy(method, hierarchy, advice, project) : [];
         results[index] = selecting.length > 0 ? { kind: "unknown", ...veto(ASPECT_REASON, selecting) } : targets;
       }
       return results;
@@ -528,16 +500,6 @@ export function ancestorsOf(type: TypeDecl, hierarchy: Pick<Hierarchy, "supertyp
   return [...above];
 }
 
-/** Every repository type below `type`, through any number of supertypes. */
-function belowOf(type: TypeDecl, hierarchy: Pick<Hierarchy, "subtypes">): ReadonlySet<TypeDecl> {
-  const below = new Set<TypeDecl>();
-  for (let frontier = [type]; frontier.length > 0; ) {
-    frontier = frontier.flatMap((current) => hierarchy.subtypes.get(current) ?? []).filter((next) => next !== type && !below.has(next));
-    for (const next of frontier) below.add(next);
-  }
-  return below;
-}
-
 /** Reads every declaration's supertypes; `undefined` when an aspect or a JDK API that implements an interface at run time may run code behind any type. */
 export function hierarchyOf(files: readonly JavaFile[], project: JavaProject): Hierarchy | undefined {
   return "reason" in globalVeto(files, project) ? undefined : readHierarchy(files, project);
@@ -672,197 +634,25 @@ function spansLine(declaration: Node, line: number): boolean {
  * bound, then a JDK API that implements an interface at run time; otherwise the bounded `@Around` advice of every aspect.
  */
 function globalVeto(files: readonly JavaFile[], project: JavaProject): Veto | { advice: readonly Advice[] } {
+  const read = readAspects(files, project, SPRING_INVOCATIONS.rows);
   const dynamic: string[] = [];
-  const unbounded: string[] = [];
-  const advice: Advice[] = [];
   for (const file of files) {
     const pending: Node[] = [file.root];
     for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (isAspect(node)) {
-        const read = adviceOf(node, file);
-        if ("escapes" in read) unbounded.push(read.escapes);
-        else advice.push(...read.advice);
-      }
       if (namesDynamicImplementation(node, file, project)) dynamic.push(causeAt(file.path, node, "dynamic-implementation"));
       for (const child of node.namedChildren) if (child !== null) pending.push(child);
     }
   }
-  if (unbounded.length > 0) return veto(ASPECT_REASON, unbounded);
-  return dynamic.length > 0 ? veto("generated implementation", dynamic) : { advice };
+  if (read.escapes.length > 0) return veto(ASPECT_REASON, read.escapes);
+  return dynamic.length > 0 ? veto("generated implementation", dynamic) : { advice: read.advice.filter(({ runs }) => runs === "around") };
 }
 
-/**
- * The call a dispatch site stands for: its method, every repository type a value may have at run time (the owner, the
- * types below it and every type above those), and whether one of those has a supertype outside the repository.
- */
-interface AdvisedCall {
-  method: MethodDecl;
-  types: readonly TypeDecl[];
-  outside: boolean;
-}
-
-/** Whether an advice's pointcut may select the execution of a body the call dispatches to. */
-type JoinPoints = (call: AdvisedCall) => boolean;
-
-/** One `@Around` advice: the place of its annotation and its join points. */
-interface Advice {
-  place: string;
-  joinPoints: JoinPoints;
-}
-
-/** The places of the advice whose pointcut may select a body the call dispatches to. */
-function advisedBy(method: MethodDecl, hierarchy: Hierarchy, advice: readonly Advice[]): string[] {
-  if (advice.length === 0) return [];
-  const types = new Set([method.owner, ...belowOf(method.owner, hierarchy)]);
-  for (let frontier = [...types]; frontier.length > 0; ) {
-    frontier = frontier.flatMap((type) => hierarchy.supertypes.get(type) ?? []).filter((above) => !types.has(above));
-    for (const above of frontier) types.add(above);
-  }
-  const call = { method, types: [...types], outside: [...types].some((type) => hierarchy.outside.has(type)) };
-  return advice.filter(({ joinPoints }) => joinPoints(call)).map(({ place }) => place);
-}
-
-/**
- * The join points of each `@Around` advice of the aspect an `@Aspect` annotation marks, the only advice that can replace
- * a body, read from string pointcuts of a closed subset: `within` of a type name pattern or of `@Annotation *`,
- * `@within`, `@annotation` and `execution` with a type name pattern, combined with `&&` and `||`. The place of the first
- * `@Around` advice or introduction that escapes that subset otherwise, or of the aspect when its body is not read.
- */
-function adviceOf(annotation: Node, file: JavaFile): { advice: readonly Advice[] } | { escapes: string } {
-  const declaration = annotation.parent?.parent;
-  const body = declaration?.type === "class_declaration" ? declaration.childForFieldName("body") : null;
-  if (body === null || body === undefined) return { escapes: causeAt(file.path, annotation, "advice") };
-  const advice: Advice[] = [];
-  for (const member of body.namedChildren) {
-    for (const annotated of annotationsOf(member)) {
-      const name = simpleName(annotated.childForFieldName("name") ?? annotated);
-      const place = causeAt(file.path, annotated, "advice");
-      if (INTRODUCTIONS.has(name)) return { escapes: place };
-      if (name !== BODY_REPLACING_ADVICE) continue;
-      const pointcut = pointcutText(annotated);
-      const joinPoints = pointcut === undefined ? undefined : parsePointcut(pointcut);
-      if (joinPoints === undefined) return { escapes: place };
-      advice.push({ place, joinPoints });
-    }
-  }
-  return { advice };
+function advisedBy(method: MethodDecl, hierarchy: Hierarchy, advice: readonly Advice[], project: JavaProject): string[] {
+  const call = advisedCallOf(method, hierarchy, project);
+  return advice.filter((item) => item.mayJoin(call)).map(({ place }) => place);
 }
 
 function annotationsOf(declaration: Node | null): Node[] {
   const modifiers = declaration?.namedChildren.find((child) => child?.type === "modifiers");
   return (modifiers?.namedChildren ?? []).filter((child): child is Node => child?.type === "marker_annotation" || child?.type === "annotation");
-}
-
-/** The pointcut an advice annotation states as one plain string literal, its sole argument or its `value` or `pointcut` element. */
-function pointcutText(annotation: Node): string | undefined {
-  const values = (annotation.childForFieldName("arguments")?.namedChildren ?? []).flatMap((argument) => {
-    if (argument === null) return [];
-    if (argument.type !== "element_value_pair") return [argument];
-    const key = argument.childForFieldName("key")?.text;
-    return key === "value" || key === "pointcut" ? [argument.childForFieldName("value")] : [];
-  });
-  const [literal] = values;
-  return values.length === 1 && literal?.type === "string_literal" && !literal.text.includes("\\") ? literal.text.slice(1, -1) : undefined;
-}
-
-/** A pointcut of the closed subset as a test; `undefined` for any other designator, a negation or a named pointcut. */
-function parsePointcut(text: string): JoinPoints | undefined {
-  let at = 0;
-  const skip = (): void => { while (/\s/.test(text[at] ?? "")) at++; };
-  const take = (...tokens: string[]): boolean => {
-    skip();
-    const token = tokens.find((candidate) => text.startsWith(candidate, at));
-    if (token === undefined) return false;
-    at += token.length;
-    return true;
-  };
-  const either = (): JoinPoints | undefined => {
-    const parts: JoinPoints[] = [];
-    do {
-      const part = both();
-      if (part === undefined) return undefined;
-      parts.push(part);
-    } while (take("||"));
-    return (call) => parts.some((part) => part(call));
-  };
-  const both = (): JoinPoints | undefined => {
-    const parts: JoinPoints[] = [];
-    do {
-      const part = primary();
-      if (part === undefined) return undefined;
-      parts.push(part);
-    } while (take("&&"));
-    return (call) => parts.every((part) => part(call));
-  };
-  const primary = (): JoinPoints | undefined => {
-    if (take("(")) {
-      const inner = either();
-      return inner !== undefined && take(")") ? inner : undefined;
-    }
-    skip();
-    const designator = /^@?[A-Za-z]+/.exec(text.slice(at))?.[0];
-    if (designator === undefined) return undefined;
-    at += designator.length;
-    if (!take("(")) return undefined;
-    const start = at;
-    for (let depth = 1; depth > 0; at++) {
-      if (at >= text.length) return undefined;
-      if (text[at] === "(") depth++;
-      else if (text[at] === ")") depth--;
-    }
-    return designatorOf(designator, text.slice(start, at - 1).trim());
-  };
-  const joinPoints = either();
-  skip();
-  return at === text.length ? joinPoints : undefined;
-}
-
-function designatorOf(designator: string, argument: string): JoinPoints | undefined {
-  if (designator === "within") {
-    const annotation = /^@(\S+)\s+\*$/.exec(argument)?.[1];
-    if (annotation !== undefined) return annotationName(annotation, (name) => (call) => call.outside || call.types.some((type) => annotatedWith(type.node, name)));
-    const pattern = typePattern(argument);
-    return pattern === undefined ? undefined : (call) => call.types.some((type) => pattern.test(type.fqn));
-  }
-  if (designator === "@within") return annotationName(argument, (name) => (call) => call.outside || call.types.some((type) => annotatedWith(type.node, name)));
-  if (designator === "@annotation") return annotationName(argument, (name) => (call) => call.types.some((type) => type.methods.some((method) => method.name === call.method.name && annotatedWith(method.node, name))));
-  return designator === "execution" ? executionOf(argument) : undefined;
-}
-
-/** An annotation type's simple name, for a written type name; a bound advice parameter (`@annotation(timed)`) is not one. */
-function annotationName(written: string, test: (name: string) => JoinPoints): JoinPoints | undefined {
-  const name = /^(?:[a-z_$][\w$]*\.)*([A-Z][\w$]*)$/.exec(written)?.[1];
-  return name === undefined ? undefined : test(name);
-}
-
-/** `execution([modifiers] <return> [<declaring type pattern>.]<name pattern>(<parameters>))`, read without modifiers, return or parameters. */
-function executionOf(argument: string): JoinPoints | undefined {
-  const parameters = argument.lastIndexOf("(");
-  if (parameters < 0 || !argument.endsWith(")") || /@|\bthrows\b|&&|\|\||!/.test(argument)) return undefined;
-  const words = argument.slice(0, parameters).trim().split(/\s+/);
-  const named = words.at(-1) ?? "";
-  if (words.length < 2) return undefined;
-  const cut = named.lastIndexOf(".");
-  const name = named.slice(cut + 1);
-  if (!/^[\w$*]+$/.test(name)) return undefined;
-  const declaring = cut < 0 ? undefined : typePattern(named.slice(0, cut).endsWith(".") ? `${named.slice(0, cut)}.*` : named.slice(0, cut));
-  if (cut >= 0 && declaring === undefined) return undefined;
-  const method = globOf(name);
-  return (call) => method.test(call.method.name) && (declaring === undefined || call.outside || call.types.some((type) => declaring.test(type.fqn)));
-}
-
-/** A qualified type name pattern with `*` and `..`; a simple name, `+`, an array or a type argument is outside the subset. */
-function typePattern(pattern: string): RegExp | undefined {
-  if (pattern === "*") return /^/;
-  return /^[\w$*]+(?:\.\.?[\w$*]+)+$/.test(pattern) ? globOf(pattern) : undefined;
-}
-
-/** `*` stands for any characters but a dot, `..` for any run of packages. */
-function globOf(pattern: string): RegExp {
-  const words = pattern.split("..").map((part) => part.split("*").map((text) => text.replace(/[.$]/g, "\\$&")).join("[^.]*"));
-  return new RegExp(`^${words.join("(?:\\.[^.]+)*\\.")}$`);
-}
-
-function annotatedWith(declaration: Node, name: string): boolean {
-  return annotationsOf(declaration).some((annotation) => simpleName(annotation.childForFieldName("name") ?? annotation) === name);
 }

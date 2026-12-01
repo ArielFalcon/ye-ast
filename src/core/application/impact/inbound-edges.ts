@@ -213,7 +213,7 @@ export function createInboundEdges(
     return (relationsByTargetFile.get(node.file) ?? [])
       .filter((candidate) => (kinds === undefined || kinds.includes(candidate.kind)) && joinsFact(node, { path: candidate.to.path, line: candidate.to.line, symbol: candidate.to.symbol }))
       .flatMap((candidate) => {
-        const from = candidate.kind === "references" ? referenceSource(candidate, node.kind) : declarationAt(candidate.from);
+        const from = candidate.kind === "references" ? referenceSource(candidate, node.kind) : declarationAt(candidate.from, candidate.kind === "advised-by" ? EDGE_POLICY.advice.from : EDGE_POLICY.relations.from);
         return from === undefined || isTestFile(from.file) || !followsRelation({ kind: candidate.kind, sourceKind: from.kind, targetKind: node.kind }) || (candidate.kind === "references" && writtenByMember(candidate, from, memberEdges))
           ? []
           : [{ from, confidence: EDGE_POLICY.relations.confidence, basis: candidate.kind === "references" ? "reference" as const : "relation" as const, derivation: "proven" as const, lines: candidate.at === undefined ? [] : [candidate.at.line] }];

@@ -1,3 +1,4 @@
+import { createJavaAdvice } from "./java-advice.ts";
 import type { Node } from "web-tree-sitter";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import type { Finding } from "../../domain/shared/fact.ts";
@@ -8,7 +9,7 @@ import { readsPastRoot, type RootOrigin } from "../../domain/impact/edge-policy.
 import type { DeclaredType, ImportOrigins, ResolvedNameSite, UseSite } from "../../ports/import-origins.port.ts";
 import { createJavaRootBindings } from "./java-root-bindings.ts";
 import { createJavaDeclaredTypes, declaredTypeAt, opensPlatformTypes } from "./java-declared-types.ts";
-import { createJavaDispatchTargets, createJavaOutsideSupertypes } from "./java-dispatch-targets.ts";
+import { createJavaDispatchTargets, createJavaOutsideSupertypes, readHierarchy } from "./java-dispatch-targets.ts";
 import { keptByFile, keptFirstByFile, keptReads, type KeptReads } from "./java-kept-reads.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { createJavaReceiverFits } from "./java-receiver-fits.ts";
@@ -61,6 +62,7 @@ export function createJavaNameBindings(parser: () => Promise<JavaParser>, source
     origins: async (sites) => sites.map((site) => unresolved(site)),
     rootBindings: (sites, signal) => createJavaRootBindings(parser(), sources, build, reads)(sites, signal),
     declaredTypes: reads === undefined ? createJavaDeclaredTypes(parser, sources, paths, build) : async (sites, signal) => (unreadJvm || sites.length === 0 || signal?.aborted ? sites.map(() => UNKNOWN_TYPE) : keptDeclaredTypes(reads, { parser, sources, build, over: "sources" }, sites)),
+    advice: createJavaAdvice(parser, sources, paths, hold, build, libraries, readHierarchy),
     dispatchTargets: createJavaDispatchTargets(parser, sources, paths, hold, build, libraries),
     receiverMethods: createJavaReceiverMethods(parser, sources, paths, facts, hold, build, reads),
     implementedDeclarations: createJavaImplementedDeclarations(parser, sources, paths, hold, build, reads),

@@ -391,3 +391,10 @@ test("a refusal rooted in an aspect names the around advice that selects the bod
   const introduced = java("Hooks.java", ["package app;", "@Aspect class Hooks {", "  @DeclareParents(value = \"other.*\", defaultImpl = Object.class) static Port mixin;", "}"]);
   assert.deepEqual(await causeOf([SENDER, introduced]), [at(introduced, 3, "advice")]);
 });
+
+test("unproven aspect annotations keep the conservative around dispatch veto", async () => {
+  const customAspect = java("example/Aspect.java", ["package example; public @interface Aspect {}"]);
+  const customAround = java("example/Around.java", ["package example; public @interface Around { String value(); }"]);
+  const aspect = java("Audit.java", ["package app;", "@example.Aspect class Audit {", "  @example.Around(\"execution(* app.Sender.*(..))\") Object around() { return null; }", "}"]);
+  assert.deepEqual(await targetsOf([SENDER, aspect, customAspect, customAround]), { kind: "unknown", reason: "aspect may replace the body" });
+});

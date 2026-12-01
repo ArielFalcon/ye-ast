@@ -111,6 +111,7 @@ export function routedReaders(packs: readonly LanguagePack[]): RoutedReaders {
         dispatchTargets: (sites, signal) => routed(sites, readers, (reader, asked, owner) => unlessAbsent(owner, "dispatchTargets", asked) ?? reader.dispatchTargets(asked, signal), () => UNKNOWN),
         receiverMethods: (sites, signal) => routed(sites, readers, (reader, asked, owner) => unlessAbsent(owner, "receiverMethods", asked) ?? reader.receiverMethods(asked, signal), () => UNKNOWN),
         implementedDeclarations: (sites, signal) => routed(sites, readers, (reader, asked) => reader.implementedDeclarations(asked, signal), () => UNKNOWN),
+        advice: (sites, signal) => routed(sites, readers, (reader, asked) => reader.advice?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         outsideSupertypes: (sites, signal) => routed(sites, readers, (reader, asked) => reader.outsideSupertypes?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         argumentCounts: (sites, signal) => routed(sites, readers, (reader, asked) => reader.argumentCounts?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         acceptedCounts: (sites, signal) => routed(sites, readers, (reader, asked) => reader.acceptedCounts?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),

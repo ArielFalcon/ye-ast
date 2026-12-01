@@ -1,6 +1,6 @@
 # ADR-0138: An advice a read pointcut selects is a trace step at the join point, and an unreadable one is a cut
 
-- Status: Accepted, 2026-11-17, owner. Owner, 2026-11-17: "acepto las sugerencias para las decisiones pendientes" (I accept the suggestions for the pending decisions).
+- Status: Accepted, 2026-11-17, owner. Decision 4's proxy-entry classification is superseded by [ADR-0165](0165-advice-steps-require-evidence-that-a-call-enters-a-proxy.md). Owner, 2026-11-17: "acepto las sugerencias para las decisiones pendientes" (I accept the suggestions for the pending decisions).
 - Decision source: the owner, 2026-11-17: "deja escrito todos los RFC y ADR necesarios para que se implemente en otra
   sesion por un agente con menos capacidad que tu, asi que todo debe estar explicito y sin poco margen a que el agente
   tenga que tomar decisiones improtantes o inventarse implementaciones" (write every RFC and ADR needed so that a less

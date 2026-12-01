@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { fileCut, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
+import { declarationAnchor, fileCut, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import { isJvmTestFile } from "../../domain/languages/java.ts";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
@@ -15,6 +15,9 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { javaAmbiguousNames, javaSimpleNames, javaTypeReferences, javaValueFieldReads } from "../tree-sitter/java-relations.adapter.ts";
 import { projectBuildIn } from "./api-delegates.ts";
 import { constantOfFieldRead, constantOfSimpleName, constantsOfQualifiedName, repositoryConstantNames, staticImportsOf, typeOfAmbiguousName, typesOfStaticImport, type ConstantRead, type DeclaredConstant } from "./java-ambiguous-names.ts";
+import { readAspects } from "./java-advice.ts";
+import { readHierarchy } from "./java-dispatch-targets.ts";
+import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import { javaDeclarationIndex } from "./java-declaration-index.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
@@ -51,6 +54,30 @@ interface Declared {
 }
 
 class Aborted extends Error {}
+
+function advisedRelations(files: readonly JavaFile[], project: JavaProject): { relations: Finding<Relation>[]; cuts: Cut[] } {
+  const reading = readAspects(files, project, SPRING_INVOCATIONS.rows);
+  if (reading.advice.length === 0 && reading.unread.length === 0) return { relations: [], cuts: [] };
+  const hierarchy = readHierarchy(files, project);
+  const relations: Finding<Relation>[] = [];
+  for (const type of project.types) {
+    if (type.kind !== "class") continue;
+    for (const method of type.methods) {
+      if (!method.hasBody) continue;
+      const fromName = method.node.childForFieldName("name");
+      if (fromName === null) continue;
+      for (const advice of reading.advice) {
+        if (advice.select(method, hierarchy) === "no") continue;
+        const toName = advice.method.node.childForFieldName("name");
+        if (toName === null) continue;
+        const at = { path: advice.method.owner.file.path, line: advice.annotation.startPosition.row + 1 };
+        relations.push({ status: "complete", value: { ...relation("advised-by", named(type.file.path, fromName), named(at.path, toName)), at }, evidence: [at] });
+      }
+    }
+  }
+  const cuts: Cut[] = reading.unread.map(({ place, method }) => ({ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "callers-of", declarations: [declarationAnchor(method.owner.file.path, method.name)] } }));
+  return { relations, cuts };
+}
 
 function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declared, options: { incomplete: boolean; signal?: AbortSignal | undefined }): FileRelations {
   const { incomplete } = options;
@@ -137,8 +164,8 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
   return { relations, unresolved, openConstants };
 }
 
-function assemble(files: readonly FileRelations[]): LanguageRelations {
-  return { relations: sortFindings(files.flatMap((file) => file.relations)), cuts: [], unresolved: [...files.flatMap((file) => file.unresolved), ...files.flatMap((file) => file.openConstants)] };
+function assemble(files: readonly FileRelations[], advice: { relations: Finding<Relation>[]; cuts: Cut[] }): LanguageRelations {
+  return { relations: sortFindings([...files.flatMap((file) => file.relations), ...advice.relations]), cuts: advice.cuts, unresolved: [...files.flatMap((file) => file.unresolved), ...files.flatMap((file) => file.openConstants)] };
 }
 
 const RELATIONS_SLOT = "java-relations";
@@ -183,7 +210,8 @@ async function keptByReads(
   } catch (error) {
     if (!(error instanceof Aborted)) throw error;
   }
-  return assemble(results);
+  const { project, files } = await heldOver();
+  return assemble(results, advisedRelations([...files.values()], project));
 }
 
 export function createJavaRelations(parser: () => Promise<JavaParser>): LanguageRelationsReader {
@@ -212,7 +240,7 @@ export function createJavaRelations(parser: () => Promise<JavaParser>): Language
         } catch (error) {
           if (!(error instanceof Aborted)) throw error;
         }
-        return assemble(results);
+        return assemble(results, advisedRelations(files, project));
       };
       const ofProject = (project: JavaProject): Declared => {
         const constantNames = repositoryConstantNames(project);

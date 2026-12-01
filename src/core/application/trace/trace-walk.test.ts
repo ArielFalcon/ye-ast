@@ -220,3 +220,47 @@ test("a binding conflict is cut as a conflict", async () => {
   if (result === "aborted") return;
   assert.deepEqual(result.cuts.map(({ subReason }) => subReason), ["binding-conflict"]);
 });
+
+test("an entrypoint does not prove proxy entry and reports all possible advice", async () => {
+  const aspect = "src/main/java/p/AuditAspect.java";
+  const store = fakeCodeGraph([fakeNode("place", "method", use, 1, 3), fakeNode("before", "method", aspect, 5, 5, "before"), fakeNode("after", "method", aspect, 7, 7, "after")], []);
+  const place = store.symbolsInFiles([use])[0]!;
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { advice: async () => [{ kind: "read", undecided: [`${aspect}:5 advice`, `${aspect}:7 advice`, `${aspect}:9 advice`], unread: [`${aspect}:11 advice`] }] },
+    targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {}, entered: new Set([place.id]),
+  } as unknown as TraceWalkInput;
+  const { entered: _entered, ...unenteredInput } = input;
+  const withoutEntry = await walkTrace([place], unenteredInput);
+  assert.notEqual(withoutEntry, "aborted");
+  if (withoutEntry === "aborted") return;
+  assert.deepEqual([withoutEntry.roots[0]!.children, withoutEntry.cuts], [[], []]);
+  const result = await walkTrace([place], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.roots[0]!.children, []);
+  assert.deepEqual(result.cuts.filter(({ reason }) => reason === "advice-undecided").map(({ at }) => at), [[`${aspect}:11 advice`], [`${aspect}:5 advice`, `${use}:1 place`], [`${aspect}:7 advice`, `${use}:1 place`], [`${aspect}:9 advice`, `${use}:1 place`]]);
+});
+
+test("self invocation cannot prove advice runs and records the join point", async () => {
+  const aspect = "src/main/java/p/Aspect.java";
+  const store = fakeCodeGraph([fakeNode("entry", "method", use, 1, 4), fakeNode("save", "method", use, 6, 8), fakeNode("before", "method", aspect, 3, 3)], []);
+  const [entry, save] = store.symbolsInFiles([use]);
+  const reference = { from: entry!.id, file: use, name: "this.save", kind: "calls", line: 2, column: 2, candidates: [] };
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { advice: async () => [{ kind: "read", undecided: [`${aspect}:3 advice`], unread: [] }] },
+    targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async () => [{ kind: "declaration", target: save, link: "own-member" }], boundCalls: async () => [], namedDeclarations: () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? [reference] : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const result = await walkTrace([entry!], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.roots[0]!.children[0]!.children, []);
+  assert.deepEqual(result.cuts.filter(({ reason }) => reason === "advice-undecided").map(({ at }) => at), [[`${aspect}:3 advice`, `${use}:6 save`]]);
+});

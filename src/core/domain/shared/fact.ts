@@ -156,7 +156,7 @@ export const CUT_REASONS = [
   "receiver-unproven", "callee-unknown", "constructor-unsettled", "contradicted", "unowned", "dispatch", "function-value",
   "page-unplanned", "handler-unplaced", "effect-unplaced", "request-possible",
   "dependency-unresolved", "join-unsettled", "operation-unserved",
-  "section-partial", "section-unknown",
+  "section-partial", "section-unknown", "advice-undecided",
 ] as const;
 export type CutReason = (typeof CUT_REASONS)[number];
 

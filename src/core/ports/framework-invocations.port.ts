@@ -38,9 +38,8 @@ export type AnnotationInvocation =
 /** The annotation invocations that make the annotated method an entrypoint of kind `callback`. */
 export const ENTRY_INVOCATIONS: readonly AnnotationInvocation[] = ["exception-handler", "lifecycle", "factory", "request-preparation", "resolver"];
 
-/** When an advice runs relative to the join point it selects, in the order a trace lists them. */
-export const ADVICE_RUNS = ["around", "before", "after-returning", "after-throwing", "after"] as const;
-export type AdviceRuns = (typeof ADVICE_RUNS)[number];
+/** When an advice runs relative to the join point it selects. */
+export type AdviceRuns = "around" | "before" | "after-returning" | "after-throwing" | "after";
 
 /** One thing a framework runs without a written call, or one name it reads and runs nothing for. */
 export type InvocationRow =

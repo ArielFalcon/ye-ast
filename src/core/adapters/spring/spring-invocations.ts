@@ -36,6 +36,14 @@ const MVC_CONFIGURER_MEMBERS = [
 export const SPRING_INVOCATIONS: FrameworkInvocations = {
   owns: ["org.springframework.", "jakarta.servlet.", "javax.servlet."],
   rows: [
+    { by: "aspect", type: "org.aspectj.lang.annotation.Aspect" },
+    { by: "advice", type: "org.aspectj.lang.annotation.Around", runs: "around" },
+    { by: "advice", type: "org.aspectj.lang.annotation.Before", runs: "before" },
+    { by: "advice", type: "org.aspectj.lang.annotation.AfterReturning", runs: "after-returning" },
+    { by: "advice", type: "org.aspectj.lang.annotation.AfterThrowing", runs: "after-throwing" },
+    { by: "advice", type: "org.aspectj.lang.annotation.After", runs: "after" },
+    { by: "introduction", type: "org.aspectj.lang.annotation.DeclareParents" },
+    { by: "introduction", type: "org.aspectj.lang.annotation.DeclareMixin" },
     { by: "supertype", type: "org.springframework.security.core.userdetails.UserDetailsService", members: [{ name: "loadUserByUsername", parameters: ["*"], defaulted: false }], registration: "scanned-bean" },
     { by: "supertype", type: "jakarta.validation.ConstraintValidator", members: [{ name: "isValid", parameters: ["*", "*"], defaulted: false }], registration: "none" },
     { by: "supertype", type: "javax.validation.ConstraintValidator", members: [{ name: "isValid", parameters: ["*", "*"], defaulted: false }], registration: "none" },

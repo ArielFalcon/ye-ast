@@ -1,3 +1,4 @@
+import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import type { Node } from "web-tree-sitter";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -32,7 +33,7 @@ const CLOSED_VOCABULARIES: readonly ReadonlySet<string>[] = [SPRING_DATA_TYPES, 
  */
 export const CALL_REWRITING_ANNOTATIONS: ReadonlySet<string> = new Set(["Delegate", "ExtensionMethod"]);
 /** Aspect members that make a type implement more than its declarations state. */
-export const INTRODUCTIONS: ReadonlySet<string> = new Set(["DeclareParents", "DeclareMixin"]);
+export const INTRODUCTIONS: ReadonlySet<string> = new Set(SPRING_INVOCATIONS.rows.flatMap((row) => row.by === "introduction" ? [row.type.split(".").at(-1)!] : []));
 
 /** Whether a node is an annotation that makes a type implement more than its declarations state (`INTRODUCTIONS`). */
 export function isIntroduction(node: Node): boolean {

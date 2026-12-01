@@ -642,3 +642,9 @@ test("whoever only holds a type that a change reached through the signature of o
   const walked = walkImpact(dto, createInboundEdges(graph, isTestFile, [writes("Port", 3), holder]));
   assert.deepEqual(walked.reached.map(({ symbol }) => symbol.id), ["Dto", "Port", "Port.save"]);
 });
+
+test("an advised-by relation reaches the advised method from its advice", () => {
+  const s = setup([fakeNode("place", "method", A, 3), fakeNode("before", "method", B, 7)], [], [relation("advised-by", { path: A, symbol: "place", line: 3 }, { path: B, symbol: "before", line: 7 })]);
+  assert.deepEqual(s.callers("before"), ["place"]);
+  assert.deepEqual(s.basis("before"), ["relation"]);
+});
