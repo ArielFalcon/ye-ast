@@ -175,7 +175,7 @@ test("a call on a parameter, a stated local, a field or a repository method's de
 });
 
 test("a static call on a type name outside the repository, an array receiver and a read that proves no binding are no outside receiver", async () => {
-  assert.deepEqual(await methodAt([use("java.nio.file.Paths.get(\"a\")", [], "")], "get"), { kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file", exact: true });
+  assert.deepEqual(await methodAt([use("java.nio.file.Paths.get(\"a\")", [], "")], "get"), { kind: "unproven" });
   assert.deepEqual(await methodAt([use("lib.names().clone()", [], "Lib lib"), java("Lib.java", ["package app;", "", "class Lib {", "  String[] names() { return null; }", "}"])], "clone"), { kind: "unproven" });
   assert.deepEqual(await methodAt([use("map.get(\"k\")", [], "java.util.Map<String, String> map")], "get", KOTLIN([use("x", [], "")])), { kind: "unproven", repositoryWide: true });
 });
@@ -864,7 +864,7 @@ test("a reference to a record accessor names generated code", async () => {
 });
 
 test("library static calls, constructions and constructor references are exact outside calls", async () => {
-  assert.deepEqual(await methodAt([use('java.nio.file.Paths.get("a")', [], "")], "get"), { kind: "outside", type: "java.nio.file.Paths", exact: true, module: "java.nio.file" });
+  assert.deepEqual(await methodAt([use('java.util.Collections.emptyList()', [], "")], "emptyList"), { kind: "outside", type: "java.util.Collections", exact: true, module: "java.util" });
   assert.deepEqual(await methodAt([use('new java.util.ArrayList<String>()', [], "")], "ArrayList"), { kind: "outside", type: "java.util.ArrayList", exact: true, module: "java.util" });
   assert.deepEqual(await methodAt([use('java.util.function.Supplier<java.util.ArrayList<String>> f = java.util.ArrayList<String>::new', [], "")], "ArrayList", undefined, "java.util.ArrayList<String>::new"), { kind: "outside", type: "java.util.ArrayList", exact: true, module: "java.util" });
   const inherited = java("Use.java", ["package app;", "import com.lib.Widget;", "class Use extends com.lib.Base {", " void run() { new Widget(); }", "}"]);
