@@ -260,11 +260,10 @@ export function readAngularRouteFile(sf: ts.SourceFile, router?: RouterVocabular
     }
     const b = unwrapped(e);
     if (isFunction(b)) return [{ inline: true, at }];
-    const callee = ts.isCallExpression(b) ? unwrapped(b.expression) : b;
-    if (!ts.isIdentifier(callee)) return [{ unreadable: true, at }];
-    const bound = imports.get(callee.text);
+    if (!ts.isIdentifier(b)) return [{ unreadable: true, at }];
+    const bound = imports.get(b.text);
     /* A name is the export it takes from its module, not the local alias it is bound to. */
-    return [{ name: bound?.imported ?? callee.text, local: declared.has(callee.text), ...(bound !== undefined ? { module: bound.module } : {}), at }];
+    return [{ name: bound?.imported ?? b.text, local: declared.has(b.text), ...(bound !== undefined ? { module: bound.module } : {}), at }];
   };
   /* The guards a `canX` value stands for: an array of guards, a named array, or one function. */
   const guardsOfList = (list: ts.Expression): RawGuard[] => {

@@ -185,6 +185,22 @@ test("a resolver and a leave guard of an entry are on its route, placed like gua
   assert.deepEqual([plain?.resolvers, plain?.exitGuards], [undefined, undefined]);
 });
 
+test("unreadable route callbacks make their routes unknown", async () => {
+  const body = [
+    "  { path: 'leave', component: Leave, canDeactivate: guards },",
+    "  { path: 'resolve', component: Resolve, resolve: { order: makeResolver() } },",
+    "  { path: 'activate', component: Activate, canActivate: [makeGuard()] },",
+    "  { path: 'dynamic', component: Dynamic, resolve: resolvers },",
+    "  { path: 'method', component: Method, resolve: { order() {} } },",
+    "  { path: 'known', component: Known },",
+  ].join("\n");
+
+  const findings = await extract(table(body));
+
+  assert.deepEqual(names(findings), ["/known"]);
+  assert.deepEqual(unknowns(findings), [`unresolved@${ROUTES}:3`, `unresolved@${ROUTES}:4`, `unresolved@${ROUTES}:5`, `unresolved@${ROUTES}:6`, `unresolved@${ROUTES}:7`]);
+});
+
 test("a path that is not a literal or a constant of the sources is an unknown item at its entry, and its descendants are not named", async () => {
   const body = [
     "  { path: 'ok', component: Ok, children: [{ path: dynamicPath(), component: Child }] },",

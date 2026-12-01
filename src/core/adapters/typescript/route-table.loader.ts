@@ -450,15 +450,18 @@ export async function loadRouteTables(inputs: RouteTableInputs): Promise<LoadedR
       const own = await guardsOf(file, raw, entry.guards);
       const beneath = await guardsOf(file, raw, entry.childGuards);
       const exit = await guardsOf(file, raw, entry.exitGuards);
-      const resolvers: RouteGuard[] = [];
-      for (const one of entry.resolvers ?? []) if (one.ref !== undefined) resolvers.push(...(await guardsOf(file, raw, [one.ref])).guards);
+      const resolvers = await guardsOf(file, raw, (entry.resolvers ?? []).flatMap((one) => one.ref === undefined ? [] : [one.ref]));
+      const resolverProblem = entry.resolversUnreadable === true || entry.resolvers?.some((one) => one.ref === undefined) === true
+        ? { path: file, line: entry.line, endLine: entry.endLine }
+        : resolvers.problem;
+      const guardsProblem = own.problem ?? exit.problem ?? resolverProblem;
       if (entry.resolversUnreadable === true || entry.resolvers?.some((one) => one.name === undefined) === true) resolverIssues.set(`${file}:${entry.line}:${entry.endLine}`, { path: file, line: entry.line, endLine: entry.endLine });
       const built: RouteEntry = {
         file,
         line: entry.line,
         endLine: entry.endLine,
         ...(entry.resolvers === undefined ? {} : { resolverRefs: entry.resolvers }),
-        resolvers,
+        resolvers: resolvers.guards,
         ...(path !== undefined ? { path } : {}),
         matcher: entry.matcher,
         redirect: entry.redirect,
@@ -468,7 +471,7 @@ export async function loadRouteTables(inputs: RouteTableInputs): Promise<LoadedR
         guards: own.guards,
         childGuards: beneath.guards,
         exitGuards: exit.guards,
-        ...(own.problem !== undefined ? { guardsProblem: own.problem } : {}),
+        ...(guardsProblem !== undefined ? { guardsProblem } : {}),
         ...(beneath.problem !== undefined ? { childGuardsProblem: beneath.problem } : {}),
         children: entry.children === undefined ? [] : await build(owner, file, raw, entry.children),
         spread: entry.spread === true,
