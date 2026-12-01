@@ -92,3 +92,11 @@ Verified at commit `62a41b28a`:
 - Typing arguments, return values or anything other than a member call's receiver with the checker.
 - Building the program for a live tree.
 - Raising or replacing ADR-0018: its rejection of the checker as a general fact input stands.
+
+## Measurement outcome
+
+On 2026-12-01, M4 examined the eleven remaining TypeScript receiver places of the pinned corpus at engine
+`4005bde89`. All eleven, across two applications, had an unbounded `any` type in the confined program without package
+declarations. No place qualified for the checker level, so it is not built under decision 9. The measurements and
+the pinned inputs are retained outside the repository in the program-completion run. Timing samples were exploratory
+under concurrent implementation and do not establish a performance comparison.
