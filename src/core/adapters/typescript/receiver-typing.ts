@@ -170,8 +170,9 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
     typeAt,
     async methodAt(site) {
       const type = await typeAt(site);
-      if (type.kind === "global" || type.kind === "package") return { kind: "outside", type: type.kind === "global" ? type.name : `${type.module}#${type.name}`, ...(type.proof === "value" ? { exact: true } : {}) };
-      if (type.kind === "cell") return type.members.has(site.member) ? { kind: "outside", type: `${type.module}#${type.name}` } : UNKNOWN;
+      const noFunctionValue = !["call", "apply", "bind"].includes(site.member);
+      if (type.kind === "global" || type.kind === "package") return { kind: "outside", type: type.kind === "global" ? type.name : `${type.module}#${type.name}`, ...(type.kind === "global" ? { global: true } : { module: type.module }), ...(noFunctionValue ? { noFunctionValue: true } : {}), ...(type.proof === "value" ? { exact: true } : {}) };
+      if (type.kind === "cell") return type.members.has(site.member) ? { kind: "outside", type: `${type.module}#${type.name}`, module: type.module, ...(noFunctionValue ? { noFunctionValue: true } : {}) } : UNKNOWN;
       if (type.kind !== "repository" || !type.nominal) return UNKNOWN;
       const tree = deps.treeOf(type.file);
       const node = tree === undefined ? undefined : repositoryNode(tree, type);

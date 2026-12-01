@@ -287,6 +287,14 @@ function outsideReceiver(receiver: ReceiverMethod): World {
   };
 }
 
+test("an unplaced structural receiver asks the receiver reading", async () => {
+  const world = outsideReceiver({ kind: "outside", type: "net-kit#Client", module: "net-kit", noFunctionValue: true, exact: true });
+  const structural = { ...world, nodes: world.nodes.map((node) => ({ ...node, file: node.file.replace(/\.java$/, ".ts") })) };
+  const [binding] = await bound(structural, "run", [{ name: "map.get", line: 7, kind: "calls" }]);
+  assert.equal(binding?.kind, "receiver");
+  assert.deepEqual(binding?.kind === "receiver" && binding.dispatch, { type: "net-kit#Client", module: "net-kit", noFunctionValue: true, exact: true });
+});
+
 test("a Java member call whose receiver the pack reads as a type outside the repository is an outside dispatch, never attributed to the homonyms of its name (ADR-0079 decision 4)", async () => {
   const calls = [{ name: "map.get", line: 7, kind: "calls" }, { name: "holder.values().get", line: 8, kind: "calls" }];
   const dispatched = await bound(outsideReceiver({ kind: "outside", type: "java.util.Map" }), "run", calls);

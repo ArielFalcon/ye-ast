@@ -78,6 +78,19 @@ const TS: World = {
 const proofOf = (member: string, line: number, receiver = "Api", receiverLine = 1): MemberUseOrigin => ({ owner: { path: SITE, symbol: "run", line: 3 }, receiver: { path: API, symbol: receiver, line: receiverLine }, member: { path: API, symbol: member, line }, reference: { file: SITE, line: 4, column: 5, name: "api.load", kind: "calls" } });
 const constructed = (name: string): ReceiverBinding => ({ line: 4, column: 5, receiver: "api", member: "load", holds: { kind: "constructed", name, line: 3, column: 15 } });
 
+test("an outside value receiver drops a name match only when the target cannot run under it", async () => {
+  const world = { ...TS, receiverBindings: [constructed("Missing")], receivers: { load: { kind: "outside" as const, type: "Map" } } };
+  const verdict = async (supertypes: OutsideSupertypes) => {
+    const { store, targets } = edgeTargetsOf({ ...world, outside: { [OTHER]: supertypes } });
+    const [source] = store.symbolsByIds(["run" as GraphNodeId]);
+    const [edge] = store.outgoingEdges([source!.id], ["calls"]);
+    return (await targets.verdictsOf([{ source: source!, edge: edge!, target: store.symbolsByIds([edge!.target])[0]! }]))[0];
+  };
+  assert.deepEqual(await verdict({ kind: "types", types: [] }), { kind: "drop", root: { kind: "outside-receiver", type: "Map", receiver: "api" } });
+  assert.deepEqual(await verdict({ kind: "types", types: ["kit#Base"] }), { kind: "keep", receiver: "api", derivation: "name-match", unproven: { kind: "unproven", dispatch: { type: "Map" } } });
+  assert.deepEqual(await verdictOf({ ...world, memberUses: [proofOf("Api.load", 2)] }, "run"), ["redirect", "Api.load"]);
+});
+
 test("a call edge on a value receiver is redirected to the method a member proof places (R3)", async () => {
   assert.deepEqual(await verdictOf({ ...TS, receiverBindings: [constructed("Api")], memberUses: [proofOf("Api.load", 2)] }, "run"), ["redirect", "Api.load"]);
 });

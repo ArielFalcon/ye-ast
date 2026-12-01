@@ -68,11 +68,14 @@ export interface DeclaredBinding {
 export interface OutsideDispatch {
   type: string;
   exact?: true;
+  module?: string;
+  global?: true;
+  noFunctionValue?: true;
 }
 
 /** The dispatch of an outside receiver answer. */
 export function outsideDispatchOf(answer: Extract<ReceiverMethod, { kind: "outside" }>): OutsideDispatch {
-  return answer.exact === true ? { type: answer.type, exact: true } : { type: answer.type };
+  return { type: answer.type, ...(answer.exact === true ? { exact: true } : {}), ...(answer.module === undefined ? {} : { module: answer.module }), ...(answer.global === true ? { global: true } : {}), ...(answer.noFunctionValue === true ? { noFunctionValue: true } : {}) };
 }
 
 /** A binding no read is pending on. */
@@ -312,7 +315,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
           if (proof.link !== "none") {
             const binding = await proven(proof, callee.name, candidates, { file: reference.file, line: reference.line, column: reference.column + 1 });
             bindings[index] = binding;
-            if (hasTyping(reference.file, "nominal") && binding.outside !== true && binding.target === undefined && binding.declaration === undefined && binding.attributed.length === 0) unplaced.push({ index, member: callee.name });
+            if (binding.outside !== true && binding.target === undefined && binding.declaration === undefined && binding.attributed.length === 0) unplaced.push({ index, member: callee.name });
           }
           else if (PLAIN_CHAIN.test(compactSpelling(reference.name)) && !reference.name.startsWith("this.")) rooted.push({ index, member: callee.name });
           else typed.push({ index, member: callee.name, site: call });

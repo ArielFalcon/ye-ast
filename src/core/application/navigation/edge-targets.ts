@@ -123,6 +123,7 @@ export type EdgeTarget =
 export interface OutsideReceiver {
   kind: "outside-receiver";
   type: string;
+  receiver?: string;
 }
 
 /**
@@ -245,15 +246,22 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
         else kept.push(followed);
       }
       const receivers = await receiversOf(kept, signal);
-      const declared = await declaredMethodsOf(kept.filter((followed, index) => receivers[index] === undefined), signal);
+      const declared = await declaredMethodsOf(kept, signal);
       for (const [index, followed] of kept.entries()) {
         const receiver = receivers[index];
         const method = declared.get(followed);
-        if (method !== undefined && !("id" in method)) verdicts.set(edgeKey(followed.edge), method.kind === "unproven" ? { kind: "keep", unproven: method } : { kind: "drop", root: method });
-        else if (method !== undefined && method.id !== followed.target.id) verdicts.set(edgeKey(followed.edge), { kind: "redirect", to: method });
-        else if (receiver === undefined) verdicts.set(edgeKey(followed.edge), KEEP);
-        else if (binder === undefined || bindings === undefined) verdicts.set(edgeKey(followed.edge), { kind: "keep", receiver });
-        else verdicts.set(edgeKey(followed.edge), await receiverVerdict(followed, receiver, binder, bindings));
+        if (receiver === undefined) {
+          if (method !== undefined && !("id" in method)) verdicts.set(edgeKey(followed.edge), method.kind === "unproven" ? { kind: "keep", unproven: method } : { kind: "drop", root: method });
+          else if (method !== undefined && method.id !== followed.target.id) verdicts.set(edgeKey(followed.edge), { kind: "redirect", to: method });
+          else verdicts.set(edgeKey(followed.edge), KEEP);
+        } else {
+          const verdict: EdgeTarget = binder === undefined || bindings === undefined ? { kind: "keep", receiver } : await receiverVerdict(followed, receiver, binder, bindings);
+          if (verdict.kind === "keep" && verdict.derivation === "name-match" && method !== undefined && !("id" in method)) {
+            if (method.kind === "outside-receiver") verdicts.set(edgeKey(followed.edge), { kind: "drop", root: { ...method, receiver } });
+            else if (method.dispatch !== undefined) verdicts.set(edgeKey(followed.edge), { ...verdict, unproven: method });
+            else verdicts.set(edgeKey(followed.edge), verdict);
+          } else verdicts.set(edgeKey(followed.edge), verdict);
+        }
       }
     }
     return edges.map(({ edge }) => verdicts.get(edgeKey(edge)) ?? KEEP);

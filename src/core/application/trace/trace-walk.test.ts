@@ -92,6 +92,50 @@ test("an outside resolved call becomes a leaf and an outside method reference is
   assert.ok(held.cuts.some(({ at }) => at[0] === `${use}:3 callback.get`));
 });
 
+test("an indexed name match reads its outside receiver and keeps the written spelling", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12), fakeNode("Shelf", "class", port, 1, 6), fakeNode("get", "method", port, 4, 4, "get")], [{ from: "Shelf", to: "get", kind: "contains" }]);
+  const run = store.symbolsInFiles([use])[0]!;
+  const target = store.symbolsInFiles([port]).find(({ id }) => id === "get")!;
+  const edge = { source: run.id, target: target.id, kind: "calls" as const, line: 3, column: 4 };
+  let functionValue = false;
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }), dispatchTargets: async () => [{ kind: "unknown" }] },
+    targets: { verdictsOf: async () => [{ kind: "keep", receiver: "map", derivation: "name-match" }], binder: { receiverOf: async () => ({ link: "none" }) } },
+    bindings: { ofReceiver: async () => ({ kind: "receiver", proof: { link: "none" }, candidates: [target], attributed: [] }), receiverMethods: async () => [{ kind: "outside", type: "Map", global: true, noFunctionValue: true }], namedDeclarations: () => [target], mayRunUnder: async () => false, bindCalls: async () => [], boundCalls: async () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "map.get", owners: [] }]]]) },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: functionValue ? [{ line: 3, receiver: "map", member: "get" }] : [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const first = await walkTrace([run], input);
+  assert.notEqual(first, "aborted");
+  if (first === "aborted") return;
+  assert.deepEqual(first.roots[0]!.external, [{ kind: "global", name: "map.get" }]);
+  functionValue = true;
+  const held = await walkTrace([run], input);
+  assert.notEqual(held, "aborted");
+  if (held !== "aborted") assert.deepEqual(held.cuts.map(({ at }) => at[0]), [`${use}:3 map.get`]);
+});
+
+test("an outside dispatch carried by a receiver binding uses the shared outside settlement", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12)], [], [{ from: "run", file: use, name: "client.send", kind: "calls", line: 3, column: 4 }]);
+  const run = store.symbolsInFiles([use])[0]!;
+  const references = store.unresolvedReferences([use]);
+  const input = {
+    store, unresolvedIn: () => [], origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }) },
+    targets: { verdictsOf: async () => [] },
+    bindings: { bindCalls: async () => [{ kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], outside: true, dispatch: { type: "kit#Client", module: "kit", noFunctionValue: true } }], boundCalls: async () => [], namedDeclarations: () => [], mayRunUnder: async () => false },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const result = await walkTrace([run], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.roots[0]!.external, [{ kind: "import", module: "kit", name: "client.send" }]);
+  assert.deepEqual(result.cuts, []);
+});
+
 test("a Java receiver is settled by the binding, not by a second rule in the walk", async () => {
   const store = fakeCodeGraph([
     fakeNode("run", "method", use, 1, 12),

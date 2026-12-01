@@ -5,7 +5,7 @@ import test from "node:test";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import type { Fact, Finding } from "../../domain/shared/fact.ts";
 import type { TraceStep, TraceValue } from "../../domain/trace/trace-fact.ts";
-import type { DeclaredType, DispatchSite, DispatchTargets, ImportOriginSite, ReceiverCallSite, ReceiverMethod, ReplacedRoots, ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
+import type { DeclaredType, DispatchSite, DispatchTargets, ImportOriginSite, OutsideSupertypes, ReceiverCallSite, ReceiverMethod, ReplacedRoots, ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
 import type { TraceBudget, TraceRequest, TraceTarget } from "../../ports/trace-queries.port.ts";
 import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
 import type { CallSite, PlacedCallSite } from "../../domain/topology/call-site.ts";
@@ -103,6 +103,7 @@ interface Options {
   onExtract?: () => void;
   /** The method the receiver's declared type names for a member call, by the member; unknown by default. */
   receivers?: Readonly<Record<string, ReceiverMethod>>;
+  outsideSupertypes?: Readonly<Record<string, OutsideSupertypes>>;
   /** Called with the members of each read of the receivers' declared types. */
   onReceivers?: (members: readonly string[]) => void;
   /** The call sites the RFC-0011 extraction reads in the snapshot; none by default. */
@@ -151,6 +152,7 @@ function setup(options: Options) {
       declaredTypes: async (sites: readonly UseSite[]) => sites.map((site) => options.declared?.[site.spelled] ?? { kind: "unknown" }),
       dispatchTargets: async (sites: readonly DispatchSite[]) => sites.map((site) => options.dispatch?.[site.name] ?? { kind: "unknown" }),
       receiverMethods: async (sites: readonly ReceiverCallSite[]) => (options.onReceivers?.(sites.map((site) => site.member)), sites.map((site) => options.receivers?.[site.member] ?? { kind: "unknown" })),
+      outsideSupertypes: async (sites: readonly { file: string }[]) => sites.map(({ file }) => options.outsideSupertypes?.[file] ?? { kind: "unknown" }),
       origins: async (sites: readonly ImportOriginSite[]) => { options.onOrigins?.(); return sites.map(answer); },
       rootOrigins: async (sites: readonly ResolvedNameSite[]) => sites.map((site): Finding<ImportOrigin> => {
         const root = options.roots?.[site.name];
@@ -851,6 +853,24 @@ const boundCall = (holds: ReceiverBinding["holds"], member = "save"): Options =>
   sources: [{ path: A, content: "" }],
 });
 
+test("an outside receiver leaves only when no declaration may run under its type", async () => {
+  const options = boundCall({ kind: "annotated", type: "Client", line: 8, column: 17 });
+  const outside = { kind: "outside" as const, type: "net-kit#Client", module: "net-kit", noFunctionValue: true as const };
+  const excluded = { [A]: { kind: "types" as const, types: [] }, [B]: { kind: "types" as const, types: [] } };
+  const leaf = await factOf({ ...options, receivers: { save: outside }, outsideSupertypes: excluded });
+  assert.deepEqual(valueOf(leaf).steps[0]?.external, [{ kind: "import", module: "net-kit", names: ["store.save"] }]);
+  assert.deepEqual(cutsOf(leaf), []);
+  const open = await factOf({ ...options, receivers: { save: outside }, outsideSupertypes: { ...excluded, [A]: { kind: "types", types: ["net-kit#Base"] } } });
+  assert.deepEqual(valueOf(open).steps[0]?.external, undefined);
+  assert.deepEqual(cutsOf(open), [["unresolved-link", [`${A}:9 store.save`, `${A}::save`]]]);
+  const global = await factOf({ ...options, receivers: { save: { kind: "outside", type: "Map", global: true, noFunctionValue: true } }, outsideSupertypes: excluded });
+  assert.deepEqual(valueOf(global).steps[0]?.external, [{ kind: "global", names: ["store.save"] }]);
+  const callable = boundCall({ kind: "annotated", type: "Function", line: 8, column: 17 }, "call");
+  const functionCall = await factOf({ ...callable, nodes: [SVC, RUN, fakeNode("Other.call", "method", A, 30, 32, "call")], unresolved: [{ from: "run", name: "store.call", kind: "calls", file: A, line: 9, column: 4 }], receivers: { call: { kind: "outside", type: "Function", global: true } }, outsideSupertypes: excluded });
+  assert.deepEqual(cutsOf(functionCall), [["unresolved-link", [`${A}:9 store.call`]]]);
+  assert.equal(valueOf(functionCall).steps[0]?.external, undefined);
+});
+
 test("a member call on a local the source binds to a class it declares, or to one its imports bind, is a step at that class's method", async () => {
   const declared = await factOf({ ...boundCall({ kind: "declared", name: "Repo", line: 1 }), nodes: [SVC, RUN, fakeNode("Repo", "class", A, 22, 28), fakeNode("Repo.save", "method", A, 24, 26, "save"), fakeNode("Other.save", "method", B, 30, 32, "save")], edges: [...CONTAINS, { from: "Repo", to: "Repo.save", kind: "contains" }], unresolved: [{ from: "run", name: "store.save", kind: "calls", file: A, line: 9, column: 4 }, OUTWARD_CALL("Repo.save", A, 25)], receiverBindings: { [A]: [{ line: 9, column: 5, receiver: "store", member: "save", holds: { kind: "declared", name: "Repo", line: 22 } }] }, sources: [{ path: A, content: "" }] });
   const constructed = await factOf({ ...boundCall({ kind: "constructed", name: "Repo", line: 8, column: 17 }), imports: { [A]: [{ local: "Repo", from: B }] } });
@@ -872,7 +892,7 @@ test("a member call whose spelling breaks across lines reads its receiver as the
 
 test("a member call on a local bound to a literal, or constructed from a name only the libraries declare, is a global leaf", async () => {
   const literal = await factOf(boundCall({ kind: "literal", type: "Array" }));
-  const library = await factOf({ ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), roots: { Map: { kind: "ambient", name: "Map", bare: true } } });
+  const library = await factOf({ ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), receivers: { save: { kind: "outside", type: "Map", global: true, exact: true, noFunctionValue: true } } });
 
   for (const fact of [literal, library]) {
     assert.equal(fact.status, "complete");
@@ -902,7 +922,7 @@ test("an external leaf at or below a path the repository writes, under a package
     ["rooted", { nodes: [SVC, RUN, homonym], edges: CONTAINS, unresolved: memberCall("Math.max"), roots: { max: { kind: "ambient", name: "Math" } }, replaced: globals("Math") }],
     ["rooted package", { nodes: [SVC, RUN, homonym], edges: CONTAINS, unresolved: memberCall("_.fp.max"), roots: { max: { kind: "external", module: "lodash" } }, replaced: packages("lodash") }],
     ["literal", { ...boundCall({ kind: "literal", type: "Array" }), replaced: globals("Array") }],
-    ["constructed", { ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), roots: { Map: { kind: "ambient", name: "Map", bare: true } }, replaced: globals("Map") }],
+    ["constructed", { ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), receivers: { save: { kind: "outside", type: "Map", global: true, exact: true } }, replaced: globals("Map") }],
     ["field global", { ...external("global#Map"), replaced: globals("Map") }],
     ["field package", { ...external("@angular/common/http#HttpClient"), replaced: packages("@angular/common") }],
     ["every global", { ...boundCall({ kind: "literal", type: "Array" }), replaced: written(["*"]) }],
@@ -914,7 +934,7 @@ test("an external leaf at or below a path the repository writes, under a package
     ["unnamed, polyfill", { nodes: [SVC, RUN], edges: CONTAINS, unresolved: memberCall("list.push"), replaced: written(["Array", "prototype", "*"]) }],
     ["rooted, on a prototype its receiver inherits", { nodes: [SVC, RUN], edges: CONTAINS, unresolved: memberCall("document.body.appendChild"), roots: { appendChild: { kind: "ambient", name: "document" } }, replaced: written(["Element", "prototype", "appendChild"]) }],
     ["bare, on a prototype the global object inherits", { nodes: [SVC, RUN, callee("addEventListener")], edges: [...CONTAINS, call("run", "addEventListener", 8, 4)], roots: { addEventListener: { kind: "ambient", name: "addEventListener" } }, replaced: written(["EventTarget", "prototype", "addEventListener"]) }],
-    ["constructed, on a prototype its class inherits", { ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), roots: { Map: { kind: "ambient", name: "Map", bare: true } }, replaced: written(["Base", "prototype", "save"]) }],
+    ["constructed, on a prototype its class inherits", { ...boundCall({ kind: "constructed", name: "Map", line: 8, column: 17 }), receivers: { save: { kind: "outside", type: "Map", global: true, exact: true } }, replaced: written(["Base", "prototype", "save"]) }],
   ];
 
   for (const [name, options] of cases) {
@@ -927,14 +947,19 @@ test("an external leaf at or below a path the repository writes, under a package
 test("a member call on a receiver annotated with a library or a package type is a leaf under that type, and one whose type is unknown or replaced stays a cut", async () => {
   const annotated = (type: string): Options => boundCall({ kind: "annotated", type, line: 8, column: 20 });
   const cut = [["unresolved-link", ["src/a.ts:9 store.save", "src/a.ts::save", "src/b.ts::Repo.save"]]];
-  const global = await factOf({ ...annotated("Storage"), declared: { Storage: { kind: "global", name: "Storage" } } });
-  const imported = await factOf({ ...annotated("Store"), declared: { Store: { kind: "package", module: "@ngrx/store", name: "Store" } } });
+  const outsideSupertypes = { [A]: { kind: "types" as const, types: [] }, [B]: { kind: "types" as const, types: [] } };
+  const globalAnswer = { kind: "outside" as const, type: "Storage", global: true as const, noFunctionValue: true as const };
+  const global = await factOf({ ...annotated("Storage"), receivers: { save: globalAnswer }, outsideSupertypes });
+  const imported = await factOf({ ...annotated("Store"), receivers: { save: { kind: "outside", type: "@ngrx/store#Store", module: "@ngrx/store", noFunctionValue: true } }, outsideSupertypes });
   const unknown = await factOf(annotated("Repo"));
-  const replaced = await factOf({ ...annotated("Storage"), declared: { Storage: { kind: "global", name: "Storage" } }, replaced: written(["Storage", "prototype", "save"]) });
+  const ownerUnknown = await factOf({ ...annotated("Storage"), declared: { Storage: { kind: "global", name: "Storage" } } });
+  const replaced = await factOf({ ...annotated("Storage"), receivers: { save: globalAnswer }, outsideSupertypes, replaced: written(["Storage", "prototype", "save"]) });
 
   assert.deepEqual(valueOf(global).steps.flatMap((step) => step.external ?? []), [{ kind: "global", names: ["store.save"] }]);
   assert.deepEqual(valueOf(imported).steps.flatMap((step) => step.external ?? []), [{ kind: "import", module: "@ngrx/store", names: ["store.save"] }]);
-  for (const fact of [unknown, replaced]) assert.deepEqual(cutsOf(fact), cut);
+  assert.deepEqual(cutsOf(unknown), cut);
+  assert.deepEqual(cutsOf(ownerUnknown), cut);
+  assert.deepEqual(cutsOf(replaced), [["unresolved-link", [`${A}:9 store.save`]]]);
 });
 
 test("a member call on a receiver annotated with a type the declared types do not place outside the repository steps at the method that type names", async () => {
@@ -1330,9 +1355,9 @@ test("a call the index resolved on a call result is a step only when the call's 
 });
 
 test("a call on a value constructed from a package export, or on a call result whose declared type a library or package states, is a leaf, never a cut against a homonym", async () => {
-  const cut = [["unresolved-link", ["src/a.ts:9 store.save", "src/a.ts::save", "src/b.ts::Repo.save"]]];
-  const imported = await factOf({ ...boundCall({ kind: "constructed", name: "Context", line: 8, column: 17 }), roots: { Context: { kind: "external", module: "@acme/http", bare: true } } });
-  const replaced = await factOf({ ...boundCall({ kind: "constructed", name: "Context", line: 8, column: 17 }), roots: { Context: { kind: "external", module: "@acme/http", bare: true } }, replaced: { ...written(), packages: new Set(["@acme/http"]) } });
+  const outside = { kind: "outside" as const, type: "@acme/http#Context", module: "@acme/http", exact: true as const, noFunctionValue: true as const };
+  const imported = await factOf({ ...boundCall({ kind: "constructed", name: "Context", line: 8, column: 17 }), receivers: { save: outside } });
+  const replaced = await factOf({ ...boundCall({ kind: "constructed", name: "Context", line: 8, column: 17 }), receivers: { save: outside }, replaced: { ...written(), packages: new Set(["@acme/http"]) } });
   const global = await factOf({ ...resultCall(MADE, "string"), declared: { string: { kind: "global", name: "String" } } });
   const packaged = await factOf({ ...resultCall(MADE, "Context"), declared: { Context: { kind: "package", module: "@acme/http", name: "Context" } } });
   const unknown = await factOf(resultCall(MADE, "string"));
@@ -1341,7 +1366,7 @@ test("a call on a value constructed from a package export, or on a call result w
   const leaves = (fact: Fact<TraceValue>) => valueOf(fact).steps.flatMap((step) => step.external ?? []).filter(({ kind }) => kind !== "unnamed");
   assert.deepEqual(leaves(global), [{ kind: "global", names: ["save"] }]);
   assert.deepEqual(leaves(packaged), [{ kind: "import", module: "@acme/http", names: ["save"] }]);
-  assert.deepEqual(cutsOf(replaced), cut);
+  assert.deepEqual(cutsOf(replaced), [["unresolved-link", [`${A}:9 store.save`]]]);
   assert.deepEqual(valueOf(unknown).steps.map((step) => step.symbol), ["run", "make"]);
 });
 

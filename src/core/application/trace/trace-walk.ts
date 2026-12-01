@@ -12,7 +12,7 @@ import type { TraceVia } from "../../domain/trace/trace-fact.ts";
 import type { ExternalCall, TraceDeclaration, WalkedStep } from "../../domain/trace/trace-tree.ts";
 import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
-import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots, ResolvedNameSite } from "../../ports/import-origins.port.ts";
+import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots } from "../../ports/import-origins.port.ts";
 import type { TraceBudget } from "../../ports/trace-queries.port.ts";
 import { createGraphNavigation, placedBetween, placedMember, SUPERTYPE_EDGES } from "../navigation/graph-navigation.ts";
 import { containmentTree } from "../navigation/containment-tree.ts";
@@ -398,7 +398,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   /** An edge the reverse families leave for its outside receiver or for a member only the syntax states is read by the receiver reading here, which holds it unproven (ADR-0079, ADR-0093). */
   const heldAtReceiver = (verdict: EdgeTarget): EdgeTarget => {
     if (verdict.kind !== "drop") return verdict;
-    if (verdict.root.kind === "outside-receiver") return { kind: "keep" };
+    if (verdict.root.kind === "outside-receiver") return verdict.root.receiver === undefined ? { kind: "keep" } : { kind: "keep", receiver: verdict.root.receiver, derivation: "name-match" };
     return verdict.root.kind === "syntax-member" ? { kind: "keep", receiver: verdict.root.receiver, derivation: "name-match" } : verdict;
   };
   /** The child a call reaches, marked `exact` when the receiver reading states the call is not virtual. */
@@ -584,8 +584,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       }))).some(Boolean);
       if (kept.length > 0 || held || (outside.exact !== true && outside.noFunctionValue !== true)) return void cuts.push(unresolvedAt(reference, kept));
       if (referenced) return;
-      const leaf: ExternalCall = outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
-      await leafUnlessReplaced(leaf, outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cuts.push(unresolvedAt(reference, [])));
+      const leaf: ExternalCall = outside.global === true ? { kind: "global", name: reference.name } : outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
+      await leafUnlessReplaced(leaf, outside.global === true ? instanceOf(outside.type, name) : outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cuts.push(unresolvedAt(reference, [])));
     };
     /**
      * A construction the receiver reading settles as one the language supplies, of the class at the place it names:
@@ -611,8 +611,6 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (above === undefined) return void cuts.push(unresolvedAt(reference, [], "constructor-unsettled", chain?.kind === "unknown" ? chain.reason : undefined));
       children.push({ ...childAt(above, reference.line, reference.column, reference.name, "call"), ...(chain!.kind === "supplied" ? { construction: true as const } : {}) });
     };
-    /** Constructed receivers whose class the binder places in no repository declaration: a global's instance is a leaf. */
-    const constructed: { reference: GraphUnresolvedReference; name: string; named: readonly GraphSymbol[]; holds: Extract<ReceiverBinding["holds"], { kind: "constructed" }> }[] = [];
     const annotated: { reference: GraphUnresolvedReference; name: string; named: readonly GraphSymbol[]; holds: Extract<ReceiverBinding["holds"], { kind: "annotated" }>; type: GraphSymbol | undefined; target: GraphSymbol | undefined; unspelled: boolean }[] = [];
     /** Member calls no other proof settles, which the type the sources declare the receiver to hold may (R3, R5). */
     const typed: { reference: GraphUnresolvedReference; name: string; named: readonly GraphSymbol[]; declared?: DeclaredBinding }[] = [];
@@ -667,7 +665,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       }
       if (holds.kind === "literal") return leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(holds.type, name), () => settleByName(reference, name, named, true, why));
       if (holds.kind === "annotated") return void annotated.push({ reference, name, named, holds, type, target, unspelled: returned && proof.unspelled === true });
-      if (holds.kind === "constructed" && type === undefined) return void constructed.push({ reference, name, named, holds });
+      if (holds.kind === "constructed" && type === undefined) return settleByName(reference, name, named, false, "receiver-untyped");
       if (holds.kind === "constructed" || holds.kind === "declared") return step(type === undefined ? undefined : await binder?.memberOf(type, name, placeOf(reference)));
       return settleByName(reference, name, named, false, why);
     };
@@ -690,6 +688,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         return void children.push(thisMarked(childAt(constructors[0]!, reference.line, reference.column, reference.name, "call"), !instantiated && isThisCall(reference.name)));
       }
       if ((binding.kind === "receiver" || binding.kind === "unbound") && binding.unproven === true) return void cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", cause ?? causeOfBinding(binding)));
+      if (binding.kind === "receiver" && binding.dispatch !== undefined) return settleOutside(reference, name, { kind: "outside", ...binding.dispatch });
       if (binding.kind === "receiver") return settleReceiver(reference, name, binding.candidates, binding.proof, binding.target, false, () => undefined, binding.declaration);
       if (binding.kind === "outside") {
         const { origin } = binding;
@@ -704,16 +703,26 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
      * A resolved call whose receiver is a value or a field the walk has not proven: settled by what the binder proves the
      * receiver holds, otherwise a cut listing the declarations of its name.
      */
+    const receiverBindings = [];
     for (const { edge, target, receiver } of unproven) {
       const reference: GraphUnresolvedReference = { from: node.id, file: node.file, line: edge.line!, column: edge.column!, kind: edge.kind, name: target.name, candidates: [] };
       const members = membersNamed(target.name, node.file);
       const named = members.length > 0 ? members : [target];
       const proof = await receiverAt(node, reference, target.name, receiver);
       const binding = await bindings.ofReceiver(proof, target.name, named, placeOf(reference));
+      receiverBindings.push({ reference, target, named, proof, binding });
+    }
+    const pendingReceivers = receiverBindings.filter(({ binding }) => binding.unproven !== true && binding.outside !== true && binding.target === undefined && binding.declaration === undefined && binding.attributed.length === 0);
+    const outsideAnswers = pendingReceivers.length === 0 ? [] : await bindings.receiverMethods(pendingReceivers.map(({ reference, target }) => ({ file: node.file, line: reference.line, column: reference.column + 1, member: target.name })), signal);
+    const outsideByBinding = new Map(pendingReceivers.map((entry, index) => [entry, outsideAnswers[index]]));
+    for (const entry of receiverBindings) {
+      const { reference, target, named, proof, binding } = entry;
       if (binding.unproven === true) {
         cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", causeOfBinding(binding)));
         continue;
       }
+      const answer = outsideByBinding.get(entry);
+      if (answer?.kind === "outside") { await settleOutside(reference, target.name, answer); continue; }
       await settleReceiver(reference, target.name, named, proof, binding.target, true, () => void cuts.push(unresolvedAt(reference, named, undefined, "receiver-untyped")), binding.declaration);
     }
     for (const reference of ambiguous) cuts.push(unresolvedAt(reference, [], "unowned"));
@@ -755,17 +764,6 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (target !== undefined) children.push(childAt(target, reference.line, reference.column, reference.name, "reference", true));
       else cuts.push(callCut(placeAt(node.file, reference.line, reference.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
     }
-    if (constructed.length > 0) {
-      const sites = constructed.map(({ reference, holds }): ResolvedNameSite => ({ file: reference.file, line: holds.line, column: holds.column, kind: "instantiates", name: holds.name }));
-      const roots = await origins.rootOrigins(sites, signal);
-      for (const [index, { reference, name, named }] of constructed.entries()) {
-        const root = roots[index];
-        const origin = root?.status === "complete" ? root.value : undefined;
-        if (origin?.kind === "ambient") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(origin.name, name), () => settleByName(reference, name, named, true, "unproven"));
-        else if (origin?.kind === "external") await leafUnlessReplaced({ kind: "import", module: origin.module, name: reference.name }, { module: origin.module }, () => settleByName(reference, name, named, true, "unproven"));
-        else await settleByName(reference, name, named, false, "receiver-untyped");
-      }
-    }
     if (annotated.length > 0) {
       const owner = { name: node.name, line: node.startLine, endLine: node.endLine };
       const types = await origins.declaredTypes(annotated.map(({ reference, holds }) => ({ file: reference.file, line: holds.line, column: holds.column, spelled: holds.type, owner })), signal);
@@ -774,8 +772,6 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         const nominal = type?.kind === "nominal" && bound !== undefined && joinsFact(bound, { path: type.file, line: type.line, symbol: type.name }) && executionProven(bound, name) ? target ?? (unspelled ? (await bindings.memberOfReceiver(bound, name, placeOf(reference))).target : undefined) : undefined;
         if (nominal !== undefined) children.push(childAt(nominal, reference.line, reference.column, reference.name, "call"));
         else if (type?.kind === "nominal") await settleByName(reference, name, named, false, "unproven");
-        else if (type?.kind === "global") await leafUnlessReplaced({ kind: "global", name: reference.name }, instanceOf(type.name, name), () => settleByName(reference, name, named, true, "unproven"));
-        else if (type?.kind === "package") await leafUnlessReplaced({ kind: "import", module: type.module, name: reference.name }, { module: type.module }, () => settleByName(reference, name, named, true, "unproven"));
         else typed.push({ reference, name, named });
       }
     }
