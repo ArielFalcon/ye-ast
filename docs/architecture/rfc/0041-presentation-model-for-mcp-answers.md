@@ -79,7 +79,7 @@ the model moves to a place both may import, with its own decision.
 // src/mcp/presentation/model.ts: types only, no behaviour, no text beyond labels.
 export type SectionRole = "answer" | "completeness" | "context";
 
-export interface Place { repo?: string; path: string; line?: number; endLine?: number }
+export interface Place { repo?: string; path: string; line?: number; column?: number; endLine?: number; origin?: string }
 
 /** One stated fact about the row, printed in parentheses: depth, confidence, fan-in, via. */
 export interface Qualifier { name: string; value?: string }
@@ -120,6 +120,10 @@ export interface Presentation {
   next?: readonly { cause: string; step: string }[];
 }
 ```
+
+A place's optional `origin` names its snapshot or query context when needed to distinguish otherwise equal coordinates;
+`column` distinguishes exact call sites from line-only places. Both participate in writer identity and grouping, while
+the printed citation remains contiguous as `path:line[:column]`.
 
 Rules of the model:
 
@@ -165,8 +169,9 @@ rows.
 arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `rows.ts` and core types, never
 `writer.ts`.
 
-`compose` maps each member answer with that member's own mapper and nests the resulting sections; the attestation
-pairs RFC-0030 P4 compacted become rows whose evidence is shared, which rule W4 below states once.
+`compose` maps its canonical normalized graph directly to rows, using the shared row builders where applicable. Its
+connections and attestations become rows whose evidence is shared, which rule W4 below states once. Owner decision,
+2026-12-01: map the graph directly and keep the public full contract unchanged.
 
 ### 3.4 The writer and the rules it owns
 

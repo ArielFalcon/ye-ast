@@ -20,28 +20,28 @@ function focused(selected: boolean): CompositionResult {
   } as CompositionResult;
 }
 
-test("focused unjoined declarations retain actionable coordinates while enumeration stays counted", () => {
+test("focused and enumerated declarations retain coordinates without fabricating a focus", () => {
   const selected = renderComposition(focused(true), "summary");
   assert.match(selected, /S1[^\n]*focus src\/Api.ts:get/);
-  assert.match(selected, /src\/Api.ts[\s\S]*10-20 get/);
-  assert.doesNotMatch(renderComposition(focused(false), "summary"), /10-20 get/);
+  assert.match(selected, /src\/Api\.ts[\s\S]*10-20 [^\n]*get/);
+  const enumerated = renderComposition(focused(false), "summary");
+  assert.match(enumerated, /src\/Api\.ts[\s\S]*10-20 [^\n]*get/);
+  assert.doesNotMatch(enumerated, /focus src\/Api\.ts:get/);
   const unbound = focused(true);
   unbound.graph = { ...unbound.graph, bindings: unbound.graph.bindings.map(({ anchor }) => ({ anchor, binding: { status: "unresolved", anchor, reason: "ambiguous" } })) };
-  assert.match(renderComposition(unbound, "summary"), /10-20 get \(unbound: ambiguous\) method \[outline S1\]/);
+  assert.match(renderComposition(unbound, "summary"), /10-20 [^\n]*get \(unbound: ambiguous\)/);
 });
 
 
-test("focused declarations retain proven uses and unproved uses on their coordinate row", () => {
+test("focused declarations retain proven and unproved uses beside the declaration", () => {
   const result = focused(true);
   result.graph = { ...result.graph, parts: result.graph.parts.map((part) => part.kind === "outline-declaration" ? { ...part, uses: [{ module: "rxjs", relations: ["references"], at: [] }], unproved: true } : part) };
   for (const mode of ["summary", "details"] as const) {
     const text = renderComposition(result, mode);
-    const row = text.split("\n").filter((line) => line.includes("10-20 get"));
-    assert.equal(row.length, 1);
-    assert.match(row[0]!, /rxjs.*unproven/);
+    assert.match(text, /10-20 [^\n]*get\n\s+outline \[method\]; uses rxjs references; unproven use/);
   }
   result.graph = { ...result.graph, bindings: result.graph.bindings.map(({ anchor }) => ({ anchor, binding: { status: "unresolved", anchor, reason: "ambiguous" } })) };
-  assert.match(renderComposition(result, "summary"), /10-20 get[^\n]*rxjs[^\n]*unproven/);
+  assert.match(renderComposition(result, "summary"), /10-20 [^\n]*get \(unbound: ambiguous\)\n\s+outline \[method\]; uses rxjs references; unproven use/);
 });
 
 
@@ -64,11 +64,10 @@ test("shared support preserves nontransitive compatibility and causal connection
   const graph = { ...raw, sources: raw.sources.map((source, requestIndex) => ({ ...source, requestIndex })), connections: [...shared, causal] };
   const result: CompositionResult = { ...base, graph, coverage: { ...base.coverage, issues } };
   const summary = renderComposition(result, "summary");
-  assert.match(summary, /Shared support.*compatibility per connection, not transitive.*details.*one-based graph\.connections/);
-  assert.equal(summary.match(/Shared support:/g)?.length, 1);
-  assert.match(summary, /^L\d+ → C1,C2$/m);
-  assert.match(summary, /C3 = change-dependent/);
+  assert.match(summary, /shared support C1, C2 \(compatibility is not transitive\)/);
+  assert.equal(summary.match(/shared support C1, C2/g)?.length, 1);
+  assert.match(summary, /C3 change-dependent/);
   const details = renderComposition(result, "details");
-  assert.match(details, /C1 = shared-support/);
-  assert.match(details, /C2 = shared-support/);
+  assert.match(details, /C1 shared-support/);
+  assert.match(details, /C2 shared-support/);
 });
