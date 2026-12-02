@@ -1882,7 +1882,7 @@ test("impact text names each changed contract operation with the side of the exc
   const changedContracts = [{ change: "altered" as const, method: "GET" as const, path: "/orders", operationId: "getOrders", document: "openapi/api.yaml", line: 6, parts: ["response" as const] }];
   const fact = impactFact({ value: { ...IMPACT, changedContracts } } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
-  assert.match(textOf(await session.callTool("ye_ast_impact", { base: "main" })), /^changed contracts \(1\):\n {2}openapi\/api\.yaml\n {4}6 altered GET \/orders \(getOrders\) response$/m);
+  assert.match(textOf(await session.callTool("ye_ast_impact", { base: "main" })), /^changed contracts \(1\):\n {2}@head openapi\/api\.yaml\n {4}6 altered GET \/orders \(getOrders\) response$/m);
   await session.close();
 });
 
@@ -2571,7 +2571,7 @@ test("a workspace impact section names each unresolved call site with its declar
 
   const text = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "a", symbol: "f" }], workspace: WORKSPACE }));
 
-  assert.match(text, / {2}shop-web: complete\n[\s\S]* {4}unresolved call sites \(1\):\n {6}src\/app\/order\.api\.ts\n {8}13 OrderApi\.load \(http\) GET \/orders/);
+  assert.match(text, /shop-web unresolved call sites:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}13 OrderApi\.load \(http\) GET \/orders/);
   await session.close();
 });
 
@@ -2583,11 +2583,11 @@ test("a workspace answer lists the links across repositories with their basis, t
   const text = textOf(result);
   assert.match(text, /^repositories declared by: the request$/m);
   assert.match(text, /orders-api -> shop \(route-overlap\)/);
-  assert.match(text, /shop-web:src\/app\/order\.api\.ts:7 OrderApi\.create -> shop GET \/orders\/\{id\} -> src\/OrderController\.java:17 OrderController\.one \(route-overlap, upstream; reach: 1\)/);
-  assert.match(text, /unmatched \(1\):\n\s+- src\/app\/order\.api\.ts:9 .* GET orders-api\/missing/);
-  assert.match(text, /external \(1\):\n\s+- src\/app\/order\.api\.ts:11 .* GET geo-api\/provinces/);
-  assert.match(text, /no local repository serves \(1\): geo-api/);
-  assert.match(text, /declared gateways that matched nothing \(1\):\n\s+- legacy -> shop/);
+  assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}shop:src\/OrderController\.java:17 -> OrderController\.one/);
+  assert.match(text, /shop-web unmatched:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
+  assert.match(text, /shop-web external:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
+  assert.match(text, /no local repository serves:\n {2}geo-api/);
+  assert.match(text, /declared gateways that matched nothing:\n {2}legacy -> shop/);
   assert.equal(text.match(/reached entrypoints \(/g)?.length, 1, "the bound repository's walk is printed once");
   await session.close();
 });
@@ -2601,7 +2601,7 @@ test("a workspace link into a handler serving a changed contract operation says 
 
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE }));
 
-  assert.match(text, /OrderController\.one \(route-overlap, upstream; reach: 1\); calls the operation altered GET \/orders\/\{id\} \(getOrder\) response at openapi\/api\.yaml:6 \[linkId/);
+  assert.match(text, /linkId "1", reach 1\)[\s\S]*shop:openapi\/api\.yaml:6 calls operation altered GET \/orders\/\{id\} \(getOrder\) response/);
   await session.close();
 });
 
@@ -2618,8 +2618,8 @@ test("a workspace link is named by its answer-local key in the text, the full JS
   try {
     const args = { base: "main", workspace: {} };
     const details = textOf(await session.callTool("ye_ast_impact", { ...args, mode: "details" }));
-    assert.match(details, /\[linkId "1"\]/);
-    assert.match(details, /\[linkId "2"\]/);
+    assert.match(details, /linkId "1"/);
+    assert.match(details, /linkId "2"/);
     assert.equal(details.includes(spelled), false);
     const full = resultFields(await session.callFull("ye_ast_impact", { ...args }));
     assert.deepEqual(full.value.links.map((item: { link: { id: string } }) => item.link.id), ["1", "2"]);
@@ -2732,10 +2732,10 @@ test("the decisions tool asks the decision family with the repositories and gate
   assert.match(text, /^status: complete\n/);
   assert.match(text, /snapshot: shop @ a{40}/);
   assert.match(text, /decisions \(2\):/);
-  assert.match(text, /membership orders-api \(1 place, free text allowed\)/);
+  assert.match(text, /membership orders-api \(free text allowed, 1 place\)/);
   assert.match(text, /orders \(exact-name, recommended\)/);
   assert.match(text, /orders-core \(artifact\)/);
-  assert.match(text, /repository geo\.example\.com \(1 place, free text allowed\)/);
+  assert.match(text, /repository geo\.example\.com \(free text allowed, 1 place\)/);
   await session.close();
 });
 
@@ -2819,7 +2819,7 @@ test("a decisions summary names dependency gaps and their free-text policy", asy
 
   assert.match(text, /^decisions \(3\):$/m);
   assert.match(text, /repository geo\.example\.com/);
-  assert.match(text, /repository @angular\/core \(1 place, free text allowed\)/);
+  assert.match(text, /repository @angular\/core \(free text allowed, 1 place\)/);
   await session.close();
 });
 
@@ -2828,7 +2828,7 @@ test("decisions details retain dependency evidence beside its free-text policy",
 
   const text = textOf(await session.callTool("ye_ast_decisions", { mode: "details" }));
 
-  assert.match(text, /repository @angular\/core \(1 place, free text allowed\)\n +evidence: shop:package\.json:36/);
+  assert.match(text, /repository @angular\/core \(free text allowed\)\n +evidence: shop:package\.json:36/);
   await session.close();
 });
 
@@ -3041,7 +3041,7 @@ test("workspace impact text names an unknown contributing read beside independen
   const { session } = await setup({ workspaceOfChange: async () => ({ ok: true, value: { fact } }) });
   for (const detail of ["summary", "details"] as const) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE, mode: detail }));
-    assert.match(text, /shop: partial[\s\S]*trigger: unknown \(index-unavailable\)/);
+    assert.match(text, /repository shop:\n {2}partial[\s\S]*trigger: unknown \(index-unavailable\)/);
     assert.match(text, /not-exported/);
     if (detail === "details") assert.match(text, /src\/omitted\.ts/);
   }
@@ -3186,8 +3186,8 @@ test("workspace details preserve same-path ownership and snapshots without unsup
   const { session } = await setup({ workspaceOfChange: async () => ({ ok: true, value: { fact } }) });
   try {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE, mode: "details" }));
-    assert.match(text, /shop@a{40}/);
-    assert.match(text, /shop-web@c{40}/);
+    assert.match(text, /snapshot: shop @ a{40}/);
+    assert.match(text, /snapshot: shop-web @ c{40}/);
     assert.match(text, /shop:[\s\S]*src\/shared\.ts[\s\S]*shop\.seed/);
     assert.match(text, /shop-web:[\s\S]*src\/shared\.ts[\s\S]*shop-web\.seed/);
     assert.match(text, /choose the recorded owner with repo/);

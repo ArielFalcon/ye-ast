@@ -37,7 +37,7 @@ test("local and workspace rows expose exact owners and public cut positions", ()
   assert.ok(ws.includes('"owner":{"kind":"section","repo":"shop"},"module"'));
   assert.ok(ws.includes('"owner":{"kind":"section","repo":"shop"},"cutIndex":0'));
   assert.equal(ws.includes('"kind":"read"'), false);
-  assert.ok(ws.includes('[linkId "actual-id"]'));
+  assert.ok(ws.includes('linkId "actual-id"'));
 });
 
 test("shared cut coordinates retain each repository owner, and a read under it adds none", () => {
@@ -480,8 +480,9 @@ test("a call site the join linked through a path stated after an undecided base 
 
   const lines = renderWorkspaceImpact(fact).split("\n");
 
-  assert.ok(lines.some((line) => line.includes("src/api.ts:4") && line.includes("POST /api/orders") && line.includes(BASE_UNDECIDED) && !line.includes("-> unknown")));
-  assert.ok(lines.some((line) => line.includes("src/api.ts:9") && line.endsWith("-> unknown")));
+  assert.ok(lines.some(line => line.includes("src/api.ts")));
+  assert.ok(lines.some((line) => /^\s*4 /.test(line) && line.includes("POST /api/orders") && line.includes(BASE_UNDECIDED) && !line.includes("-> unknown")));
+  assert.ok(lines.some((line) => /^\s*9 /.test(line) && line.endsWith("-> unknown")));
 });
 
 test("the access source note appears once under the entrypoint heading for two routes", () => {

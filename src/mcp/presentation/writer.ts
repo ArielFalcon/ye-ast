@@ -24,6 +24,13 @@ const ROLE_ORDER: readonly SectionRole[] = ["answer", "completeness", "context"]
 const indent = (level: number) => "  ".repeat(level);
 const fileKey = (place: Place) => `${place.repo ?? ""}\0${place.path}\0${place.origin ?? ""}`;
 const placeKey = (place: Place) => `${fileKey(place)}\0${place.line ?? ""}\0${place.column ?? ""}\0${place.endLine ?? ""}\0${place.via ?? ""}\0${place.confidence ?? ""}`;
+const locationOf = (place: Place): Place => { const { via: _via, confidence: _confidence, ...location } = place; return location; };
+const evidenceOf = (row: Row): readonly Place[] => {
+  const evidence = row.evidence ?? [];
+  const place = row.place;
+  if (place === undefined || (place.via === undefined && place.confidence === undefined) || evidence.some(item => placeKey(item) === placeKey(place))) return evidence;
+  return [place, ...evidence];
+};
 const annotationText = (place: Place) => `${place.via === undefined ? "" : ` via ${place.via}`}${place.confidence === undefined ? "" : ` confidence ${place.confidence}`}`;
 const spanText = (place: Place) => place.line === undefined ? "" : `${place.line}${place.column === undefined ? "" : `:${place.column}`}${place.endLine === undefined ? "" : `-${place.endLine}`}`;
 const fileText = (place: Place) => `${place.origin === undefined ? "" : `@${place.origin} `}${place.repo === undefined ? "" : `${place.repo}:`}${place.path}`;
@@ -96,16 +103,16 @@ function countedCauses(section: Section): Rendered {
 function sequence(rows: readonly Row[], level: number, context: Context, group?: string): string[] {
   const blocks = rows.map((row) => block(row, level, context, group));
   if (context.mode === "summary") return blocks.flatMap(({ head, rest }) => [head, ...rest]);
-  const sharing = shareExactContext(rows, (row) => row.evidence ?? []);
+  const sharing = shareExactContext(rows, evidenceOf);
   const lines: string[] = [];
   for (let start = 0; start < rows.length;) {
     let end = start + 1;
     while (end < rows.length && sharing.rows[end]!.contextIndex === sharing.rows[start]!.contextIndex) end++;
     const run = rows.slice(start, end);
-    const literal = run.flatMap((row, offset) => [blocks[start + offset]!.head, ...evidenceLines(row.evidence, row.place, level + 1), ...blocks[start + offset]!.rest]);
-    const evidenceKeys = new Set((run[0]!.evidence ?? []).map(placeKey));
-    const shareable = run.length > 1 && run.every((row) => row.place === undefined || !evidenceKeys.has(placeKey(row.place)));
-    const shared = [...run.flatMap((_, offset) => [blocks[start + offset]!.head, ...blocks[start + offset]!.rest]), ...evidenceLines(run[0]!.evidence, undefined, level + 1)];
+    const literal = run.flatMap((row, offset) => [blocks[start + offset]!.head, ...evidenceLines(evidenceOf(row), row.place, level + 1), ...blocks[start + offset]!.rest]);
+    const evidenceKeys = new Set(evidenceOf(run[0]!).map(placeKey));
+    const shareable = run.length > 1 && run.every((row) => row.place === undefined || !evidenceKeys.has(placeKey(locationOf(row.place))));
+    const shared = [...run.flatMap((_, offset) => [blocks[start + offset]!.head, ...blocks[start + offset]!.rest]), ...evidenceLines(evidenceOf(run[0]!), undefined, level + 1)];
     lines.push(...(shareable && preferShorterText(literal.join("\n"), shared.join("\n")) !== literal.join("\n") ? shared : literal));
     start = end;
   }
@@ -115,7 +122,7 @@ function sequence(rows: readonly Row[], level: number, context: Context, group?:
 function block(row: Row, level: number, context: Context, group?: string): { head: string; rest: string[] } {
   context.printed.push({ section: context.section.id, key: row.key });
   const place = placeText(row.place, context, group);
-  const own = row.place === undefined ? [] : (row.evidence ?? []).filter((evidence) => placeKey(evidence) !== placeKey(row.place!));
+  const own = evidenceOf(row).filter((evidence) => row.place === undefined || placeKey(evidence) !== placeKey(locationOf(row.place)));
   const facts = [
     ...(row.qualifiers ?? []).map(({ name, value }) => value === undefined ? name : `${name} ${value}`),
     ...(context.mode === "summary" && own.length > 0 ? [plural(own.length, "place")] : []),
@@ -138,9 +145,10 @@ function placeText(place: Place | undefined, context: Context, group: string | u
 
 /** The evidence places that say something the row's own place does not; the row's own file is stated as lines. */
 function evidenceLines(evidence: readonly Place[] | undefined, owner: Place | undefined, level: number): string[] {
-  const news = (evidence ?? []).filter((place) => owner === undefined || placeKey(place) !== placeKey(owner));
+  const own = owner === undefined ? undefined : locationOf(owner);
+  const news = (evidence ?? []).filter((place) => own === undefined || placeKey(place) !== placeKey(own));
   if (news.length === 0) return [];
-  const ownFile = owner === undefined ? undefined : fileKey(owner);
+  const ownFile = own === undefined ? undefined : fileKey(own);
   const items = [...Map.groupBy(news, (place) => `${fileKey(place)}\0${annotationText(place)}`)].flatMap(([, inFile]) => {
     const annotation = annotationText(inFile[0]!);
     return fileKey(inFile[0]!) === ownFile

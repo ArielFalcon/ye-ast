@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
+import { linkIdentity } from "../../core/domain/topology/link.ts";
 import { renderImpact, renderWorkspaceImpact } from "../render.ts";
 import { expandFull } from "../full-projection.testing.ts";
 import { projectFull, type Json } from "../full-projection.ts";
@@ -18,7 +20,8 @@ for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const legacy = IMPACT_LEGACY[name]!;
   test(`impact migration ${name}: legacy identities survive, summary is within details, deterministic`, () => {
     const movedToDetails = new Set([...legacy.summary.filter((token) => token.startsWith("cut ") || token.startsWith("anchor ")), ...(fact.status === "unknown" ? [] : fact.value.symbols.flatMap((symbol) => symbol.via?.substitutes?.map((substitute) => `place ${substitute.at.file}:${substitute.at.line}`) ?? []))]);
-    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails });
+    const comparable = { summary: texts.summary.replace(/@(?:base|head) /g, ""), details: texts.details.replace(/@(?:base|head) /g, "") };
+    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], comparable, { movedToDetails });
     assertSummaryWithinDetails(presentation);
     assert.ok(Buffer.byteLength(texts.details) >= Buffer.byteLength(texts.summary));
     assert.equal(write(structuredClone(presentation), "details").text, texts.details);
@@ -88,8 +91,17 @@ test("workspace row identities resolve to each owner's full projection", () => {
     const presentation = presentWorkspace(fact);
     assertSummaryWithinDetails(presentation);
     assertRowsResolve(presentation, (sectionId, key) => {
+      if (sectionId === "value.trigger") return key === canonicalJson(answer.value.trigger);
+      if (sectionId === "value.workspace.gateways") return answer.value.workspace.gateways.some(item => key === canonicalJson(item));
+      if (sectionId === "value.workspace.unmatchedGateways") return answer.value.workspace.unmatchedGateways.some(item => key === canonicalJson(item));
+      if (sectionId === "value.workspace.unserved") return answer.value.workspace.unserved.includes(key);
+      if (sectionId === "value.links") return answer.value.links.some(({ link, operations }) => {
+        const identity = linkIdentity(link);
+        return key === identity || key === `${identity}\0handler` || (operations ?? []).some(operation => key === `${identity}\0operation\0${canonicalJson(operation)}`);
+      });
       if (sectionId === "cuts") return resolver({ ...fact, value: { seeds: [], symbols: [], entrypoints: [], cost: { expansionsUsed: 0 } } })(sectionId, key);
       for (const [repo, section] of Object.entries(answer.value.sections)) {
+        if (sectionId === `value.sections.${repo}`) return key === repo;
         if (section.status === "unknown") continue;
         if (sectionId === `value.sections.${repo}.cuts`) return resolver({ ...section, value: section.value.impact ?? { seeds: [], symbols: [], entrypoints: [], cost: { expansionsUsed: 0 } } })("cuts", key);
         const prefix = `value.sections.${repo}.value.impact`;

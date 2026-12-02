@@ -5,7 +5,7 @@ import type { WorkspaceValue } from "../../../core/ports/workspace-queries.port.
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { dependencyDiagnosticText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
-import { callSiteRow, cutSection, nameRow, linkRow, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
+import { callSiteRow, cutSection, nameRow, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 function candidateRow(candidate: Value["candidates"][number], value: Value): Row {
@@ -40,11 +40,7 @@ export function present(fact: Fact<Value>): Presentation {
       });
       sections.push({ id: `value.sections.${repo}.value.names`, title: `outward names in ${repo}`, role: "context", layout: "list", numbered: true, rows });
       sections.push({ id: `value.sections.${repo}.value.unresolved`, title: `unresolved call sites in ${repo}`, role: "context", layout: "by-file", rows: [...section.value.unresolved].sort(compareUnresolvedCallSites).map(site => callSiteRow(site, repo)) });
-      const inherited: Row[] = (section.value.inherited ?? []).map(gap => ({
-        key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]), place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
-        qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
-        childrenAreAnswer: true, children: gap.callers.map(caller => callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo)),
-      }));
+      const inherited = (section.value.inherited ?? []).map(gap => inheritedGapRow(gap, repo));
       sections.push({ id: `value.sections.${repo}.value.inherited`, title: `inherited gaps in ${repo}`, role: "context", layout: "by-file", rows: inherited });
       if (section.status === "partial") {
         const cuts = cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`);

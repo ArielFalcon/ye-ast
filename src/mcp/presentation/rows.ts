@@ -1,3 +1,4 @@
+import type { ChangedContract } from "../../core/domain/impact/changed-contracts.ts";
 import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
 import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
@@ -7,7 +8,7 @@ import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
 import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
-import type { UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
+import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
 import { linkIdentity, type Link, type UnlinkedCallSite } from "../../core/domain/topology/link.ts";
 import type { OutwardName } from "../../core/domain/topology/outward-name.ts";
 import type { TraceStep } from "../../core/domain/trace/trace-fact.ts";
@@ -199,7 +200,6 @@ export function nameRow(source: OutwardName | Decision, repo?: string): Row {
     evidence,
     qualifiers: [
       ...(repo === undefined ? [] : [{ name: "repository", value: repo }]),
-      ...(evidence.length === 0 ? [] : [{ name: evidence.length === 1 ? "1 place" : `${evidence.length} places` }]),
       ...(decision === undefined ? [] : [...(decision.required ? [{ name: "required" }] : []), ...(decision.allowsFreeText ? [{ name: "free text allowed" }] : [])]),
     ],
     ...(decision === undefined ? {} : { childrenAreAnswer: true, children: decision.options.map(option => ({
@@ -210,6 +210,20 @@ export function nameRow(source: OutwardName | Decision, repo?: string): Row {
   };
 }
 
+export function changedContractRow(change: Omit<ChangedContract, "handlers">, repo?: string, sameSnapshot = false): Row {
+  return {
+    key: [change.document, change.line, change.method, change.path].join("\0"),
+    place: { ...(repo === undefined ? {} : { repo }), path: change.document, line: change.line, origin: change.change === "removed" && !sameSnapshot ? "base" : "head" },
+    label: `${change.change} ${change.method} ${change.path}${change.operationId === undefined ? "" : ` (${change.operationId})`}${change.parts === undefined ? "" : ` ${change.parts.join(" and ")}`}`,
+  };
+}
+
+export function propagatedEvidence(repo: string, places: readonly PropagatedPlace[] | undefined): Place[] {
+  return (places ?? []).map(place => ({ repo, path: place.file, line: place.line, column: place.column, via: place.kind }));
+}
+
+export const BASE_UNDECIDED = "base URL undecided";
+
 export function linkRow(link: Link): Row {
   const key = linkIdentity(link);
   const drift = driftText(link.drift);
@@ -217,10 +231,10 @@ export function linkRow(link: Link): Row {
     key, tier: 0,
     place: { repo: link.from.repo, path: link.from.file, line: link.from.line, ...(link.from.column === undefined ? {} : { column: link.from.column }) },
     label: `${link.from.symbol} -> ${link.to.repo} ${link.to.name}`,
-    qualifiers: [{ name: link.transport }, { name: link.basis }, ...(link.confidence < 1 ? [{ name: "confidence", value: String(link.confidence) }] : []), ...(link.profiles === undefined ? [] : [{ name: "under", value: link.profiles.join(", ") }]), ...(link.authority === undefined ? [] : [{ name: "base URL undecided" }]), ...(drift === "" ? [] : [{ name: drift }])],
+    qualifiers: [{ name: link.transport }, { name: link.basis }, ...(link.confidence < 1 ? [{ name: "confidence", value: String(link.confidence) }] : []), ...(link.profiles === undefined ? [] : [{ name: "under", value: link.profiles.join(", ") }]), ...(link.authority === undefined ? [] : [{ name: BASE_UNDECIDED }]), ...(drift === "" ? [] : [{ name: drift }])],
     childrenAreAnswer: true,
     children: [{ key: `${key}\0handler`, place: { ...link.to.handler, repo: link.to.repo }, label: `-> ${link.to.handler.symbol}` }],
-    evidence: (link.propagatedThrough ?? []).map(place => ({ repo: link.from.repo, path: place.file, line: place.line, via: place.kind })),
+    evidence: propagatedEvidence(link.from.repo, link.propagatedThrough),
   };
 }
 
@@ -230,7 +244,7 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
     place: { repo: site.from.repo, path: site.from.file, line: site.from.line, ...(site.from.column === undefined ? {} : { column: site.from.column }) },
     label: `${site.from.symbol} ${site.transport}${site.method === undefined ? "" : ` ${site.method}`} ${site.name}: ${site.outcome}`,
     qualifiers: [...(site.repos === undefined ? [] : [{ name: "repositories", value: site.repos.join(", ") }]), ...(site.routes === undefined ? [] : [{ name: "routes", value: site.routes.join(", ") }])],
-    evidence: (site.propagatedThrough ?? []).map(place => ({ repo: site.from.repo, path: place.file, line: place.line, via: place.kind })),
+    evidence: propagatedEvidence(site.from.repo, site.propagatedThrough),
   };
   return {
     key: canonicalJson([repo, site.path, site.line, site.column, site.symbol, site.transport, site.reason, site.diagnostic]),
@@ -241,9 +255,18 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
   };
 }
 
-export function repositorySourceLine(source: WorkspaceSource): string {
+export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
+  return {
+    key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]),
+    place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
+    qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
+    childrenAreAnswer: true, children: gap.callers.map(caller => callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo)),
+  };
+}
+
+export function repositorySourceLine(source: WorkspaceSource, reposArgument: "repos" | "workspace.repos" = "repos"): string {
   const label = { request: "the request", persisted: `${FIXED_LAYER_DIRECTORY}/${WORKSPACE_MANIFEST_FILE}`, none: "nothing: this answer covers the bound repository alone" }[source];
-  return `repositories declared by: ${label}${source === "none" ? " (pass repos, or persist a declaration with ye-ast init --workspace)" : ""}`;
+  return `repositories declared by: ${label}${source === "none" ? ` (pass ${reposArgument}, or persist a declaration with ye-ast init --workspace)` : ""}`;
 }
 
 function cutCausePlaces(causes: readonly string[]): { evidence: Place[]; unplaced: string[]; summary: string } {

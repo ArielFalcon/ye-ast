@@ -199,3 +199,15 @@ test("evidence at different columns and a line-only place remain distinct", () =
   assert.match(details, /15:9 label-call/);
   assert.match(details, /evidence: :15:11, :15(?:\n|$)/);
 });
+
+test("annotations on a row's own place remain evidence and are not duplicated", () => {
+  const place: Place = { path: "src/client.ts", line: 15, column: 9, via: "typed", confidence: 0.7 };
+  const render = (evidence: readonly Place[]) => write(base([answer([row("call", place, { evidence })])]), "details").text;
+  const implicit = render([]);
+  assert.match(implicit, /15:9 label-call/);
+  assert.match(implicit, /evidence: :15:9 via typed confidence 0\.7/);
+  assert.equal(occurrences(implicit, "via typed"), 1);
+  assert.equal(render([place]), implicit);
+  assert.match(write(base([answer([row("call", place)])]), "summary").text, /1 place/);
+  assert.match(write(base([answer([row("unplaced", undefined, { evidence: [place] })])]), "summary").text, /1 place/);
+});

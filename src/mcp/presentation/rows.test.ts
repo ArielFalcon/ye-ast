@@ -104,3 +104,15 @@ test("call-site rows retain the precise call column", async () => {
   assert.match(text, /src\/client\.ts:15:9/);
   assert.match(text, /:15:11/);
 });
+
+test("propagated evidence preserves distinct columns for links and unlinked calls", async () => {
+  const { write } = await import("./writer.ts");
+  const from = { repo: "web", file: "src/client.ts", line: 15, symbol: "load" };
+  const propagatedThrough = [{ kind: "body" as const, file: "src/chain.ts", line: 9, column: 4 }, { kind: "body" as const, file: "src/chain.ts", line: 9, column: 17 }];
+  const link = { id: "link", from, to: { repo: "api", kind: "http-route", name: "GET /x", handler: { path: "Controller.java", line: 3, symbol: "get" } }, transport: "http", basis: "exact", confidence: 1, propagatedThrough } as const;
+  const unlinked = { from, transport: "http", outcome: "unmatched", name: "/x", propagatedThrough } as const;
+  for (const row of [linkRow(link), callSiteRow(unlinked)]) {
+    const text = write({ status: [], snapshots: [], sections: [{ id: "value", title: "calls", role: "answer", layout: "list", rows: [row] }] }, "details").text;
+    assert.match(text, /src\/chain\.ts:9:4,9:17 via body/);
+  }
+});

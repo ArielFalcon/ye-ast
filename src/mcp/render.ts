@@ -1,31 +1,20 @@
-import { dependencyDiagnosticText, driftText, statedRequestText, unresolvedLabel } from "./presentation.ts";
-import { canSelect, categoryRecovery, literalSelection, sharedLookup } from "./presentation-guidance.ts";
+import { canSelect, literalSelection, sharedLookup } from "./presentation-guidance.ts";
 import type { ImpactOwner } from "./select-evidence.ts";
 import type { CutOwner } from "../core/domain/composition/source-read.ts";
-import { evidenceText, cutsByKind, cutReasonText, cutRowLabel, type StatusContext } from "./presentation-context.ts";
 import type { RenderDetail, RenderContext } from "./presentation.ts";
-import type { Handler } from "../core/domain/entrypoints/http-route.ts";
-import type { ChangedContract } from "../core/domain/impact/changed-contracts.ts";
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { ImportedFile, ImportersValue } from "../core/domain/impact/importers-fact.ts";
 import type { OutlineValue } from "../core/domain/outline/outline-fact.ts";
-import type { IssuingPlace, TraceLinked, TraceValue } from "../core/domain/trace/trace-fact.ts";
+import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { EntrypointMap } from "../core/domain/map/entrypoint-map.ts";
 import type { ConsequencesValue } from "../core/domain/contracts/consequence-fact.ts";
-import { compareText } from "../core/domain/shared/code-node.ts";
 import type { Cut, Fact, SnapshotRef, WalkBounds } from "../core/domain/shared/fact.ts";
 import type { LiveStaleNotice } from "../core/ports/live-queries.port.ts";
 import type { WorkspaceRefresh, WorkspaceValue } from "../core/ports/workspace-queries.port.ts";
 import type { DecisionValue } from "../core/ports/decision-queries.port.ts";
-import { compareUnresolvedCallSites, httpTargetOf, inheritedCallerCount, statedRequestsOf, type CallSite, type InheritedCaller, type InheritedGap, type UnresolvedCallSite } from "../core/domain/topology/call-site.ts";
-import type { ImpactedLink, Link } from "../core/domain/topology/link.ts";
 import type { RepositoryResolution } from "../core/domain/topology/remote-snapshot.ts";
-import type { RepoImpact, WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
-import type { WorkspaceSource } from "../core/ports/workspace-repos.port.ts";
-import { FIXED_LAYER_DIRECTORY } from "../core/ports/fixed-layer-store.port.ts";
-import { WORKSPACE_MANIFEST_FILE } from "../core/ports/workspace-defaults.port.ts";
+import type { WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import { blockBytes as size } from "./presentation-sharing.ts";
-import { LISTED_ITEMS } from "./render-budget.ts";
 import { present as presentTrace } from "./presentation/families/trace.ts";
 import { present as presentOutline } from "./presentation/families/outline.ts";
 import { present as presentImporters } from "./presentation/families/importers.ts";
@@ -36,184 +25,12 @@ import { write } from "./presentation/writer.ts";
 import { present as presentImpact, presentWorkspace as presentWorkspaceImpact } from "./presentation/families/impact.ts";
 import { present as presentConsequences, ROOT_PATH_TEXT } from "./presentation/families/consequences.ts";
 export { ROOT_PATH_TEXT };
-
-const NONE = "  (none)";
 const ROW_NUMBER_NOTE = "select entrypoint-evidence: findingIndex is the row number";
 const GUARD_NOTE = "Only each route's own guards are recorded; inherited or runtime restrictions are not established here.";
 const DECISIONS_HINT = "ye_ast_decisions lists the declarations that would resolve these gaps, with evidence-backed options.";
-const CUTS = "cuts:";
-
-/** What each source of the repositories in force is called in the text; `none` says what the answer then covers. */
-const SOURCE_TEXT: Readonly<Record<WorkspaceSource, string>> = {
-  request: "the request",
-  persisted: `${FIXED_LAYER_DIRECTORY}/${WORKSPACE_MANIFEST_FILE}`,
-  none: "nothing: this answer covers the bound repository alone",
-};
-
-/** The line that says where the repositories the answer worked over came from, so one repository is never read as all of them. */
-function sourceLine(source: WorkspaceSource, reposArgument: "repos" | "workspace.repos" = "workspace.repos"): string {
-  const recovery = source === "none" ? ` (pass ${reposArgument}, or persist a declaration with ye-ast init --workspace)` : "";
-  return `repositories declared by: ${SOURCE_TEXT[source]}${recovery}`;
-}
-
-/** A place: its line, and the last line when the declaration spans more than one. */
-function spanText(line: number, endLine?: number): string {
-  return endLine === undefined ? `${line}` : `${line}-${endLine}`;
-}
-
-function placeText(path: string, line: number, endLine?: number): string {
-  return `${path}:${spanText(line, endLine)}`;
-}
 
 function cutsOf(fact: Fact<unknown>): readonly Cut[] {
   return fact.status === "partial" ? fact.cuts : [];
-}
-
-/** The reason of the repository section a name holds when that section is unknown. */
-function unknownSectionIn(sections: Readonly<Record<string, Fact<unknown>>>): NonNullable<StatusContext["unknownSection"]> {
-  return (name) => {
-    const section = Object.hasOwn(sections, name) ? sections[name] : undefined;
-    return section?.status === "unknown" ? section.reason : undefined;
-  };
-}
-
-/** The first `:<line>` followed by a space or the end closes the path, as `placeAt` builds the place; the rest is its reason. */
-const PLACE = /^(.*?):(\d+)(?: (.*))?$/s;
-
-/** A `Cut.at` place read back into its parts; an entry that is no place is a file with no line and no reason. */
-function placeOf(place: string): { file: string; line: string; reason: string } {
-  const [, file = place, line = "", reason = ""] = PLACE.exec(place) ?? [];
-  return { file, line, reason };
-}
-
-/** A place after its file: the line, and the reason it could not be read when it carries one. */
-function placeRest({ line, reason }: ReturnType<typeof placeOf>): string {
-  return reason === "" ? line : `${line} (${reason})`;
-}
-
-/** The places of an `unresolved-link` cut: the ones in the anchor's own file as line numbers, the rest as path:line. */
-function cutPlaces(cut: Cut): string {
-  const [anchor, ...places] = cut.at;
-  if (cut.kind !== "unresolved-link" || anchor === undefined || places.length === 0) return cut.at.join(", ");
-  const file = anchor.includes("::") ? anchor.slice(0, anchor.indexOf("::")) : anchor;
-  const here = places.map(placeOf).filter((place) => place.file === file && place.line !== "").map(placeRest);
-  const elsewhere = places.filter((place) => { const parsed = placeOf(place); return parsed.file !== file || parsed.line === ""; });
-  const lines = here.length === 0 ? [] : [`${here.length === 1 ? "line" : "lines"} ${here.join(", ")}`];
-  return `${anchor}: ${[...lines, ...groupedPlaces(elsewhere)].join(", ")}`;
-}
-
-/** The places grouped under their file, so a path repeated by every place is printed once and no place is dropped. */
-function groupedPlaces(places: readonly string[]): string[] {
-  const byFile = new Map<string, string[]>();
-  for (const place of places) {
-    const { file, line, reason } = placeOf(place);
-    const key = reason === "" ? file : `${file} (${reason})`;
-    byFile.set(key, [...(byFile.get(key) ?? []), line].filter((part) => part !== ""));
-  }
-  return [...byFile].map(([head, lines]) => (lines.length === 0 ? head : lines.length === 1 ? `${head}:${lines[0]}` : `${head}: ${lines.join(", ")}`));
-}
-
-/** One cut row; details name why the cut exists. */
-function cutLine(cut: Cut, detail: RenderDetail): string {
-  return `  ${detail === "details" ? cutRowLabel(cut) : cut.kind} at ${cutPlaces(cut)}${cut.limit === undefined ? "" : ` (limit ${cut.limit})`}`;
-}
-
-/** The single-path cuts of one kind on one line: their limit only when all of them share it. */
-function singlePathLine(kind: string, cuts: readonly Cut[]): string {
-  const sorted = [...cuts].toSorted((a, b) => compareText(a.at[0] ?? "", b.at[0] ?? "") || (a.limit ?? 0) - (b.limit ?? 0));
-  const limits = new Set(cuts.map((cut) => cut.limit));
-  const [shared] = limits;
-  const listed =
-    limits.size === 1
-      ? `${sorted.map((cut) => cut.at[0]).join(", ")}${shared === undefined ? "" : ` (limit ${shared})`}`
-      : sorted.map((cut) => `${cut.at[0]}${cut.limit === undefined ? "" : ` (limit ${cut.limit})`}`).join(", ");
-  return `  ${kind} (${cuts.length}): ${listed}`;
-}
-
-/** The files the places of a cut sit in, without their lines: a place is `path:line`, a reason following a space. */
-function placeFiles(cut: Cut): string {
-  const files = new Set<string>();
-  for (const place of cut.at.slice(1)) files.add(placeOf(place).file);
-  return [...files].sort(compareText).join(", ");
-}
-
-/** The references a file-led cut could not settle, as written, sorted and deduplicated: the reader settles each one by
- * reading it, without opening the file. */
-function placeReasons(cut: Cut): string[] {
-  const reasons = new Set<string>();
-  for (const place of cut.at.slice(1)) {
-    const { reason } = placeOf(place);
-    if (reason !== "") reasons.add(reason);
-  }
-  return [...reasons].sort(compareText);
-}
-
-/** Where the property a `reassignable` cut's calls run may have been replaced, from its cause. */
-function reassignedAt(cuts: readonly Cut[]): string {
-  const places = new Set(cuts.flatMap((cut) => (cut.reason === "reassignable" ? (cut.cause ?? []).map((cause) => { const place = placeOf(cause); return `${place.file}:${place.line}`; }) : [])));
-  return places.size === 0 ? "" : `; may have been reassigned at ${[...places].sort(compareText).join(", ")}`;
-}
-
-/** The declarations an unresolved reference could not be settled to, under the file that holds them, each with the files
- * its references sit in. A file that leads a cut of its own names the references it holds, and a declaration whose places
- * are exactly those of another points at it instead of printing them a second time. */
-function unresolvedDeclarations(cuts: readonly Cut[]): string[] {
-  const whole = new Map<string, string[]>();
-  const entries: { file: string; name: string; files: string; places: string }[] = [];
-  for (const cut of cuts) {
-    const anchor = cut.at[0] ?? "";
-    const settled = anchor.indexOf("::");
-    if (settled === -1) whole.set(anchor, [...new Set([...(whole.get(anchor) ?? []), ...placeReasons(cut)])]);
-    else entries.push({ file: anchor.slice(0, settled), name: anchor.slice(settled + 2), files: placeFiles(cut), places: JSON.stringify([...new Set(cut.at.slice(1))].sort(compareText)) });
-  }
-  entries.sort((a, b) => compareText(a.file, b.file) || compareText(a.name, b.name));
-  const canonical = new Map<string, { file: string; name: string }>();
-  for (const entry of entries) if (entry.files !== "" && !canonical.has(entry.places)) canonical.set(entry.places, { file: entry.file, name: entry.name });
-  const byFile = new Map<string, string[]>();
-  for (const entry of entries) {
-    const first = canonical.get(entry.places);
-    const same = first !== undefined && (first.file !== entry.file || first.name !== entry.name);
-    const line =
-      entry.files === "" ? entry.name
-      : !same ? `${entry.name}: ${entry.files}`
-      : `${entry.name} (same places as ${first.file === entry.file ? first.name : `${first.file}::${first.name}`})`;
-    byFile.set(entry.file, [...(byFile.get(entry.file) ?? []), line]);
-  }
-  const references = cuts.reduce((total, cut) => total + Math.max(0, cut.at.length - 1), 0);
-  const files = [...new Set([...whole.keys(), ...byFile.keys()])].sort(compareText);
-  const named = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-  const settled = [whole.size === 0 ? undefined : named(whole.size, "file", "files"), entries.length === 0 ? undefined : named(entries.length, "declaration", "declarations")].filter((part) => part !== undefined);
-  return [
-    `  unresolved-link (${settled.join(", ")}, ${named(references, "reference", "references")}; mode "details" lists every place):`,
-    ...files.flatMap((file) => {
-      const named = whole.get(file);
-      return [
-        named === undefined || named.length === 0 ? `    ${file}` : `    ${file}: ${named.join(", ")}`,
-        ...(named !== undefined && named.length === 0 ? ["      (the file itself)"] : []),
-        ...(byFile.get(file) ?? []).map((line) => `      ${line}`),
-      ];
-    }),
-  ];
-}
-
-/** Every cut once: those that name a single path grouped per kind with every path listed, the rest one line each. Under
- * a summary, an unresolved link keeps only what it could not settle to. */
-function dependencyCutLines(cuts: readonly Cut[], detail: RenderDetail): string[] {
-  return cuts.flatMap((cut) => cut.dependency === undefined ? [] : [`  ${dependencyDiagnosticText(cut.dependency)}${detail === "details" ? ` at ${cutPlaces(cut)}` : ""}`]);
-}
-
-/** Cuts, grouped once by kind; a single-path kind puts all its paths on one line (many skipped files are one fact). In
- * a summary, an unresolved link keeps only what it could not settle to. */
-function cutLines(cuts: readonly Cut[], detail: RenderDetail): string[] {
-  const dependencies = dependencyCutLines(cuts, detail);
-  if (dependencies.length > 0) return [...dependencies, ...cutLines(cuts.filter((cut) => cut.dependency === undefined), detail)];
-  return cutsByKind(cuts).flatMap(([kind, ofKind]) => {
-    if (kind === "unresolved-link" && detail !== "details") return unresolvedDeclarations(ofKind);
-    const single = ofKind.filter((cut) => cut.at.length === 1);
-    const rest = ofKind.filter((cut) => cut.at.length > 1).toSorted((a, b) => compareText(a.at.join("\0"), b.at.join("\0")));
-    const singles = detail === "details" ? [...Map.groupBy(single, cutRowLabel)].toSorted(([a], [b]) => compareText(a, b)) : single.length === 0 ? [] : [[kind, single] as const];
-    return [...singles.map(([label, cuts]) => singlePathLine(label, cuts)), ...rest.map((cut) => cutLine(cut, detail))];
-  });
 }
 
 /** One selector template per cut owner; row indices always refer to the original array. */
@@ -244,18 +61,6 @@ function cutCoordinates(cuts: readonly Cut[], owner: CutOwner, detail: RenderDet
   return size(shared) < size(literal) ? shared : literal;
 }
 
-function cutsBlock(cuts: readonly Cut[], detail: RenderDetail = "summary"): string[] {
-  return cuts.length === 0 ? [] : [CUTS, ...cutLines(cuts, detail)];
-}
-
-function counted(label: string, items: readonly string[]): string {
-  return items.length === 0 ? `${label} (0):` : `${label} (${items.length}): ${items.join(", ")}`;
-}
-
-function handlerText(handler: Handler): string {
-  return `${placeText(handler.path, handler.line, handler.endLine)} ${handler.symbol}`;
-}
-
 export function renderEntrypointMap(fact: Fact<EntrypointMap>, detail: RenderDetail = "summary", context?: RenderContext): string {
   if (detail === "full") {
     if (fact.status === "unknown") return "Inspect reason and evidence; the result has no value.";
@@ -276,14 +81,6 @@ export function renderEntrypointMap(fact: Fact<EntrypointMap>, detail: RenderDet
   lines.push(...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...cutCoordinates(cutsOf(section), { kind: "entrypoints" }, detail, context));
   return lines.join("\n");
 }
-
-function changedContractText(change: Omit<ChangedContract, "handlers">): string {
-  const name = change.operationId === undefined ? "" : ` (${change.operationId})`;
-  const parts = change.parts === undefined ? "" : ` ${change.parts.join(" and ")}`;
-  return `${change.change} ${change.method} ${change.path}${name}${parts} at ${change.document}:${change.line}`;
-}
-
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 function literalHandlers(value: ImpactValue, owner: ImpactOwner, context?: RenderContext): boolean {
   const handler = value.entrypoints[0]?.handler;
   if (handler === undefined || !value.entrypoints.some((entrypoint) => /\s/.test(entrypoint.handler.symbol))) return false;
@@ -301,42 +98,6 @@ function impactGuidance(value: ImpactValue, owner: ImpactOwner, context?: Render
     ...(value.entrypoints.some((entrypoint) => entrypoint.seeds.length > 0) ? ["Origin indexes join seeds; an association is not a complete call chain."] : []),
     ...(owner.kind === "local" && context?.recovery?.status === "unavailable" ? [`Recovery unavailable (${context.recovery.reason}); recorded coordinates do not establish an executable replay.`] : []),
   ];
-}
-
-/**
- * The traversal bound a cut provably came from. Depth and hub cuts come only from symbol and module walks, and a walk
- * records its bounds in its own declared config, so a matching limit names the request's budget field. A caller-budget
- * cut may also come from an export, so it never names one; neither does any other kind.
- */
-function impactCuts(cuts: readonly Cut[], detail: RenderDetail): string[] {
-  if (cuts.length === 0) return [];
-  const dependencies = dependencyCutLines(cuts, detail);
-  if (dependencies.length > 0) return [CUTS, ...dependencies, ...impactCuts(cuts.filter((cut) => cut.dependency === undefined), detail).slice(1)];
-  const groups = cutsByKind(cuts);
-  if (detail === "summary") return [CUTS, ...groups.map(([kind, group]) => {
-    const limits = [...new Set(group.flatMap((cut) => cut.limit === undefined ? [] : [cut.limit]))].toSorted((a, b) => a - b);
-    return `  ${kind} (${group.length})${limits.length === 0 ? "" : `; ${limits.length === 1 ? "limit" : "limits"} ${limits.join(", ")}`}`;
-  }), '  cuts mark missing coverage; mode "details" locates their recorded anchors and answer.json lists every place; neither extends coverage'];
-  return [CUTS, ...groups.flatMap(([kind, group]) => {
-    if (kind !== "unresolved-link") return cutLines(group, "details");
-    const byFile = Map.groupBy(group, (cut) => (cut.at[0] ?? "").split("::")[0] ?? "");
-    return [`  ${kind} (${group.length}):`, ...[...byFile].toSorted(([a], [b]) => compareText(a, b)).flatMap(([file, inFile]) => [
-      `    ${file}`,
-      ...[...Map.groupBy(inFile, (cut) => cut.at[0] ?? "")].toSorted(([a], [b]) => compareText(a, b)).map(([anchor, records]) => {
-        const name = anchor.includes("::") ? anchor.slice(anchor.indexOf("::") + 2) : "(the file itself)";
-        const places = records.reduce((total, cut) => total + Math.max(0, cut.at.length - 1), 0);
-        const reasons = anchor.includes("::") ? [] : [...new Set(records.flatMap(placeReasons))].sort(compareText);
-        const limits = [...new Set(records.flatMap((cut) => cut.limit === undefined ? [] : [cut.limit]))].toSorted((a, b) => a - b);
-        const why = [...new Set(records.map(cutReasonText))].sort(compareText).join(", ");
-        return `      ${name}: ${records.length} ${records.length === 1 ? "cut" : "cuts"} (${why}), ${places} reference ${places === 1 ? "place" : "places"}${limits.length === 0 ? "" : `; limits ${limits.join(", ")}`}${reasons.length === 0 ? "" : `; ${reasons.join(", ")}`}${reassignedAt(records)}`;
-      }),
-    ])];
-  }), ...referencePlacesNote(cuts)];
-}
-
-/** Details list every place of the other kinds; only unresolved-link reference places are counted instead. */
-function referencePlacesNote(cuts: readonly Cut[]): string[] {
-  return cuts.some((cut) => cut.kind === "unresolved-link") ? ['  reference places counted; answer.json includes every place'] : [];
 }
 
 function walkBoundRemedies(cuts: readonly Cut[], walk: WalkBounds | undefined): string[] {
@@ -519,84 +280,17 @@ export function renderTrace(fact: Fact<TraceValue>, detail: RenderDetail = "summ
 }
 
 /** What a line says of a request whose path the snapshot states after a base URL it does not decide (ADR-0054). */
-export const BASE_UNDECIDED = "base URL undecided";
-
-/** One link as every answer lists it: its number, both ends, the basis and what the answer adds about how it was reached. */
-function linkLine(link: TraceLinked<Link>, number: number | undefined, reached = ""): string {
-  const confidence = link.confidence < 1 ? `, confidence ${link.confidence}` : "";
-  const profiles = link.profiles === undefined ? "" : `, under ${link.profiles.join(", ")}`;
-  const authority = link.authority === undefined ? "" : `, ${BASE_UNDECIDED}`;
-  const drift = driftText(link.drift);
-  return `  - ${number}. ${link.from.repo}:${placeText(link.from.file, link.from.line)} ${link.from.symbol} -> ${link.to.repo} ${link.to.name} -> ${handlerText(link.to.handler)} (${link.basis}${confidence}${profiles}${authority}${drift === "" ? "" : `, ${drift}`}${link.deferred === true ? ", runs later, if at all" : ""}${issuedText(link.issuedAt)}${reached})`;
-}
-
-/** The leaf calls a trace reached that issue a request the workspace sites at an outer caller. */
-function issuedText(leaves: readonly IssuingPlace[] | undefined): string {
-  return leaves === undefined ? "" : `, issued at ${leaves.map(({ file, line }) => placeText(file, line)).join(", ")}`;
-}
-
-function impactedLinkLine({ link, direction, reach, operations }: ImpactedLink, indexes: ReadonlyMap<string, number>): string {
-  const chain = reach.length === 0 ? "" : `; reach: ${reach.map((id) => indexes.get(id) ?? id).join(", ")}`;
-  return `${linkLine(link, indexes.get(link.id), `, ${direction}${chain}`)}${(operations ?? []).map((operation) => `; calls the operation ${changedContractText(operation)}`).join("")} [linkId ${JSON.stringify(link.id)}]`;
-}
-
-/** Whether an answer prints each link of a list, numbered, rather than counting them: the rule a candidate pointing into the list shares. */
-const linksListed = (links: readonly Link[], detail: RenderDetail): boolean => detail === "details" || links.length <= LISTED_ITEMS;
-
-function callSiteLine(site: CallSite): string {
-  const { target } = site;
-  const requests = statedRequestsOf(site).map(({ method, path }) => `${method} ${path}`);
-  const named = requests.length > 0 ? requests.join(", ") : target.status === "complete" && "destination" in target.value ? `${target.value.protocol} ${target.value.destination}` : "unknown";
-  return `      - ${placeText(site.file, site.line)} ${site.symbol} -> ${named}${requests.length > 0 && httpTargetOf(site) === undefined ? ` (${BASE_UNDECIDED})` : ""}`;
-}
-
-function callSiteBlock(label: string, sites: readonly CallSite[]): string[] {
-  return sites.length === 0 ? [] : [`    ${label} (${sites.length}):`, ...sites.map(callSiteLine)];
-}
-
-function unrelatedText({ unmatched, external, unresolved }: NonNullable<RepoImpact["unrelated"]>): string {
-  return [["unmatched", unmatched], ["external", external], ["unresolved", unresolved]].filter(([, count]) => count !== 0).map(([label, count]) => `${count} ${label}`).join(", ");
-}
-
-function repoImpactLines(repo: string, section: Fact<RepoImpact>, detail: RenderDetail, context?: RenderContext): string[] {
-  if (section.status === "unknown") return [`  ${repo}: unknown (${section.reason})`];
-  const { value } = section;
-  return [
-    `  ${repo}: ${section.status}`,
-    ...value.reads.flatMap(({ kind, fact }) => fact.status === "unknown" ? [`    ${kind}: unknown (${fact.reason})`] : []),
-    ...callSiteBlock("call sites that land in what the walk reached", value.callSites),
-    ...callSiteBlock("unmatched", value.unmatched),
-    ...callSiteBlock("external", value.external),
-    ...(value.unrelated === undefined ? [] : [`    not in this question: ${unrelatedText(value.unrelated)}; ye_ast_workspace lists them`]),
-    ...(value.unresolved.length === 0 ? [] : [`    unresolved call sites (${value.unresolved.length}):`, ...unresolvedListing(value.unresolved, detail).map((line) => `  ${line}`)]),
-    ...inheritedBlock(value.inherited ?? [], detail, "    "),
-  ];
-}
+export { BASE_UNDECIDED } from "./presentation/rows.ts";
 
 export function renderWorkspaceImpact(fact: Fact<WorkspaceImpactValue>, detail: RenderDetail = "summary", context?: RenderContext): string {
   if (detail === "full") return (fact.status === "unknown" ? unknownImpactGuide(fact, detail, context) : [...workspaceImpactGuide(fact, context), REQUEST_SITE_GUIDE]).join("\n");
   const literalOwners = new Set(fact.status === "unknown" ? [] : Object.entries(fact.value.sections).flatMap(([repo, section]) => section.status !== "unknown" && section.value.impact !== undefined && literalHandlers(section.value.impact, { kind: "section", repo }, context) ? [repo] : []));
   const presentation = presentWorkspaceImpact(fact, literalOwners);
-  const lines = [write({ ...presentation, sections: presentation.sections.filter((section) => section.role === "answer") }, detail).text];
+  const lines = [write(presentation, detail).text];
   if (fact.status === "unknown") return [...lines, ...unknownImpactGuide(fact, detail, context)].join("\n");
   const { value } = fact;
   if (context?.recovery?.status === "unavailable") lines.push(`Recovery unavailable (${context.recovery.reason}); recorded coordinates do not establish an executable replay.`);
-  lines.push(counted("repositories", value.repositorySnapshots.map(({ repo, snapshot }) => `${repo}@${snapshot.kind === "sha" ? snapshot.sha : snapshot.stateId}`)));
-  lines.push(sourceLine(value.workspace.source));
-  lines.push(`bound repository: ${value.trigger.repo}`);
-  lines.push(`gateway prefixes (${value.workspace.gateways.length}):`, ...value.workspace.gateways.map(({ prefix, repo, basis }) => `  - ${prefix} -> ${repo} (${basis})`));
   const stale = value.workspace.unmatchedGateways;
-  if (stale.length > 0) lines.push(`declared gateways that matched nothing (${stale.length}):`, ...stale.map(({ prefix, repo }) => `  - ${prefix} -> ${repo}`));
-
-  const linkIndexes = new Map(value.links.map(({ link }, index) => [link.id, index + 1]));
-  if (value.links.some(({ direction }) => direction === "downstream")) lines.push("Downstream links identify invoked destinations; a destination is not necessarily affected by the change.");
-  lines.push(`links across and inside repositories (${value.links.length}):${value.links.some(({ reach }) => reach.length > 0) ? " reach lists link numbers nearest to the change first" : ""}`, ...value.links.map((link) => impactedLinkLine(link, linkIndexes)));
-  lines.push("per repository:", ...value.workspace.repos.flatMap((repo) => (value.sections[repo] === undefined ? [] : repoImpactLines(repo, value.sections[repo] as Fact<RepoImpact>, detail, context))));
-  const unserved = counted("no local repository serves", value.workspace.unserved);
-  const unservedSummary = `no local repository serves (${value.workspace.unserved.length}): ${categoryRecovery({ answerJson: "includes all" })} names`;
-  lines.push(value.workspace.unserved.length > 0 && size([unservedSummary]) <= size([unserved]) ? unservedSummary : unserved);
-  const remainingText = write({ status: [], snapshots: [], sections: presentation.sections.filter((section) => section.role !== "answer") }, detail).text;
-  if (remainingText !== "") lines.push(remainingText);
   if (value.workspace.unserved.length > 0 || stale.length > 0) lines.push(DECISIONS_HINT);
   lines.push(...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...walkBoundRemedies(cutsOf(fact), fact.inputs.declaredConfig.walk));
   for (const repo of value.workspace.repos) {
@@ -637,61 +331,6 @@ export function renderRefresh(refresh: WorkspaceRefresh): string[] {
 }
 
 const REQUEST_SITE_GUIDE = "A wrapper request is sited at the call supplying its parameters; the stated request names the path written in code. For a suffix-only match, inspect the gateway prefix or server configuration that would declare the full path.";
-
-/** The unresolved call sites under the file that holds them, sorted, each with the request it writes when the code states it. */
-function unresolvedFiles(sites: readonly UnresolvedCallSite[], detail: RenderDetail): string[] {
-  const sorted = [...sites].toSorted(compareUnresolvedCallSites);
-  return [...Map.groupBy(sorted, (site) => site.path)].flatMap(([path, inFile]) => [
-    `    ${path}`,
-    ...[...Map.groupBy(inFile, (site) => `${site.reason}${site.diagnostic === undefined ? "" : `/${site.diagnostic.cause}`}${site.diagnostic?.source === undefined ? "" : ` source=${site.diagnostic.source}`}`)].flatMap(([reason, group]) => [
-      ...(detail === "details" ? [`      ${reason}:`] : []),
-      ...group.map((site) => unresolvedLine(site, detail)),
-    ]),
-  ]);
-}
-
-function unresolvedListing(sites: readonly UnresolvedCallSite[], detail: RenderDetail): string[] {
-  return [...unresolvedFiles(sites, detail), ...(sites.length === 0 ? [] : [`    ${REQUEST_SITE_GUIDE}`])];
-}
-
-function unresolvedLine(site: UnresolvedCallSite, detail: RenderDetail): string {
-  const through = site.via === undefined ? "" : `, through ${site.via}`;
-  const stated = site.stated === undefined ? "" : ` ${statedRequestText(site)}`;
-  const evidence = detail === "details" ? ` <- ${site.evidence.map(evidenceText).join(", ")}${site.diagnostic?.unreadableSources === undefined ? "" : `; unreadable libraries: ${site.diagnostic.unreadableSources.map(evidenceText).join(", ")}`}${site.diagnostic?.alternatives === undefined ? "" : `; chosen at run time, declared alternatives: ${site.diagnostic.alternatives.join(", ")}`}` : ` ${unresolvedLabel(site)}`;
-  return `      ${spanText(site.line, site.endLine)} ${site.symbol} (${site.transport}${through}${site.deferred === true ? ", deferred" : ""})${stated}${evidence}`;
-}
-
-function inheritedCallerLine({ path, line, endLine, symbol, stated, deferred, through }: InheritedCaller, transport: InheritedGap["transport"], detail: RenderDetail): string {
-  const request = stated === undefined ? "" : ` ${statedRequestText({ stated, transport, symbol })}`;
-  const via = detail === "details" && through !== undefined ? ` <- ${through.map(evidenceText).join(", ")}` : "";
-  return `${placeText(path, line, endLine)} ${symbol}${deferred === true ? " (deferred)" : ""}${request}${via}`;
-}
-
-/**
- * The gaps a repository's calls inherit, one entry per cause: the cause once, how many calls and files inherit it, and
- * the calls themselves in details (a summary lists those that state a request).
- */
-function inheritedBlock(gaps: readonly InheritedGap[], detail: RenderDetail, indent: string): string[] {
-  if (gaps.length === 0) return [];
-  const calls = inheritedCallerCount(gaps);
-  return [`${indent}inherited gaps (${calls} ${calls === 1 ? "call" : "calls"} from ${gaps.length} ${gaps.length === 1 ? "cause" : "causes"}):`, ...inheritedCauses(gaps, detail, `${indent}  `)];
-}
-
-function inheritedCauses(gaps: readonly InheritedGap[], detail: RenderDetail, indent: string): string[] {
-  const unlisted = detail !== "details" && gaps.some(({ callers }) => callers.some(({ stated }) => stated === undefined));
-  return [
-    ...gaps.flatMap((gap) => {
-      const files = new Set(gap.callers.map(({ path }) => path)).size;
-      const through = gap.via === undefined ? "" : `, through ${gap.via}`;
-      const listed = detail === "details" ? gap.callers : gap.callers.filter(({ stated }) => stated !== undefined);
-      return [
-        `${indent}${evidenceText(gap.causePlace)} ${unresolvedLabel(gap)} (${gap.transport}${through}): ${gap.callers.length} ${gap.callers.length === 1 ? "call" : "calls"} in ${files} ${files === 1 ? "file" : "files"}`,
-        ...listed.map((caller) => `${indent}  ${inheritedCallerLine(caller, gap.transport, detail)}`),
-      ];
-    }),
-    ...(unlisted ? [`${indent}calls not listed; ${categoryRecovery({ details: "lists every call", answerJson: "retains all recorded calls" })}`] : []),
-  ];
-}
 
 export function renderWorkspace(fact: Fact<Omit<WorkspaceValue, "repositories">>, detail: RenderDetail = "summary"): string {
   if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : "Match value.sections by repository and check each section status, reason and cuts; value.repositorySnapshots identifies each revision. Inspect value.candidates by name and repo for basis and evidence, value.unserved for unmatched names, value.undecidedBase for the names written only after an undecided base, value.links for the links between repositories, value.internalLinks for those inside one repository and value.unlinked for the call sites without one. " + REQUEST_SITE_GUIDE;

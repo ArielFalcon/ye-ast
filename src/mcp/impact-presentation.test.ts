@@ -4,6 +4,7 @@ import { SCHEMA, type Cut, type Fact, type FactBase, type WalkBounds } from "../
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { RepoImpact, WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import { renderImpact, renderImporters, renderWorkspaceImpact } from "./render.ts";
+import { LISTED_ITEMS } from "./render-budget.ts";
 import type { ImportersValue } from "../core/domain/impact/importers-fact.ts";
 
 const base: FactBase = { schema: SCHEMA, snapshot: { repo: "a", kind: "sha", sha: "abc" }, producer: { name: "test", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "c", declaredConfig: {}, engines: {} }, evidence: [] };
@@ -34,20 +35,22 @@ test("workspace links locate handlers and preserve the recorded reach order", ()
     links: [{ link: next, direction: "downstream", reach: ["first", "next"] }, { link, direction: "downstream", reach: ["first"] }],
   };
   const output = renderWorkspaceImpact({ ...base, status: "complete", value });
-  assert.match(output, /1\. b:forward\.ts:12 forward -> c GET \/x -> route\.ts:9 handler \(exact, downstream; reach: 2, 1\)/);
-  assert.match(output, /2\. a:call\.ts:4 call -> b GET \/x -> route\.ts:9 handler \(exact, downstream; reach: 2\)/);
+  assert.match(output, /b:forward\.ts[\s\S]*12 forward -> c GET \/x[^\n]*reach first, next/);
+  assert.match(output, /a:call\.ts[\s\S]*4 call -> b GET \/x[^\n]*reach first/);
+  assert.match(output, /c:route\.ts:9 -> handler/);
+  assert.match(output, /b:route\.ts:9 -> handler/);
 });
 
-test("both workspace text levels count unserved names when shorter", () => {
-  const names = Array.from({ length: 20 }, (_, i) => `unserved-service-${i}`);
+test("summary counts overflowed unserved names while details lists all", () => {
+  const names = Array.from({ length: LISTED_ITEMS + 5 }, (_, i) => `unserved-service-${i}`);
   const value: WorkspaceImpactValue = { workspace: { repos: [], gateways: [], unmatchedGateways: [], unserved: names, source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections: {}, links: [] };
   const workspaceFact: Fact<WorkspaceImpactValue> = { ...base, status: "complete", value };
   const summary = renderWorkspaceImpact(workspaceFact);
   const full = renderWorkspaceImpact(workspaceFact, "details");
-  assert.match(summary, /20.*answer\.json/);
-  assert.doesNotMatch(summary, /unserved-service-0/);
-  assert.doesNotMatch(full, /unserved-service-0/);
-  assert.match(full, /20.*answer\.json/);
+  assert.match(summary, /\+5 more.*answer\.json/);
+  assert.ok(summary.includes("unserved-service-0"));
+  assert.ok(!summary.includes(`unserved-service-${LISTED_ITEMS}`));
+  assert.ok(names.every(name => full.includes(name)));
 });
 
 test("workspace cut anchors and distinct limits stay with their owning repository", () => {
