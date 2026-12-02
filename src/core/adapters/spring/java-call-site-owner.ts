@@ -5,7 +5,7 @@
  * proven closures.
  */
 import type { JavaFile, JavaProject, MethodDecl, TypeDecl } from "./java-symbols.ts";
-import { scopeOf } from "./java-symbols.ts";
+import { readSignature, sameSignature, scopeOf } from "./java-symbols.ts";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { LibrarySource } from "../../domain/topology/library-source.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -15,6 +15,7 @@ import type { FieldLookup, Invocation } from "./java-invocations.ts";
 import { receiverOf } from "./java-invocations.ts";
 import { argumentsOf, descendants, typeNameOf } from "./java-members.ts";
 import { createResolver, provesBinding, receiverBindingsOf, type ReceiverSource } from "./java-receiver-methods.ts";
+import { selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
 import type { UnparsedSource } from "./java-project.ts";
 import { annotationUses, isAnnotation } from "./request-mapping.ts";
@@ -188,15 +189,20 @@ function indexBean(method: MethodDecl, project: JavaProject, register: (name: st
   }
 }
 
-/** The lenient selection the flow keeps until V3: every concrete implementation of the receiver's type, every same-arity method. */
+/** The lenient selection the flow keeps until V3: every concrete implementation of the receiver's type, with methods not proven inapplicable. */
 function lenientSelections(call: Invocation, project: JavaProject, text: FieldLookup, concrete: TypeDecl): { method: MethodDecl; receiver: TypeDecl }[] {
+  const typing = readingOf(project).resolver.typing;
+  const applicable = (methods: readonly MethodDecl[]) => {
+    const selection = selectOverload(methods, call.node, call.type.file, typing, project);
+    return selection.kind === "none" ? [] : selection.methods;
+  };
   if (call.node.type === "object_creation_expression" || call.node.type === "explicit_constructor_invocation") {
     const found = call.node.type === "object_creation_expression"
       ? project.lookupType(typeNameOf(call.node.childForFieldName("type")), scopeOf(call.type))
       : call.node.childForFieldName("constructor")?.text === "super" ? project.classChain(call.type)[1] : call.type;
     if (typeof found !== "object" || found === null) return [];
     const arity = argumentsOf(call.node).length;
-    return found.constructors.filter(method => method.hasBody && method.parameterTypes.length === arity).map(method => ({ method, receiver: found }));
+    return applicable(found.constructors.filter(method => method.hasBody && method.parameterTypes.length === arity)).map(method => ({ method, receiver: found }));
   }
   const object = call.node.childForFieldName("object");
   const held = object === null || object.type === "this" ? undefined : receiverOf(object, call, project, text);
@@ -218,11 +224,25 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   }
   const name = call.node.childForFieldName("name")?.text;
   const arity = argumentsOf(call.node).length;
+  const reading = readingOf(project);
+  const binding = reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading));
+  const signature = binding !== undefined && "method" in binding ? readSignature(binding.method, project) : undefined;
+  const settled = signature !== undefined && signature.every((parameter) => !("variable" in parameter));
   return candidates.flatMap((receiver) => {
+    const possible: { method: MethodDecl; receiver: TypeDecl }[] = [];
     for (const owner of project.classChain(receiver)) {
-      const methods = owner.methods.filter((method) => method.name === name && method.parameterTypes.length === arity && method.hasBody);
-      if (methods.length > 0) return methods.map((method) => ({ method, receiver }));
+      let overrides = false;
+      for (const method of owner.methods) {
+        if (method.name !== name || method.parameterTypes.length !== arity || !method.hasBody) continue;
+        const candidate = settled ? readSignature(method, project) : undefined;
+        if (settled && candidate !== undefined && candidate.every((parameter) => !("variable" in parameter))) {
+          if (!sameSignature(signature, candidate)) continue;
+          overrides = true;
+        }
+        possible.push({ method, receiver });
+      }
+      if (overrides) break;
     }
-    return [];
+    return possible;
   });
 }

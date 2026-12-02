@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import { namedChildren, readSignature, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature } from "./java-symbols.ts";
-import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, Subtyping } from "./java-expression-types.ts";
+import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, Subtyping } from "./java-expression-types.types.ts";
 
 export type OverloadPhase = 1 | 2 | 3;
 export type OverloadSelection = { kind: "selected"; methods: readonly MethodDecl[]; phase: OverloadPhase } | { kind: "candidates"; methods: readonly MethodDecl[] } | { kind: "none" };

@@ -1255,6 +1255,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   return {
+    typing,
     constructorOf,
     creationOf,
     superMethodOf,

@@ -333,3 +333,9 @@ test("numeric, boolean, array and wrapper expressions follow their language rule
   assert.deepEqual(await typeAt([ORDER, use], "2.0f"), { kind: "primitive", name: "float" });
   assert.deepEqual(await typeAt([ORDER, use], "new Order[2][]"), { kind: "array", element: { kind: "array", element: { kind: "repository", type: "app.Order" } } });
 });
+
+test("return typing drops only overloads proven inapplicable", async () => {
+  const use = java("Use.java", ["package app;", "class Use {", " String choose(String x) { return x; }", " int choose(int x) { return x; }", " void run() { choose(\"x\"); choose(unknown()); }", "}"]);
+  assert.deepEqual(await typeAt([use], 'choose("x")'), { kind: "library", fqn: "java.lang.String", basis: "named" });
+  assert.deepEqual(await typeAt([use], "choose(unknown())"), { kind: "unknown", cause: "member-unsettled" });
+});

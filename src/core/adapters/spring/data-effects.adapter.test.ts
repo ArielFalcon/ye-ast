@@ -154,8 +154,9 @@ interface Repo extends Repository<Item,Long> {
  @org.springframework.data.jpa.repository.Modifying @org.springframework.data.jpa.repository.Query("delete from Item") int findByCode(int s);
 }
 class Overload { void run(Repo r) { r.findByCode("x"); } }`;
+  const fieldArgument = content.replace('void run(Repo r) { r.findByCode("x"); }', "private String code; void run(Repo r) { r.findByCode(code); }");
   const unsettledArgument = content.replace("import org.springframework.data.repository.Repository;", "import org.springframework.data.repository.Repository;\nimport com.acme.Mystery;").replace('findByCode("x")', "findByCode(Mystery.of())");
-  for (const [variant, access] of [[content, "read"], [unsettledArgument, undefined], [content.replace("java.lang.String s", "long s").replace('findByCode("x")', "findByCode(1L)"), "read"]] as const) {
+  for (const [variant, access] of [[content, "read"], [fieldArgument, "read"], [unsettledArgument, undefined], [content.replace("java.lang.String s", "long s").replace('findByCode("x")', "findByCode(1L)"), "read"]] as const) {
     const sites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Overload.java", content: variant }]);
     assert.equal(sites.length, 1);
     assert.equal(sites[0]!.site.effect?.access, access);
@@ -180,15 +181,30 @@ class Svc { void run(Repo r) { r.findByLogin("x"); } }`;
   assert.equal(await access(repository("CrudRepository", "import org.springframework.data.repository.CrudRepository;"), claimsPackage), undefined);
 });
 
-test("an open method type variable or inherited declarations leave the called signature unproven", async () => {
+test("inherited declarations of one signature retain their shared effect", async () => {
   const cases = [
     `class Item {} interface Base extends org.springframework.data.repository.Repository<Item,Long> { int countByCode(long code); } interface Repo extends Base { int countByCode(long code); } class Service { void run(Repo repo) { repo.countByCode(1L); } }`,
   ];
   for (const content of cases) {
     const sites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Signature.java", content }]);
     assert.equal(sites.length, 1);
-    assert.equal(sites[0]!.site.effect, undefined);
+    assert.equal(sites[0]!.site.effect?.access, "read");
   }
+});
+
+test("inherited declarations with conflicting effects stay unplaced", async () => {
+  const content = `import org.springframework.data.repository.Repository;
+class Item {}
+interface Base extends Repository<Item,Long> {
+ @org.springframework.data.jpa.repository.Query("select i from Item i") Item findByCode(String x);
+}
+interface Repo extends Base {
+ @org.springframework.data.jpa.repository.Query("select i from Item i") Item findByCode(String x);
+}
+class Service { void run(Repo repo) { repo.findByCode("x"); } }`;
+  const effect = async (text: string) => (await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Effects.java", content: text }]))[0]?.site.effect?.access;
+  assert.equal(await effect(content), "read");
+  assert.equal(await effect(content.replace(' @org.springframework.data.jpa.repository.Query("select i from Item i") Item findByCode(String x);\n}', ' @org.springframework.data.jpa.repository.Modifying @org.springframework.data.jpa.repository.Query("delete from Item") Item findByCode(String x);\n}')), undefined);
 });
 
 test("a shared receiver candidate without value ownership is a cut, never an annotated effect", async () => {
@@ -245,7 +261,7 @@ class Service { void run(ItemRepository repo) { repo.findById(1L); } }`;
   }
 });
 
-test("declared annotations need an exact argument signature, including unknown inherited framework overloads", async () => {
+test("declared annotations require a proven overload and account for inherited framework members", async () => {
   const prelude = `import org.springframework.data.jpa.repository.JpaRepository;
 class Item {}
 `;
@@ -256,8 +272,10 @@ class Item {}
     prelude + `interface Repo extends JpaRepository<Item,Long> { ${reading} int save(int id); } class Svc { void run(Repo r, Item item) { r.save(item); } }`,
     prelude + `interface Repo extends JpaRepository<Item,Long> { ${reading} int deleteById(int id); } class Svc { void run(Repo r) { r.deleteById(1L); } }`,
     prelude + `interface Base extends JpaRepository<Item,Long> { ${modifying} int findById(int id); } interface Repo extends Base {} class Svc { void run(Repo r) { r.findById(1L); } }`,
-    prelude + `interface Repo extends JpaRepository<Item,Long> { ${modifying} int arbitrary(int id); ${reading} int arbitrary(long id); } class Svc { int value() { return 1; } void run(Repo r) { r.arbitrary(value()); } }`,
   ];
+  const typedReturn = prelude + `interface Repo extends JpaRepository<Item,Long> { ${modifying} int arbitrary(int id); ${reading} int arbitrary(long id); } class Svc { int value() { return 1; } void run(Repo r) { r.arbitrary(value()); } }`;
+  const typedSites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Typed.java", content: typedReturn }]);
+  assert.equal(typedSites[0]!.site.effect?.access, "write");
   for (const content of cases) {
     const sites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Overload.java", content }]);
     assert.equal(sites.length, 1);
@@ -312,7 +330,7 @@ class Service { void run(Orders orders, Order order) { orders.save(order); order
   assert.deepEqual(await placedEffects("src/Elsewhere.java", body("import org.springframework.data.repository.query.*;")), []);
 });
 
-test("a single declared method of the name and arity is the call's target whatever its arguments are, while overloads need a settled signature, also under an on-demand import of an unknown package", async () => {
+test("repository effects require a proven overload and preserve uncertainty from open or wildcard imports", async () => {
   const body = (members: string, call: string, imports = "") => `package shop;
 ${imports}
 class Order { String code() { return null; } }
@@ -325,8 +343,10 @@ class Service { void run(Orders orders, Order order, String text, java.lang.Stri
   assert.deepEqual(await placedEffects("src/Single.java", body(single, "orders.findByCode(order.code())")), [["findByCode", "read", ORDER_TARGET]]);
   assert.deepEqual(await placedEffects("src/Fragment.java", body(single, "orders.findByCode(order.code())").replace("JpaRepository<Order, Long>", "JpaRepository<Order, Long>, vendor.Fragment")), []);
   const overloads = `${single}\n java.util.Optional<Order> findByCode(Long code);`;
-  assert.deepEqual(await placedEffects("src/Unsettled.java", body(overloads, "orders.findByCode(order.code())")), []);
-  assert.deepEqual(await placedEffects("src/Settled.java", body(overloads, "orders.findByCode(text)", "import org.springframework.data.domain.*;")), [["findByCode", "read", ORDER_TARGET]]);
+  assert.deepEqual(await placedEffects("src/Typed.java", body(overloads, "orders.findByCode(order.code())")), [["findByCode", "read", ORDER_TARGET]]);
+  assert.deepEqual(await placedEffects("src/Unsettled.java", body(overloads, "orders.findByCode(unknown())")), []);
+  assert.deepEqual(await placedEffects("src/Wildcard.java", body(overloads, "orders.findByCode(text)", "import org.springframework.data.domain.*;")), []);
+  assert.deepEqual(await placedEffects("src/Qualified.java", body(overloads.replace("findByCode(String", "findByCode(java.lang.String"), "orders.findByCode(qualified)", "import org.springframework.data.domain.*;")), [["findByCode", "read", ORDER_TARGET]]);
   assert.deepEqual(await placedEffects("src/Hidden.java", body(overloads, "orders.findByCode(qualified)", "import org.springframework.data.domain.*;\nclass String {}")), []);
 });
 

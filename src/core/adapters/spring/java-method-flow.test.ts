@@ -41,7 +41,7 @@ test("a receiver whose type the strict reading leaves unsettled keeps its lenien
   assert.deepEqual(await staged(`${CONTROLLER("implements OwnersApi")}\ninterface OwnersApi {}`, "findOwnerById"), [["ClinicServiceImpl.findOwnerById(int)", true]], "a declared supertype settles the name and the closure proves the one body");
 });
 
-test("two overloads of one name keep both arity candidates in the staging form, and neither is proven", async () => {
+test("a settled argument drops an incompatible staged overload while keeping the dispatch unproven", async () => {
   const source = `package app;
 class Controller {
   private Port port;
@@ -51,7 +51,38 @@ interface Port { Owner find(String id); Owner find(Long id); }
 class Impl implements Port { public Owner find(String id) { return null; } public Owner find(Long id) { return null; } }
 class Owner {}`;
 
-  assert.deepEqual(await staged(source, "find"), [["Impl.find(String)", false], ["Impl.find(Long)", false]]);
+  assert.deepEqual(await staged(source, "find"), [["Impl.find(String)", false]]);
+});
+
+test("the staged flow drops an inapplicable overload while retaining an unknown argument", async () => {
+  const source = `class Service {
+ void call(String x) {} void call(int x) {}
+ void run(String value) { call(value); }
+}`;
+  assert.deepEqual((await staged(source, "call")).map(([name]) => name), ["Service.call(String)"]);
+  assert.deepEqual((await staged(source.replace("call(value)", "call(unknown())"), "call")).map(([name]) => name), ["Service.call(String)", "Service.call(int)"]);
+});
+
+test("runtime overloads cannot replace the signature selected on the declared receiver", async () => {
+  const source = `interface Port { void find(Object value); }
+class Impl implements Port { public void find(Object value) {} public void find(String value) {} }
+class Caller { void run(Port port) { port.find("7"); } }`;
+  assert.deepEqual((await staged(source, "find")).map(([name]) => name), ["Impl.find(Object)"]);
+  const base = source.replace("interface Port { void find(Object value); }", "abstract class Port { abstract void find(Object value); }")
+    .replace("class Impl implements Port", "class Impl extends Port");
+  assert.deepEqual((await staged(base, "find")).map(([name]) => name), ["Impl.find(Object)"]);
+  const inherited = `abstract class Port { public void find(Object value) {} }
+class Impl extends Port { public void find(String value) {} }
+class Caller { void run(Port port) { port.find("7"); } }`;
+  assert.deepEqual((await staged(inherited, "find")).map(([name]) => name), ["Port.find(Object)"]);
+  const generic = `interface Port<T> { void find(T value); }
+class Impl implements Port<Object> { public void find(Object value) {} public void find(String value) {} }
+class Caller { void run(Port<Object> port) { port.find("7"); } }`;
+  assert.deepEqual((await staged(generic, "find")).map(([name]) => name), ["Impl.find(Object)", "Impl.find(String)"]);
+  const unresolvedInherited = `abstract class Port<T> { public void find(T value) {} }
+class Impl extends Port<Object> { public void find(String value) {} }
+class Caller { void run(Port<Object> port) { port.find("7"); } }`;
+  assert.deepEqual((await staged(unresolvedInherited, "find")).map(([name]) => name), ["Impl.find(String)", "Port.find(T)"]);
 });
 
 test("an advice that may replace the selected body leaves the staging selection unproven", async () => {

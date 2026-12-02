@@ -1,67 +1,20 @@
 import type { Node } from "web-tree-sitter";
-import type { LibraryBasis, LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
+import type { LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
 import { typeVariableAround, variableInScope } from "../tree-sitter/java-declared-variables.ts";
 import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
+import { selectOverload } from "./java-overloads.ts";
+import { JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { enclosingType, thisType } from "./java-project.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
-/** Why an expression has no proven type. Closed: a new cause is added here and nowhere else. */
-export const JAVA_TYPE_CAUSES = [
-  "form-not-read",
-  "name-unbound",
-  "declaration-untyped",
-  "type-unresolved",
-  "type-variable",
-  "member-unsettled",
-  "signatures-absent",
-  "inference-needed",
-  "union-type",
-  "recursive",
-] as const;
-export type JavaTypeCause = (typeof JAVA_TYPE_CAUSES)[number];
-
-export const JAVA_PRIMITIVES = ["boolean", "byte", "char", "short", "int", "long", "float", "double"] as const;
-export type JavaPrimitive = (typeof JAVA_PRIMITIVES)[number];
-
-/** A type argument: settled, or `undefined` where the sources or the signatures do not settle it. */
-export type TypeArgument = JavaType | undefined;
-
-/** `bound`: a type variable's one bound stands for it. `exact`: the value is an instance of exactly this class. */
-export interface RepositoryJavaType {
-  kind: "repository";
-  type: TypeDecl;
-  args?: readonly TypeArgument[];
-  bound?: true;
-  exact?: true;
-}
-
-/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. */
-export interface LibraryJavaType {
-  kind: "library";
-  fqn: string;
-  basis: LibraryBasis["basis"] | "named";
-  args?: readonly TypeArgument[];
-  exact?: true;
-}
-
-export type JavaType =
-  | RepositoryJavaType
-  | LibraryJavaType
-  | { kind: "primitive"; name: JavaPrimitive }
-  | { kind: "array"; element: JavaType }
-  | { kind: "null" }
-  | { kind: "unknown"; cause: JavaTypeCause };
-
-/** What an expression is: a value of a type, or the name of a type (the qualifier of a static member). */
-export type JavaExpressionType = JavaType | { kind: "type-name"; names: RepositoryJavaType | LibraryJavaType };
-
-export type Subtyping = "yes" | "no" | "undecided";
+export { JAVA_PRIMITIVES, JAVA_TYPE_CAUSES } from "./java-expression-types.types.ts";
+export type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, JavaTypeCause, LibraryJavaType, RepositoryJavaType, Subtyping, TypeArgument } from "./java-expression-types.types.ts";
 
 export interface ExpressionTypingSources {
   project: JavaProject;
@@ -73,15 +26,6 @@ export interface ExpressionTypingSources {
   above(type: TypeDecl): readonly TypeDecl[];
   /** The member a repository call names, as the receiver reading selects it; absent for a reader that selects none. */
   selected?(invocation: Node, file: JavaFile): { method: MethodDecl } | { generated: GeneratedMember } | undefined;
-}
-
-export interface ExpressionTyping {
-  typeOf(expression: Node, file: JavaFile): JavaExpressionType;
-  /** The type a written type node states (`type_identifier`, `scoped_type_identifier`, `generic_type`, `array_type`, a primitive keyword). */
-  writtenType(type: Node, file: JavaFile): JavaType;
-  /** The type of the variable a declaration node of `variableInScope` declares. */
-  variableType(declaration: Node, file: JavaFile): JavaType;
-  isSubtype(type: JavaType, of: JavaType, file: JavaFile): Subtyping;
 }
 
 /** A member of a library type a call of one name may select, with the type variables in scope at it. */
@@ -397,14 +341,18 @@ interface WrittenReturn {
  * accessor a record states for a component no method of its name replaces; `undefined` when a supertype is outside the
  * repository, a method of the name is variable-arity, or none is declared.
  */
-function declared(type: TypeDecl, name: string, count: number, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
+function declared(type: TypeDecl, name: string, invocation: Node, file: JavaFile, trail: ReadonlySet<number>, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
   const above = sources.ancestors(type);
   if (above === undefined) return undefined;
+  const count = argumentsOf(invocation).length;
   const named = above.flatMap((ancestor) => ancestor.methods).filter((method) => method.name === name);
   if (named.some((method) => method.parameterTypes.length !== count && (method.node.childForFieldName("parameters")?.namedChildren ?? []).some((parameter) => parameter?.type === "spread_parameter"))) return undefined;
   const selected = named.filter((method) => method.parameterTypes.length === count);
   if (selected.length > 0) {
-    const returns = selected.map((method) => ({ type: method.node.childForFieldName("type"), file: method.owner.file }));
+    const typing = { ...createExpressionTyping(sources), typeOf: (node: Node, at: JavaFile) => typeOfOf(sources, node, at, trail) };
+    const selection = selectOverload(selected, invocation, file, typing, sources.project);
+    if (selection.kind === "none") return undefined;
+    const returns = selection.methods.map((method) => ({ type: method.node.childForFieldName("type"), file: method.owner.file }));
     return returns.every((entry): entry is WrittenReturn => entry.type !== null) ? returns : undefined;
   }
   const component = type.node.type === "record_declaration" && count === 0 && named.length === 0 ? componentOf(type, name) : undefined;
@@ -412,11 +360,11 @@ function declared(type: TypeDecl, name: string, count: number, sources: Expressi
 }
 
 /** A call without a receiver: the return types of the innermost enclosing type that has a member of the name (JLS 15.12.1). */
-function unqualified(invocation: Node, name: string, count: number, file: JavaFile, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
+function unqualified(invocation: Node, name: string, file: JavaFile, trail: ReadonlySet<number>, sources: ExpressionTypingSources): WrittenReturn[] | undefined {
   for (let type = thisType(invocation, file, sources.project); type !== undefined; type = type.outer) {
     const above = sources.ancestors(type);
     if (above === undefined) return undefined;
-    if (above.some((ancestor) => ancestor.methods.some((method) => method.name === name))) return declared(type, name, count, sources);
+    if (above.some((ancestor) => ancestor.methods.some((method) => method.name === name))) return declared(type, name, invocation, file, trail, sources);
   }
   return undefined;
 }
@@ -465,11 +413,11 @@ function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaF
   }
   const returns =
     receiver?.kind === "repository"
-      ? declared(receiver.type, name, args.length, sources)
+      ? declared(receiver.type, name, invocation, file, trail, sources)
       : receiver?.kind === "type-name" && receiver.names.kind === "repository"
-        ? declared(receiver.names.type, name, args.length, sources)
+        ? declared(receiver.names.type, name, invocation, file, trail, sources)
         : object === null || object.type === "this"
-          ? unqualified(invocation, name, args.length, file, sources)
+          ? unqualified(invocation, name, file, trail, sources)
           : undefined;
   if (returns === undefined) return unknown("member-unsettled");
   return agreed(returns.map(({ type, file: declaring }) => typeVariableAround(type) !== undefined ? unknown("type-variable") : writtenTypeOf(sources, type, declaring))) ?? unknown("member-unsettled");

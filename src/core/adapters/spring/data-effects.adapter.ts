@@ -13,7 +13,8 @@ import { unitsOf, type Units } from "../../domain/shared/work-units.ts";
 import { argumentsOf, typeNameOf } from "./java-members.ts";
 import { invocationsOf, type Invocation } from "./java-invocations.ts";
 import { callKey, createResolver, hasVarargs, receiverBindingsOf } from "./java-receiver-methods.ts";
-import { createJavaProject, readArgumentSignature, readSignature, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { selectOverload } from "./java-overloads.ts";
 import { mapperDeclarations, mapperEffect, mapperStatements, type MapperDeclarations, type MapperStatements } from "./mybatis-mappers.ts";
 import { DATA_CLIENTS, ENTITY_OPERATIONS, QUERY_CONFIGURATION, QUERY_FACTORIES, MODIFYING_ANNOTATION, QUERY_ANNOTATION, QUERY_OPERATIONS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 
@@ -99,29 +100,19 @@ function effectAt(call: Invocation, project: JavaProject, bindings: ReadonlyMap<
     if (mappers.declarations.isMapper(type)) return receiver?.unproven === true ? false : mapperEffect(call.node.startPosition.row + 1, operation, type, project, mappers.statements);
     const entities = repositoryEntities(type, project, new Map([...type.typeVariables].map((variable, index) => [variable, actuals[index] === undefined ? undefined : entityName(actuals[index], call.type, project)])));
     if (entities.length === 0) return candidate && REPOSITORY_OPERATIONS.has(operation) && hasOpenAncestry(type, project) ? false : undefined;
-    if (receiver?.unproven === true) return false;
+    if (receiver?.unproven === true || hasOpenAncestry(type, project)) return false;
     const named = project.hierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => method.name === operation));
-    let methods = named.filter((method) => method.parameterTypes.length === argumentsOf(call.node).length);
-    if (named.some(hasVarargs)) return false;
-    const unique = methods.length === 1 && !REPOSITORY_MEMBER_NAMES.has(operation) && resolver.isDataRepository(type);
-    if (methods.length > 0 && !unique) {
-      const signatures = methods.map((method) => readSignature(method, project));
-      const argumentsSignature = readArgumentSignature(call.node, { file: call.type.file, type: call.type, at: call.node }, project);
-      if (argumentsSignature === undefined || signatures.some((signature) => signature === undefined)) return false;
-      const matching = methods.filter((_, index) => sameSignature(signatures[index]!, argumentsSignature));
-      if (matching.length !== 1) return false;
-      methods = matching;
-    }
-    if (named.length > 0 && methods.length === 0) return false;
+    const arity = argumentsOf(call.node).length;
+    const candidates = named.filter((method) => method.parameterTypes.length === arity || hasVarargs(method));
+    const unique = candidates.length === 1 && !REPOSITORY_MEMBER_NAMES.has(operation) && resolver.isDataRepository(type);
+    const selection = selectOverload(candidates, call.node, call.type.file, resolver.typing, project);
+    if (named.length > 0 && (selection.kind === "none" || (selection.kind === "candidates" && !unique))) return false;
+    const methods = selection.kind === "none" ? [] : selection.methods;
     if (methods.some((method) => method.hasBody)) return undefined;
-    const annotations = queryAnnotations(methods, project);
-    if (annotations.has(undefined)) return false;
-    let access = annotations.has(MODIFYING_ANNOTATION) ? "write" as const : annotations.has(QUERY_ANNOTATION) ? "read" as const : REPOSITORY_OPERATIONS.get(operation);
-    if (access === undefined && methods.length > 0) {
-      if (/^(?:find|read|get|query|search|stream|count|exists)(?:\p{Lu}.*?)?(?:By|AllBy|First|Top)/u.test(operation)) access = "read";
-      else if (/^(?:delete|remove)(?:\p{Lu}.*?)?(?:By|AllBy)/u.test(operation)) access = "write";
-    }
-    if (access === undefined) return methods.length > 0 ? false : undefined;
+    const accesses = methods.length === 0 ? [REPOSITORY_OPERATIONS.get(operation)] : methods.map((method) => methodAccess(method, operation, project));
+    if (accesses.includes(false) || accesses.some((access) => access !== accesses[0])) return false;
+    const access = accesses[0];
+    if (access === undefined || access === false) return methods.length > 0 ? false : undefined;
     const distinct = [...new Set(entities)];
     const entity = distinct.length === 1 ? distinct[0] : undefined;
     return dataEffect(call, operation, access, entity);
@@ -181,16 +172,26 @@ function repositoryEntities(type: TypeDecl, project: JavaProject, env: ReadonlyM
   });
 }
 
-function queryAnnotations(methods: readonly MethodDecl[], project: JavaProject): ReadonlySet<string | undefined> {
+function methodAccess(method: MethodDecl, operation: string, project: JavaProject): DataEffect["access"] | false | undefined {
+  const annotations = queryAnnotations(method, project);
+  if (annotations.has(undefined)) return false;
+  if (annotations.has(MODIFYING_ANNOTATION)) return "write";
+  if (annotations.has(QUERY_ANNOTATION)) return "read";
+  const operationAccess = REPOSITORY_OPERATIONS.get(operation);
+  if (operationAccess !== undefined) return operationAccess;
+  if (/^(?:find|read|get|query|search|stream|count|exists)(?:\p{Lu}.*?)?(?:By|AllBy|First|Top)/u.test(operation)) return "read";
+  if (/^(?:delete|remove)(?:\p{Lu}.*?)?(?:By|AllBy)/u.test(operation)) return "write";
+  return undefined;
+}
+
+function queryAnnotations(method: MethodDecl, project: JavaProject): ReadonlySet<string | undefined> {
   const found = new Set<string | undefined>();
-  for (const method of methods) {
-    const modifiers = method.node.namedChildren.find((child) => child.type === "modifiers");
-    for (const node of modifiers?.namedChildren ?? []) {
-      if (node.type === "annotation" || node.type === "marker_annotation") {
-        const name = node.childForFieldName("name");
-        const annotation = name === null ? undefined : resolve(name, method.owner.file, project, method.owner, name);
-        found.add(annotation?.kind === "platform" ? annotation.fqn : undefined);
-      }
+  const modifiers = method.node.namedChildren.find((child) => child.type === "modifiers");
+  for (const node of modifiers?.namedChildren ?? []) {
+    if (node.type === "annotation" || node.type === "marker_annotation") {
+      const name = node.childForFieldName("name");
+      const annotation = name === null ? undefined : resolve(name, method.owner.file, project, method.owner, name);
+      found.add(annotation?.kind === "platform" ? annotation.fqn : undefined);
     }
   }
   return found;

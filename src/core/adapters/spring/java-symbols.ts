@@ -1,8 +1,6 @@
 import { LIBRARY_ROOT } from "../../domain/topology/library-source.ts";
 import type { Node } from "web-tree-sitter";
 import { charLiteralValue, integerLiteralValue, stringLiteralValue, type LiteralValue } from "./java-literals.ts";
-import { localBinding } from "../tree-sitter/java-function-value-calls.ts";
-import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { REPOSITORY_TYPES } from "./data-vocabulary.ts";
@@ -1070,46 +1068,6 @@ export function readSignature(method: MethodDecl, project: JavaProject): Signatu
       if (name === undefined) return undefined;
       signature.push({ name, dimensions });
     }
-  }
-  return signature;
-}
-
-const INTEGER_LITERALS: ReadonlySet<string> = new Set(["decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "binary_integer_literal"]);
-
-/** Exact static argument types only; conversions, inference and expressions without a declared type remain unproven. */
-export function readArgumentSignature(invocation: Node, scope: Scope, project: JavaProject): Signature | undefined {
-  const list = invocation.childForFieldName("arguments");
-  const signature: Signature[number][] = [];
-  for (const argument of list === null ? [] : namedChildren(list)) {
-    let node = unwrapParentheses(argument);
-    if (node === undefined) return undefined;
-    if (node.type === "unary_expression") {
-      const operand = node.childForFieldName("operand");
-      if (operand === null || !INTEGER_LITERALS.has(operand.type)) return undefined;
-      node = operand;
-    }
-    if (INTEGER_LITERALS.has(node.type)) {
-      signature.push({ name: /[lL]$/.test(node.text) ? "long" : "int", dimensions: 0 });
-      continue;
-    }
-    if (node.type === "string_literal") {
-      signature.push({ name: "java.lang.String", dimensions: 0 });
-      continue;
-    }
-    if (node.type === "true" || node.type === "false") {
-      signature.push({ name: "boolean", dimensions: 0 });
-      continue;
-    }
-    if (node.type !== "identifier") return undefined;
-    const binding = localBinding(node);
-    if (binding === undefined || binding.startIndex > node.startIndex) return undefined;
-    const written = statedType(binding);
-    if (written === null || written === undefined || written.type === "generic_type" || written.text === "var") return undefined;
-    const element = written.type === "array_type" ? written.childForFieldName("element") : written;
-    if (element === null || element.type === "generic_type" || typeVariableAround(element) !== undefined) return undefined;
-    const name = KEYWORD_TYPES.has(element.type) ? element.text : project.typeIdentity(element.text.replace(/\s+/g, ""), { ...scope, at: element });
-    if (name === undefined || name.startsWith("context:")) return undefined;
-    signature.push({ name, dimensions: dimensionsOf(written) + dimensionsOf(binding) });
   }
   return signature;
 }

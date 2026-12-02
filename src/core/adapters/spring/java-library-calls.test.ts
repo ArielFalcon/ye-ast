@@ -187,7 +187,7 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a chain through a method inherited from a library class by a repository class": "class Slots extends java.util.ArrayList<String> { List<String> names() { return null; } } void run(Slots slots) { slots.names().removeIf(x -> true); }",
     "a method no member of the receiver's class has": "void run(List<String> items) { items.noSuchMember(x -> true); }",
     "an arity no member of the class has": "void run(List<String> items) { items.removeIf(x -> true, 1); }",
-    "repository overloads of the arity that return different classes": "List<String> pick(int i) { return null; } Optional<String> pick(Integer i) { return null; } void run() { pick(1).removeIf(x -> true); }",
+    "repository overloads with an unknown argument and different return classes": "List<String> pick(int i) { return null; } Optional<String> pick(Integer i) { return null; } void run() { pick(unknown()).removeIf(x -> true); }",
     "a call of a name that is also one of Object's": "List<String> toString(int i) { return null; } void run() { toString(1).removeIf(x -> true); }",
     "a receiver whose name is a variable that shadows a type": "List<Port> Objects; void run() { Objects.requireNonNullElseGet(null, () -> \"x\"); }",
     "a variable declared in a block that has ended, so a field is meant": "Object items; void run() { { List<String> items = null; } items.removeIf(x -> true); }",
@@ -197,6 +197,7 @@ test("a function value whose library parameter, receiver or candidates are not s
     "a var declaration (fixture 5)": "void run() { var p = x -> null; }",
   };
   for (const [context, member] of Object.entries(kept)) assert.deepEqual(await answer(member, librariesOf(), [...WILDCARDS, "import org.other.Mapper;"]), VETOED, context);
+  assert.deepEqual(await answer("List<String> pick(int i) { return null; } Optional<String> pick(Integer i) { return null; } void run() { pick(1).removeIf(x -> true); }", librariesOf(), WILDCARDS), BODIES);
   assert.deepEqual(await answer("void run(List<List<String>> lists) { lists.forEach(inner -> inner.removeIf(x -> true)); }", librariesOf(), WILDCARDS), BODIES);
   assert.deepEqual(await answer("void run() { var items = new ArrayList<String>(); items.removeIf(x -> true); }", librariesOf(), WILDCARDS), BODIES);
   assert.deepEqual(await answer("void run(Object o) { if (o instanceof List<?> items) { items.removeIf(x -> true); } }", librariesOf(), WILDCARDS), BODIES);
