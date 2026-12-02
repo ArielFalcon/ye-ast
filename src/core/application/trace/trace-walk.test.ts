@@ -36,7 +36,13 @@ test("outside receivers leave only when their name closure and function values p
     inScope: () => true, memberDeclarations: async () => open ? new Map([["get", [port]]]) : new Map(),
     syntaxOf: async (file: string) => ({ callables: open && file === port ? [{ name: "get", start: 4, nameLine: 4 }, { name: "get", start: 9, nameLine: 9 }] : [], functionValueCalls: functionValue && file === use ? [{ line: 3, receiver: "map", member: "get" }] : [] }), budget: {},
   } as unknown as TraceWalkInput;
-  const read = async () => { const result = await walkTrace([run], input); assert.notEqual(result, "aborted"); if (result === "aborted") throw new Error("aborted"); return result; };
+  const read = async () => {
+    const result = await walkTrace([run], input);
+    assert.notEqual(result, "aborted");
+    if (result === "aborted") throw new Error("aborted");
+    assert.ok(result.cuts.every((cut) => cut.subReason === "receiver-outside"));
+    return result;
+  };
   const first = await read();
   assert.deepEqual(first.roots[0]!.external, [{ kind: "import", module: "java.util", name: "map.get" }, { kind: "import", module: "java.nio.file", name: "Paths.get" }]);
   assert.deepEqual(first.cuts.map(({ at }) => at[0]), [`${use}:4 task.run`]);
@@ -48,7 +54,7 @@ test("outside receivers leave only when their name closure and function values p
   const unplaced = await read();
   assert.ok(unplaced.cuts.some(({ at }) => at.includes(`${port}::Shelf.get`)));
   open = false; functionValue = true;
-  assert.ok((await read()).cuts.some(({ at }) => at[0] === `${use}:3 map.get`));
+  assert.ok((await read()).cuts.some(({ at }) => at[0] === `${use}:3 map.get` && at.includes(`${use}::map`)));
   functionValue = false; replaced = true;
   assert.ok((await read()).cuts.some(({ at }) => at[0] === `${use}:3 map.get`));
 });

@@ -576,16 +576,19 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         ? [...new Set((writtenAt.get(`${reference.line}:${reference.column + 1}:${name}`) ?? []).map((call) => call.name))]
         : [reference.name];
       if (spellings.length === 1) reference = { ...reference, name: spellings[0]! };
+      const cut = (declarations: readonly GraphSymbol[], anchors: readonly string[] = []): void => {
+        cuts.push(callCut(placeAt(reference.file, reference.line, reference.name), sortedUnique([...reference.candidates, ...declarations.map(candidateOf), ...anchors]), undefined, "receiver-outside"));
+      };
       const kept = outside.exact === true ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
-      if (kept === "open") return void cuts.push(unresolvedAt(reference, membersNamed(name, reference.file)));
-      const held = outside.exact !== true && (await Promise.all(spellings.map(async (spelling) => {
+      if (kept === "open") return cut(membersNamed(name, reference.file));
+      const held = outside.exact === true ? [] : (await Promise.all(spellings.map(async (spelling) => {
         const receiver = receiverOf(spelling);
-        return receiver !== undefined && await holdsFunctionValue(reference, receiver, name);
-      }))).some(Boolean);
-      if (kept.length > 0 || held || (outside.exact !== true && outside.noFunctionValue !== true)) return void cuts.push(unresolvedAt(reference, kept));
+        return receiver !== undefined && await holdsFunctionValue(reference, receiver, name) ? declarationAnchor(reference.file, receiver) : undefined;
+      }))).filter((anchor): anchor is string => anchor !== undefined);
+      if (kept.length > 0 || held.length > 0 || (outside.exact !== true && outside.noFunctionValue !== true)) return cut(kept, held);
       if (referenced) return;
       const leaf: ExternalCall = outside.global === true ? { kind: "global", name: reference.name } : outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
-      await leafUnlessReplaced(leaf, outside.global === true ? instanceOf(outside.type, name) : outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cuts.push(unresolvedAt(reference, [])));
+      await leafUnlessReplaced(leaf, outside.global === true ? instanceOf(outside.type, name) : outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cut([]));
     };
     /**
      * A construction the receiver reading settles as one the language supplies, of the class at the place it names:
