@@ -111,7 +111,11 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
           const tree = deps.treeOf(file)!;
           const at = holds.kind === "constructed" ? tree.getPositionOfLineAndCharacter(holds.line - 1, holds.column - 1) : undefined;
           let name: ts.Identifier | undefined;
-          const visit = (node: ts.Node): void => { if (ts.isIdentifier(node) && (at === undefined ? node.text === holds.name && lineOf(tree, node) === holds.line : node.getStart(tree) === at)) name = node; else node.forEachChild(visit); };
+          const visit = (node: ts.Node): void => {
+            if (at !== undefined && ts.isNewExpression(node) && node.getStart(tree) === at && ts.isIdentifier(node.expression) && node.expression.text === holds.name) name = node.expression;
+            else if (at === undefined && ts.isIdentifier(node) && node.text === holds.name && lineOf(tree, node) === holds.line) name = node;
+            else node.forEachChild(visit);
+          };
           visit(tree);
           if (name !== undefined) return named(file, name, "value");
         }

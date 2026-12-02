@@ -40,6 +40,13 @@ test("a value written through keeps its declared type but loses exactness", asyn
   assert.deepEqual(await read(input, 5, "p", "append"), { kind: "outside", type: "net-kit#Params", module: "net-kit", noFunctionValue: true });
 });
 
+test("a local constructed value is exact unless its member is written through", async () => {
+  const input = [...sources.slice(0, 2), source("src/use.ts", "function run() {", " const cache = new Map();", " cache.get(1);", "}")];
+  assert.deepEqual(await read(input, 3, "cache", "get"), { kind: "outside", type: "Map", global: true, noFunctionValue: true, exact: true });
+  const patched = [...sources.slice(0, 2), source("src/use.ts", "function run() {", " const cache = new Map();", " cache.get = other;", " cache.get(1);", "}")];
+  assert.deepEqual(await read(patched, 4, "cache", "get"), { kind: "outside", type: "Map", global: true, noFunctionValue: true });
+});
+
 test("unproven heritage prevents nominal candidates throughout the snapshot", async () => {
   assert.deepEqual(await read([...sources, source("src/open.ts", "class Open extends factory() {}")], 12, "loadOrder()", "total"), { kind: "unknown" });
 });
