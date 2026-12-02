@@ -139,15 +139,15 @@ async function trace(target: string): Promise<{ steps: readonly string[]; cuts: 
 }
 
 test("an imported type below a class that inherits java.lang.Comparable is the type its import names", async () => {
-  assert.deepEqual(await trace("Product.java:pick"), { steps: ["Item.java:isMain@11"], cuts: [] });
-  assert.deepEqual(await trace("Ranked.java:build"), { steps: ["Tool.java:make@11"], cuts: [] });
+  assert.deepEqual(await trace("Product.java:pick"), { steps: ["Item.java:isMain@11"], cuts: [`receiver-unproven ${JAVA}/model/Item.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Ranked.java:build"), { steps: ["Tool.java:make@11"], cuts: [`receiver-unproven ${JAVA}/model/Tool.java:5 System.out.println`] });
 });
 
 test("an imported type inside an anonymous java.util.Comparator is the type its import names", async () => {
-  assert.deepEqual(await trace("Sorter.java:compare"), { steps: ["Item.java:isMain@12"], cuts: [] });
+  assert.deepEqual(await trace("Sorter.java:compare"), { steps: ["Item.java:isMain@12"], cuts: [`receiver-unproven ${JAVA}/model/Item.java:5 System.out.println`] });
 });
 
 test("a single-type import binds beneath an outside supertype", async () => {
-  assert.deepEqual(await trace("Handler.java:pick"), { steps: ["Item.java:isMain@8"], cuts: [] });
-  assert.deepEqual(await trace("Sorter.java:accept"), { steps: ["Item.java:isMain@20"], cuts: [] });
+  assert.deepEqual(await trace("Handler.java:pick"), { steps: ["Item.java:isMain@8"], cuts: [`receiver-unproven ${JAVA}/model/Item.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Sorter.java:accept"), { steps: ["Item.java:isMain@20"], cuts: [`receiver-unproven ${JAVA}/model/Item.java:5 System.out.println`] });
 });

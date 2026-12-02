@@ -75,5 +75,5 @@ test("a Kotlin source of the main source set still refuses a Java receiver proof
   const fact = await trace("src/main/java/com/acme/Checkout.java:pay");
 
   assert.equal(fact.status, "partial");
-  assert.deepEqual(fact.cuts?.map((cut) => [cut.kind, "reason" in cut ? cut.reason : undefined, cut.at[0]]), [["unresolved-link", "receiver-unproven", "src/main/java/com/acme/Checkout.java:7 total"], ["no-extractor", "language", "src/main/kotlin/com/acme/Refund.kt"]]);
+  assert.deepEqual(fact.cuts?.map((cut) => [cut.kind, "reason" in cut ? cut.reason : undefined, cut.at[0]]), [["unresolved-link", "receiver-unproven", "src/main/java/com/acme/Checkout.java:7 total"], ["unresolved-link", "receiver-unproven", "src/main/kotlin/com/acme/Refund.kt:1"], ["no-extractor", "language", "src/main/kotlin/com/acme/Refund.kt"]]);
 });

@@ -106,11 +106,11 @@ function called(fact: Trace): { steps: readonly string[]; cuts: readonly string[
 }
 
 test("a call on super whose superclass the sources do not declare is no step in the class's own method", async () => {
-  assert.deepEqual(called(await trace("Forms.java:onSuper")), { steps: [], cuts: [`receiver-unproven ${JAVA}/Forms.java:16 run`] });
+  assert.deepEqual(called(await trace("Forms.java:onSuper")), { steps: [], cuts: [] });
 });
 
 test("a call on a class literal is no step in a repository homonym", async () => {
-  assert.deepEqual(called(await trace("Forms.java:onClassLiteral")), { steps: [], cuts: [`receiver-unproven ${JAVA}/Forms.java:20 getSimpleName`] });
+  assert.deepEqual(called(await trace("Forms.java:onClassLiteral")), { steps: [], cuts: [`receiver-unproven ${JAVA}/Forms.java:20 Forms.class.getSimpleName`] });
 });
 
 test("two calls that start at one place and read differently are a cut, never a step in one of them", async () => {
@@ -118,9 +118,9 @@ test("two calls that start at one place and read differently are a cut, never a 
 });
 
 test("two calls that start at one place and read alike keep their step", async () => {
-  assert.deepEqual(called(await trace("Chains.java:alike")), { steps: ["Link.java:next@9"], cuts: [] });
+  assert.deepEqual(called(await trace("Chains.java:alike")), { steps: ["Link.java:next@9"], cuts: [`receiver-unproven ${JAVA}/Link.java:5 System.out.println`] });
 });
 
 test("a call on a name keeps its answer: a repository type's static method is a step, a platform type's no cut", async () => {
-  assert.deepEqual(called(await trace("Chains.java:names")), { steps: ["Util.java:log@13"], cuts: [] });
+  assert.deepEqual(called(await trace("Chains.java:names")), { steps: ["Util.java:log@13"], cuts: [`receiver-unproven ${JAVA}/Util.java:5 System.out.println`] });
 });

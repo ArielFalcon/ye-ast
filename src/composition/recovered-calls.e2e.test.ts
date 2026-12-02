@@ -97,11 +97,12 @@ test("callers of a constructor lists the subclass constructor that chains to it 
   assert.deepEqual(dependents(await callersOf({ file: "src/main/java/r/R.java", start: 4, end: 6 })), ["src/main/java/r/R.java:R@8 L9 proven"]);
 });
 
-test("super(...) the signature reading does not settle at its arity is a cut at the call in callers, attributed to the superclass's constructors (fixture 7)", async () => {
+test("super(...) selects the constructor matching its typed argument among overloads (fixture 7)", async () => {
   const fact = await callersOf({ file: "src/main/java/q/A.java", start: 4, end: 6 });
 
-  assert.deepEqual(dependents(fact), []);
-  assert.deepEqual(linkCuts(fact), [{ kind: "unresolved-link", at: ["src/main/java/q/A.java::A", "src/main/java/q/B.java:5 super"], reason: "hidden-caller", reach: { kind: "callers-of", declarations: ["src/main/java/q/A.java::A"] } }]);
+  assert.deepEqual(dependents(fact), ["src/main/java/q/B.java:B@4 L5 proven"]);
+  assert.deepEqual(linkCuts(fact), []);
+  assert.deepEqual(dependents(await callersOf({ file: "src/main/java/q/A.java", start: 8, end: 10 })), []);
 });
 
 test("impact of a changed method reaches the store member that calls it where the index records nothing", async () => {
@@ -119,10 +120,11 @@ async function traceOf(file: string, symbol: string): Promise<Fact<TraceValue>> 
 
 const steps = (fact: Fact<TraceValue>) => (fact.status === "unknown" ? [] : fact.value.steps.map(({ symbol, file, line, at, deferred }) => `${file}:${symbol}@${line}${at === undefined ? "" : ` L${at.line}`}${deferred === true ? " deferred" : ""}`));
 
-test("trace steps through constructor chaining, and is a cut listing the constructors where the arity does not settle it (fixture 7)", async () => {
+test("trace steps through constructor chaining and selects a typed overload (fixture 7)", async () => {
   assert.deepEqual(steps(await traceOf("src/main/java/p/B.java", "B.B")).slice(0, 4), ["src/main/java/p/B.java:B@4", "src/main/java/p/A.java:A@4 L5", "src/main/java/p/B.java:B@8", "src/main/java/p/B.java:B@4 L9"]);
   const overloaded = await traceOf("src/main/java/q/B.java", "B.B");
-  assert.ok(linkCuts(overloaded).some(({ at }) => at[0] === "src/main/java/q/B.java:5 super" && at.length === 3), JSON.stringify(linkCuts(overloaded)));
+  assert.deepEqual(steps(overloaded).slice(0, 2), ["src/main/java/q/B.java:B@4", "src/main/java/q/A.java:A@4 L5"]);
+  assert.deepEqual(linkCuts(overloaded).map(({ at }) => at[0]), ["src/main/java/q/A.java:5 System.out.println"]);
 });
 
 test("trace marks a call the index records nothing of inside a function value its body does not run deferred (fixture 8)", async () => {

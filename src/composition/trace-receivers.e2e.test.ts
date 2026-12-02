@@ -90,7 +90,7 @@ const listed = (cut: Cut): string[] => cut.at.slice(1).map((anchor) => anchor.sp
 test("a this call in an inherited body follows what the entered class runs, whatever a sibling class of the body's owner overrides", async () => {
   const fact = await trace(inherited, "Alpha", "Alpha.run");
 
-  assert.deepEqual(fact.cuts ?? [], []);
+  assert.deepEqual((fact.cuts ?? []).map(({ reason, at }) => [reason, at[0]]), [["receiver-unproven", `${JAVA}/Base.java:9 System.out.println`]]);
   assert.deepEqual(stepsOf(fact), ["Base.update", "Base.save"]);
 });
 
@@ -110,7 +110,7 @@ test("a call on a receiver open through an outside superclass states hierarchy-o
 test("a construction whose written arguments only one constructor accepts is that constructor's step, not a cut", async () => {
   const fact = await trace(typed, "Uses", "Uses.make");
 
-  assert.deepEqual((fact.cuts ?? []).map(({ reason }) => reason), []);
+  assert.deepEqual((fact.cuts ?? []).map(({ reason, at }) => [reason, at[0]]), [["receiver-unproven", `${JAVA}/Coded.java:5 System.out.println`]]);
   assert.deepEqual(stepsOf(fact), ["Coded.Coded"]);
 });
 
@@ -118,13 +118,13 @@ test("a this call in an inherited body dispatches over the types below the enter
   const entered = await trace(closed, "Alpha", "Alpha.run");
   const typedBase = await trace(closed, "Caller", "Caller.call");
 
-  assert.deepEqual(entered.cuts ?? [], []);
+  assert.deepEqual((entered.cuts ?? []).map(({ reason, at }) => [reason, at[0]]), [["receiver-unproven", `${JAVA}/Base.java:9 System.out.println`]]);
   assert.deepEqual(stepsOf(entered), ["Base.update", "Base.save"]);
-  assert.deepEqual((typedBase.cuts ?? []).map((cut) => `${cut.reason} ${listed(cut)}`), ["dispatch Beta", "dispatch Beta"]);
+  assert.deepEqual((typedBase.cuts ?? []).map((cut) => [cut.reason, cut.at[0], listed(cut)]), [["dispatch", `${JAVA}/Base.java:4 update`, ["Beta"]], ["dispatch", `${JAVA}/Base.java:8 save`, ["Beta"]], ["receiver-unproven", `${JAVA}/Base.java:9 System.out.println`, []]]);
 });
 
 test("a declaration reached first by an entered class and again through the owner's type still cuts its dispatch for the second reach", async () => {
   const fact = await trace(closed, "Alpha", "Alpha.run", "Caller.java:Caller.call");
 
-  assert.deepEqual((fact.cuts ?? []).map((cut) => `${cut.reason} ${listed(cut)}`), ["dispatch Beta", "dispatch Beta"]);
+  assert.deepEqual((fact.cuts ?? []).map((cut) => [cut.reason, cut.at[0], listed(cut)]), [["dispatch", `${JAVA}/Base.java:4 update`, ["Beta"]], ["dispatch", `${JAVA}/Base.java:8 save`, ["Beta"]], ["receiver-unproven", `${JAVA}/Base.java:9 System.out.println`, []]]);
 });

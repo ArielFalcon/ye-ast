@@ -204,7 +204,7 @@ test("callers with a workspace joins the call site of another repository to the 
     const result = (await request("tools/call", { name: "ye_ast_callers", arguments: { ...args, mode } })).result as { isError?: boolean; structuredContent: Record<string, unknown>; content: { text: string }[] };
     assert.equal(result.isError, undefined);
     assert.deepEqual(resultFields(result), { text: presentation(result.content[0]!.text), mode, status: resultFields(first).status, snapshot: resultFields(first).snapshot, recovery: resultFields(first)["recovery"] });
-    assert.match(result.content[0]?.text ?? "", /shop-web:src\/app\/order\.page\.ts:7/);
+    assert.match(result.content[0]?.text ?? "", /shop-web:src\/app\/order\.page\.ts\n\s+7:5\b/);
   }
   const localArgs = { targets: args.targets };
   const localFull = (await request("tools/call", { name: "ye_ast_callers", arguments: { ...localArgs, mode: "full" } })).result as { isError?: boolean; structuredContent: Record<string, unknown>; content: { text: string }[] };

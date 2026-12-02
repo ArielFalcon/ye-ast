@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXIT_CODE } from "../cli/main.ts";
 import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
+import type { Cut } from "../core/domain/shared/fact.ts";
 import { composeCli } from "./compose.ts";
 
 const GIT_ENV = {
@@ -40,7 +41,7 @@ function commit(files: Readonly<Record<string, string>>): void {
   execFileSync("git", ["commit", "-q", "-m", "base"], { cwd: repo, env: GIT_ENV });
 }
 
-async function trace(target: string): Promise<{ status: string; value: TraceValue }> {
+async function trace(target: string): Promise<{ status: string; value: TraceValue; cuts?: readonly Cut[] }> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const code = await composeCli({ scratchRoot: join(workspace, "scratch"), indexCache: join(workspace, "cache") })(["trace", repo, target], { out: (line) => stdout.push(line), err: (line) => stderr.push(line) });
@@ -76,6 +77,7 @@ public class Check {
 
   const fact = await trace("src/main/java/shop/Check.java:run");
 
-  assert.equal(fact.status, "complete");
-  assert.deepEqual(fact.value.steps.flatMap((step) => (step.leaves ?? []).map((leaf) => leaf.symbol)), ["total"]);
+  assert.equal(fact.status, "partial");
+  assert.deepEqual(fact.cuts?.map(({ reason, at }) => [reason, at[0]]), [["advice-undecided", "src/main/java/shop/Pricing.java:4 total"]]);
+  assert.deepEqual(fact.value.steps.flatMap((step) => [step.symbol, ...(step.leaves ?? []).map((leaf) => leaf.symbol)]), ["run", "total"]);
 });

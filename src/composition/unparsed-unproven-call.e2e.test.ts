@@ -96,8 +96,8 @@ async function callers(target: string): Promise<{ status: string; callers: reado
   };
 }
 
-test("a call a lambda parameter makes in a repository whose reading proves nothing cuts nothing beyond the unread source", async () => {
+test("a call a lambda parameter makes records the unread source's repository-wide cause", async () => {
   const fact = await callers(`${JAVA}/Store.java:save`);
 
-  assert.deepEqual(fact, { status: "partial", callers: ["direct"], cuts: [`relation-unread ${JAVA}/Broken.java:4 source-unreadable`] });
+  assert.deepEqual(fact, { status: "partial", callers: ["direct"], cuts: [`receiver-unproven ${JAVA}/Broken.java:4`, `relation-unread ${JAVA}/Broken.java:4 source-unreadable`] });
 });

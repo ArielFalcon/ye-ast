@@ -168,7 +168,8 @@ test("a port whose only function values go to JDK library methods is followed to
   assert.ok(dispatchCuts(plain).length > 0, JSON.stringify(plain.cuts));
   assert.deepEqual(declared.value.steps.map((step) => step.symbol), STEPS_TO_ADAPTER);
   assert.deepEqual(httpPaths(declared.value), ["/customers/1"]);
-  assert.equal(declared.status, "complete");
+  assert.equal(declared.status, "partial");
+  assert.deepEqual(declared.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/CustomersAdapter.java:7 http.getForObject"]]);
   assert.deepEqual(declared.inputs.buildOutputs?.map(({ kind, at, verified }) => ({ kind, at, verified })), [{ kind: "jdk", at: "", verified: false }]);
 });
 

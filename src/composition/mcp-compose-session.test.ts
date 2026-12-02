@@ -91,7 +91,7 @@ test("a focused declaration with no proven use but an unproved one never reads a
     const alone = textOf(await session.callTool("ye_ast_outline", { focus, mode: "summary" }));
     const composed = textOf(await session.callTool("ye_ast_compose", { queries: [{ name: "ye_ast_outline", arguments: { focus } }], mode: "details" }));
     assert.match(alone, /10-20 get \[function\]/);
-    assert.match(composed, /outline declaration .*get/);
+    assert.match(composed, /src\/Api\.ts\n\s+10-20 \S+ get/);
     for (const text of [alone, composed]) assert.doesNotMatch(text, /nothing outside its body/);
   } finally { await session.close(); }
 });

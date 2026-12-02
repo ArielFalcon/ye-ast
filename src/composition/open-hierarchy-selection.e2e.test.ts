@@ -42,7 +42,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   [`${JAVA}/Tagged.java`]: ["package com.acme;", "", "public abstract class Tagged implements Named, Comparable<Tagged> {", "}"].join("\n"),
   [`${JAVA}/Shape.java`]: ["package com.acme;", "", "public interface Shape extends Comparable<Shape> {", "    String area();", "}"].join("\n"),
   [`${JAVA}/Parsing.java`]: ["package com.acme;", "", "public interface Parsing {", "    default String parse(Object raw) {", "        return \"\";", "    }", "}"].join("\n"),
-  [`${JAVA}/Codes.java`]: ["package com.acme;", "", "public class Codes implements Parsing, Comparable<Codes> {", "    public static String parse(String raw) {", "        return raw;", "    }", "", "    public int compareTo(Codes other) {", "        return 0;", "    }", "}"].join("\n"),
+  [`${JAVA}/Codes.java`]: ["package com.acme;", "", "public class Codes implements Parsing, Comparable<Codes> {", "    public static java.lang.String parse(java.lang.String raw) {", "        return raw;", "    }", "", "    public int compareTo(Codes other) {", "        return 0;", "    }", "}"].join("\n"),
   [`${JAVA}/Mapper.java`]: ["package com.acme;", "", "import com.lib.AbstractMapper;", "", "public class Mapper extends AbstractMapper {", "    public static String parse(String raw) {", "        return raw;", "    }", "}"].join("\n"),
   [`${JAVA}/Uses.java`]: [
     "package com.acme;",
@@ -73,11 +73,14 @@ const SOURCES: Readonly<Record<string, string>> = {
     "    }",
     "",
     "    public String byStatic(String raw) {",
-    "        return Codes.parse(raw.trim());",
+    "        return Codes.parse(raw);",
     "    }",
     "",
     "    public String byOpenStatic() {",
     "        return Mapper.parse(\"x\");",
+    "    }",
+    "    public String byStaticUnknown(String raw) {",
+    "        return Codes.parse(raw.trim());",
     "    }",
     "}",
   ].join("\n"),
@@ -129,6 +132,12 @@ test("a static call through the name of a class whose only unread supertypes are
 
   assert.equal(fact.status, "complete", JSON.stringify(fact.cuts));
   assert.deepEqual(reached(fact), [`${JAVA}/Codes.java:4 parse`]);
+});
+
+test("a static call with an argument whose type is unproven keeps its cut", async () => {
+  const fact = await trace("byStaticUnknown");
+  assert.deepEqual(cuts(fact), [["receiver-unproven", `${JAVA}/Uses.java:36 parse`], ["callee-unknown", `${JAVA}/Uses.java:36 raw.trim`]]);
+  assert.deepEqual(reached(fact), []);
 });
 
 test("a call with an argument on an open hierarchy stays unproven: an unread supertype may declare a more specific overload", async () => {

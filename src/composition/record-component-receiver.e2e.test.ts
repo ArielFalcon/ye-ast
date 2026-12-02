@@ -63,7 +63,7 @@ const java = (name: string, body: string) => ({ [`${JAVA}/${name}.java`]: `packa
 const answer = (fact: { status: string; cuts?: readonly Cut[]; value: TraceValue }) => ({
   status: fact.status,
   reached: fact.value.steps.flatMap((step) => [...(step.depth === 0 ? [] : [`${step.file}:${step.symbol}`]), ...(step.leaves ?? []).map((leaf) => `${leaf.file}:${leaf.symbol}`)]),
-  cuts: (fact.cuts ?? []).map((cut) => cut.reason),
+  cuts: (fact.cuts ?? []).map((cut) => cut.reason).sort(),
 });
 
 test("a call on a record component inside the record body is selected through the component's type, as on a class's private final field", async () => {

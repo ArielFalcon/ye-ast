@@ -187,10 +187,10 @@ test("a declared source generator keeps the plain class's method attributed", as
   assert.deepEqual(openToward(fact, `${JAVA}/Api.java::get`), EVERY_GET);
 });
 
-test("trace keeps reading an outside receiver as unproven: a cut listing every homonym", async () => {
+test("trace narrows an outside receiver's cut to declarations that may run under it", async () => {
   for (const [target, place] of [["Service.java:byMap", "Service.java:10 map.get"], ["Service.java:byReturn", "Service.java:18 holder.values().get"]] as const) {
     const fact = await run(["trace", repos.plain, `${JAVA}/${target}`]);
 
-    assert.deepEqual(fact.cuts?.map(({ reason, at }) => [reason, ...at]), [["receiver-unproven", `${JAVA}/${place}`, `${JAVA}/Api.java::com.acme.Api.get`, `${JAVA}/Kind.java::com.acme.Kind.get`, `${JAVA}/MyMap.java::com.acme.MyMap.get`, `${JAVA}/Rec.java::com.acme.get`]]);
+    assert.deepEqual(fact.cuts?.map(({ reason, at }) => [reason, ...at]), [["receiver-unproven", `${JAVA}/${place}`, `${JAVA}/Kind.java::com.acme.Kind.get`, `${JAVA}/MyMap.java::com.acme.MyMap.get`, `${JAVA}/Rec.java::com.acme.get`]]);
   }
 });

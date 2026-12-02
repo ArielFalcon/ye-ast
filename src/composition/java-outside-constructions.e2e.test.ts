@@ -93,7 +93,7 @@ test("a reference to a member of a platform type keeps its cut, since an instanc
   const fact = await trace("Use.java:run");
 
   assert.equal(fact.status, "partial");
-  assert.deepEqual(cutsOf(fact).map(([, place]) => place).sort(), [`${JAVA}/Use.java:8 println`, `${JAVA}/Use.java:9 toString`]);
+  assert.deepEqual(cutsOf(fact).map(([, place]) => place).sort(), [`${JAVA}/Use.java:8 list.forEach`, `${JAVA}/Use.java:8 println`, `${JAVA}/Use.java:9 toString`]);
 });
 
 test("a construction of an unnamed type keeps its cut while a single import names an external constructor", async () => {

@@ -543,7 +543,7 @@ class Flow {
   assert.equal(result.value.steps.find((step) => step.symbol === "run")?.effects?.length, 1);
 });
 
-test("Java overloads select the sole signature of the call arity and cut unresolved signatures", async () => {
+test("Java overloads select the sole signature of the call arity and an exact argument type", async () => {
   commit({
     "src/Flow.java": `class Facade {
   void process(String a, String b, String c, String d) { }
@@ -566,8 +566,8 @@ class Flow {
   assert.deepEqual(reached, [{ symbol: "process", line: 3 }]);
   const unsettled = await trace("src/Flow.java:Flow.unsettled");
   assert.deepEqual(unsettled.value.steps.map((step) => step.symbol), ["unsettled"]);
-  assert.equal(unsettled.status, "partial");
-  assert.ok(unsettled.cuts?.some((cut) => cut.at.includes("src/Flow.java:4 Facade.ambiguous") && cut.at.includes("src/Flow.java:5 Facade.ambiguous")));
+  assert.equal(unsettled.status, "complete");
+  assert.deepEqual(unsettled.value.steps[0]?.leaves?.map(({ symbol, start }) => [symbol, start]), [["ambiguous", 4]]);
 });
 
 test("Java inherited members follow the declared receiver instead of a sibling name match", async () => {
@@ -592,7 +592,7 @@ class Other { void create(String value) {} }
   const result = await trace("src/Flow.java:Flow.run");
   const declarations = result.value.steps.flatMap((step) => [step.file, ...(step.leaves ?? []).map((leaf) => leaf.file)]);
   assert.ok(!declarations.includes("src/right/Right.java"));
-  assert.ok(declarations.includes("src/base/Port.java"));
+  assert.ok(result.cuts?.some((cut) => cut.at.includes("src/base/Port.java::base.Port.create")));
   assert.ok(declarations.includes("src/base/Base.java"));
   assert.equal(result.status, "partial");
   const unknown = await trace("src/Flow.java:Flow.unknown");
@@ -805,7 +805,8 @@ test("a controller implementing an interface that a declared OpenAPI generator e
   const found = await trace("src/main/java/shop/OrdersController.java:OrdersController.get");
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "load", "fetch"]);
   assert.deepEqual(found.value.steps.flatMap((step) => step.effects ?? []).map((effect) => (effect.kind === "http" ? effect.target.path : undefined)), ["/users/1"]);
-  assert.equal(found.status, "complete");
+  assert.equal(found.status, "partial");
+  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/OrdersService.java:8 http.getForObject"]]);
 });
 
 test("the same controller without a declared generator keeps the cut at its first step", async () => {
@@ -855,7 +856,8 @@ test("a controller of a generated interface reaches the one adapter of a port an
   const found = await trace(HEXAGONAL_ROOT);
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "checkout", "customer", "customer"]);
   assert.deepEqual(httpPaths(found.value), ["/customers/1"]);
-  assert.equal(found.status, "complete");
+  assert.equal(found.status, "partial");
+  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/CustomersAdapter.java:7 http.getForObject"]]);
 });
 
 test("a port with two implementations stays a dispatch cut", async () => {
@@ -870,7 +872,8 @@ test("a function value whose context proves a library type leaves the one-method
   const found = await trace(HEXAGONAL_ROOT);
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "checkout", "customer", "customer"]);
   assert.deepEqual(httpPaths(found.value), ["/customers/1"]);
-  assert.equal(found.status, "complete");
+  assert.equal(found.status, "partial");
+  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/CustomersAdapter.java:7 http.getForObject"]]);
 });
 
 test("a function value that may implement the port, or whose context is unsettled, keeps the dispatch cut (ADR-0044 decision 5)", async () => {

@@ -111,5 +111,5 @@ class Flow {
   });
   const result = await trace("src/Flow.java:Flow.run");
   const dispatch = result.cuts?.filter((cut) => cut.at[0] === "src/Flow.java:2 save");
-  assert.deepEqual(dispatch?.map(({ reason, subReason }) => ({ reason, subReason })), [{ reason: "dispatch", subReason: "aspect may replace the body" }]);
+  assert.deepEqual(dispatch?.map(({ reason, subReason }) => ({ reason, subReason })), [{ reason: "advice-undecided", subReason: undefined }, { reason: "dispatch", subReason: "aspect may replace the body" }]);
 });

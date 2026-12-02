@@ -15,5 +15,5 @@ test("the TypeScript pack hands framework cell types to its origins reader", asy
     { path: "package.json", content: JSON.stringify({ dependencies: { "view-kit": "1.0.0" } }) },
     { path: "src/panel.ts", content: 'import { cell } from "view-kit";\n' + body },
   ]);
-  assert.deepEqual(await origins.receiverMethods([{ file: "src/panel.ts", line: 2, column: body.indexOf("this.value") + 1, member: "set" }]), [{ kind: "outside", type: "view-kit#Cell" }]);
+  assert.deepEqual(await origins.receiverMethods([{ file: "src/panel.ts", line: 2, column: body.indexOf("this.value") + 1, member: "set" }]), [{ kind: "outside", type: "view-kit#Cell", module: "view-kit", noFunctionValue: true }]);
 });

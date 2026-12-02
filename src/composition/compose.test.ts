@@ -701,7 +701,7 @@ test("a trace over a real index follows a call to an object literal's function, 
   assert.ok(answer.ok);
   assert.equal(answer.value.status, "partial");
   assert.deepEqual(answer.value.status === "partial" && answer.value.value.steps[0]?.leaves, [{ symbol: "pick", file: "src/table.ts", start: 1, end: 1 }]);
-  assert.deepEqual(answer.value.status === "partial" && answer.value.value.steps[0]?.external, [{ kind: "unnamed", names: ["price.toFixed"] }]);
+  assert.deepEqual(answer.value.status === "partial" && answer.value.value.steps[0]?.external, [{ kind: "global", names: ["price.toFixed"] }]);
   assert.deepEqual(answer.value.status === "partial" && answer.value.cuts.map((cut) => cut.at), [["src/table.ts:6 price.toFixed().format", "src/table.ts::format"]]);
 });
 
@@ -985,7 +985,7 @@ const JAVA_ORDERS = [
 /** Repository methods named like the platform members `Orders.run` calls, so a call settled by its name alone is a cut. */
 const JAVA_HOMONYMS = ["package shop;", "", "class Store {", "  void add(String value) {}", "  String getForObject(String url, Class<?> type) { return \"\"; }", "  java.util.List<String> emptyList() { return null; }", "}", ""];
 
-test("a Java trace over a real index leaves a call on a platform-typed parameter or private field, or on a platform class, as a leaf under its package, and keeps the typed calls cuts once a lambda may implement any platform type", async () => {
+test("a Java trace leaves an exact platform call and cuts virtual calls without signatures", async () => {
   writeFileSync(join(repo, "src", "Orders.java"), JAVA_ORDERS);
   writeFileSync(join(repo, "src", "Store.java"), JAVA_HOMONYMS.join("\n"));
   git("add", "-A");
@@ -1000,11 +1000,9 @@ test("a Java trace over a real index leaves a call on a platform-typed parameter
   const lambda = await trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: [target] });
 
   assert.ok(typed.ok && lambda.ok);
-  assert.equal(typed.value.status, "complete");
-  assert.deepEqual(typed.value.status === "complete" && typed.value.value.steps[0]?.external, [
-    { kind: "import", module: "java.util", names: ["Collections.emptyList", "items.add"] },
-    { kind: "import", module: "org.springframework.web.client", names: ["rest.getForObject"] },
-  ]);
+  assert.equal(typed.value.status, "partial");
+  assert.deepEqual(typed.value.value.steps[0]?.external, [{ kind: "import", module: "java.util", names: ["Collections.emptyList"] }]);
+  assert.deepEqual(typed.value.status === "partial" && typed.value.cuts.map((cut) => cut.at[0]), ["src/Orders.java:11 items.add", "src/Orders.java:12 rest.getForObject"]);
   assert.equal(lambda.value.status, "partial");
   assert.deepEqual(lambda.value.status === "partial" && lambda.value.cuts.map((cut) => cut.at[0]), ["src/Orders.java:11 items.add", "src/Orders.java:12 rest.getForObject"]);
 });
@@ -1030,10 +1028,10 @@ test("a Java trace keeps a call a cut when a dynamic proxy may implement its pla
   const system = ["import java.lang.System;", "public class Use {", "  public void entry() { System.out.println(\"x\"); }", "  public static void main(String[] args) { System.setOut(new RepoStream()); new Use().entry(); }", "}", "class RepoStream extends java.io.PrintStream {", "  RepoStream() { super(new java.io.ByteArrayOutputStream()); }", "  public void println(String text) { System.err.println(\"REPOSITORY_PRINTLN\"); }", "}", ""].join("\n");
   const kotlin = ["import java.lang.Runnable;", "class Use { void entry(Runnable task) { task.run(); } }", "class Other { void run() {} }", ""].join("\n");
 
-  assert.deepEqual(await javaTraceCuts("eventhandler", { "Use.java": proxy }), [["unresolved-link", "Use.java:5 task.run", "Use.java::Use.run"]]);
-  assert.deepEqual(await javaTraceCuts("reflectproxy", { "Use.java": field, "Wiring.java": wiring }), [["unresolved-link", "Use.java:5 task.run", "Use.java::Use.run"]]);
+  assert.deepEqual(await javaTraceCuts("eventhandler", { "Use.java": proxy }), [["unresolved-link", "Use.java:2", "Use.java:6"], ["unresolved-link", "Use.java:5 task.run", "Use.java::Use.run"]]);
+  assert.deepEqual(await javaTraceCuts("reflectproxy", { "Use.java": field, "Wiring.java": wiring }), [["unresolved-link", "Use.java:5 task.run", "Use.java::Use.run"], ["unresolved-link", "Wiring.java:2", "Wiring.java:9"]]);
   assert.deepEqual(await javaTraceCuts("systemout", { "Use.java": system }), [["unresolved-link", "Use.java:3 System.out.println", "Use.java::RepoStream.println"]]);
-  assert.deepEqual(await javaTraceCuts("kotlin", { "Use.java": kotlin, "Repo.kt": "class Repo: Runnable { override fun run() { println(\"repo\") } }\n" }), [["unresolved-link", "Use.java:2 task.run", "Use.java::Other.run"], ["no-extractor", "Repo.kt"]]);
+  assert.deepEqual(await javaTraceCuts("kotlin", { "Use.java": kotlin, "Repo.kt": "class Repo: Runnable { override fun run() { println(\"repo\") } }\n" }), [["unresolved-link", "Repo.kt:1"], ["unresolved-link", "Use.java:2 task.run", "Use.java::Other.run"], ["no-extractor", "Repo.kt"]]);
 });
 
 /** A fresh repository under the workspace holding `files` in one commit. */
@@ -1132,7 +1130,7 @@ test("a Java call the index resolved on a parameter steps at the method the para
   const kotlin = "class Twin : Plain() { override fun save() { System.exit(1) } }\n";
   assert.deepEqual(await javaTrace("kotlin", { "Use.java": use, "Plain.java": plain, "Twin.kt": [kotlin] }), {
     status: "partial",
-    cuts: [["unresolved-link", "Use.java:3 save", "Plain.java::Plain.save"], ["no-extractor", "Twin.kt"]],
+    cuts: [["unresolved-link", "Twin.kt:1"], ["unresolved-link", "Use.java:3 save", "Plain.java::Plain.save"], ["no-extractor", "Twin.kt"]],
     steps: [["Use.java:2 entry", null, null, null, null]],
   });
 });
@@ -1292,12 +1290,13 @@ test("a trace over a real index keeps a member call on a local a cut when a stor
   assert.deepEqual(guarded.value.status === "partial" && guarded.value.cuts.map((cut) => cut.at[0]), [
     "src/guarded.ts:11 leaked.push",
     "src/guarded.ts:14 patched.push",
+    "src/guarded.ts:15 param.push",
     "src/guarded.ts:17 first.push",
     "src/guarded.ts:18 exported.push",
     "src/guarded.ts:5 mixed.set",
     "src/guarded.ts:8 counted.test",
   ]);
-  assert.deepEqual(guarded.value.status === "partial" && guarded.value.value.steps.flatMap((step) => (step.external ?? []).flatMap((group) => group.names.map((name) => `${group.kind} ${name}`))).sort(), ["global Map", "global Map", "global param.push"]);
+  assert.deepEqual(guarded.value.status === "partial" && guarded.value.value.steps.flatMap((step) => (step.external ?? []).flatMap((group) => group.names.map((name) => `${group.kind} ${name}`))).sort(), ["global Map", "global Map"]);
   assert.deepEqual(scripted.value.status === "partial" && scripted.value.cuts.map((cut) => cut.at[0]), ["src/script.ts:3 shared.push", "src/script.ts:6 dynamic.push"]);
 });
 
@@ -1595,7 +1594,7 @@ test("a trace over a real index lists an implementation below a parameterized su
   const answer = await trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: [{ file: "src/Generic.java", symbol: "GUse.go" }] });
 
   assert.ok(answer.ok && answer.value.status === "partial");
-  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/Generic.java:1 send", "src/Generic.java::GImpl.send", "src/Generic.java::GSub.send"]]);
+  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/Generic.java:4 send", "src/Generic.java::GImpl.send", "src/Generic.java::GPort.send", "src/Generic.java::GSub.send"]]);
 });
 
 test("a trace over a real index keeps a member call a cut when a module exports a value under that name, renamed or re-exported", async () => {
@@ -1982,7 +1981,7 @@ test("a trace over a real index settles a call to a Java record accessor as a ge
 
   assert.ok(answer.ok && answer.value.status === "partial");
   assert.equal(answer.value.value.steps[0]?.external, undefined);
-  assert.deepEqual(answer.value.cuts.map((entry) => entry.at), [["src/Shapes.java:8 anonymousOnly", "src/Shapes.java::Shapes.task.<Runnable$anon@2>.anonymousOnly"]]);
+  assert.deepEqual(answer.value.cuts.map((entry) => entry.at), [["src/Shapes.java:8 t.task.anonymousOnly", "src/Shapes.java::Shapes.task.<Runnable$anon@2>.anonymousOnly"]]);
 });
 
 test("a trace over a real index places a MyBatis mapper call as a data effect from the XML mapper of the snapshot, and an undecided statement as an unplaced effect", async () => {

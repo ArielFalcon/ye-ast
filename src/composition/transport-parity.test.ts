@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { run } from "../cli/main.ts";
 import { impactFact, type ImpactBudget } from "../core/domain/impact/impact-fact.ts";
 import { declaredScope } from "../core/domain/map/entrypoint-map.ts";
-import { SCHEMA, type Fact, type FactBase } from "../core/domain/shared/fact.ts";
+import { ANYTHING, SCHEMA, type Fact, type FactBase } from "../core/domain/shared/fact.ts";
 import type { EntrypointQueries } from "../core/ports/entrypoint-queries.port.ts";
 import type { ImpactQueries } from "../core/ports/impact-queries.port.ts";
 import type { OutlineQueries } from "../core/ports/outline-queries.port.ts";
@@ -16,7 +16,7 @@ import type { WorkspaceQueries } from "../core/ports/workspace-queries.port.ts";
 import type { WorkspaceImpactQueries } from "../core/ports/workspace-impact-queries.port.ts";
 import type { DecisionQueries } from "../core/ports/decision-queries.port.ts";
 import type { ChangeRequest, ContractConsequencesQueries, HypothesesRequest } from "../core/ports/contract-consequences-queries.port.ts";
-import type { ConsequencesValue } from "../core/domain/contracts/consequence-fact.ts";
+import { OLD_GUARANTEE, type ConsequencesValue, type HypothesisAnswer } from "../core/domain/contracts/consequence-fact.ts";
 import type { Install } from "../core/ports/install.port.ts";
 import { REDACTED, type Redaction } from "../core/ports/redaction.port.ts";
 import { createMcpServer, RESULT_META } from "../mcp/server.ts";
@@ -302,21 +302,21 @@ test("declaration targets together with entrypoint targets are refused before an
   assert.deepEqual(mixed.asked, [[], [], []]);
 });
 
-const HYPOTHESIS = { method: "GET", path: "/owners/{id}", target: "response", property: "name", change: "nullable" };
+const HYPOTHESIS = { method: "GET", path: "/owners/{id}", target: "response", property: "name", change: "nullable" } as const;
 
 /** Every requested hypothesis unknown: the composite is still partial and keeps each one with its reason (RFC-0023 status table). */
-const ALL_UNKNOWN = {
+const ALL_UNKNOWN: Fact<ConsequencesValue> = {
   ...BASE,
   status: "partial",
-  cuts: [{ kind: "section", at: ["answers.0"] }, { kind: "section", at: ["answers.1"] }],
+  cuts: [{ kind: "section", at: ["answers.0"], reason: "section-unknown", reach: ANYTHING }, { kind: "section", at: ["answers.1"], reason: "section-unknown", reach: ANYTHING }],
   value: {
     repositorySnapshots: [{ repo: "shop", snapshot: BASE.snapshot }],
-    answers: [HYPOTHESIS, { ...HYPOTHESIS, path: "/vets" }].map((hypothesis) => ({ hypothesis, oldContract: "present-and-non-null", status: "unknown", reason: "no-project", detail: "no repository serves it" })),
+    answers: [HYPOTHESIS, { ...HYPOTHESIS, path: "/vets" }].map((hypothesis): HypothesisAnswer => ({ hypothesis, oldContract: OLD_GUARANTEE, status: "unknown", reason: "no-project", detail: "no repository serves it", findings: [] })),
   },
-} as unknown as Fact<ConsequencesValue>;
+};
 
 /** Both revisions read and compared with no delta: no hypothesis derived, nothing cut, and the change kept. */
-const NO_DERIVED = {
+const NO_DERIVED: Fact<ConsequencesValue> = {
   ...BASE,
   status: "complete",
   value: {
@@ -324,7 +324,7 @@ const NO_DERIVED = {
     answers: [],
     change: { base: "main", head: "HEAD", snapshots: { base: "b".repeat(40), head: "c".repeat(40) }, derivation: { ...BASE, status: "complete", value: { differences: [], frontiers: [] } } },
   },
-} as unknown as Fact<ConsequencesValue>;
+};
 
 type Subject = { hypotheses: readonly object[] } | { base: string };
 type Outcome = { accepted: boolean; requests: (HypothesesRequest | ChangeRequest)[]; fact?: unknown };
