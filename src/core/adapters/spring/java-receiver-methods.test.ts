@@ -552,7 +552,7 @@ test("a repository member is generated only for an interface receiver the declar
 });
 
 test("a repository that also extends the specification executor keeps its members supplied, while another outside parent still leaves them open", async () => {
-  const members = ["  Order findByCode(String code);"];
+  const members = ["  Order findByCode(java.lang.String code);"];
   const executor = (parent: string) => orders([REPOSITORY_IMPORT, `import org.springframework.data.${parent};`], `extends JpaRepository<Order, Long>, ${parent.split(".").at(-1)}<Order>`, members);
   assert.deepEqual(await repositoryCall("orders.findByCode(text)", executor("jpa.repository.JpaSpecificationExecutor"), "findByCode"), { kind: "generated" });
   assert.deepEqual(await repositoryCall("orders.findAll(null)", executor("jpa.repository.JpaSpecificationExecutor"), "findAll"), { kind: "generated" });
@@ -934,6 +934,18 @@ test("library static calls, constructions and constructor references are exact o
   assert.deepEqual(await methodAt([anonymous], "ArrayList"), { kind: "unknown" });
 });
 
+test("an implicit java.lang name under an unread superclass needs declared signatures", async () => {
+  const inherited = java("Use.java", ["package app;", "", "class Use extends com.lib.Base {", " void run() { new IllegalArgumentException(); }", "}"]);
+  assert.deepEqual(await methodAt([inherited], "IllegalArgumentException"), { kind: "unknown" });
+  const explicit = java("Use.java", ["package app;", "import java.lang.IllegalArgumentException;", "class Use extends com.lib.Base {", " void run() { new IllegalArgumentException(); }", "}"]);
+  assert.deepEqual(await methodAt([explicit], "IllegalArgumentException"), { kind: "outside", type: "java.lang.IllegalArgumentException", module: "java.lang", exact: true });
+  const qualified = java("Use.java", ["package app;", "", "class Use extends com.lib.Base {", " void run() { new java.lang.IllegalArgumentException(); }", "}"]);
+  assert.deepEqual(await methodAt([qualified], "IllegalArgumentException"), { kind: "outside", type: "java.lang.IllegalArgumentException", module: "java.lang", exact: true });
+  const signatures = jdkTypes();
+  signatures["java.lang.IllegalArgumentException"] = signatures["java.lang.String"]!;
+  assert.deepEqual(await methodWith(librariesOf(signatures), [inherited], "IllegalArgumentException"), { kind: "outside", type: "java.lang.IllegalArgumentException", module: "java.lang", exact: true });
+});
+
 test("library value receivers prove absence of function values only with a complete signature closure", async () => {
   const libs = librariesOf();
   const optional = use("maybe.get()", [], "java.util.Optional<String> maybe");
@@ -986,6 +998,15 @@ test("an anonymous library class calls its inherited member only with a complete
   assert.deepEqual(await methodWith(librariesOf(withStatic), [outer], "touch", "touch()"), { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true });
   const own = use('new java.util.ArrayList<String>() { boolean add(String s) { return true; } void go() { add("x"); } }', [], "");
   assert.notEqual((await methodWith(librariesOf(), [own], "add", 'add("x")')).kind, "outside");
+});
+
+test("an anonymous Object initializer searches the enclosing class for names Object cannot declare", async () => {
+  const outer = use("new Object() { { touch(); } }", ["  void touch() {}"], "");
+  assert.deepEqual(await methodAt([outer], "touch", undefined, "touch()"), method(outer, 5));
+  const objectMethod = use("new Object() { { toString(); } }", ["  void touch() {}"], "");
+  assert.deepEqual(await methodAt([objectMethod], "toString", undefined, "toString()"), { kind: "unproven" });
+  const shadowable = java("Use.java", ["package app;", "", "class Use extends com.lib.Base {", " void run() { new Object() { { touch(); } }; }", " void touch() {}", "}"]);
+  assert.deepEqual(await methodAt([shadowable], "touch", undefined, "touch()"), { kind: "unproven" });
 });
 
 

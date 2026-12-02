@@ -831,6 +831,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
         const written = holder.childForFieldName("type");
         const typed = written === null ? undefined : typing.writtenType(written, file);
         if (typed?.kind === "library") {
+          if (typed.fqn === ROOT_CLASS && !OBJECT_METHODS.has(name)) continue;
           const closure = heldLibraryTypes(typed.fqn, file);
           if (closure === undefined) return "unproven";
           if (closure.some((type) => type.members.some((member) => member.name === name && (!member.static || (type.kind !== "interface" && type.kind !== "annotation"))))) return { outside: typed.fqn };

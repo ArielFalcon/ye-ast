@@ -176,14 +176,15 @@ function restOf(written: string): string[] {
  * binds it (ADR-0064): the one package whose declared JDK holds it, or `java.lang`'s when nothing else can offer it.
  */
 function unimportedLibraryName(type: Node, head: string, rest: readonly string[], file: JavaFile, sources: ExpressionTypingSources): string | undefined {
-  const origin = sources.project.importedTypeSources(head, { file, type: enclosingType(type, file, sources.project), at: type });
+  const scope = { file, type: enclosingType(type, file, sources.project), at: type };
+  const origin = sources.project.importedTypeSources(head, scope);
   if (origin === undefined) return libraryClassOf(type, file, sources);
   if ("type" in origin) return undefined;
   if ("imported" in origin) return [origin.imported, ...rest].join(".");
   const named = [...new Set(origin.containers)].map((container) => [container, head, ...rest].join("."));
   const held = named.filter((fqn) => signaturesOf(sources, file)?.typeOf(fqn) !== undefined);
   if (held.length === 1) return held[0];
-  return origin.containers.length === 1 && origin.containers[0] === "java.lang" && PLATFORM_TYPE_NAMES.get("java.lang")?.has(head) === true ? named[0] : undefined;
+  return sources.project.bindName(head, scope, "strict") !== "unsettled" && origin.containers.length === 1 && origin.containers[0] === "java.lang" && PLATFORM_TYPE_NAMES.get("java.lang")?.has(head) === true ? named[0] : undefined;
 }
 
 /** The type node a written name states, whatever its generic wrapper. */
