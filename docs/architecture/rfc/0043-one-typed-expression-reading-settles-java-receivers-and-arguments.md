@@ -149,7 +149,7 @@ unchanged. The signatures used for an expression are those of the file it is wri
 ```ts
 import type { Node } from "web-tree-sitter";
 import type { ExpressionTyping } from "./java-expression-types.ts";
-import type { JavaFile, MethodDecl } from "./java-symbols.ts";
+import type { JavaFile, JavaProject, MethodDecl } from "./java-symbols.ts";
 
 export type OverloadPhase = 1 | 2 | 3;
 export type OverloadSelection =
@@ -161,7 +161,7 @@ export type OverloadSelection =
   | { kind: "none" };
 
 /** `candidates`: the declarations of one name the call's file reaches. `invocation`: a `method_invocation`, an `object_creation_expression` or an `explicit_constructor_invocation`. */
-export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping): OverloadSelection;
+export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject): OverloadSelection;
 ```
 
 ### Port changes (agnostic, additive, no schema version)
@@ -391,7 +391,7 @@ return kept
 
 ### Rules: overload selection (ADR-0134)
 
-`selectOverload(candidates, invocation, file, typing)`:
+`selectOverload(candidates, invocation, file, typing, project)`:
 
 ```text
 args   = the argument nodes of invocation, comments left out
@@ -1136,7 +1136,7 @@ need a case that is not a row of this RFC's tables.
   1. S0. Implement `selectOverload` exactly as the pseudocode; the widening table and the box pairs are two constants
      of the module.
   2. In `selectAmong`, replace the `exactCandidate` call and the `sameStatedSignature` test by: `selection =
-     selectOverload(reachable, invocation, file, typing)`; `selected` continues with the class-chain choice over
+     selectOverload(reachable, invocation, file, typing, project)`; `selected` continues with the class-chain choice over
      `selection.methods`; `candidates` returns `{ candidates: selection.methods }`; `none` returns
      `{ candidates: reachable }`. `repositoryMemberOf` and `constructorOf` call it the same way (a constructor: over
      the constructors of the call's arity or of variable arity; `selected` with one method is the answer, anything
@@ -1203,7 +1203,7 @@ need a case that is not a row of this RFC's tables.
 - **Steps.**
   1. S0.
   2. Data effects: replace the block from `let methods = named.filter(...)` to `methods = matching;` by
-     `const selection = selectOverload(named, call.node, call.type.file, typing)` with the resolver's typing
+     `const selection = selectOverload(named, call.node, call.type.file, typing, project)` with the resolver's typing
      (`createResolver` exposes it as `typing`); `named.some(hasVarargs)` no longer returns `false` by itself;
      `selected` gives `methods = selection.methods`; `candidates` returns `false` unless `unique` holds as today;
      `none` returns `false`.

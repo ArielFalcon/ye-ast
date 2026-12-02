@@ -12,9 +12,10 @@ import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisTy
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { createExpressionTyping, libraryClosure } from "./java-expression-types.ts";
+import { selectOverload } from "./java-overloads.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readArgumentSignature, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -48,11 +49,8 @@ const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & Acc
 export { OBJECT_METHODS } from "./java-symbols.ts";
 /** Nodes the grammar places among a call's arguments that are no argument. */
 const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
-const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double"]);
-/** Platform classes a signature names that declare no type parameter, so a value of one is never raw. */
 const ROOT_CLASS = "java.lang.Object";
 const PUBLIC_OBJECT_SIGNATURES: ReadonlySet<string> = new Set(["equals(java.lang.Object):boolean", "hashCode():int", "toString():java.lang.String"]);
-const PLAIN_PLATFORM_TYPES: ReadonlySet<string> = new Set([ROOT_CLASS, "java.lang.String"]);
 
 /** One Java source as the resolver reads it: its description, and its receiver bindings by the call's place, member and receiver. */
 export interface ReceiverSource {
@@ -686,11 +684,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     }
     return known;
   };
-  const signatures = new Map<MethodDecl, ReturnType<typeof readSignature>>();
-  const signatureOf = (method: MethodDecl) => {
-    if (!signatures.has(method)) signatures.set(method, readSignature(method, project));
-    return signatures.get(method);
-  };
 
   /** The supertype names of a file's anonymous and local classes, with the scope each is read in. */
   const unplacedSupertypes = (file: JavaFile): readonly { supertype: Node; scope: TypeDecl | undefined }[] => {
@@ -984,7 +977,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       return made === undefined ? undefined : { generated: made };
     }
     const caller = enclosingType(invocation, source.file, project);
-    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held.type, name, invocation, caller);
+    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held.type, name, invocation, source.file);
     if (supplied !== undefined) return "method" in supplied ? { method: supplied.method, bound: false } : { generated: PROXIED };
     const offered = memberOf(held.type, name, invocation, source.file, caller, held.typeName, held.exact !== true);
     if (offered === undefined) {
@@ -1017,14 +1010,15 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * own. An operation name the repository redeclares, overloads no signature settles and members the hierarchy does not
    * state name nothing.
    */
-  const repositoryMemberOf = (type: TypeDecl, name: string, invocation: Node, caller: TypeDecl | undefined): { method: MethodDecl } | GeneratedMember | undefined => {
+  const repositoryMemberOf = (type: TypeDecl, name: string, invocation: Node, file: JavaFile): { method: MethodDecl } | GeneratedMember | undefined => {
     const above = dataRepositoryHierarchy(type);
     if (above === undefined || OBJECT_METHODS.has(name)) return undefined;
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     if (named.length === 0) return REPOSITORY_OPERATIONS.has(name) ? PROXIED : undefined;
-    if (REPOSITORY_MEMBER_NAMES.has(name) || named.some(hasVarargs)) return undefined;
-    const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation));
-    const chosen = candidates.length === 1 ? candidates[0] : caller === undefined ? undefined : exactCandidate(candidates, invocation, caller);
+    if (REPOSITORY_MEMBER_NAMES.has(name)) return undefined;
+    const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation) || hasVarargs(method));
+    const selection = selectOverload(candidates, invocation, file, typing, project);
+    const chosen = selection.kind === "selected" && selection.methods.length === 1 ? selection.methods[0] : undefined;
     if (chosen === undefined) return undefined;
     return chosen.hasBody ? { method: chosen } : PROXIED;
   };
@@ -1114,7 +1108,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const runs = offered === undefined ? undefined : runnable(offered);
       return runs === undefined || runs.candidates.length === 0 ? undefined : { ...runs, open: true };
     }
-    if (named.some(hasVarargs)) return undefined;
     const selected = selectAmong(type, named, invocation, file, caller);
     if (selected === undefined || "method" in selected) return selected;
     const overrider = typeName ? undefined : concreteOverrider(type, above, named, invocation, file, caller);
@@ -1150,14 +1143,14 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    */
   const openMemberOf = (type: TypeDecl, above: ReturnType<JavaProject["hierarchy"]>, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName: boolean): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
     const declared = named.filter((method) => method.owner.kind === "class");
-    if (argumentCount(invocation) === 0) return selectAmong(type, declared, invocation, file, caller);
+    if (argumentCount(invocation) === 0) return selectAmong(type, declared.filter((method) => method.parameterTypes.length === 0), invocation, file, caller);
     if (!typeName || unsettledGaps(above).some((gap) => !gap.isInterface) || declared.some(hasVarargs)) return undefined;
     return selectAmong(type, declared, invocation, file, caller);
   };
 
   /** The declarations of the call's arity the call's file reaches; none when one is a private member of another class or its reach is unknown. */
   const offeredAmong = (type: TypeDecl, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined): readonly MethodDecl[] | undefined => {
-    const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation));
+    const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation) || hasVarargs(method));
     if (candidates.some((method) => method.modifiers.includes("private") && (method.owner !== type || method.owner !== caller))) return undefined;
     const reach = candidates.map((method) => reachability(method, file));
     if (reach.includes("unknown")) return undefined;
@@ -1168,62 +1161,30 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const reachable = offeredAmong(type, named, invocation, file, caller) ?? [];
     const [first] = reachable;
     if (first === undefined) return undefined;
-    const exact = caller === undefined ? undefined : exactCandidate(reachable, invocation, caller);
-    if (exact !== undefined) return { method: exact };
-    if (reachable.some((method) => method !== first && !sameStatedSignature(method, first))) return { candidates: reachable };
+    const selection = selectOverload(reachable, invocation, file, typing, project);
+    if (selection.kind === "candidates") return { candidates: selection.methods };
+    if (selection.kind === "none") return { candidates: reachable };
     for (const current of project.classChain(type)) {
-      const own = reachable.find((method) => method.owner === current);
+      const own = selection.methods.find((method) => method.owner === current);
       if (own !== undefined) return { method: own };
     }
-    return reachable.length === 1 ? { method: first } : { candidates: reachable };
-  };
-
-  /**
-   * The one member whose stated parameter types equal the arguments' settled signature, the most specific applicable
-   * method (JLS 15.12.2.5); none when the arguments or every candidate's signature are not settled, or no single member
-   * matches. The erasure a signature keeps drops type arguments, and a raw argument is applicable to a parameterized
-   * parameter by unchecked conversion, so when a candidate states type arguments every argument must be plain.
-   */
-  const exactCandidate = (candidates: readonly MethodDecl[], invocation: Node, caller: TypeDecl): MethodDecl | undefined => {
-    const signature = readArgumentSignature(invocation, { file: caller.file, type: caller, at: invocation }, project);
-    if (signature === undefined) return undefined;
-    if (candidates.some(statesTypeArguments) && !signature.every(isPlainArgument)) return undefined;
-    const matching = candidates.filter((candidate) => {
-      const stated = signatureOf(candidate);
-      return stated !== undefined && sameSignature(stated, signature);
-    });
-    return matching.length === 1 ? matching[0] : undefined;
-  };
-
-  /** Whether an argument's type is certainly not generic: a primitive, a platform type that is not generic, or a repository type with no type variable around it. */
-  const isPlainArgument = (argument: Signature[number]): boolean => {
-    if ("variable" in argument) return false;
-    if (PRIMITIVES.has(argument.name) || PLAIN_PLATFORM_TYPES.has(argument.name)) return true;
-    const declared = project.typesDeclaring(argument.name)[0];
-    return declared !== undefined && !hasTypeVariables(declared);
-  };
-
-  /** Whether two members certainly state the same parameter types, each as the strict reading settles them. */
-  const sameStatedSignature = (method: MethodDecl, other: MethodDecl): boolean => {
-    const own = signatureOf(method);
-    const others = signatureOf(other);
-    return own !== undefined && others !== undefined && sameSignature(own, others);
+    return selection.methods.length === 1 ? { method: selection.methods[0]! } : { candidates: selection.methods };
   };
 
   /**
    * The constructor a `super(...)` or `this(...)` names: the one of the superclass, or of the class, with the call's
    * arity, a compact canonical constructor counting the record's components. None when the superclass is outside the
    * repository or the record's canonical constructor is implicit; `unproven` when the type declares no single
-   * constructor of that arity, or one with varargs.
+   * constructor of that arity.
    */
   const constructorOf = (invocation: Node, file: JavaFile): MethodDecl | "unproven" | undefined => {
     const type = thisType(invocation, file, project);
     const target = type === undefined ? undefined : invocation.childForFieldName("constructor")?.text === "super" ? project.classChain(type)[1] : type;
     if (target === undefined) return undefined;
     const arity = argumentCount(invocation);
-    if (target.constructors.some(hasVarargs)) return "unproven";
-    const candidates = target.constructors.filter((constructor) => constructorArity(constructor) === arity);
-    if (candidates.length === 1) return candidates[0];
+    const candidates = target.constructors.filter((constructor) => constructorArity(constructor) === arity || hasVarargs(constructor));
+    const selected = selectOverload(candidates, invocation, file, typing, project);
+    if (selected.kind === "selected" && selected.methods.length === 1) return selected.methods[0];
     const implicitCanonical = target.node.type === "record_declaration" && arity === recordComponents(target.node) && candidates.length === 0;
     return implicitCanonical || (target.constructors.length === 0 && arity === 0) ? undefined : "unproven";
   };
@@ -1411,17 +1372,6 @@ function reachability(method: MethodDecl, file: JavaFile): Reach {
   if (method.modifiers.some((modifier) => modifier === "public" || modifier === "private") || method.owner.kind === "interface" || method.owner.kind === "annotation") return "reachable";
   if (method.owner.file.packageName === file.packageName) return "reachable";
   return method.modifiers.includes("protected") ? "unknown" : "hidden";
-}
-
-/** Whether a method's parameters state type arguments, which the erasure its signature keeps drops. */
-function statesTypeArguments(method: MethodDecl): boolean {
-  return (method.node.childForFieldName("parameters")?.descendantsOfType("type_arguments") ?? []).length > 0;
-}
-
-/** Whether a type or a type around it declares a type variable, so its raw use is possible. */
-function hasTypeVariables(type: TypeDecl): boolean {
-  for (let current: TypeDecl | undefined = type; current !== undefined; current = current.outer) if (current.typeVariables.size > 0) return true;
-  return false;
 }
 
 /** A method the index places by its file and the lines from its first token to its name (a compact constructor's first line). */

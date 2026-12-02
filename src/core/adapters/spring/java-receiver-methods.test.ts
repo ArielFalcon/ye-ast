@@ -165,13 +165,13 @@ test("an interface a declared generator emits and the sources do not hold leaves
   assert.deepEqual(await select({ ...typed, content: typed.content.replace("implements Api", "implements org.springframework.context.ApplicationListener<Object>") }, "save"), { kind: "unproven" });
 });
 
-test("a call at an arity no member takes, varargs, inaccessible private members and Object methods retain an unproven call", async () => {
+test("a call at an unsupported arity, an uncertain varargs call, inaccessible private members and Object methods remain unproven", async () => {
   const varargs = java("Store.java", ["package app;", "", "public interface Store {", "  void save(String... value);", "  Store find();", "}"]);
   const hidden = java("Plain.java", ["package app;", "", "class Plain {", "  private void save(String value) {}", "}"]);
   const named = java("Plain.java", ["package app;", "", "class Plain {", "  public String toString() { return \"\"; }", "}"]);
 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(\"x\", \"y\")")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), { kind: "unproven" });
+  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), { kind: "unproven", candidates: [place(varargs, 4)] });
   assert.deepEqual(await methodAt([hidden, use("plain.save(\"x\")", [], "Plain plain")]), { kind: "unproven" });
   assert.deepEqual(await methodAt([named, use("plain.toString()", [], "Plain plain")], "toString"), { kind: "unproven" });
 });
@@ -230,6 +230,14 @@ test("an enum without bodied constants names its method, and a bodied constant k
   assert.deepEqual(await methodAt([bodied, use("kinds.save(\"x\")", [], "Kinds kinds")]), { kind: "unproven" });
 });
 
+test("an unread superclass may supply a fixed-arity method before a declared varargs method", async () => {
+  const child = java("Child.java", ["package app;", "import lib.External;", "public class Child extends External {", "  public void m(int... values) {}", "}"]);
+  const call = use("child.m()", [], "Child child");
+  assert.deepEqual(await methodAt([child, call], "m"), { kind: "unproven" });
+  const fixed = java("Child.java", ["package app;", "import lib.External;", "public class Child extends External {", "  public void m(int... values) {}", "  public void m() {}", "}"]);
+  assert.deepEqual(await methodAt([fixed, call], "m"), method(fixed, 5));
+});
+
 test("an unread supertype withholds declaration selection; runtime replacements and aspects are dispatch obligations", async () => {
   const plain = java("Plain.java", ["package app;", "", "class Plain {", "  void save(String value) {}", "}"]);
   const framework = java("Plain.java", ["package app;", "", "class Plain extends java.util.ArrayList<String> {", "  void save(String value) {}", "}"]);
@@ -280,7 +288,7 @@ async function chainedAt(sources: readonly SourceFile[], source: SourceFile, lin
   return found!;
 }
 
-test("super(...) and this(...) name the one constructor of the superclass or of the class with the call's arity; several at that arity, or a superclass outside the repository, name none", async () => {
+test("super(...) and this(...) select a constructor by applicability; a superclass outside the repository names none", async () => {
   const a = java("A.java", ["package app;", "", "public class A {", "  public A(int a) {}", "  public A(int a, int b) {}", "}"]);
   const b = java("B.java", ["package app;", "", "public class B extends A {", "  public B() { super(1); }", "  public B(String s) { this(); }", "}"]);
   const overloaded = java("A.java", ["package app;", "", "public class A {", "  public A(int a) {}", "  public A(String a) {}", "}"]);
@@ -288,7 +296,7 @@ test("super(...) and this(...) name the one constructor of the superclass or of 
 
   assert.deepEqual(await chainedAt([a, b], b, 4, "super"), method(a, 4));
   assert.deepEqual(await chainedAt([a, b], b, 5, "this"), method(b, 4));
-  assert.deepEqual(await chainedAt([overloaded, b], b, 4, "super"), { kind: "unproven" });
+  assert.deepEqual(await chainedAt([overloaded, b], b, 4, "super"), method(overloaded, 4));
   assert.deepEqual(await chainedAt([outside], outside, 4, "super"), { kind: "unknown" });
 });
 
@@ -508,7 +516,7 @@ test("a call on a repository interface whose every outside parent is the Spring 
   assert.deepEqual(await repositoryCall("orders.save(order)", sources, "save"), { kind: "generated" });
   assert.deepEqual(await repositoryCall("orders.findByCode(text).get()", sources, "findByCode"), { kind: "generated" });
   const wildcard = orders(["import org.springframework.data.jpa.repository.*;"], "extends JpaRepository<Order, Long>", derived);
-  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "generated" });
+  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "unproven", candidates: [place(wildcard[1]!, 4)], open: true });
 });
 
 test("a default method of a repository interface is a child, not a generated member", async () => {
@@ -978,4 +986,11 @@ test("an anonymous library class calls its inherited member only with a complete
   assert.deepEqual(await methodWith(librariesOf(withStatic), [outer], "touch", "touch()"), { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true });
   const own = use('new java.util.ArrayList<String>() { boolean add(String s) { return true; } void go() { add("x"); } }', [], "");
   assert.notEqual((await methodWith(librariesOf(), [own], "add", 'add("x")')).kind, "outside");
+});
+
+
+test("a field argument selects the most specific reachable overload", async () => {
+  const sink = java("Sink.java", ["package app;", "class Sink {", "  void put(Object x) {}", "  void put(String x) {}", "}"]);
+  const call = use("sink.put(name)", ["  private String name;"], "Sink sink");
+  assert.deepEqual(await methodAt([sink, call], "put"), method(sink, 4));
 });
