@@ -69,6 +69,18 @@ const FILES: Record<string, string> = Object.fromEntries([
     "}",
   ]),
   java("Other", ["enum Other { A }"]),
+  java("Coin", [
+    "record Coin(long cents, String... tags) {",
+    "  int count() { return tags.length; }",
+    "}",
+  ]),
+  java("Purse", [
+    "class Purse {",
+    "  long of(Object held) { return held instanceof Coin(long value, String[] labels) ? value : 0; }",
+    "}",
+  ]),
+  java("Op", ["enum Op {", "  ADD { int run() { return 1; } },", "  SUB;", "  int run() { return 0; }", "}"]),
+  java("Calc", ["class Calc {", "  int add() { return Op.ADD.run(); }", "}"]),
   java("Visits", [
     "import java.util.List;",
     "record Visits(List<String> items) {",
@@ -229,6 +241,16 @@ test("an enum constant is used where it is named and where a switch over its typ
 
 test("a record component is read through its field and its accessor, and a compact constructor writes its parameter", async () => {
   assert.deepEqual(await usersOf("Visits", "Visits.items"), { status: "complete", users: ["count Visits.java:5", "other Client.java:11"], open: [] });
+});
+
+test("a record pattern uses every component by its position, and its type; a component of any number of values is one", async () => {
+  assert.deepEqual(await usersOf("Coin", "Coin.cents"), { status: "complete", users: ["of Purse.java:3"], open: [] });
+  assert.deepEqual(await usersOf("Coin", "Coin.tags"), { status: "complete", users: ["count Coin.java:3", "of Purse.java:3"], open: [] });
+  assert.deepEqual((await usersOf("Coin", "Coin")).users, ["Purse Purse.java:3"]);
+});
+
+test("an enum constant with a body of its own is used where it is named", async () => {
+  assert.deepEqual(await usersOf("Op", "Op.ADD"), { status: "complete", users: ["add Calc.java:3"], open: [] });
 });
 
 test("a name a method and a field share asks for the method, and the field's own line for the field", async () => {

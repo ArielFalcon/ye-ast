@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, DeclaredTypeKind, FunctionValueCall, ReceiverBinding, SyntaxCall } from "../../ports/declared-member-names.port.ts";
+import { recordComponentsOf } from "./java-declared-variables.ts";
 import { isFunctionValueNode, javaFunctionValueCalls } from "./java-function-value-calls.ts";
 import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { javaReceiverBindings } from "./java-receiver-bindings.ts";
@@ -104,12 +105,10 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
       const constant = node.type === "constant_declaration" || ["static", "final"].every((word) => words.includes(word));
       for (const declarator of node.childrenForFieldName("declarator")) if (declarator !== null) declare(declarator, node, constant ? "constant" : "field");
     }
-    if (node.type === "record_declaration") {
-      for (const component of node.childForFieldName("parameters")?.namedChildren ?? []) {
-        if (component?.type !== "formal_parameter") continue;
-        nameOf(component);
-        declare(component, component, "field");
-      }
+    for (const component of recordComponentsOf(node)) {
+      const declarator = component.type === "spread_parameter" ? component.namedChildren.find((child) => child?.type === "variable_declarator") ?? component : component;
+      nameOf(declarator);
+      declare(declarator, component, "field");
     }
     for (const child of node.namedChildren) if (child !== null) visit(child);
     if (owns) owners.pop();

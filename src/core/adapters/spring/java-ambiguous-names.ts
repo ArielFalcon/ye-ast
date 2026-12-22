@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { declaresInScope, declaresLocal, typeVariableAround, type DeclaredVariables } from "../tree-sitter/java-declared-variables.ts";
+import { declaredName, declaresInScope, declaresLocal, recordComponentsOf, typeVariableAround, type DeclaredVariables } from "../tree-sitter/java-declared-variables.ts";
 import { localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import type { JavaAmbiguousName, JavaSimpleName } from "../tree-sitter/java-relations.adapter.ts";
@@ -175,7 +175,7 @@ function membersOf(declaration: Node, head: string, from: "own" | "package" | "o
   const body = declaration.childForFieldName("body");
   const members = body === null ? [] : body.namedChildren.flatMap((child) => (child?.type === "enum_body_declarations" ? child.namedChildren : [child]));
   const interfaceLike = declaration.type === "interface_declaration" || declaration.type === "annotation_type_declaration";
-  const components = (declaration.type === "record_declaration" ? declaration.childForFieldName("parameters")?.namedChildren ?? [] : []).map((parameter) => parameter?.childForFieldName("name")?.text);
+  const components = recordComponentsOf(declaration).map((parameter) => declaredName(parameter)?.text);
   const declared = wanted.member === "field" ? fieldsIn(members, interfaceLike, wanted) : methodsIn(members, interfaceLike);
   const implicit = wanted.member === "field"
     ? components.map((name) => ({ name, access: "private", isStatic: false }))

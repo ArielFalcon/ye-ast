@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { declaredName, recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import { resolve } from "./java-declared-types.ts";
 import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 
@@ -84,7 +85,7 @@ export function generatedCallsOf({ type, name }: GeneratedFor, project: JavaProj
 
 function recordAccessor(type: TypeDecl, name: string, arity: number): GeneratedMember | undefined {
   if (arity !== 0) return undefined;
-  const component = (type.node.childForFieldName("parameters")?.namedChildren ?? []).find((node) => node?.type === "formal_parameter" && node.childForFieldName("name")?.text === name);
+  const component = recordComponentsOf(type.node).find((node) => declaredName(node)?.text === name);
   return component === undefined ? undefined : { kind: "accessor", type: component.childForFieldName("type") ?? undefined, file: type.file, field: { type, name } };
 }
 

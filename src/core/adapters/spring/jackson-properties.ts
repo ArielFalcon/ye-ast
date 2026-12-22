@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { Evidence, UnknownReason } from "../../domain/shared/fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
+import { declaredName, recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import { spanOf } from "./findings.ts";
 import { externalNames, scopeOf, type JavaProject, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { memberNodes } from "./java-members.ts";
@@ -233,9 +234,8 @@ function accessorsOf(type: TypeDecl, project: JavaProject): Accessor[] {
       accessors.push({ implicit: mangle(method.name.slice(3)), role: "setter", visible: modifiers.includes("public"), type: null, scope, notes, node: method.node });
     }
   }
-  const components = type.node.childForFieldName("parameters");
-  for (const component of type.node.type === "record_declaration" ? (components?.namedChildren ?? []) : []) {
-    const name = component.childForFieldName("name")?.text;
+  for (const component of recordComponentsOf(type.node)) {
+    const name = declaredName(component)?.text;
     if (name !== undefined) accessors.push({ implicit: name, role: "component", visible: true, type: component.childForFieldName("type"), scope, notes: notesOf(component, scope, project), node: component });
   }
   return accessors;

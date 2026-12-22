@@ -54,7 +54,8 @@ function declaredVariables(scope: Node): DeclaredVariables {
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (VARIABLE_DECLARATIONS.has(node.type)) {
       const name = node.childForFieldName("name")?.text;
-      if (name !== undefined) (node.parent?.type === "field_declaration" || node.parent?.type === "constant_declaration" || node.parent?.parent?.type === "record_declaration" ? fields.add(name) : keepLocal(name, node));
+      const declaration = node.parent?.type === "spread_parameter" ? node.parent : node;
+      if (name !== undefined) (declaration.parent?.type === "field_declaration" || declaration.parent?.type === "constant_declaration" || declaration.parent?.parent?.type === "record_declaration" ? fields.add(name) : keepLocal(name, node));
     }
     if (node.type === "identifier" && PATTERN_OR_LAMBDA.has(node.parent?.type ?? "")) keepLocal(node.text, node);
     for (const child of node.namedChildren) if (child !== null) pending.push(child);
@@ -275,6 +276,11 @@ function labelPatterns(around: Node, inner: Node): Node[] {
 function patternVariables(pattern: Node): Node[] {
   if (pattern.type === "instanceof_expression" && pattern.childForFieldName("name") !== null) return [pattern];
   return [pattern, ...pattern.descendantsOfType([...BINDING_PATTERNS])].filter((node): node is Node => node !== null && BINDING_PATTERNS.has(node.type) && declaredName(node) !== undefined);
+}
+
+/** The parameters that declare the components of a record, the last of which may take any number of values (JLS 8.10.1). */
+export function recordComponentsOf(record: Node): Node[] {
+  return record.type !== "record_declaration" ? [] : (record.childForFieldName("parameters")?.namedChildren ?? []).filter((parameter): parameter is Node => parameter?.type === "formal_parameter" || parameter?.type === "spread_parameter");
 }
 
 /** The name a declaration declares: its `name`, the identifier of a pattern, of a spread parameter's declarator, or the identifier of a lambda parameter. */

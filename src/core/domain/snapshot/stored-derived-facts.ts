@@ -5,7 +5,7 @@
  */
 export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "ts-member-names": 4,
-  "java-member-names": 3,
+  "java-member-names": 4,
   "ts-binding-uses": 1,
   "ts-script-globals": 1,
   "ts-written-roots": 1,
@@ -14,7 +14,7 @@ export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "java-receiver-bindings": 1,
   "java-unproven-receiver-bindings": 1,
   "java-declarations": 4,
-  "java-relations": 5,
+  "java-relations": 6,
   "java-entrypoints": 2,
   "java-callbacks": 2,
   "java-receiver-sites": 18,

@@ -4,7 +4,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ImportOrigins, MemberUse, MemberUses, ValueMemberSite } from "../../ports/import-origins.port.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
-import { declaredVariablesOnce, declaresInScope, declaresLocal } from "../tree-sitter/java-declared-variables.ts";
+import { declaredName, declaredVariablesOnce, declaresInScope, declaresLocal, recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { fieldTypeInScope, fieldTypeOf } from "./java-ambiguous-names.ts";
 import { generatedCallsOf } from "./java-generated-members.ts";
@@ -14,7 +14,7 @@ import { createResolver, generatesSettledMembers, provesBinding, provesFromIndex
 import { createJavaProject, supertypeClauses, typeNodeName, type JavaFile, type JavaProject, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 /** Where a name declares something or names what is no variable: a type, a label, a package, the key of an annotation's element. */
-const NAMES_NO_VARIABLE: ReadonlySet<string> = new Set(["labeled_statement", "break_statement", "continue_statement", "package_declaration", "import_declaration", "scoped_identifier", "marker_annotation", "annotation", "inferred_parameters", "type_pattern", "record_pattern_component", "scoped_type_identifier"]);
+const NAMES_NO_VARIABLE: ReadonlySet<string> = new Set(["labeled_statement", "break_statement", "continue_statement", "package_declaration", "import_declaration", "scoped_identifier", "marker_annotation", "annotation", "inferred_parameters", "type_pattern", "record_pattern", "record_pattern_component", "scoped_type_identifier"]);
 
 /** The member a site names: the type that declares it and what of the sources may write its name for it. */
 interface Member {
@@ -104,6 +104,19 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
       return receiver.kind === "unknown" ? "open" : "other";
     };
 
+    /** A record pattern reads every component by its position (JLS 14.30.2): the pattern at each place that may take the member's record apart. */
+    const patternsOf = (member: Member, file: JavaFile): { node: Node; verdict: Verdict }[] => {
+      const index = recordComponentsOf(member.type.node).findIndex((component) => declaredName(component)?.text === member.name);
+      if (index < 0 || !(contents.get(file.path) ?? "").includes(member.type.name)) return [];
+      return file.root.descendantsOfType("record_pattern").flatMap((pattern) => {
+        const name = pattern?.namedChildren[0];
+        if (name == null) return [];
+        const type = project.lookupType(typeNodeName(name), { file, type: enclosingType(name, file, project) });
+        const node = pattern!.namedChildren.find((child) => child?.type === "record_pattern_body")?.namedChildren[index] ?? name;
+        return [{ node, verdict: type === member.type ? "ours" : typeof type === "object" || typeNodeName(name).split(".").at(-1) !== member.type.name ? "other" : "open" }];
+      });
+    };
+
     return sites.map((site): MemberUses => {
       const member = memberAt(site, byPath.get(site.file), project);
       if (member === undefined) return { kind: "unknown" };
@@ -121,6 +134,7 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
       }
       for (const file of files) {
         const readable = member.readableIn(file);
+        for (const { node, verdict } of patternsOf(member, file)) keep(verdict, node, file.path, false);
         if (!readable && calls.length === 0) continue;
         for (const { 0: spelled, index } of (contents.get(file.path) ?? "").matchAll(written)) {
           const node = file.root.descendantForIndex(index, index + spelled.length);
@@ -169,7 +183,7 @@ function memberAt({ startLine, endLine, name }: ValueMemberSite, file: JavaFile 
     const line = declared === undefined ? 0 : declared.startPosition.row + 1;
     if (declared === undefined || line < startLine || line > endLine) continue;
     const words = declared.type === "variable_declarator" ? declared.parent!.namedChildren.find((child) => child?.type === "modifiers")?.children.map((word) => word?.text) ?? [] : [];
-    const isPrivate = declared.type === "formal_parameter" || words.includes("private");
+    const isPrivate = declared.type === "formal_parameter" || declared.type === "spread_parameter" || words.includes("private");
     const shared = declared.type === "enum_constant" || words.includes("public") || words.includes("protected");
     return { type, name, enumConstant: declared.type === "enum_constant", isStatic: declared.type === "enum_constant" || words.includes("static"), readableIn: (reader) => reader === file || (!isPrivate && (shared || reader.packageName === file.packageName)) };
   }
@@ -178,10 +192,10 @@ function memberAt({ startLine, endLine, name }: ValueMemberSite, file: JavaFile 
 
 /** What declares the field, the component or the enum constant of the name in a type's own body. */
 function declarationOf(type: Node, name: string): Node | undefined {
-  const components = type.type === "record_declaration" ? type.childForFieldName("parameters")?.namedChildren ?? [] : [];
+  const components = recordComponentsOf(type);
   const members = (type.childForFieldName("body")?.namedChildren ?? []).flatMap((child) => (child?.type === "enum_body_declarations" ? child.namedChildren : [child]));
   const declared = [...components, ...members.flatMap((member) => (member?.type === "field_declaration" || member?.type === "constant_declaration" ? member.childrenForFieldName("declarator") : member?.type === "enum_constant" ? [member] : []))];
-  return declared.find((declaration) => declaration?.childForFieldName("name")?.text === name) ?? undefined;
+  return declared.find((declaration) => declaration != null && declaredName(declaration)?.text === name) ?? undefined;
 }
 
 /** What a written name is in its place: a call or a reference of a method, a member read on `object`, or a name alone; none where it declares something or names no variable. */
