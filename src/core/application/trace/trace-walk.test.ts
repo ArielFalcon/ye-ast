@@ -402,3 +402,27 @@ test("self invocation cannot prove advice runs and records the join point", asyn
   assert.deepEqual(result.roots[0]!.children[0]!.children, []);
   assert.deepEqual(result.cuts.filter(({ reason }) => reason === "advice-undecided").map(({ at }) => at), [[`${aspect}:3 advice`, `${use}:6 save`]]);
 });
+
+test("a constructor and a declaration no language states are no join points; a source not read is one cut however many steps are asked", async () => {
+  const mapper = "src/main/resources/mapper/Orders.xml";
+  const store = fakeCodeGraph([fakeNode("entry", "method", use, 1, 9), fakeNode("Port", "method", port, 2, 3), fakeNode("save", "method", port, 5, 6), fakeNode("load", "method", port, 8, 9), fakeNode("select", "method", mapper, 4, 6)], []);
+  const [entry] = store.symbolsInFiles([use]);
+  const called = store.symbolsInFiles([port, mapper]);
+  const asked: string[] = [];
+  const references = called.map((symbol, index) => ({ from: entry!.id, file: use, name: symbol.name, kind: "calls", line: index + 2, column: 2, candidates: [] }));
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { dispatchTargets: async () => [{ kind: "unknown" }], advice: async ([site]: readonly { name: string }[]) => { asked.push(site!.name); return [{ kind: "read", undecided: [], unread: [], causes: [{ kind: "unparsed-source", path: "src/Broken.java", line: 3, reach: "repository" }] }]; } },
+    targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map(({ reference }) => ({ kind: "declaration", target: called.find(({ name }) => name === reference.name), link: "own-member" })), boundCalls: async () => [], namedDeclarations: () => [] },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(),
+    syntaxOf: async (file: string) => ({ callables: file === port ? [{ name: "Port", start: 2, nameLine: 2, body: true, overridable: false, construction: true }, { name: "save", start: 5, nameLine: 5, body: true, overridable: false }, { name: "load", start: 8, nameLine: 8, body: true, overridable: false }] : [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const result = await walkTrace([entry!], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  assert.deepEqual(result.roots[0]!.children.map(({ declaration }) => declaration.symbol).toSorted(), ["Port", "load", "save", "select"]);
+  assert.deepEqual(asked.toSorted(), ["load", "save"]);
+  assert.deepEqual(result.cuts, [{ kind: "unresolved-link", at: ["src/Broken.java:3"], reason: "advice-undecided", subReason: "repository-wide", cause: ["src/Broken.java:3 unparsed-source"], reach: { kind: "anything", runtime: "java" } }]);
+});
