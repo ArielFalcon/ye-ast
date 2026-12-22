@@ -395,9 +395,12 @@ read all branches, including both after-returning and after-throwing advice wher
 
 #### R7 — Advice dependence (ADR-0138 decision 5)
 
-For every readable advice and every method with a body of a repository class whose selection is not `no`, the Java
-relations reader emits one `advised-by` relation `from` the advised method `to` the advice method (`SymbolRef`s built
-with `named(path, nameNode)`), `at` the advice annotation's place. An unread advice adds one cut to
+For every readable advice and every join point of the sources (R4, `isJoinPoint`, the test `trace` asks too) whose
+selection is not `no`, the Java relations reader emits one `advised-by` relation: a method with a body of any type, a
+`default` method included, and a body-less method no class of the sources implements. A body-less method one implements
+gets none, and depends on the advice through the implementation. The aspects and the hierarchy of a project are read once
+for the relations and the advice capability of a read (`adviceReadingOf`). The relation is `from` the advised method `to`
+the advice method (`SymbolRef`s built with `named(path, nameNode)`), `at` the advice annotation's place. An unread advice adds one cut to
 `LanguageRelations.cuts`: `{ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind:
 "callers-of", declarations: [declarationAnchor(adviceFile, adviceMethodName)] } }`. `EDGE_POLICY` gains
 `advice: { kinds: ["advised-by"], from: ["method"], to: ["method"], confidence: 1 }` and `followsRelation` admits a

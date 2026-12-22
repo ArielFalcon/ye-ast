@@ -4,7 +4,6 @@ import { type AdviceRuns, type InvocationRow } from "../../ports/framework-invoc
 import type { ImportOrigins, AdviceAt, AdvisedSite, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
-import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { Hierarchy, Superclass } from "./java-hierarchy-types.ts";
@@ -69,6 +68,29 @@ function runsItself(method: MethodDecl): boolean {
 function implementedInSources(method: MethodDecl, hierarchy: Hierarchy): boolean {
   const closure = new Set([method.owner, ...belowOf(method.owner, hierarchy)]);
   return [...closure].some((type) => type.kind === "other" || (type.kind === "class" && !type.isAbstract)) || hierarchy.unplaced.some(({ types }) => types.some((type) => closure.has(type)));
+}
+
+/**
+ * Whether an advice may run at the method itself: a method whose own body runs, or one no class of the sources
+ * implements, which a class made at run time does. An implemented one leaves the join point to its implementations.
+ */
+export function isJoinPoint(method: MethodDecl, hierarchy: Hierarchy): boolean {
+  return runsItself(method) || !implementedInSources(method, hierarchy);
+}
+
+/** The aspects of a project, and its hierarchy, read when a selection asks it. */
+export interface AdviceReading { aspects: AspectReading; hierarchy(): Hierarchy }
+const adviceReadings = new WeakMap<JavaProject, AdviceReading>();
+
+/** The advice reading of the files a project was built over, one for the advice capability and the relations of a read. */
+export function adviceReadingOf(files: readonly JavaFile[], project: JavaProject, readHierarchy: (files: readonly JavaFile[], project: JavaProject) => Hierarchy): AdviceReading {
+  let reading = adviceReadings.get(project);
+  if (reading === undefined) {
+    let hierarchy: Hierarchy | undefined;
+    reading = { aspects: readAspects(files, project, SPRING_INVOCATIONS.rows), hierarchy: () => (hierarchy ??= readHierarchy(files, project)) };
+    adviceReadings.set(project, reading);
+  }
+  return reading;
 }
 
 export function readAspects(files: readonly JavaFile[], project: JavaProject, rows: readonly InvocationRow[]): AspectReading {
@@ -412,19 +434,13 @@ function parameterOf(pattern: string, index: number, { method, hierarchy }: Join
   return settles && !pattern.includes("<") ? "selects" : "may";
 }
 
-export function createJavaAdvice(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold: ParseHold | undefined, build: ProjectBuild, libraries: LibraryReading | undefined, readHierarchy: (files: readonly JavaFile[], project: JavaProject, libraries?: LibraryReading) => Hierarchy): NonNullable<ImportOrigins["advice"]> {
+export function createJavaAdvice(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold: ParseHold | undefined, build: ProjectBuild, readHierarchy: (files: readonly JavaFile[], project: JavaProject) => Hierarchy): NonNullable<ImportOrigins["advice"]> {
   const uncovered = paths.filter(isUncoveredJvmSource);
-  const readings = new WeakMap<JavaProject, { aspects: AspectReading; hierarchy: Hierarchy }>();
-  const readingOf = (files: readonly JavaFile[], project: JavaProject): { aspects: AspectReading; hierarchy: Hierarchy } => {
-    const reading = readings.get(project) ?? { aspects: readAspects(files, project, SPRING_INVOCATIONS.rows), hierarchy: readHierarchy(files, project, libraries) };
-    readings.set(project, reading);
-    return reading;
-  };
   return async (sites, signal) => {
     if (sites.length === 0) return [];
     const java = await parser();
     const answers = (files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[]): AdviceAt[] => {
-      const { aspects, hierarchy } = readingOf(files, project);
+      const { aspects, hierarchy } = adviceReadingOf(files, project, readHierarchy);
       const read = new Set(files.map(({ path }) => path));
       const unread = [
         ...unparsed.filter(({ path }) => !read.has(path)).map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
@@ -441,8 +457,8 @@ export function createJavaAdvice(parser: () => Promise<JavaParser>, sources: rea
         const at = ({ name, node }: MethodDecl): boolean => name === site.name && node.startPosition.row + 1 <= site.line && site.line <= (node.childForFieldName("name") ?? node).startPosition.row + 1;
         const method = types.flatMap((type) => type.methods).find(at);
         if (method === undefined) return causes.some(({ path }) => path === site.file) || types.some((type) => type.constructors.some(at)) ? nothing : { kind: "unknown" };
-        if (!runsItself(method) && implementedInSources(method, hierarchy)) return nothing;
-        return { ...nothing, undecided: aspects.advice.filter((item) => item.select(method, hierarchy) !== "no").map(({ place }) => place).sort(), unread: aspects.unread.map(({ place }) => place).sort() };
+        if (!isJoinPoint(method, hierarchy())) return nothing;
+        return { ...nothing, undecided: aspects.advice.filter((item) => item.select(method, hierarchy()) !== "no").map(({ place }) => place).sort(), unread: aspects.unread.map(({ place }) => place).sort() };
       });
     };
     if (hold !== undefined) {

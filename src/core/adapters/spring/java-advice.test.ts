@@ -4,7 +4,7 @@ import { createJavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { withJavaSources } from "./java-project.ts";
 import { createJavaProject } from "./java-symbols.ts";
 import { readHierarchy } from "./java-dispatch-targets.ts";
-import { advisedCallOf, createJavaAdvice, readAspects } from "./java-advice.ts";
+import { advisedCallOf, adviceReadingOf, createJavaAdvice, readAspects } from "./java-advice.ts";
 import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
 const files = [
@@ -46,7 +46,7 @@ test("pointcuts distinguish selected, possible and excluded bodies", async () =>
 });
 
 test("advice capability reports possible and unread selections", async () => {
-  const [answer] = await createJavaAdvice(createJavaParser, files, files.map(({ path }) => path), undefined, {}, undefined, readHierarchy)([{ file: files[0]!.path, line: 4, name: "place" }]);
+  const [answer] = await createJavaAdvice(createJavaParser, files, files.map(({ path }) => path), undefined, {}, readHierarchy)([{ file: files[0]!.path, line: 4, name: "place" }]);
   assert.equal(answer?.kind, "read");
   if (answer?.kind !== "read") return;
   assert.deepEqual(answer.undecided, [`${files[2]!.path}:5 advice`, `${files[2]!.path}:7 advice`, `${files[2]!.path}:8 advice`]);
@@ -219,7 +219,7 @@ test("an annotation designator over a bound parameter asks the parameter's type 
 
 /** What the port answers for `Type.member` of `sources`, a constructor being `Type.Type`; an advice place by its line. */
 async function adviceAt(sources: readonly { path: string; content: string }[], file: string, line: number, name: string, paths = sources.map(({ path }) => path)) {
-  const [answer] = await createJavaAdvice(createJavaParser, sources, paths, undefined, {}, undefined, readHierarchy)([{ file: `src/main/java/${file}.java`, line, name }]);
+  const [answer] = await createJavaAdvice(createJavaParser, sources, paths, undefined, {}, readHierarchy)([{ file: `src/main/java/${file}.java`, line, name }]);
   return answer;
 }
 const NOTHING = { kind: "read", undecided: [], unread: [] };
@@ -263,4 +263,19 @@ test("a source that is not read is a cause only when it may hold an aspect or an
   assert.deepEqual(await read([service, broken, aspect]), { ...NOTHING, causes: [unparsed] }, "the pointcut may name a type the source declares");
   assert.deepEqual(await read([service, body, aspect]), NOTHING, "an error inside a body leaves the declarations read");
   assert.deepEqual(await read([service], [service.path, twin]), { ...NOTHING, causes: [{ kind: "unread-source", path: twin, line: 1, reach: "repository" }] });
+});
+
+test("every reader of a project's advice shares one reading of its aspects and of its hierarchy, which none is read for without a selection", async () => {
+  const parser = await createJavaParser();
+  withJavaSources(parser, (parse) => {
+    const parsed = parse(files).files;
+    const project = createJavaProject(parsed);
+    let hierarchies = 0;
+    const read = () => adviceReadingOf(parsed, project, (...over) => (hierarchies++, readHierarchy(...over)));
+    const first = read();
+    assert.equal(hierarchies, 0);
+    assert.equal(first.hierarchy(), read().hierarchy());
+    assert.equal(hierarchies, 1);
+    assert.equal(first.aspects, read().aspects);
+  });
 });
