@@ -180,8 +180,10 @@ connections and attestations become rows whose evidence is shared, which rule W4
 
 ### 3.4 The writer and the rules it owns
 
-`write(presentation, mode, bound?, page?) -> { text, elided, nextCursor? }` in `src/mcp/presentation/writer.ts`. It
-is a pure function of its arguments.
+`write(presentation, mode, options?) -> { text, printed, elided }` in `src/mcp/presentation/writer.ts`, and
+`writeWithin(presentation, mode, bound, options?)` for a byte bound (§3.6), which answers nothing when the bound holds
+no answer. The options carry the page (§3.7) and the function that issues its cursor. Both are pure functions of their
+arguments.
 
 | Rule | Statement | Algorithm, cost |
 |---|---|---|
@@ -263,13 +265,20 @@ thresholds" and the standing rule against default limits without measurements bo
 
 ### 3.7 `page` alone pages the primary list
 
-- `page: { limit, cursor? }` without `select` pages the rows of the presentation's `primary` section, in writer
-  order. Other sections print as in the requested mode. The reply states `rows <from>-<to> of <total>` and the next
-  cursor.
+- `page: { limit, cursor? }` without `select` pages the entries of the presentation's `primary` section, in reading
+  order (§3.5), whatever their tier. Other sections print as in the requested mode. The section title states
+  `rows <from>-<to> of <total>`, counted from one (`rows 0 of 0` for an empty list), and the W6 line the next cursor.
+  The numbers of a numbered section stay its zero-based positions, and an entry whose container is on an earlier page
+  keeps its indentation. A container and its entries count one by one, so the steps of a trace with one root page.
 - The cursor is the existing one (`evidence-cursor.ts`): result identity, digest of the selection (here the constant
-  selection `primary`), limit and next offset; a changed result fails as today. It needs an available recovery, as a
-  selected page does.
-- Every family declares its primary section: entrypoints (findings), callers and impact (impacted symbols), importers
+  selection `primary`), limit and next offset; a changed result fails as today. It needs an available identity: an
+  answer cut by a deadline, or whose context is not resolved or is redacted, still prints its page and counts the
+  rest, without a cursor, and refuses one (`replay-unavailable`).
+- The identity is the one of ADR-0022, computed for every read tool by the same function (`recovery.ts`). Only
+  `entrypoints`, `callers` and `impact` publish it with a recipe, so `answer.json` does not change; the other six use
+  it for the cursor alone.
+- Under `answerBytes` a page is filled before the other sections; what does not fit starts the next page.
+- Every family declares its primary section: entrypoints (findings), callers and impact (impacted symbols; with a workspace, those of the bound repository), importers
   (related files), outline (declarations of the requested files), trace (steps), workspace (links), decisions
   (decisions), contract_consequences (answers). `page` is accepted by the nine read tools.
 - `select` with `page` keeps its meaning (ADR-0022 decision 6) for the three tools and the evidence kinds they have.

@@ -113,7 +113,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners
     return snapshot?.kind === "sha" && snapshot.sha === baseFor(repo);
   };
   const mapped: Section[] = [
-    { id: "value.links", title: "links across and inside repositories", role: "answer", layout: "by-file", ...(value.links.length === 0 ? {} : { primary: true }), rows: value.links.map(item => workspaceLinkRow(item, sameSnapshot(item.link.to.repo))) },
+    { id: "value.links", title: "links across and inside repositories", role: "answer", layout: "by-file", rows: value.links.map(item => workspaceLinkRow(item, sameSnapshot(item.link.to.repo))) },
     { id: "value.workspace.gateways", title: "gateway prefixes", role: "context", layout: "list", rows: value.workspace.gateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo} (${gateway.basis})` })) },
     { id: "value.workspace.unmatchedGateways", title: "declared gateways that matched nothing", role: "context", layout: "list", rows: value.workspace.unmatchedGateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo}` })) },
     { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name })) },
@@ -132,7 +132,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners
       if (owned.impact.mergeBase !== undefined) narrowing.push(`merge base ${repo}: ${owned.impact.mergeBase}`);
       for (const part of sections(owned.impact, `value.sections.${repo}.value.impact`, repo, { kind: "section", repo }, literalOwners.has(repo), section.snapshot, baseFor(repo))) {
         const { primary: _primary, ...rest } = part;
-        mapped.push({ ...rest, title: `${repo} ${part.title}`, ...(value.links.length === 0 && part.primary === true && repo === value.trigger.repo ? { primary: true } : {}) });
+        mapped.push({ ...rest, title: `${repo} ${part.title}`, ...(part.primary === true && repo === value.trigger.repo ? { primary: true } : {}) });
       }
     }
     for (const [member, title] of [["callSites", "call sites that land in what the walk reached"], ["unmatched", "unmatched"], ["external", "external"]] as const) mapped.push({ id: `value.sections.${repo}.value.${member}`, title: `${repo} ${title}`, role: "answer", layout: "by-file", rows: owned[member].map(workspaceCallRow) });

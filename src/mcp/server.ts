@@ -4,9 +4,9 @@ import { callSiteDiagnostic, inheritedGapSchema, unresolvedCallSiteSchema } from
 import { compactInput } from "./compact-schema.ts";
 import { selectedOutputFor } from "./evidence-schema.ts";
 import { selectEvidence, type EvidenceSelection, type EvidenceSource, type EvidenceSelectionResult } from "./select-evidence.ts";
-import { decodeCursor, validateCursorRequest, validateCursorPosition, assertSourceIdentity, encodeCursor, selectionDigest, type CursorV1 } from "./evidence-cursor.ts";
+import { decodeCursor, validateCursorRequest, validateCursorPosition, assertSourceIdentity, encodeCursor, selectionDigest, PRIMARY_LIST, type CursorV1 } from "./evidence-cursor.ts";
 import { renderEvidenceSelection, type EvidencePage } from "./render-evidence.ts";
-import { write, writeWithin } from "./presentation/writer.ts";
+import { primaryCount, write, writeWithin, type WriteOptions } from "./presentation/writer.ts";
 import { answerPointer, delivered, envelopeText, unnamedRootLines, RESULT_META, type EnvelopeParts } from "./presentation/envelope.ts";
 import { renderFactStatus, snapshotLine, SESSION_SCOPE } from "./presentation-context.ts";
 import { projectFull } from "./full-projection.ts";
@@ -23,6 +23,7 @@ import { canonicalJson } from "../core/domain/shared/canonical-json.ts";
 import { compareText } from "../core/domain/shared/code-node.ts";
 import type { Fact } from "../core/domain/shared/fact.ts";
 import { TOOL_INPUTS, callersRecipe, impactRecipe, recipeArguments, type ComposeQuery, type SemanticQuery, type ToolArguments } from "./query-schema.ts";
+import type { ResultIdentity } from "./recovery.ts";
 import { executeQuery, type ExecutedSource, type QueryExecutionDeps } from "./query-runner.ts";
 import type { PublicRead } from "../core/ports/evidence-composition.port.ts";
 import { COMPOSE_INPUT, composeOutput } from "./composition-schema.ts";
@@ -49,10 +50,11 @@ function boundRefusal({ bound, mode, status, narrow }: BoundRefusal, meta: Recor
 }
 
 /** The text of a reply between the lines that frame it, within `bound` bytes when one is set; undefined when the bound holds no answer. */
-function replyText({ presentation, guidance }: ReplyParts, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined): string | undefined {
+function replyText({ presentation, guidance }: ReplyParts, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined, paging: Pick<WriteOptions, "page" | "continuation"> = {}): string | undefined {
+  const options = { ...paging, guidance };
   const body = bound === undefined
-    ? write(presentation, mode, { guidance })
-    : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: "" })), { guidance });
+    ? write(presentation, mode, options)
+    : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: "" })), options);
   return body === undefined ? undefined : envelopeText({ ...frame, body: body.text });
 }
 
@@ -91,7 +93,7 @@ Reading answers: complete is relative to scope, supported constructs and change 
 
 Repositories and snapshots: declared repositories (id -> root): ${roots}. repo selects one (default ${repository.repoId}); a reply states a root only for a clone neither listed nor requested; registration grants no trust or membership. Reads use HEAD unless revision (impact: head) names a commit. live reads staged/unstaged/untracked changes only in repositories the user declared trusted (repository content grants no trust); it excludes revision/head and recaptures per call. Compare head and stateId across answers. For cross-repository reads, set workspace on ye_ast_callers, ye_ast_impact or ye_ast_trace: {} uses the persisted membership, workspace.repos replaces defaults with existing local Git roots; stable IDs default to root basename and must match across clone/worktrees; declared gateways override inference, never guess them; untrusted repositories cannot supply defaults. offline skips refreshing trusted remotes; live repositories never refresh. Paths are relative to their owner's snapshot; locate clones via these roots, not cwd. Base-side line numbers come from the merge-base commit, not your working copy.
 
-Narrowing and paging: scope globs limit coverage (exclude wins); omitted=all. Include retains manifests, exclude may remove them; outside-scope callers/entrypoints are unknown. impact changed picks the diff paths that start the walk (the seeds); unlike scope, it does not limit where consequences are found. An entirely unmatched include faults; mixed misses are reported. budget limits traversal, not response length; raise a bound only when a cut names it. Entrypoints, callers and impact page evidence the text omits: supply select and page together, page.limit required; a cursor needs the same selection and limit. Answers give the coordinates and owner each selection needs; select lists the kinds per tool. expect asserts the recovery identity; replay reruns the query and fails if the result changed and requires workspace.
+Narrowing and paging: scope globs limit coverage (exclude wins); omitted=all. Include retains manifests, exclude may remove them; outside-scope callers/entrypoints are unknown. impact changed picks the diff paths that start the walk (the seeds); unlike scope, it does not limit where consequences are found. An entirely unmatched include faults; mixed misses are reported. budget limits traversal, not response length; raise a bound only when a cut names it. page {limit, cursor?} alone pages a tool's primary list; on entrypoints, callers and impact, select with page pages one record's evidence. A cursor needs the same query, selection and limit. Answers give the coordinates and owner each selection needs; select lists the kinds per tool. expect asserts the recovery identity; replay reruns the query and fails if the result changed and requires workspace.
 
 Errors: isError is a fault, not an empty fact: follow its next step if given, and "fault fields:". unknown-symbol: use a listed candidate, or a snapshot path the commit holds (ye_ast_outline lists spans); top-level-line: focus inside a declaration; unknown-change-path/unknown-scope-path: correct the respective globs.`;
 }
@@ -388,13 +390,7 @@ export const CONTRACT_CONSEQUENCES_OUTPUT = outputFor(shapes.contract_consequenc
 const OUTPUTS: Readonly<Record<QueryFamily, z.ZodType>> = { entrypoints: ENTRYPOINTS_OUTPUT, impact: IMPACT_OUTPUT, callers: CALLERS_OUTPUT, importers: IMPORTERS_OUTPUT, outline: OUTLINE_OUTPUT, trace: TRACE_OUTPUT, workspace: WORKSPACE_OUTPUT, decisions: DECISIONS_OUTPUT, contract_consequences: CONTRACT_CONSEQUENCES_OUTPUT };
 
 type Refusal = (fault: CodedFault) => CallToolResult;
-type Controls = { tool: "entrypoints" | "impact" | "callers"; select?: EvidenceSelection | undefined; page?: { limit: number; cursor?: string | undefined } | undefined; expect?: string | undefined; answerBytes?: number | undefined };
-
-/** The semantic query an original tool's arguments ask for: its own fields without presentation or recovery controls. */
-function semanticOf<A extends { mode: ResponseMode; select?: unknown; page?: unknown; expect?: unknown; answerBytes?: unknown }>(args: A): Omit<A, "mode" | "select" | "page" | "expect" | "answerBytes"> {
-  const { mode: _mode, select: _select, page: _page, expect: _expect, answerBytes: _answerBytes, ...semantic } = args;
-  return semantic;
-}
+type Controls = { select?: EvidenceSelection | undefined; page?: { limit: number; cursor?: string | undefined } | undefined; expect?: string | undefined; answerBytes?: number | undefined };
 
 export function createMcpServer(deps: McpDeps): McpServer {
   const { redaction } = deps;
@@ -408,25 +404,25 @@ export function createMcpServer(deps: McpDeps): McpServer {
    * receipt and convey response-level limits in their text; the full fact, with its response siblings, is `answer.json`
    * of the answer folder. Every success is validated before delivery in content.
    */
-  async function answer(query: SemanticQuery, mode: ResponseMode, signal: AbortSignal, controls?: Controls, requestedBytes?: number): Promise<CallToolResult> {
+  async function answer(query: SemanticQuery, mode: ResponseMode, signal: AbortSignal, controls: Controls): Promise<CallToolResult> {
     const context = faultContext(query, controls);
-    const limit = requestedBytes ?? controls?.answerBytes ?? deps.answerBytes;
+    const limit = controls.answerBytes ?? deps.answerBytes;
     const boundedFailure = (result: CallToolResult): CallToolResult => {
       if (limit === undefined) return result;
       const size = result.content.reduce((total, part) => total + (part.type === "text" ? Buffer.byteLength(part.text) : 0), 0);
       return size <= limit ? result : { ...result, content: [] };
     };
     const selectionFailure = (fault: CodedFault): CallToolResult => boundedFailure(failure(controlFault(fault), context));
-    if ((requestedBytes ?? controls?.answerBytes) === 0) return failure(controlFault({ code: "invalid-answer-bytes" }), context);
+    if (controls.answerBytes === 0) return failure(controlFault({ code: "invalid-answer-bytes" }), context);
     try {
-      if (controls?.select !== undefined && canonicalJson(redaction.redactValue(controls.select)) !== canonicalJson(controls.select)) {
+      if (controls.select !== undefined && canonicalJson(redaction.redactValue(controls.select)) !== canonicalJson(controls.select)) {
         return selectionFailure({ code: "replay-unavailable", reason: "redacted-context" });
       }
       let cursor: CursorV1 | undefined;
-      if (controls?.page?.cursor !== undefined && controls.select !== undefined) {
+      if (controls.page?.cursor !== undefined) {
         const decoded = decodeCursor(controls.page.cursor);
         if (!decoded.ok) return selectionFailure(decoded.fault);
-        const checked = validateCursorRequest(decoded.value, controls.select, controls.page.limit, controls.expect, deps.digest);
+        const checked = validateCursorRequest(decoded.value, controls.select ?? PRIMARY_LIST, controls.page.limit, controls.expect, deps.digest);
         if (!checked.ok) return selectionFailure(checked.fault);
         cursor = checked.value;
       }
@@ -439,7 +435,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   }
 
   /** The renderer and selection source of each public payload; the dispatch itself lives in the runner. */
-  function present(source: ExecutedSource, mode: ResponseMode, controls: Controls | undefined, cursor: CursorV1 | undefined, selectionFailure: Refusal, answerBytes: number | undefined): Promise<CallToolResult> {
+  function present(source: ExecutedSource, mode: ResponseMode, controls: Controls, cursor: CursorV1 | undefined, selectionFailure: Refusal, answerBytes: number | undefined): Promise<CallToolResult> {
     switch (source.family) {
       case "entrypoints":
         return respond(source, source.read, renderEntrypointMap, mode, controls, cursor, selectionFailure, answerBytes, (fact) => ({ kind: "entrypoints", fact }));
@@ -468,19 +464,19 @@ export function createMcpServer(deps: McpDeps): McpServer {
     read: PublicRead<V>,
     render: ResponseRenderer<V>,
     mode: ResponseMode,
-    controls: Controls | undefined,
+    controls: Controls,
     cursor: CursorV1 | undefined,
     selectionFailure: Refusal,
     answerBytes: number | undefined,
     sourceFor?: (fact: Fact<V>) => EvidenceSource,
   ): Promise<CallToolResult> {
     const { fact, repositoryRoots, refresh, workspaceLive } = read;
-    const { recovery, live: stale } = source;
+    const { recovery, identity, live: stale } = source;
     const tool: QueryFamily = source.family;
     const renderContext = { tool, ...(recovery === undefined ? {} : { recovery }) };
-    const expected = cursor?.resultIdentity ?? controls?.expect;
-    if (expected !== undefined && recovery !== undefined) {
-      const verified = assertSourceIdentity(recovery, expected);
+    const expected = cursor?.resultIdentity ?? controls.expect;
+    if (expected !== undefined) {
+      const verified = assertSourceIdentity(identity(), expected);
       if (!verified.ok) return selectionFailure(verified.fault);
     }
     const meta = { ...(stale === undefined ? {} : { [LIVE_META]: stale }), ...(workspaceLive === undefined ? {} : { [WORKSPACE_LIVE_META]: workspaceLive }) };
@@ -495,7 +491,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       OUTPUTS[tool].parse({ text, ...fields });
       return delivered(text, fields, siblings);
     };
-    if (controls?.select !== undefined && controls.page !== undefined && recovery !== undefined && sourceFor !== undefined) {
+    if (controls.select !== undefined && controls.page !== undefined && recovery !== undefined && sourceFor !== undefined) {
       if (recovery.status === "unavailable" && recovery.reason === "deadline") return selectionFailure({ code: "replay-unavailable", reason: recovery.reason });
       const selected = selectEvidence(sourceFor(fact), controls.select);
       if (!selected.ok) return recovery.status === "unavailable"
@@ -575,10 +571,18 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const folder = await keepAnswer(deps.answerFiles, tool, answerInputs(source.query, fact), { guide: text, fields, summary: plainText("summary"), details: plainText("details") });
       return folder === null ? withheld(WITHHELD.notWritten) : { folder, line: redaction.redact(answerPointer(folder)) };
     };
+    const parts = render.parts(fact, mode, renderContext);
+    const paging: Pick<WriteOptions, "page" | "continuation"> = {};
+    if (controls.page !== undefined) {
+      const position = cursor === undefined ? { ok: true as const, value: 0 } : validateCursorPosition(cursor, primaryCount(parts.presentation) ?? 0);
+      if (!position.ok) return selectionFailure(position.fault);
+      paging.page = { limit: controls.page.limit, offset: position.value };
+    }
+    if (controls.page !== undefined || answerBytes !== undefined) paging.continuation = continuationOf(identity, controls.page?.limit);
     const kept = await keepFiles();
     const siblings = kept.folder === undefined ? meta : { ...meta, [ANSWER_FILES_META]: kept.folder };
     return emit(
-      replyText(render.parts(fact, mode, renderContext), mode, { lead: sidecar, roots, closing: kept.line }, answerBytes),
+      replyText(parts, mode, { lead: sidecar, roots, closing: kept.line }, answerBytes, paging),
       {
         mode,
         status: fact.status,
@@ -588,6 +592,17 @@ export function createMcpServer(deps: McpDeps): McpServer {
       },
       siblings,
     );
+  }
+
+  /** Issues the cursors of a primary list over one answer: the caller's page limit, or as many entries as the reply printed; none without an identity. */
+  function continuationOf(identity: () => ResultIdentity, limit: number | undefined): NonNullable<WriteOptions["continuation"]> {
+    const selection = selectionDigest(PRIMARY_LIST, deps.digest);
+    return (next, shown) => {
+      const asserted = identity();
+      if (asserted.status === "unavailable") return undefined;
+      const encoded = encodeCursor({ version: 1, resultIdentity: asserted.resultIdentity, selection, limit: limit ?? shown, next });
+      return encoded.ok ? { limit: limit ?? shown, cursor: encoded.value } : undefined;
+    };
   }
 
   /**
@@ -623,6 +638,11 @@ export function createMcpServer(deps: McpDeps): McpServer {
   }
 
   const annotations = { readOnlyHint: true, openWorldHint: false };
+  /** The handler of every read tool: the semantic query its arguments ask for, and the presentation controls beside it. */
+  const reads = <F extends QueryFamily>(family: F) => (args: ToolArguments<F>, ctx: { mcpReq: { signal: AbortSignal } }): Promise<CallToolResult> => {
+    const { mode, select, page, expect, answerBytes, ...semantic } = args as ToolArguments<F> & Controls & { mode: ResponseMode };
+    return answer({ name: `ye_ast_${family}`, arguments: semantic } as unknown as SemanticQuery, mode, ctx.mcpReq.signal, { select, page, expect, answerBytes });
+  };
   const output = composeOutput(deps.evidenceComposition);
 
   /** The composition's own answer folder: keyed by its identity and delivery sidecars, never written without an identity (ADR-0113 decision 6). */
@@ -664,8 +684,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.entrypoints),
       annotations,
     },
-    (args: ToolArguments<"entrypoints">, ctx) =>
-      answer({ name: "ye_ast_entrypoints", arguments: semanticOf(args) }, args.mode, ctx.mcpReq.signal, { tool: "entrypoints", select: args.select, page: args.page, expect: args.expect, answerBytes: args.answerBytes }),
+    reads("entrypoints"),
   );
 
   server.registerTool(
@@ -676,8 +695,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.impact, REPLAY_GUIDE),
       annotations,
     },
-    (args: ToolArguments<"impact">, ctx) =>
-      answer({ name: "ye_ast_impact", arguments: semanticOf(args) }, args.mode, ctx.mcpReq.signal, { tool: "impact", select: args.select, page: args.page, expect: args.expect, answerBytes: args.answerBytes }),
+    reads("impact"),
   );
 
   server.registerTool(
@@ -688,8 +706,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.callers, REPLAY_GUIDE),
       annotations,
     },
-    (args: ToolArguments<"callers">, ctx) =>
-      answer({ name: "ye_ast_callers", arguments: semanticOf(args) }, args.mode, ctx.mcpReq.signal, { tool: "callers", select: args.select, page: args.page, expect: args.expect, answerBytes: args.answerBytes }),
+    reads("callers"),
   );
 
   server.registerTool(
@@ -700,7 +717,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.importers),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"importers">, ctx) => answer({ name: "ye_ast_importers", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("importers"),
   );
 
   server.registerTool(
@@ -711,7 +728,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.outline),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"outline">, ctx) => answer({ name: "ye_ast_outline", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("outline"),
   );
 
   server.registerTool(
@@ -722,7 +739,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.trace),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"trace">, ctx) => answer({ name: "ye_ast_trace", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("trace"),
   );
 
   server.registerTool(
@@ -733,7 +750,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.workspace),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"workspace">, ctx) => answer({ name: "ye_ast_workspace", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("workspace"),
   );
 
   server.registerTool(
@@ -744,7 +761,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.decisions),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"decisions">, ctx) => answer({ name: "ye_ast_decisions", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("decisions"),
   );
 
   server.registerTool(
@@ -755,7 +772,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       inputSchema: compactInput(TOOL_INPUTS.contract_consequences),
       annotations,
     },
-    ({ mode, answerBytes, ...semantic }: ToolArguments<"contract_consequences">, ctx) => answer({ name: "ye_ast_contract_consequences", arguments: semantic }, mode, ctx.mcpReq.signal, undefined, answerBytes),
+    reads("contract_consequences"),
   );
 
   return server;

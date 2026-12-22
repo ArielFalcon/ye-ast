@@ -24,7 +24,9 @@ const findingSelection = z.strictObject({kind: z.literal('entrypoint-evidence'),
 const cutSelection = z.strictObject({kind: z.literal('cut-places'), owner: cutOwner, cutIndex: index});
 const linkSelection = z.strictObject({kind: z.literal('workspace-link-evidence'), linkId: text});
 const selection = z.discriminatedUnion('kind', [handlerSelection, moduleSelection, findingSelection, cutSelection, linkSelection]);
-const pageRequest = z.strictObject({limit: positive.describe('Positive safe count of primary records; no default.'), cursor: z.string().optional().describe('Returned nextCursor, same selection/limit; rechecks identity.')});
+const pageRequest = z.strictObject({limit: positive, cursor: z.string().optional().describe('From the previous page; same query and limit.')});
+/** The paging control of every read tool: without a selection it pages the tool's primary list. */
+export const pageShape = {page: pageRequest.optional()};
 
 type OwnerKind = 'local' | 'section' | 'fact' | 'entrypoints';
 type SelectionKind = z.infer<typeof selection>['kind'];
@@ -107,15 +109,14 @@ const SELECTIONS = {entrypoints: selectionsFor('entrypoints'), callers: selectio
 
 export function recoveryControlShapeFor(tool: Tool) {
   const selections = SELECTIONS[tool];
-  return {select: selections.optional().describe('Evidence by public owner/coordinates; requires page; coverage unchanged.'), page: pageRequest.optional(), expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Assert full source resultIdentity; selection-independent; must agree with cursor.')};
+  return {select: selections.optional().describe('Evidence by public owner/coordinates; requires page; coverage unchanged.'), ...pageShape, expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Assert full source resultIdentity; selection-independent; must agree with cursor.')};
 }
 
 /** The violated control constraint, typed by `constraint` and anchored at the control a caller must change. */
-export type RecoveryControlIssue = {constraint: 'select-requires-page' | 'page-requires-select' | 'selection-shape' | 'page-shape' | 'kind-branch' | 'owner-branch'; path: (string | number)[]; message: string};
+export type RecoveryControlIssue = {constraint: 'select-requires-page' | 'selection-shape' | 'page-shape' | 'kind-branch' | 'owner-branch'; path: (string | number)[]; message: string};
 
 export function recoveryControlIssues(tool: Tool, args: {select?: unknown; page?: unknown; workspace?: unknown}): RecoveryControlIssue[] {
   if (args.select !== undefined && args.page === undefined) return [{constraint: 'select-requires-page', path: ['page'], message: 'select requires page with an explicit positive integer limit, e.g. {"limit":20}'}];
-  if (args.select === undefined && args.page !== undefined) return [{constraint: 'page-requires-select', path: ['select'], message: 'page pages one selection and requires select'}];
   if (args.select === undefined) return [];
   const parsed = SELECTIONS[tool].safeParse(args.select);
   if (!parsed.success) return parsed.error.issues.map((issue) => ({constraint: 'selection-shape', path: ['select', ...issue.path.map((key) => typeof key === 'symbol' ? String(key) : key)], message: issue.message}));
@@ -139,7 +140,7 @@ export function validRecoveryControls(tool: Tool, args: {select?: unknown; page?
  * each workspace branch restricts only its kinds and owners; a policy whose branch is not that product fails here.
  */
 export function recoveryControlConstraintsFor(tool: Tool): CrossField {
-  const pairing = {dependentRequired: {select: ['page'], page: ['select']}};
+  const pairing = {dependentRequired: {select: ['page']}};
   const {local: localBranch, workspace: workspaceBranch} = ELIGIBILITY[tool];
   if (workspaceBranch === undefined) return pairing;
   const restrict = (branch: Branch) => {

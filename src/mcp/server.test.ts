@@ -36,6 +36,13 @@ import { ANSWER_FILES_META } from "./answer-files.ts";
 import { fullReply, memoryAnswerFiles } from "./answer-files.testing.ts";
 import { createMcpServer, instructionsFor, FAULT_META, RESULT_META, ENTRYPOINTS_OUTPUT, IMPACT_OUTPUT, CALLERS_OUTPUT, IMPORTERS_OUTPUT, OUTLINE_OUTPUT, TRACE_OUTPUT, WORKSPACE_OUTPUT, DECISIONS_OUTPUT, CONTRACT_CONSEQUENCES_OUTPUT } from "./server.ts";
 import { partSchema } from "./composition-schema-parts.ts";
+import { consequencesFixture } from "./presentation/families/consequences.fixtures.testing.ts";
+import { ENTRYPOINT_FIXTURES } from "./presentation/families/entrypoints.fixtures.testing.ts";
+import { IMPACT_FIXTURES } from "./presentation/families/impact.fixtures.testing.ts";
+import { IMPORTERS_FIXTURES } from "./presentation/families/importers.fixtures.testing.ts";
+import { OUTLINE_FIXTURES } from "./presentation/families/outline.fixtures.testing.ts";
+import { TRACE_FIXTURES } from "./presentation/families/trace.fixtures.testing.ts";
+import { decisionsFixture, workspaceFixture } from "./presentation/families/workspace.fixtures.testing.ts";
 import { expandFull } from "./full-projection.testing.ts";
 
 function resultFields(result: any): any {
@@ -4278,7 +4285,7 @@ test("invalid selection controls and cursor bindings fail before querying", asyn
     const valid = {select:{kind:"entrypoint-evidence",findingIndex:0},page:{limit:1}};
     const cases = [
       {name:"ye_ast_entrypoints",args:{select:valid.select}},
-      {name:"ye_ast_entrypoints",args:{page:{limit:1}}},
+      {name:"ye_ast_entrypoints",args:{page:{limit:0}}},
       {name:"ye_ast_entrypoints",args:{select:{...valid.select,findingIndex:-1},page:{limit:1}}},
       {name:"ye_ast_entrypoints",args:{select:valid.select,page:{limit:Number.MAX_SAFE_INTEGER+1}}},
       {name:"ye_ast_callers",args:{targets:[{file:"a",symbol:"f"}],select:{kind:"module-origins",owner:{kind:"local"},module:{file:"a",snapshot:"head"}},page:{limit:1}}},
@@ -4591,8 +4598,8 @@ test("contract consequences publishes its faults by kind with the index of the r
       assert.deepEqual(result._meta?.[FAULT_META], fault);
       const tool = (await session.listTools()).find(({ name }) => name === "ye_ast_contract_consequences");
       const properties = Object.keys((tool!.inputSchema as { properties: object }).properties);
-      assert.ok(["select", "page", "expect"].every((control) => !properties.includes(control)));
-      assert.ok(["hypotheses", "base", "head", "revision", "live", "workspace", "scope", "mode", "repo"].every((field) => properties.includes(field)));
+      assert.ok(["select", "expect"].every((control) => !properties.includes(control)));
+      assert.ok(["hypotheses", "base", "head", "revision", "live", "workspace", "scope", "mode", "repo", "page"].every((field) => properties.includes(field)));
     } finally { await session.close(); }
   }
 });
@@ -4684,6 +4691,94 @@ test("a bounded reply keeps the answer rows that fit, counts the rest and stays 
       assert.match(text, /^status: complete[\s\S]*\nanswer: answers\/entrypoints\/\d+\/answer\.json$/);
     }
   } finally { await session.close(); }
+});
+
+/** Every read tool answering a fixture with several primary entries; `edit` changes each public fact before it is answered. */
+async function pagedSetup(edit: { evidence?: { path: string; line: number }[] }, answerBytes?: number) {
+  const shop = <T>(fact: Fact<T>): Fact<T> => ({ ...fact, snapshot: base().snapshot, evidence: edit.evidence ?? [] });
+  const answers = async <T>(fact: Fact<T>) => ({ ok: true as const, value: shop(fact) });
+  const reads = async <T>(fact: Fact<T>) => ({ ok: true as const, value: { fact: shop(fact) } });
+  const found = IMPACT_FIXTURES.find(({ name }) => name === "fixture-29")!.fact as Fact<ImpactValue> & { status: "complete" };
+  const symbols: Fact<ImpactValue> = { ...found, inputs: { ...found.inputs, declaredConfig: { targets: [] } }, value: { ...found.value, mergeBase: IMPACT.mergeBase! } };
+  const consequences = JSON.parse(JSON.stringify(consequencesFixture).replaceAll('"deadline"', '"depth"')) as Fact<ConsequencesValue>;
+  return setup({
+    map: () => answers(ENTRYPOINT_FIXTURES[0]!.fact) as Promise<{ ok: true; value: EntrypointMapFact }>, ofChange: () => answers(symbols), callers: () => answers(symbols),
+    importers: () => answers(IMPORTERS_FIXTURES[0]!.fact), outline: () => answers(OUTLINE_FIXTURES[0]!.fact), trace: () => answers(TRACE_FIXTURES[1]!.fact),
+    outwardNames: () => reads(workspaceFixture as unknown as Fact<WorkspaceValue>), decisions: () => reads(decisionsFixture as Fact<DecisionValue>), consequences: () => answers(consequences),
+  }, undefined, undefined, REPOSITORY, fakeRedaction, answerBytes);
+}
+const cursorIn = (text: string) => /; page\.limit (\d+), page\.cursor (\S+)$/m.exec(text);
+const faultOf = (result: ToolResult) => (result._meta?.[FAULT_META] as { kind: string } | undefined)?.kind;
+
+test("page alone pages the primary list of every read tool, and a cursor refuses another limit and a changed answer", async () => {
+  const edit: Parameters<typeof pagedSetup>[0] = {};
+  const { session } = await pagedSetup(edit);
+  try {
+    for (const [tool, args] of TOOL_CALLS) {
+      const positions: string[] = [];
+      let cursor: string | undefined;
+      let total = 0;
+      do {
+        const result = await session.callTool(tool, { ...args, page: { limit: 3, ...(cursor === undefined ? {} : { cursor }) } });
+        assert.equal(result.isError, undefined, `${tool} ${textOf(result)}`);
+        const [, from, to, of] = /, rows (\d+)-(\d+) of (\d+)/.exec(textOf(result))!;
+        positions.push(`${from}-${to}`);
+        assert.ok(positions.length <= Number(of), `${tool} repeats a page`);
+        total = Number(of);
+        cursor = cursorIn(textOf(result))?.[2];
+      } while (cursor !== undefined);
+      assert.ok(total >= 2, tool);
+      assert.deepEqual(positions, Array.from({ length: Math.ceil(total / 3) }, (_, page) => `${page * 3 + 1}-${Math.min(total, page * 3 + 3)}`), tool);
+
+      const opening = textOf(await session.callTool(tool, { ...args, page: { limit: 1 } }));
+      const first = cursorIn(opening)?.[2];
+      assert.ok(first !== undefined, `${tool} ${opening}`);
+      assert.equal(faultOf(await session.callTool(tool, { ...args, page: { limit: 2, cursor: first } })), "invalid-cursor", tool);
+      edit.evidence = [{ path: "src/changed.ts", line: 1 }];
+      assert.equal(faultOf(await session.callTool(tool, { ...args, page: { limit: 1, cursor: first } })), "result-changed", tool);
+      delete edit.evidence;
+    }
+  } finally { await session.close(); }
+});
+
+test("a cursor belongs to the list or to the selection it was issued for", async () => {
+  const { session } = await pagedSetup({});
+  try {
+    const cursor = cursorIn(textOf(await session.callTool("ye_ast_entrypoints", { page: { limit: 1 } })))![2]!;
+    const select = { kind: "entrypoint-evidence", findingIndex: 0 };
+    assert.equal(faultOf(await session.callTool("ye_ast_entrypoints", { select, page: { limit: 1, cursor } })), "invalid-cursor");
+  } finally { await session.close(); }
+});
+
+test("a reply a bound cuts names the page that continues it on every read tool", async () => {
+  const { session } = await pagedSetup({});
+  try {
+    for (const [tool, args] of TOOL_CALLS) {
+      const whole = Buffer.byteLength(textOf(await session.callTool(tool, args)));
+      const cut = [0.9, 0.8, 0.7, 0.6, 0.5].map((part) => Math.floor(whole * part));
+      for (const answerBytes of cut) {
+        const result = await session.callTool(tool, { ...args, answerBytes });
+        const next = result.isError ? null : cursorIn(textOf(result));
+        if (next === null) continue;
+        const page = await session.callTool(tool, { ...args, page: { limit: Number(next[1]), cursor: next[2] } });
+        assert.match(textOf(page), new RegExp(`, rows ${Number(next[1]) + 1}-`), tool);
+      }
+    }
+  } finally { await session.close(); }
+});
+
+test("an answer without an identity pages without a cursor and refuses one", async () => {
+  const cut: Cut = { kind: "deadline", at: ["src/a.ts"], reason: "deadline", reach: { kind: "anything" } };
+  const { session: whole } = await pagedSetup({});
+  const { session } = await setup({ trace: async () => ({ ok: true, value: { ...TRACE_FIXTURES[1]!.fact, ...base(), status: "partial", cuts: [cut] } as Fact<TraceValue> }) });
+  const args = { targets: [{ file: "src/a.ts", symbol: "a" }] };
+  try {
+    const cursor = cursorIn(textOf(await whole.callTool("ye_ast_trace", { ...args, page: { limit: 2 } })))![2];
+    const page = textOf(await session.callTool("ye_ast_trace", { ...args, page: { limit: 2 } }));
+    assert.match(page, /, rows 1-2 of 19:/);
+    assert.match(page, /\+17 more: answer\.json value\.steps$/m);
+    assert.equal(faultOf(await session.callTool("ye_ast_trace", { ...args, page: { limit: 2, cursor } })), "replay-unavailable");
+  } finally { await session.close(); await whole.close(); }
 });
 
 test("answerBytes limits the MCP text and preserves the receipt or refusal metadata", async () => {

@@ -217,7 +217,7 @@ function nextStep(fault: Exclude<RenderedFault, { kind: "composition-source-faul
         ? `The composition has no verifiable identity (${fault.reason}), so its expect cannot be checked. ${unavailableCause(fault.reason)}`
         : unverifiable(fault.reason, query);
     case "invalid-cursor":
-      return "Pass page.nextCursor from the previous page with the same query, select, page.limit and expect, or restart without page.cursor.";
+      return "Pass the cursor of the previous page with the same query, select, page.limit and expect, or restart without page.cursor.";
     case "selection-not-found":
       return "Copy select's coordinates and owner from the answer.json of this same query; indices are zero-based.";
     case "invalid-answer-bytes":
@@ -269,5 +269,6 @@ function unverifiable(reason: UnavailableReason, query: FaultQueryContext | unde
       ? `select and page cannot recover a source cut by a deadline. ${cause}`
       : `select and page need a verifiable identity. ${cause} A new query without select and page${query.expect ? ", and without the expect it cannot verify," : ""} returns the data this analysis records, in its answer.json; it cannot restore analysis or history that was never captured.`;
   }
+  if (query?.cursor) return `page.cursor cannot be checked. ${cause} Restart without page.cursor.`;
   return `expect cannot be checked. ${cause} Omitting expect accepts an unverified result; that is the caller's decision.`;
 }

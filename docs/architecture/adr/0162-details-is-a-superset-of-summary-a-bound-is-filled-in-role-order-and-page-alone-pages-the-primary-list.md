@@ -44,7 +44,8 @@ counted and continued by a cursor. `page` without `select` pages the tool's prim
    result is a function of the presentation and the bound.
 6. `page: { limit, cursor? }` without `select` pages the presentation's primary section; each of the nine read tools
    declares one. The cursor is the existing one (result identity, selection digest, limit, offset) and needs an
-   available recovery. `select` with `page` is unchanged.
+   available identity, which every read tool computes the same way; without one the page prints and counts the rest,
+   and names no cursor. `select` with `page` is unchanged.
 7. `mode` keeps `summary | details` and its default.
 
 ## Consequences

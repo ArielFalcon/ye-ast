@@ -19,18 +19,21 @@ export interface WriteOptions {
   listedItems?: number;
   /** Lines a family states after its sections; they guide the reader of the whole answer, so a bound that cuts it drops them. */
   guidance?: readonly string[];
-  /** Continues the primary section at its entry `next`, after `shown` were printed; a list cut by a bound names it. */
+  /** The only entries of the primary section to print: `limit` of them, in reading order, after the first `offset`. */
+  page?: { offset: number; limit: number };
+  /** Continues the primary section at its entry `next`, after `shown` were printed; a list cut by a page or a bound names it. */
   continuation?: (next: number, shown: number) => Continuation | undefined;
 }
 
 interface Rendered { lines: string[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
-/** A section with its entries in reading order: whatever is left out, what is printed is the start of that order. */
+/** A section with its entries in reading order, and the run of that order a reply prints when no bound cuts it. */
 interface Listing {
   section: Section;
   entries: readonly Row[];
   tiers: ReadonlyMap<Row, number>;
-  /** How many entries the mode prints without a bound. */
+  start: number;
   end: number;
+  paged: boolean;
 }
 interface Context {
   section: Section;
@@ -70,7 +73,7 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 
 /** The reply text of a presentation in one mode: a pure function of its arguments (RFC-0041 §3.4, §3.5). */
 export function write(presentation: Presentation, mode: ResponseMode, options: WriteOptions = {}): Written {
-  const sections = listingsOf(presentation, mode, options).map((listing) => listed(listing, mode));
+  const sections = listingsOf(presentation, mode, options).map((listing) => listed(listing, mode, options));
   return joined([headerLines(presentation), ...sections.map(({ lines }) => lines), nextLines(presentation), options.guidance ?? []], sections);
 }
 
@@ -93,7 +96,7 @@ const withoutGuidance = ({ guidance: _guidance, ...options }: WriteOptions): Wri
 
 function fill(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions): Written | undefined {
   const listings = listingsOf(presentation, mode, options);
-  const sections = listings.map((listing) => shorter(renderListing(listing, mode, listing.end), renderListing(listing, mode, 0)));
+  const sections = listings.map((listing) => shorter(renderListing(listing, mode, listing.end), renderListing(listing, mode, listing.start)));
   const header = headerLines(presentation);
   let room = bound + 1 - blockBytes(header) - sections.reduce((total, { lines }) => total + blockBytes(lines), 0);
   if (room < 0) return undefined;
@@ -105,7 +108,7 @@ function fill(presentation: Presentation, mode: ResponseMode, bound: number, opt
     room += held - blockBytes(grown.lines);
     sections[index] = grown;
   });
-  grow("answer", ({ entries, tiers, end }) => Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
+  grow("answer", ({ entries, tiers, end, paged }) => paged ? end : Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
   grow("answer", ({ end }) => end);
   grow("completeness", ({ end }) => end);
   const next = blockBytes(nextLines(presentation)) <= room ? nextLines(presentation) : [];
@@ -136,12 +139,18 @@ const joined = (blocks: readonly (readonly string[])[], sections: readonly Rende
   elided: sections.flatMap((section) => section.elided),
 });
 
-function listingsOf(presentation: Presentation, mode: ResponseMode, { listedItems = LISTED_ITEMS }: WriteOptions): Listing[] {
-  return ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && section.rows.length > 0)).map((section) => {
-    const order = readingOrder(section);
-    const tiers = new Map(order.flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
+/** How many entries the primary section holds; undefined when the presentation has none to page. */
+export function primaryCount(presentation: Presentation): number | undefined {
+  return presentation.sections.find((section) => section.primary === true)?.rows.flatMap(entriesOf).length;
+}
+
+function listingsOf(presentation: Presentation, mode: ResponseMode, { listedItems = LISTED_ITEMS, page }: WriteOptions): Listing[] {
+  const isPaged = (section: Section) => page !== undefined && section.primary === true;
+  return ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((section) => {
+    const tiers = new Map(readingOrder(section).flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
     const entries = [...tiers.keys()];
-    return { section, entries, tiers, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems) };
+    if (isPaged(section)) return { section, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), paged: true };
+    return { section, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), paged: false };
   });
 }
 
@@ -157,24 +166,26 @@ function summaryEnd({ role }: Section, tiers: ReadonlyMap<Row, number>, listedIt
   return role === "context" ? listedItems : [...tiers.values()].filter((tier) => tier === 0).length;
 }
 
-/** The section as the mode lists it, or whole when counting the rest is not shorter. */
-function listed(listing: Listing, mode: ResponseMode): Rendered {
+/** The section as the mode or the page lists it; what the mode would count is printed when counting it is not shorter. */
+function listed(listing: Listing, mode: ResponseMode, { continuation }: WriteOptions): Rendered {
+  if (listing.paged) return renderListing(listing, mode, listing.end, continuation);
   const all = renderListing(listing, mode, listing.entries.length);
   return listing.end === listing.entries.length ? all : shorter(all, renderListing(listing, mode, listing.end));
 }
 
 const shorter = (literal: Rendered, counted: Rendered): Rendered => preferShorterText(literal.lines.join("\n"), counted.lines.join("\n")) === literal.lines.join("\n") ? literal : counted;
 
-/** The first `end` entries of the reading order, printed in the mapper's order, and the rest counted (W6). */
-function renderListing({ section, entries, tiers }: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
+/** The entries of the reading order up to `end`, printed in the mapper's order, and the ones after them counted (W6). */
+function renderListing({ section, entries, tiers, start, paged }: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
-  const shown = new Set(entries.slice(0, end));
+  const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
   const numbers = new Map(section.numbered === true ? section.rows.map((row, position) => [row, position] as const) : []);
   const bare: Context = { section, mode, shown, previous: {}, printed: [], numbers, shared: new Set() };
   const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
   const context: Context = { ...bare, shared: new Set(onTitle) };
-  const lines = [`${section.title}${eachText(onTitle)}:`];
+  const position = !paged ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
+  const lines = [`${section.title}${position}${eachText(onTitle)}:`];
   if (section.layout === "by-file") {
     for (const [group, members] of Map.groupBy(section.rows, groupKey)) {
       const inGroup = stated(members);
@@ -186,7 +197,7 @@ function renderListing({ section, entries, tiers }: Listing, mode: ResponseMode,
   } else lines.push(...sequence(section.rows, 1, context));
   const counted = entries.slice(end);
   if (counted.length > 0) {
-    const next = section.primary === true && end > 0 ? continuation?.(end, end) : undefined;
+    const next = section.primary === true && end > start ? continuation?.(end, end - start) : undefined;
     const breakdown = section.role === "completeness" ? causeCounts(counted) : tierCounts(counted.map((entry) => tiers.get(entry)!));
     lines.push(`${indent(1)}+${counted.length} more${breakdown.length === 0 ? "" : ` (${breakdown.join(", ")})`}: answer.json ${section.id}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`);
   }

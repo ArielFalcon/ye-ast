@@ -1,13 +1,15 @@
 import { canonicalJson } from '../core/domain/shared/canonical-json.ts';
 import type { Result } from '../core/domain/shared/result.ts';
 import type { Digest } from '../core/ports/digest.port.ts';
-import type { Recovery } from './recovery.ts';
+import type { ResultIdentity } from './recovery.ts';
 
 export const RESULT_IDENTITY_PATTERN = /^mcp-r1:[0-9a-f]{64}$/;
 const PREFIX = 'mcp-p1.';
+/** What a cursor over a tool's primary list is bound to, where a selected page's cursor is bound to its selection. */
+export const PRIMARY_LIST = 'primary';
 export type CursorV1 = { version: 1; resultIdentity: string; selection: string; limit: number; next: number };
 export type InvalidCursorFault = { code: 'invalid-cursor' };
-export type SourceVerificationFault = InvalidCursorFault | { code: 'replay-unavailable'; reason: Extract<Recovery, {status: 'unavailable'}>['reason'] } | { code: 'result-changed'; expected: string; actual: string; stage: 'source-identity' };
+export type SourceVerificationFault = InvalidCursorFault | { code: 'replay-unavailable'; reason: Extract<ResultIdentity, {status: 'unavailable'}>['reason'] } | { code: 'result-changed'; expected: string; actual: string; stage: 'source-identity' };
 const invalid = (): Result<never, InvalidCursorFault> => ({ok: false, fault: {code: 'invalid-cursor'}});
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 export function isResultIdentity(value: unknown): value is string { return typeof value === 'string' && RESULT_IDENTITY_PATTERN.test(value); }
@@ -48,7 +50,7 @@ export function validateCursorPosition(cursor: CursorV1, total: number): Result<
   if (!isCursor(cursor) || !Number.isSafeInteger(total) || total < 0 || cursor.next >= total) return invalid();
   return {ok: true, value: cursor.next};
 }
-export function assertSourceIdentity(recovery: Recovery, expected: string): Result<string, SourceVerificationFault> {
+export function assertSourceIdentity(recovery: ResultIdentity, expected: string): Result<string, SourceVerificationFault> {
   if (!isResultIdentity(expected)) return invalid();
   if (recovery.status === 'unavailable') return {ok: false, fault: {code: 'replay-unavailable', reason: recovery.reason}};
   if (!isResultIdentity(recovery.resultIdentity)) return invalid();

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Cut } from "../../core/domain/shared/fact.ts";
 import type { Place, Presentation, Row, Section } from "./model.ts";
 import { cutSection } from "./rows.ts";
-import { write, writeWithin, type Written } from "./writer.ts";
+import { primaryCount, write, writeWithin, type Written } from "./writer.ts";
 
 const sha = "6b000b5d23a36c45e01472471b84a44fa2464044";
 const base = (sections: readonly Section[]): Presentation => ({ status: ["status: complete"], snapshots: [{ repo: "app", kind: "sha", sha }], sections });
@@ -340,4 +340,66 @@ test("over generated presentations every bound holds the text, counts what it le
       }
     }
   }
+});
+
+/** Every page of the primary section, following each cursor the text prints. */
+function pages(presentation: Presentation, mode: "summary" | "details", limit: number, bound?: number): Written[] {
+  const continuation = (next: number) => ({ limit, cursor: `c${next}` });
+  const written: Written[] = [];
+  const from = (offset: number): void => {
+    const options = { page: { offset, limit }, continuation };
+    const page = bound === undefined ? write(presentation, mode, options) : writeWithin(presentation, mode, bound, options)!;
+    written.push(page);
+    const next = /; page\.limit \d+, page\.cursor c(\d+)$/m.exec(page.text)?.[1];
+    if (next !== undefined) from(Number(next));
+  };
+  from(0);
+  return written;
+}
+
+test("the pages of the primary section print each entry once, tier by tier and file by file, and state their position", () => {
+  const nested = (key: string, children: readonly Row[] = []): Row => row(key, { path: "src/a.ts", line: 1 }, { entry: true, childrenAreAnswer: true, children: [row(`${key}-part`), ...children] });
+  const rows = [
+    { ...nested("a", [nested("a1", [nested("a2")]), nested("a3")]), entry: undefined as never },
+    row("far", { path: "src/a.ts", line: 9 }, { tier: 1 }),
+    row("b", { path: "src/b.ts", line: 2 }),
+    row("c", { path: "src/a.ts", line: 3 }),
+  ];
+  const presentation = base([{ ...answer(rows), primary: true }, { ...answer([row("ctx")], "list"), id: "ctx", title: "context", role: "context" }]);
+  assert.equal(primaryCount(presentation), 7);
+  for (const mode of ["summary", "details"] as const) for (const limit of [1, 2, 3, 6, 7, 9]) {
+    const written = pages(presentation, mode, limit);
+    assert.equal(written.length, Math.ceil(7 / limit));
+    const order = ["a", "a1", "a2", "a3", "c", "b", "far"];
+    const entries = written.map(({ printed }) => printed.filter(({ section, key }) => section === "symbols" && !key.endsWith("-part")).map(({ key }) => key));
+    assert.deepEqual(entries.map((page) => page.toSorted()), written.map((_, index) => order.slice(index * limit, (index + 1) * limit).toSorted()));
+    written.forEach(({ text, printed }, index) => {
+      const to = Math.min(7, (index + 1) * limit);
+      assert.match(text, new RegExp(`^symbols, rows ${index * limit + 1}-${to} of 7`, "m"));
+      assert.equal(text.includes(`+${7 - to} more`), to < 7);
+      assert.equal(printed.filter(({ section }) => section === "ctx").length, 1);
+    });
+  }
+});
+
+test("a bound inside a page leaves the rest of the page to the next one", () => {
+  const presentation = layered();
+  const symbols = ({ printed }: Written) => printed.filter(({ section }) => section === "symbols").map(({ key }) => key);
+  const { held, first } = atEveryBound(presentation, "details", { page: { offset: 0, limit: 5 }, continuation: cursor });
+  const bound = first + held.findIndex((written) => symbols(written).length === 3);
+  const written = pages(presentation, "details", 5, bound);
+  for (const { text } of written) assert.ok(bytesOf(text) <= bound);
+  const entries = written.map(symbols);
+  assert.equal(entries[0]!.length, 3);
+  const order = ["direct0", "direct1", "direct2", "direct3", "deep0", "deep1", "deep2", "deep3"];
+  let offset = 0;
+  for (const page of entries) assert.deepEqual(page.toSorted(), order.slice(offset, offset += page.length).toSorted());
+  assert.equal(offset, order.length);
+});
+
+test("a page of an empty list says so, and a presentation without a list to page is written as it is", () => {
+  const paged = (section: Section) => write(base([section]), "summary", { page: { offset: 0, limit: 5 } }).text;
+  assert.match(paged({ ...answer([]), primary: true }), /\nsymbols, rows 0 of 0:$/);
+  assert.equal(primaryCount(base([answer([row("a")])])), undefined);
+  assert.equal(paged(answer([row("a")])), write(base([answer([row("a")])]), "summary").text);
 });
