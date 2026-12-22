@@ -338,6 +338,12 @@ test("a call through a wrapper method follows the wrapped call's body with its p
   assert.deepEqual(await origins(10, "Page.three", "kind"), ['"v"@4']);
 });
 
+test("a body the options carry is read as the request's", async () => {
+  assert.deepEqual(show(await body(PAGE("this.http.request('POST', '/v', { body: { id: 1 } })"), 4, "id")), ["1@4"]);
+  assert.deepEqual(show(await body(PAGE("this.http.delete('/v', { body: { id: 1 } })"), 4, "id")), ["1@4"]);
+  assert.deepEqual(show(await body(PAGE("this.http.delete('/v', this.options)"), 4, "id")), ["frontier untracked@4"]);
+});
+
 test("of two requests on one line, each is read at its column", async () => {
   const line = "  save(vet: Vet) { this.http.post('/v', { id: 1 }).subscribe(() => this.http.post('/w', { id: 2 })) }";
   const reader = readerOf([source("a.ts", ["class Page {", "  constructor(private http: HttpClient) {}", line, "}"])]);

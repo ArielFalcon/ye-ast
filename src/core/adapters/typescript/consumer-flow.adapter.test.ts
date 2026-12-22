@@ -103,6 +103,34 @@ test("a request whose options do not say how the response is observed cuts the f
   assert.deepEqual(await follow([file], callSite("a.ts", 4, "Api.send"), "owner"), NO_FLOW);
 });
 
+test("options a function forwards are what the call that enters it gives", async () => {
+  const api = source("api.ts", [
+    "export class Api {",
+    "  constructor(private http: HttpClient) {}",
+    "  send(url: string, body: unknown, options?: any) { return this.http.post(url, body, options) }",
+    "  relay(url: string, body: unknown, given?: any) { return this.send(url, body, given) }",
+    "  whole(url: string, body: unknown, options: any = { observe: 'response' }) { return this.http.post(url, body, options) }",
+    "  changed(url: string, body: unknown, options?: any) { options = { observe: 'response' }; return this.http.post(url, body, options) }",
+    "}",
+  ]);
+  const followed = async (call: string) => {
+    const page = source("page.ts", ["import { Api } from './api'", "class Page {", "  constructor(private api: Api) {}", `  load() { this.api.${call}.subscribe((order) => show(order)) }`, "}"]);
+    const [entry] = (await follow([api, page], callSite("page.ts", 4, "Page.load"), "owner")).next;
+    const result = await follow([api, page], entry!.carrier.site, "owner");
+    return [...next(result), ...frontiers(result)];
+  };
+  assert.deepEqual(await followed("send('/o', {})"), ["return send@3 owner"]);
+  assert.deepEqual(await followed("send('/o', {}, undefined)"), ["return send@3 owner"]);
+  assert.deepEqual(await followed("send('/o', {}, { observe: 'response' })"), ["return send@3 body.owner"]);
+  assert.deepEqual(await followed("relay('/o', {})"), ["return send@3 owner"]);
+  assert.deepEqual(await followed("relay('/o', {}, { observe: 'response' })"), ["return send@3 body.owner"]);
+  assert.deepEqual(await followed("whole('/o', {})"), ["return whole@5 body.owner"]);
+  assert.deepEqual(await followed("whole('/o', {}, undefined)"), ["return whole@5 body.owner"]);
+  assert.deepEqual(await followed("send('/o', {}, this.options)"), ["3 unmodelled-flow:request-summary:destination-undecidable"]);
+  assert.deepEqual(await followed("send(...this.given)"), ["3 unmodelled-flow:request-summary:destination-undecidable"]);
+  assert.deepEqual(await followed("changed('/o', {})"), ["6 unmodelled-flow:request-summary:destination-undecidable"]);
+});
+
 test("a resource loaded by fetch holds the response, whose parsed body is under json", async () => {
   const file = source("a.ts", [
     "class Api {",

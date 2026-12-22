@@ -17,6 +17,7 @@ import {
   isFunctionNode,
   isNullishLiteral,
   isUndeclaredName,
+  isUndefined,
   literalOf,
   namedFunction,
   onlyReturn,
@@ -357,11 +358,6 @@ function outcomeOf(operator: "??" | "||", left: Found): "keeps" | "fails" | "unk
   if (left.value.kind !== "literal") return "keeps";
   return keepsLeft(operator, left.value.value) ? "keeps" : "fails";
 }
-
-const isUndefined = (expression: ts.Expression): boolean => {
-  const bare = unwrapped(expression);
-  return ts.isVoidExpression(bare) || (ts.isIdentifier(bare) && bare.text === "undefined" && isUndeclaredName(bare));
-};
 
 /** The variable and the property a name destructured from an object pattern stands for: `const { key: name } = value`, without a default, a rest or a nested pattern. */
 function destructuring(element: ts.BindingElement): { variable: ts.VariableDeclaration; name: ts.Identifier; key: string } | undefined {

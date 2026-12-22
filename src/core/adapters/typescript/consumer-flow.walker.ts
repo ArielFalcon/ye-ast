@@ -13,6 +13,7 @@ import {
   declaredScope,
   discardsValue,
   isUndeclaredName,
+  isUndefined,
   keepingReturn,
   enclosingFunction,
   enclosingLoop,
@@ -47,6 +48,8 @@ import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
 import { baseOf, createdComponent, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
+import { observedOf } from "./request-summaries.ts";
+import { isRewritten } from "./request-escapes.ts";
 
 /** A value being followed: where the changed property sits in it, the steps taken, and the guards that hold on it. */
 interface Trail {
@@ -141,13 +144,14 @@ export class Walker {
     private readonly requests?: RequestCallLookup,
   ) {}
 
-  startCallSite(site: { line: number; column?: number; symbol: string }, path: AccessPath): void {
+  startCallSite(site: Pick<Extract<CarrierSite, { kind: "call-site" }>, "line" | "column" | "symbol" | "observed">, path: AccessPath): void {
     const call = this.requests?.at({ file: this.unit.file, ...site });
     if (call === undefined) return this.lostAt(site.line, "no call at the reported site");
     const summary = this.requests?.of(call);
     let start: Trail = { origin: path, hops: [], guards: [] };
     if (summary !== undefined && !("kind" in summary)) return this.enterWrappers(call, summary.shapes, start);
-    const result = summary?.result;
+    const forwarded = site.observed === undefined || summary === undefined ? undefined : { kind: "body" as const, container: "observable" as const, observed: site.observed };
+    const result = forwarded ?? summary?.result;
     if (result?.kind !== "body") return this.frontier(call, "unmodelled-flow", `request-summary:${result?.kind === "unknown" ? result.cause : "unknown"}`, start);
     if (result.observed === "response") start = this.hopped(this.rewrapped(start, ["body"]), "response-body", call, [{ from: [], to: ["body"] }]);
     if (summary?.bodyAccess === "json") start = this.hopped(this.rewrapped(start, ["json"]), "response-body", call, [{ from: [], to: ["json"] }]);
@@ -170,9 +174,26 @@ export class Walker {
         continue;
       }
       const at = placeOf(request);
-      const site: CarrierSite = { kind: "call-site", repo: this.repo, file: at.path, line: at.line, column: at.column, symbol: symbolOf(request) ?? "" };
+      const site: CarrierSite = { kind: "call-site", repo: this.repo, file: at.path, line: at.line, column: at.column, symbol: symbolOf(request) ?? "", ...this.observedThrough(request, wrappers) };
       this.next.push({ file: this.unit.file, pos: call.getStart(this.unit.tree), value: { carrier: { site, path: t.origin }, hops: [{ step: "http-call", evidence: { path: at.path, line: at.line } }], entered } });
     }
+  }
+
+  /** How the calls that lead to a request say its response comes back, when the request takes its options from a parameter of the function around it. */
+  private observedThrough(request: ts.CallExpression, wrappers: readonly WrapperCall[]): { observed?: "body" | "response" } {
+    let given = this.requests!.optionsOf(request);
+    for (const { function: fn, call } of wrappers.toReversed()) {
+      const name = given === undefined ? undefined : unwrapped(given);
+      const parameter = name !== undefined && ts.isIdentifier(name) ? fn.parameters.find((candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === name.text) : undefined;
+      if (parameter === undefined || !ts.isIdentifier(parameter.name)) break;
+      const index = fn.parameters.indexOf(parameter);
+      if (parameter.dotDotDotToken !== undefined || call.arguments.slice(0, index + 1).some(ts.isSpreadElement) || isRewritten(fn, declaredBinding(parameter.name, fn), ["observe"])) return {};
+      const passed = call.arguments[index];
+      given = passed === undefined || isUndefined(passed) ? parameter.initializer : passed;
+      if (given === undefined) return { observed: "body" };
+    }
+    const observed = given === undefined ? undefined : observedOf({ kind: "options", expression: given });
+    return observed === undefined ? {} : { observed };
   }
 
   startCallResult(site: { line: number; column?: number; callee: string }, path: AccessPath): void {

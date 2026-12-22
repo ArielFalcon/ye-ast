@@ -109,6 +109,9 @@ export type RequestMethod = { kind: "established"; verb: HttpMethod } | { kind: 
 /** The body a request sends, with the call argument that carries it: the expression, no body, or a carrier the syntax does not read. */
 export type RequestBodyRead = { kind: "established"; expression: ts.Expression; argument: number } | { kind: "none" } | { kind: "unknown"; argument: number };
 
+/** What says how the caller receives the response of a client call: nothing, so it is the body; the options the call writes; or a request object, which is answered with events. */
+export type ResponseRead = { kind: "body" } | { kind: "options"; expression: ts.Expression } | { kind: "events" };
+
 /**
  * Whether a call is a request of the client vocabulary. A global `fetch` and an `httpResource` imported from Angular are
  * requests; a call that spells a client verb on a receiver is undecided until the receiver's type is known, which is a
@@ -117,10 +120,14 @@ export type RequestBodyRead = { kind: "established"; expression: ts.Expression; 
 export type RequestCall =
   | { kind: "request"; client: "fetch" | "resource"; path: ts.Expression | undefined; method: RequestMethod; body: RequestBodyRead }
   | { kind: "not-request" }
-  | { kind: "undecided"; reason: "receiver-type"; verb: string; path: ts.Expression | undefined; method: RequestMethod; body: RequestBodyRead };
+  | { kind: "undecided"; reason: "receiver-type"; verb: string; path: ts.Expression | undefined; method: RequestMethod; body: RequestBodyRead; response: ResponseRead };
 
 const NOT_REQUEST: RequestCall = { kind: "not-request" };
 const NO_BODY: RequestBodyRead = { kind: "none" };
+const THE_BODY: ResponseRead = { kind: "body" };
+const EVENTS: ResponseRead = { kind: "events" };
+/** The verbs a request object is built for without a body, unless it is given both a body and options. */
+const BODILESS: ReadonlySet<HttpMethod> = new Set(["DELETE", "GET", "HEAD", "OPTIONS"]);
 const GET: RequestMethod = { kind: "established", verb: "GET" };
 const FILE_SHAPES = new WeakMap<ts.SourceFile, RequestFileShape>();
 
@@ -133,20 +140,62 @@ export function requestFileShapeOf(tree: ts.SourceFile): RequestFileShape {
   return shape;
 }
 
-/** The one answer to "is this call a request", with its method and body, read against the shape of the file that writes it. */
+/** The one answer to "is this call a request", with what each of its arguments is, read against the shape of the file that writes it. */
 export function requestCallOf(shape: RequestFileShape, call: ts.CallExpression): RequestCall {
   const callee = call.expression;
   if (ts.isIdentifier(callee) && callee.text === "fetch") return isGlobalAt(shape, call, callee.text) ? fetchRequest(call) : NOT_REQUEST;
   if (isHttpResource(shape, callee)) return { kind: "request", client: "resource", path: undefined, method: resourceMethod(call), body: NO_BODY };
   if (!ts.isPropertyAccessExpression(callee)) return NOT_REQUEST;
   const verb = callee.name.text;
-  if (verb === MEMBER_FETCH) return { kind: "undecided", reason: "receiver-type", verb, path: call.arguments[0], method: GET, body: NO_BODY };
+  if (verb === MEMBER_FETCH) return { kind: "undecided", reason: "receiver-type", verb, path: call.arguments[0], method: GET, body: NO_BODY, response: THE_BODY };
   if (!VERBS.has(verb)) return NOT_REQUEST;
-  if (verb !== "request") return { kind: "undecided", reason: "receiver-type", verb, path: call.arguments[0], method: literalMethod(undefined, verb), body: BODY_VERBS.has(verb) ? argumentBody(call, 1) : NO_BODY };
-  const [first, second] = call.arguments;
-  const sent = first !== undefined && ts.isNewExpression(first) && isHttpPackageName(shape, first.expression, "HttpRequest") ? first.arguments : undefined;
-  const [method, path] = sent ?? [first, second];
-  return { kind: "undecided", reason: "receiver-type", verb, path, method: method === undefined ? { kind: "undecided" } : literalMethod(method, undefined), body: NO_BODY };
+  return { kind: "undecided", reason: "receiver-type", verb, ...(verb === "request" ? sentByRequest(shape, call) : sentByVerb(call, verb)) };
+}
+
+type SentRequest = Pick<Extract<RequestCall, { kind: "undecided" }>, "path" | "method" | "body" | "response">;
+
+/** `client.post(url, body, options)` for a verb that sends a body, `client.get(url, options)` for any other; the options of `delete` may carry one. */
+function sentByVerb(call: ts.CallExpression, verb: string): SentRequest {
+  const [path, second, third] = call.arguments;
+  const method = literalMethod(undefined, verb);
+  if (BODY_VERBS.has(verb)) return { path, method, body: argumentBody(call, 1), response: responseOf(third) };
+  return { path, method, body: verb === "delete" ? optionsBody(second, 1) : NO_BODY, response: responseOf(second) };
+}
+
+/** `client.request(method, url, options)`, whose options carry the body, or `client.request(new HttpRequest(method, url, body, options))`. */
+function sentByRequest(shape: RequestFileShape, call: ts.CallExpression): SentRequest {
+  const [first, path, options] = call.arguments;
+  const built = first !== undefined && ts.isNewExpression(first) && isHttpPackageName(shape, first.expression, "HttpRequest") ? first.arguments : undefined;
+  if (built === undefined) return { path, method: literalMethod(first, undefined), body: optionsBody(options, 2), response: call.arguments.length === 1 ? EVENTS : responseOf(options) };
+  const [verb, url, third, fourth] = built;
+  const method = literalMethod(verb, undefined);
+  const holdsBody = fourth !== undefined || (method.kind === "established" && !BODILESS.has(method.verb));
+  const body: RequestBodyRead = third === undefined || (!holdsBody && method.kind === "established") ? NO_BODY : holdsBody ? { kind: "established", expression: third, argument: 0 } : { kind: "unknown", argument: 0 };
+  return { path: url, method, body, response: EVENTS };
+}
+
+const responseOf = (options: ts.Expression | undefined): ResponseRead => (options === undefined ? THE_BODY : { kind: "options", expression: options });
+
+/** The body the options of a call state. */
+function optionsBody(options: ts.Expression | undefined, argument: number): RequestBodyRead {
+  if (options === undefined) return NO_BODY;
+  const object = objectOf(options);
+  const body = object === undefined ? undefined : memberOf(object, "body");
+  if (object !== undefined && body === undefined) return NO_BODY;
+  return body?.status === "known" ? { kind: "established", expression: body.value, argument } : { kind: "unknown", argument };
+}
+
+/** How the caller receives the response: `response` when the options state it, `body` when they state nothing else, and undefined when what the code writes does not decide it. */
+export function observedOf(response: ResponseRead): "body" | "response" | undefined {
+  if (response.kind !== "options") return response.kind === "body" ? "body" : undefined;
+  const options = unwrap(response.expression);
+  if (ts.isIdentifier(options) && options.text === "undefined") return "body";
+  const object = objectOf(options);
+  const observe = object === undefined ? undefined : memberOf(object, "observe");
+  if (object === undefined || observe?.status === "undecided") return undefined;
+  if (observe === undefined) return "body";
+  const stated = unwrap(observe.value);
+  return ts.isStringLiteralLike(stated) && (stated.text === "body" || stated.text === "response") ? stated.text : undefined;
 }
 
 /** `fetch(url, init)`: the method and the body the init object states; GET with no body without an init. */
@@ -493,24 +542,9 @@ export async function leafResultOf(file: string, call: ts.CallExpression, resolv
     return result;
   }
   if (!(await resolver.clientReceiver(file, call))) return undefined;
-  const observed = observedOf(call);
+  const observed = observedOf(recognized.response);
   if (observed === undefined) return { kind: "unknown", cause: "destination-undecidable", evidence: [placeOf(file, call)] };
   return { kind: "body", container: "observable", observed };
-}
-
-/**
- * How a request call observes its response: `response` when its options object states `observe: 'response'`, `body` when
- * it states nothing else, and undefined when the options the code writes do not decide it.
- */
-function observedOf(call: ts.CallExpression): "body" | "response" | undefined {
-  const options = call.arguments[1];
-  if (options === undefined) return "body";
-  if (!ts.isObjectLiteralExpression(options)) return undefined;
-  if (options.properties.some((property) => ts.isSpreadAssignment(property))) return undefined;
-  const observe = propertyOf(options, "observe");
-  if (observe === undefined) return "body";
-  if (!ts.isStringLiteral(observe)) return undefined;
-  return observe.text === "response" ? "response" : observe.text === "body" ? "body" : undefined;
 }
 
 /** `x.pipe(map(fn))` carries the body of `x` projected to the access path `fn` returns, or an unknown result. */

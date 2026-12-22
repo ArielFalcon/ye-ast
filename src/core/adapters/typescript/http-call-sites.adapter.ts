@@ -168,6 +168,8 @@ export interface RequestBody {
 export interface RequestCallLookup {
   at(site: { file: string; line: number; column?: number; symbol: string }): ts.CallExpression | undefined;
   isRequest(call: ts.CallExpression): boolean;
+  /** The options a request of the client writes; undefined for one that writes none, and for a call that enters a repository function. */
+  optionsOf(call: ts.CallExpression): ts.Expression | undefined;
   of(call: ts.CallExpression): ((RequestSummary | { kind: "direct"; result: ResultShape }) & { bodyAccess?: "json" }) | undefined;
   bodyOf(call: ts.CallExpression): RequestBody | undefined;
   bodiesOf(call: ts.CallExpression): readonly RequestBody[];
@@ -259,6 +261,10 @@ async function prepareRequestCalls(files: readonly SourceFile[], options?: CallS
       return found.length === 1 ? found[0] : undefined;
     },
     isRequest(call) { const summary = callSummaries.get(call); const group = groups.get(call); return direct.has(call) || (summary !== undefined && (summary.shapes.length > 0 || summary.gaps.length > 0)) || (group?.some((candidate) => candidate.body === undefined || candidate.summary === undefined || candidate.summary.shapes.length > 0 || candidate.summary.gaps.length > 0) ?? false); },
+    optionsOf(call) {
+      const recognized = direct.has(call) ? requestCallOf(shapes.get(call.getSourceFile().fileName)!, call) : undefined;
+      return recognized?.kind === "undecided" && recognized.response.kind === "options" ? recognized.response.expression : undefined;
+    },
     of(call) {
       const directResult = directResults.get(call);
       if (directResult !== undefined) return directResult;

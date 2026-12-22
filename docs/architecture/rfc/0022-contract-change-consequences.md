@@ -54,7 +54,7 @@ A value is followed only through these steps; anything else it flows into is a f
 
 | Step | Path effect |
 |---|---|
-| HTTP call site on a qualified link; `observe: 'response'` | the body; with `observe: 'response'` the body sits under `body` |
+| HTTP call site on a qualified link; its options, after the URL, after the body of a verb that sends one or after the method and the URL | the body; with `observe: 'response'` the body sits under `body`. Options a function only forwards are the ones the call that enters it gives; a request object (`request(new HttpRequest(..))`) is answered with events, a frontier |
 | a call that runs the request inside other functions, however they wrap it | the value starts at the call that issues the request, entered through each call on the way, and returns to those calls |
 | a conditional inside the path a request writes, on one of the function's own parameters (`all ? '/items' : '/items/' + id`) | one request shape per branch, each carrying the test it holds under; a literal argument decides it, and an undecided one keeps both |
 | `return` of the value; each proven call occurrence continues, and a function entered through an argument returns only to the call that passed it | none |

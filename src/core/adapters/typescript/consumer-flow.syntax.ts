@@ -255,6 +255,12 @@ export function isUndeclaredName(identifier: ts.Identifier): boolean {
   return answerOf(identifier) === undefined;
 }
 
+/** Whether an expression is the value `undefined`, so passing it leaves a parameter to its default. */
+export const isUndefined = (expression: ts.Expression): boolean => {
+  const bare = unwrapped(expression);
+  return ts.isVoidExpression(bare) || (ts.isIdentifier(bare) && bare.text === "undefined" && isUndeclaredName(bare));
+};
+
 const SCOPES = (node: ts.Node): boolean =>
   isFunctionNode(node) || ts.isBlock(node) || ts.isSourceFile(node) || ts.isModuleBlock(node) || ts.isCaseBlock(node) || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isCatchClause(node);
 
