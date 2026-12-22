@@ -38,6 +38,12 @@ export function namedFunction(node: FunctionNode): NamedFunction | undefined {
   return name === undefined ? undefined : { node, name, declaration: node };
 }
 
+/** Whether the statement that declares a function or a variable of the module exports it. */
+export function isExported(declaration: ts.Node): boolean {
+  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+  return hasModifier(statement, ts.SyntaxKind.ExportKeyword);
+}
+
 /** The value a function returns whenever it completes: its expression body, or the one `return` that ends its block. */
 export function onlyReturn(fn: FunctionNode): ts.Expression | undefined {
   if (fn.body === undefined) return undefined;
@@ -144,8 +150,10 @@ export function replacementOf(expression: ts.Expression): Replacement {
 
 export function isAsyncOrGenerator(fn: FunctionNode): "async" | "generator" | undefined {
   if (hasModifier(fn, ts.SyntaxKind.AsyncKeyword)) return "async";
-  return "asteriskToken" in fn && fn.asteriskToken !== undefined ? "generator" : undefined;
+  return isGenerator(fn) ? "generator" : undefined;
 }
+
+export const isGenerator = (fn: FunctionNode): boolean => "asteriskToken" in fn && fn.asteriskToken !== undefined;
 
 /** A place that only tests or drops the value it holds, so no guard there decides anything. */
 export function discardsValue(top: ts.Expression): boolean {
@@ -285,6 +293,13 @@ export function localVariable(identifier: ts.Identifier): ts.VariableDeclaration
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+/** The type the parameter or the variable a name denotes is declared with. */
+export function declaredType(identifier: ts.Identifier): ts.TypeNode | undefined {
+  const scope = declaringScope(identifier);
+  const parameter = isFunctionNode(scope) ? scope.parameters.find(({ name }) => ts.isIdentifier(name) && name.text === identifier.text) : undefined;
+  return (parameter ?? localVariable(identifier))?.type;
 }
 
 /** What a `const` a name denotes was initialized to. */

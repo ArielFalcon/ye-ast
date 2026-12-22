@@ -259,6 +259,17 @@ test("httpResource and a resource loader put the change under value", async () =
   assert.deepEqual(next(loaded), ["member Page.other@4 value.owner"]);
 });
 
+test("the body an httpResource hands to its parse option is lost there, beside what its value still holds", async () => {
+  const read = async (options: string) => {
+    const result = await follow([source("a.ts", ["class Page {", `  order = httpResource<Order>(() => '/orders/1'${options})`, "}"])], callSite("a.ts", 2, "Page.order"), "owner");
+    return [next(result), frontiers(result)];
+  };
+  const held = ["member Page.order@2 value.owner"];
+  assert.deepEqual(await read(", { parse: (order) => order.owner.name }"), [held, ["2 unmodelled-flow:resource parse"]]);
+  assert.deepEqual(await read(", options"), [held, ["2 unmodelled-flow:resource parse"]]);
+  assert.deepEqual(await read(", { defaultValue: null }"), [held, []]);
+});
+
 test("a returned value hands back the return carrier of the function as written", async () => {
   const file = source("a.ts", SERVICE("this.http.get<Order>('/orders/1').pipe(map((o) => o.owner))"));
   const result = await follow([file], callSite("a.ts", 3, "OrderService.find"), "owner");
@@ -269,11 +280,14 @@ test("a returned value hands back the return carrier of the function as written"
 test("a function runs only where the sources call it unless a library may: through a type above its class, a decorator, or the class handed on as a value, for the class or one below it", async () => {
   const called = async (lines: readonly string[], symbol = "load", more: readonly string[] = []) => {
     const files = [source("a.ts", ["import { Outside } from 'elsewhere'", ...lines]), source("b.ts", ["import { Svc } from './a'", ...more])];
-    const line = files[0]!.content.split("\n").findIndex((text) => text.includes(`${symbol}(`)) + 1;
+    const line = files[0]!.content.split("\n").findIndex((text) => text.includes(`${symbol}(`) || text.includes(`${symbol} =`)) + 1;
     return (await follow(files, { kind: "return", repo: "repo", file: "a.ts", symbol, line }, "owner")).calledOnlyWhereWritten === true;
   };
   const svc = (heritage = "", member = "load() { return 1 }") => [`export class Svc ${heritage} {`, member, "}"];
-  assert.equal(await called(["export function load() { return 1 }"]), true);
+  assert.equal(await called(["function load() { return 1 }"]), true);
+  assert.equal(await called(["export function load() { return 1 }"]), false, "a loader calls the exports of a module by their convention");
+  assert.equal(await called(["const load = () => 1"]), true);
+  assert.equal(await called(["export const load = () => 1"]), false);
   assert.equal(await called(svc()), true);
   assert.equal(await called([...svc("extends Base implements Own"), "class Base {}", "interface Own {}"]), true);
   assert.equal(await called(svc("implements Outside")), false);
@@ -288,6 +302,10 @@ test("a function runs only where the sources call it unless a library may: throu
   assert.equal(await called(svc(), "load", ["import { inject } from '@angular/core'", "const page = { providers: [Svc] }; const own = inject(Svc); Svc.name"]), true);
   assert.equal(await called(svc(), "load", ["import { inject } from './own'", "const own = inject(Svc)"]), false);
   assert.equal(await called(svc(), "load", ["export const routes = [{ canActivate: [Svc] }]"]), false);
+  assert.equal(await called(svc(), "load", ["import { inject } from '@angular/core'", "class Page { svc = inject(Svc); run(name) { return this.svc[name]() } }"]), false, "a computed key may name it");
+  assert.equal(await called(svc(), "load", ["class Page { run(svc: Svc, name) { return svc[name]() } }"]), false);
+  assert.equal(await called(svc(), "load", ["class Page extends Svc { run(name) { return this[name]() } }"]), false);
+  assert.equal(await called(svc(), "load", ["class Page { run(rows: Row[], at) { return rows[at] } }"]), true);
 });
 
 test("an argument to a repository function reaches its parameter, same file or imported", async () => {
@@ -306,7 +324,7 @@ test("an argument to a repository function reaches its parameter, same file or i
   assert.deepEqual(next(result), ["parameter render#0@7 owner", "parameter show#0@1 owner"].map((line) => line));
 });
 
-const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs'";
+const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs'; import { HttpRequest } from '@angular/common/http'; import { inject } from '@angular/core'; import { Store } from 'store'";
 const inService = (...members: readonly string[]) => source("a.ts", [COMBINED, "class OrderService {", "  items = signal([])", "  constructor(private http: HttpClient) {}", ...members, "}"]);
 const found = async (path: string, ...members: readonly string[]) => {
   const result = await follow([inService(...members)], callSite("a.ts", 5, "OrderService.load"), path);
@@ -317,6 +335,17 @@ test("a flattening operator hands the value to its projection and goes on with w
   assert.deepEqual(await found("id", "  load() { this.http.get('/o').pipe(switchMap((order) => this.other(order.id.value))).subscribe((other) => show(other.id.value)) }"), { uses: ["5 id.value|id []"], next: [], frontiers: [] });
   assert.deepEqual((await found("id", "  load() { this.ids.pipe(exhaustMap((id) => this.http.get('/o')), tap(log)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"]);
   assert.deepEqual((await found("id", "  load() { this.http.get('/o').pipe(switchMap(async (order) => order)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"], "it waits for a promise, as map does not");
+});
+
+test("an operator is followed only in the call its table states: any other loses the value at the operator", async () => {
+  const lost = async (load: string, path: string) => (await found(path, `  load() { ${load}.subscribe((order) => show(order.id.value)) }`)).frontiers;
+  const get = "this.http.get('/o')";
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((order) => [order]))`, "id"), ["5 unmodelled-flow:switchMap projection"], "the operator takes an array apart");
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((orders) => orders))`, "[].id"), ["5 unmodelled-flow:switchMap projection"]);
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((orders) => of(orders)))`, "[].id"), [], "a stream that holds an array emits the array");
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((order) => of(1), (order) => order))`, "id"), ["5 unmodelled-flow:switchMap projection"], "a second function selects the result");
+  assert.deepEqual(await lost(`combineLatest([of(1), ${get}], (one, order) => order)`, "id"), ["5 unmodelled-sink:combineLatest"]);
+  assert.deepEqual(await lost(`forkJoin([...this.others, ${get}])`, "id"), ["5 unmodelled-sink:forkJoin"]);
 });
 
 test("a combination of streams keeps each value at its own place, and one built elsewhere does not say which", async () => {
@@ -338,14 +367,44 @@ test("an argument a function gathers in its rest parameter is one of its element
 });
 
 test("the elements of a combination are told apart by their place, and a test of one says nothing certain of another", async () => {
-  const result = await found("id", "  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { show(all[0].id.value, all[1].id.name); if (all[1].id) show(all[1].id.city); all.sort(byId)[0].id.zip }) }");
-  assert.deepEqual(result.uses, ["5 [1].id.name|[1].id []", "5 [1].id.city|[1].id [case]", "5 [].id.zip|[].id []"]);
+  const result = await found("id", "  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { show(all[0].id.value, all[1].id.name); if (all[1].id) show(all[1].id.city) }) }");
+  assert.deepEqual(result.uses, ["5 [1].id.name|[1].id []", "5 [1].id.city|[1].id [case]"]);
+});
+
+test("a place holds only while nothing moves the elements: past that the value is lost there, and no other place is taken for it", async () => {
+  const inside = async (body: string) => {
+    const result = await found("id", `  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { ${body} }) }`);
+    return [result.uses, result.frontiers, result.next];
+  };
+  assert.deepEqual(await inside("all.reverse(); show(all[0].id.zip, all[1].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show(all.slice(1)[0].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show([...all][0].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show(all[this.at].id.zip)"), [[], ["5 dynamic-access"], []]);
+  assert.deepEqual(await inside("this.items = all"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("all.forEach((one) => show(one.id.zip))"), [["5 id.zip|id []"], [], []], "a callback runs on every element");
+  const passed = await found("id", "  load() { this.http.get('/o').subscribe((order) => this.add(...this.first, order)) }", "  add(...items) { show(items[1].id.value) }");
+  assert.deepEqual([passed.next, passed.frontiers], [[], ["5 unmodelled-flow:parameter position"]]);
 });
 
 test("the current value of a signal reaches the callback that updates it, and what the callback returns is the signal's next value", async () => {
   assert.deepEqual((await found("id", "  load() { this.http.get('/o').subscribe((order) => this.items.update((items) => [...items, order])) }")).next, ["member OrderService.items@3 [].id"]);
   const held = await follow([inService("  grow() { this.items.update((items) => items.map((item) => show(item.id.value))) }")], { kind: "member", repo: "repo", file: "a.ts", owner: "OrderService", member: "items", line: at(3) }, "[].id");
   assert.deepEqual([uses(held), frontiers(held)], [["5 id.value|id []"], []]);
+});
+
+test("an update or a clone is the framework's only on an object proven to be its own", async () => {
+  const updated = async (receiver: string) => {
+    const result = await found("id", `  store = inject(Store); load() { this.http.get('/o').subscribe((order) => ${receiver}.update((held) => ({ ...held, order }))) }`);
+    return [result.next, result.frontiers];
+  };
+  assert.deepEqual(await updated("this.store"), [[], ["5 unmodelled-flow:anonymous function result"]]);
+  assert.deepEqual(await updated("this.items"), [["member OrderService.items@3 order.id"], []]);
+  const cloned = async (receiver: string) => {
+    const result = await found("id", `  load(req: HttpRequest<unknown>, lib: Lib) { this.http.get('/o').subscribe((order) => show(${receiver}.clone({ body: order }).body.id.value)) }`);
+    return [result.uses, result.frontiers];
+  };
+  assert.deepEqual(await cloned("lib"), [[], ["5 unmodelled-sink:holder:clone"]]);
+  assert.deepEqual(await cloned("req"), [["5 body.id.value|body.id []"], []]);
 });
 
 test("a copy with replacements keeps the properties it does not replace and takes the replacements", async () => {
@@ -1495,6 +1554,10 @@ test("what a predicate keeps has passed it", async () => {
   assert.deepEqual(await inside("order.items.filter(present).map((item) => item.name.first)"), ["case", ["6 unmodelled-sink:present", "6 unmodelled-sink:present"]]);
   assert.deepEqual(await inside("order.items.filter(Boolean).map((item) => item.name.first)"), ["", []]);
   assert.deepEqual(await kept(".subscribe((order) => { order.items.filter(Boolean).map((item) => item.name) })", "items[]"), ["condition truthy true", []]);
+
+  assert.deepEqual(await inside("order.items.filter(async (item) => item.name != null).map((item) => item.name.first)"), ["", []], "a promise is truthy whatever it holds");
+  assert.deepEqual(await inside("order.items.filter(function* (item) { return item.name != null }).map((item) => item.name.first)"), ["", []]);
+  assert.equal((await inside("order.items.filter((function* (item) { return item.name != null }) as any).map((item) => item.name.first)"))[0], "");
 
   assert.deepEqual(await kept(".pipe(filter((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);
   assert.deepEqual(await kept(".pipe(first((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);

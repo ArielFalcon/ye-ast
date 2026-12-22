@@ -2,7 +2,8 @@ import ts from "typescript";
 import type { Origin, Program, Unit } from "./consumer-flow.index.ts";
 import { baseOf, lineage, memberDeclaration, methodDeclared } from "./consumer-flow.classes.ts";
 import { injectedClass } from "./angular-injection.ts";
-import { declaringScope, isDynamicName, isFunctionNode, namedFunction, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { constantValue, declaringScope, isAsyncOrGenerator, isDynamicName, isFunctionNode, isGenerator, namedFunction, onlyReturn, type NamedFunction } from "./consumer-flow.syntax.ts";
+import type { RequestCallLookup } from "./http-call-sites.adapter.ts";
 import { constructorParameters, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 export type Resolved = { kind: "function"; file: string; named: NamedFunction } | { kind: "external" };
@@ -30,6 +31,35 @@ export function resolveFunction(program: Program, unit: Unit, callee: ts.Express
   if (owner !== undefined) return methodOf(program, unit, owner, expression.name.text);
   const origin = unit.imports.has(className) ? program.index.origin(unit.file, className) : undefined;
   return methodFromOrigin(program, origin, expression.name.text);
+}
+
+const STREAMS: ReadonlySet<string> = new Set(["Observable", "Promise"]);
+
+/**
+ * Whether the code states that an expression is a stream or a promise, whatever it holds: a call of a stream library's
+ * function or of `pipe`, a request of the client, or a call of a function that is async, declares it or returns one.
+ */
+export function isStream(program: Program, unit: Unit, requests: RequestCallLookup | undefined, expression: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): boolean {
+  const value = unwrapped(expression);
+  if (seen.has(value)) return false;
+  const inside = new Set(seen).add(value);
+  if (ts.isIdentifier(value)) {
+    const held = constantValue(value);
+    return held !== undefined && isStream(program, unit, requests, held, inside);
+  }
+  if (!ts.isCallExpression(value)) return false;
+  const callee = unwrapped(value.expression);
+  if (ts.isIdentifier(callee) ? unit.imports.get(callee.text)?.module === "rxjs" : ts.isPropertyAccessExpression(callee) && callee.name.text === "pipe") return true;
+  const request = requests?.of(value);
+  if (request !== undefined && "kind" in request) return request.result.kind === "body" && request.result.container !== "resource";
+  const target = resolveFunction(program, unit, callee);
+  if (target?.kind !== "function" || isGenerator(target.named.node)) return false;
+  const { node } = target.named;
+  const type = node.type === undefined ? undefined : typeName(node.type);
+  if (isAsyncOrGenerator(node) === "async" || (type !== undefined && STREAMS.has(type))) return true;
+  const returned = onlyReturn(node);
+  const owner = program.index.units.get(target.file);
+  return returned !== undefined && owner !== undefined && isStream(program, owner, requests, returned, inside);
 }
 
 function methodFromOrigin(program: Program, origin: Origin, method: string): Resolved | undefined {

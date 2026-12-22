@@ -5,10 +5,10 @@ import { compareText } from "../shared/code-node.ts";
 import type { CallSiteReach } from "../shared/fact.ts";
 import { callPlaceOf, httpTargetOf, statedRequestsOf, undecidedAuthorityTargetsOf, type CallSite, type EventTarget, type HttpTarget } from "./call-site.ts";
 import { consumption, delivers } from "./event-destination.ts";
-import { statedAddress, type RequestUrlPart, type StatedAddress } from "./request-url.ts";
+import { mayAnswer, statedAddress, type RequestUrlPart, type StatedPiece } from "./request-url.ts";
 import { parsesAs, variableOfSegment } from "../entrypoints/route-parameter.ts";
 import { linkIdentity, type Link, type LinkBasis, type LinkDrift } from "./link.ts";
-import { callTemplate, CANNOT_MATCH, isRunTimeValue, literalText, looseness, mayUnify, namesHost, prefixText, routeSegments, statedLength, unify, unifyPathSegment, type CallTemplate, type SegmentRule, type StatedSegment, type TemplateSegment, type Unification } from "./path-template.ts";
+import { callTemplate, CANNOT_MATCH, isRunTimeValue, literalText, looseness, namesHost, prefixText, routeSegments, statedLength, unify, unifyPathSegment, type CallTemplate, type SegmentRule, type TemplateSegment, type Unification } from "./path-template.ts";
 
 /** A repository's entrypoints, as the join reads them. */
 export interface RepositoryEntrypoints {
@@ -388,33 +388,28 @@ export function excludedFrom(operation: string, repositories: readonly Repositor
     if (method === undefined) return false;
     if (candidates.length > 0 && candidates.every((route) => !accepts(route, method))) return true;
     if (site.template !== undefined) return !mayLink({ method, path: site.template }, routes, gateways);
-    return addresses.length > 0 && !addresses.some((address) => routes.some((repository) => mayReach(statedAddress(address), repository, gateways)));
+    return addresses.length > 0 && !addresses.some((address) => repositories.some((repository, index) => mayReach(statedAddress(address), repository, httpRoutes(routes[index]!), gateways)));
   };
 }
 
 /**
- * Whether a rung of the ladder could link an address stated in part to a route of the repository: the rungs of a decided
- * call with a gap for each undecided value, which may be the base the call is sent to.
+ * Whether an address stated in part may be a route of the repository. A gateway the caller declared for its first segment
+ * sends it to one repository; an inferred one only tells a prefix that may be removed.
  */
-function mayReach({ origin, segments }: StatedAddress, repository: RepositoryEntrypoints, gateways: readonly Gateway[]): boolean {
-  const base = segments[0]?.kind === "gap" ? 1 : 0;
-  const prefix = statedText(segments[base]);
-  const gateway = prefix === undefined ? undefined : gateways.find((candidate) => candidate.prefix === prefix);
-  return httpRoutes(repository).some((route) => {
-    const own = routeSegments(route.path);
-    const served = [own, ...basePathKeys(route).flatMap(({ keys }) => keys.map((key) => [...routeSegments(key), ...own]))];
-    if (mayUnify(segments, own)) return true;
-    if (gateway !== undefined) return gateway.repo === repository.repo && served.some((path) => mayUnify(segments.slice(base + 1), path));
-    if (served.some((path) => mayUnify(segments, path))) return true;
-    if (origin !== undefined) return false;
-    const cutRoute = own.findIndex((segment) => literalText(segment) === undefined);
-    const cutCall = segments.findIndex((segment, index) => index >= base && statedText(segment) === undefined);
-    const upTo = (first: number, length: number) => Array.from({ length: first === -1 ? length : first }, (_, index) => index + 1);
-    return upTo(cutRoute, own.length - 1).some((cut) => mayUnify(segments, own.slice(cut), suffixSegment)) || upTo(cutCall, segments.length - 1).some((cut) => mayUnify(segments.slice(cut), own, suffixSegment));
-  });
+function mayReach(address: readonly StatedPiece[], repository: RepositoryEntrypoints, asked: readonly HttpRoute[], gateways: readonly Gateway[]): boolean {
+  const own = gateways.filter((gateway) => gateway.repo === repository.repo);
+  const elsewhere = gateways.some(({ prefix, basis, repo }) => basis === "gateway-prefix" && repo !== repository.repo && address[0]?.kind === "text" && address[0].text.startsWith(`/${prefix}/`));
+  if (elsewhere) return false;
+  const served = httpRoutes(repository).flatMap(servedPaths);
+  const behind = new Set(own.map(({ prefix }) => prefix));
+  return asked.flatMap(servedPaths).some((path) => mayAnswer(address, path, served, behind));
 }
 
-const statedText = (segment: StatedSegment | undefined): string | undefined => (segment === undefined || segment.kind === "gap" || segment.kind === "starts" ? undefined : literalText(segment));
+/** The paths a route answers under: its own, and its own after each base path its configuration declares. */
+function servedPaths(route: HttpRoute): TemplateSegment[][] {
+  const own = routeSegments(route.path);
+  return [own, ...basePathKeys(route).flatMap(({ keys }) => keys.map((key) => [...routeSegments(key), ...own]))];
+}
 
 function ladder(target: HttpTarget, repositories: readonly RepositoryEntrypoints[], gateways: readonly Gateway[], hosts: readonly HostAttribution[], linked: (repo: string, match: Match) => JoinResult): JoinResult {
   const call = callTemplate(target);

@@ -1,6 +1,7 @@
 import type { Handler, HttpMethod } from "../domain/entrypoints/http-route.ts";
 import type { Hypothesis } from "../domain/contracts/hypothesis.ts";
 import type { CallSiteReach, Cut, DeclaredConfig, Evidence, FactBase, SnapshotRef } from "../domain/shared/fact.ts";
+import type { RepositoryEvidence } from "../domain/shared/repository-evidence.ts";
 import type { Result } from "../domain/shared/result.ts";
 import type { PlacedCallSite } from "../domain/topology/call-site.ts";
 import type { Link } from "../domain/topology/link.ts";
@@ -62,6 +63,9 @@ export type ConsumerPlacedSites =
     }
   | { kind: "not-read" };
 
+/** The first place of each file, of any given repository, that writes a function's name besides its declaration; `not-read` when the text of one could not all be read. */
+export type WrittenElsewhere = readonly RepositoryEvidence[] | "not-read";
+
 /** The answers of a workspace to one hypothesis: what the hypothesis selects, and what the workspace holds whatever the hypothesis. */
 export interface ConsumerSession {
   /** The links of the HTTP call sites that one repository serves alone, matched over every repository of the workspace including their own. */
@@ -74,7 +78,7 @@ export interface ConsumerSession {
   similar: readonly string[];
   /**
    * The HTTP call sites whose destination remains uncertain, with any independently established reach and causal evidence.
-   * `addresses` are the URLs the call may be sent to, each as far as the code decides it, but those the join linked;
+   * `addresses` are the URLs the call may be sent to, each as far as the code decides it, those the join linked included;
    * absent when the code does not state them all.
    */
   unresolvedCalls: readonly { repo: string; file: string; line: number; symbol: string; reach?: CallSiteReach; addresses?: readonly (readonly RequestUrlPart[])[]; evidence?: readonly Evidence[] }[];
@@ -88,6 +92,8 @@ export interface ConsumerSession {
   excludes(site: CallSiteReach, addresses?: readonly (readonly RequestUrlPart[])[]): boolean;
   /** The callers of a function of a repository: the code graph's, with the calls made through injected fields and locals. */
   callers(declaration: { repo: string; file: string; symbol: string; line: number }): ConsumerCallers;
+  /** Where the text of the given repositories writes the name of a function, for one the code graph has no caller of. */
+  writtenElsewhere(declaration: { repo: string; file: string; symbol: string; line: number }): Promise<WrittenElsewhere>;
   /** The places a member of a class of a repository is read, with the receiver each goes through. */
   memberOccurrences(member: { repo: string; file: string; owner: string; member: string }): ConsumerMemberOccurrences;
   flow: ConsumerFlowReader;

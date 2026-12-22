@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { lineOf, unwrapped } from "./syntax.ts";
-import { isModified, receiptOf } from "./consumer-flow.syntax.ts";
+import { isExported, isModified, receiptOf } from "./consumer-flow.syntax.ts";
 import { elementAt } from "../../domain/contracts/access-path.ts";
 import { NO_FLOW, siteFile, sourceUnreadable, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse } from "../../domain/contracts/consumer-flow.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
@@ -67,10 +67,10 @@ function follow(program: Program, repo: string, requests: RequestCallLookup, { s
   };
 }
 
-/** Whether the function a value returns from runs only where the sources call it: a function of the module, or a method no library may call. */
+/** Whether the function a value returns from runs only where the sources call it: a function the module keeps to itself, or a method no library may call and no computed key may name. */
 function writtenCallsOnly(program: Program, unit: Unit, { symbol, line }: Extract<CarrierSite, { kind: "return" }>): boolean {
   const own = unit.functions.get(symbol);
-  if (own !== undefined && lineOf(unit.tree, own.declaration) === line) return true;
+  if (own !== undefined && lineOf(unit.tree, own.declaration) === line) return !isExported(own.declaration);
   const cls = [...unit.classes.values()].find((candidate) => {
     const method = methodDeclared(candidate, symbol);
     return method !== undefined && lineOf(unit.tree, method.declaration) === line;

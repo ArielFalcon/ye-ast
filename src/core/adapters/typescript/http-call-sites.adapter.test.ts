@@ -1502,6 +1502,36 @@ test("an abstract declaration is no candidate beside the methods that implement 
   assert.deepEqual(sites(await reader.of([file], "repo")), ["GET /items@dispatch-abstract.ts:5", "GET /items/{}@dispatch-abstract.ts:10"]);
 });
 
+test("an abstract declaration stays a candidate while a class the snapshot does not name may implement it", async () => {
+  const base = "export abstract class Base { constructor(protected http: HttpClient) {} abstract root(): string; all() { return this.http.get(this.root()) } }";
+  const child = "class Child extends Base { root() { return '/items' } }";
+  const manifest = (fields: object) => ({ path: "package.json", content: JSON.stringify(fields) });
+  const read = async (more: string, ...files: { path: string; content: string }[]) =>
+    [...new Set((await reader.of([source("open.ts", ["import { HttpClient } from '@angular/common/http'", base, child, more].join("\n")), ...files], "repo")).map(({ target }) => target.status))];
+  assert.deepEqual(await read("const providers = [{ provide: Base, useClass: Child }]"), ["complete"]);
+  assert.deepEqual(await read("const make = () => new (class extends Base { root() { return '/others' } })()"), ["unknown"]);
+  assert.deepEqual(await read("class Logged extends withLog(Base) { root() { return '/others' } }"), ["unknown"]);
+  assert.deepEqual(await read("const make = (Known) => class extends Known { root() { return '/others' } }; const Logged = make(Base)"), ["unknown"]);
+  assert.deepEqual(await read("const Known = withLog(Base); class Logged extends Known { root() { return '/others' } }"), ["unknown"]);
+  assert.deepEqual(await read("const SERVICES = [Base, Child]; register(Base)"), ["complete"], "code that receives a class extends it only at an `extends`");
+  assert.deepEqual(await read("", manifest({ name: "@acme/base", main: "open.ts" })), ["unknown"], "another repository can import it and extend it");
+  assert.deepEqual(await read("", manifest({ name: "shop", private: true, main: "open.ts" })), ["complete"]);
+  assert.deepEqual(await read("", manifest({ name: "shop" })), ["complete"], "an application offers nothing to import");
+});
+
+test("a request sent on the client the call itself injects is a request", async () => {
+  const file = (token: string) => source("injected.ts", ["import { HttpClient } from '@angular/common/http'; import { inject } from '@angular/core'; import { Cache } from './cache'", `export const load = () => inject(${token}).get('/items')`].join("\n"));
+  assert.deepEqual(sites(await reader.of([file("HttpClient")], "repo")), ["GET /items@injected.ts:2"]);
+  assert.deepEqual(sites(await reader.of([file("Cache")], "repo")), []);
+});
+
+test("an abstract declaration stays a candidate in a class that may send a request the snapshot does not recognise", async () => {
+  const read = async (base: string) => (await reader.of([source("unstated.ts", ["import { HttpClient } from '@angular/common/http'; import { Cache } from './cache'", `abstract class Base { ${base} abstract root(): string }`, "class Child extends Base { root() { return '/items' } }"].join("\n"))], "repo")).map(({ line, target }) => [line, target.status]);
+  assert.deepEqual(await read("abstract http: any; all() { return this.http.get(this.root()) }"), [[2, "unknown"]]);
+  assert.deepEqual(await read("constructor(protected http) {} all() { const url = this.root(); return this.http.get(url) }"), [[2, "unknown"]]);
+  assert.deepEqual(await read("constructor(protected cache: Cache) {} all() { return this.cache.get(this.root()) }"), []);
+});
+
 test("an unread virtual candidate retains a source-not-read gap at the caller", async () => {
   const file = source("dispatch-unread.ts", [
     "import { HttpClient } from '@angular/common/http'",

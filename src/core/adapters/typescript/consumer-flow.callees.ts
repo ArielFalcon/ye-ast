@@ -21,6 +21,8 @@ export interface MethodRow {
   reads?: true;
   /** The result holds only elements the callback returned a truthy value for. */
   keeps?: true;
+  /** It moves the elements of the array it is called on, in place. */
+  moves?: true;
 }
 
 const array = (result: MethodResult, callback?: MethodRow["callback"]): MethodRow => ({ result, ...(callback === undefined ? {} : { callback }) });
@@ -38,7 +40,7 @@ export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow
   ["map", array("returns", iteratee)],
   ["flatMap", array("flattened-returns", iteratee)],
   ["filter", { ...array("same", iteratee), keeps: true }],
-  ["sort", array("same", comparator)],
+  ["sort", { ...array("same", comparator), moves: true }],
   ["toSorted", array("same", comparator)],
   ["find", { ...array("element", iteratee), keeps: true }],
   ["findLast", { ...array("element", iteratee), keeps: true }],
@@ -49,19 +51,19 @@ export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow
   ["forEach", predicate],
   ["slice", array("same")],
   ["concat", array("same")],
-  ["reverse", array("same")],
+  ["reverse", { ...array("same"), moves: true }],
   ["toReversed", array("same")],
-  ["splice", array("same")],
+  ["splice", { ...array("same"), moves: true }],
   ["toSpliced", array("same")],
   ["at", array("element")],
-  ["pop", array("element")],
-  ["shift", array("element")],
+  ["pop", { ...array("element"), moves: true }],
+  ["shift", { ...array("element"), moves: true }],
   ["indexOf", reading],
   ["lastIndexOf", reading],
   ["includes", reading],
   ["join", reading],
   ["push", array("none")],
-  ["unshift", array("none")],
+  ["unshift", { ...array("none"), moves: true }],
 ]);
 
 /** An imported function that hands the value it receives as its first argument on as its own result, or as the value of its container. */
@@ -69,7 +71,7 @@ export interface FunctionRow {
   module: string;
   name: string;
   step?: FlowStep;
-  /** Its argument is an array or an object of containers, and its result holds what each of them held at the same place. */
+  /** Its one argument is an array or an object of containers, and its result holds what each of them held at the same place; a second one selects another result. */
   combines?: true;
 }
 

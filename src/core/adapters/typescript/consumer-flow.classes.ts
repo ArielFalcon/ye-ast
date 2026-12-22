@@ -1,8 +1,10 @@
 import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
-import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
+import { constantValue, declaredType, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { angularCoreExport, injectedClass } from "./angular-injection.ts";
+import { HOLDER_ROWS } from "./consumer-flow.holders.ts";
+import { extendedInSight, handedOnNames, openNames } from "./class-extensions.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -69,13 +71,24 @@ export function methodDeclared(cls: ts.ClassLikeDeclaration, name: string): Name
   return fn === undefined ? undefined : namedFunction(fn);
 }
 
-/** Whether a class of the snapshot below the one that declares a method declares its name again, so an instance may run another. */
-export function isOverridden(program: Program, method: ts.Node): boolean {
-  const member = ts.isMethodDeclaration(method) ? method : method.parent;
-  const owner = member.parent;
-  if (!ts.isClassDeclaration(owner) || !ts.isClassElement(member) || member.name === undefined) return false;
-  const name = propertyNameText(member.name);
-  return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
+/** A function that is a method of a declared class: one it declares, or a property of it initialized with the function. */
+export interface ClassMethod {
+  owner: ts.ClassDeclaration;
+  name: string;
+  /** Its declaration has no body, so it runs nothing itself. */
+  abstract: boolean;
+}
+
+/** The method of a class a function is; undefined for a function no class declares, which no class can declare again. */
+export function classMethodOf({ node, name }: NamedFunction): ClassMethod | undefined {
+  const member = ts.isMethodDeclaration(node) ? node : node.parent;
+  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return undefined;
+  return { owner: member.parent, name, abstract: ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword) };
+}
+
+/** Whether an instance may run another declaration of a method than the class's own: a class below declares its name again, or one the snapshot does not name may. */
+export function mayBeOverridden(program: Program, { owner, name }: ClassMethod): boolean {
+  return familyOf(program, owner).some(({ cls }) => (cls !== owner && memberDeclaration(cls, name, false) !== undefined) || !extendedInSight(cls, open(program), program.importable));
 }
 
 const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
@@ -99,19 +112,15 @@ function familiesOf(program: Program): ReadonlyMap<ts.ClassDeclaration, readonly
  * The functions a call of a method on an instance can run: the declaration the call names, unless it is abstract, and
  * each one a class below declares under its name. An abstract declaration no class of the snapshot implements stands alone.
  */
-export function implementationsOf(program: Program, file: string, method: NamedFunction): { file: string; named: NamedFunction }[] {
-  const member = ts.isMethodDeclaration(method.node) ? method.node : method.node.parent;
-  const own = { file, named: method };
-  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return [own];
-  const owner = member.parent;
-  const below = familyOf(program, owner).flatMap(({ unit, cls }) => {
-    const named = cls === owner ? undefined : methodDeclared(cls, method.name);
-    return named === undefined || isAbstract(named) ? [] : [{ file: unit.file, named }];
+export function implementationsOf(program: Program, file: string, named: NamedFunction): { file: string; named: NamedFunction }[] {
+  const method = classMethodOf(named);
+  if (method === undefined) return [{ file, named }];
+  const below = familyOf(program, method.owner).flatMap(({ unit, cls }) => {
+    const redeclared = cls === method.owner ? undefined : methodDeclared(cls, method.name);
+    return redeclared === undefined || classMethodOf(redeclared)?.abstract === true ? [] : [{ file: unit.file, named: redeclared }];
   });
-  return isAbstract(method) && below.length > 0 ? below : [own, ...below];
+  return method.abstract && below.length > 0 ? below : [{ file, named }, ...below];
 }
-
-const isAbstract = ({ node }: NamedFunction): boolean => ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword);
 
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {
@@ -136,6 +145,24 @@ function injectedName(unit: Unit, receiver: ts.Expression): string | undefined {
   const bare = unwrapped(receiver);
   if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) return injectedField(unit, thisClass(bare), bare.name.text);
   return ts.isIdentifier(bare) ? injectedLocal(unit, bare) : undefined;
+}
+
+/** Whether `receiver` names the field or the constant that a signal made by Angular's own factory was written to; a name for another holder's signal is not its owner. */
+export function holdsSignal(program: Program, unit: Unit, receiver: ts.Expression): boolean {
+  const holder = unwrapped(receiver);
+  const made = (value: ts.Expression | undefined, where: Unit): boolean => {
+    const call = value === undefined ? undefined : unwrapped(value);
+    const factory = call !== undefined && ts.isCallExpression(call) ? angularCoreExport(call.expression, where) : undefined;
+    return factory !== undefined && HOLDER_ROWS.some(({ name, writable }) => writable === true && name === factory);
+  };
+  if (ts.isIdentifier(holder)) return made(constantValue(holder), unit);
+  const instance = ts.isPropertyAccessExpression(holder) ? memberReceiver(program, unit, holder) : undefined;
+  if (instance === undefined || !ts.isPropertyAccessExpression(holder)) return false;
+  for (const { unit: where, cls } of lineage(program, instance)) {
+    const member = memberDeclaration(cls, holder.name.text, false);
+    if (member !== undefined) return ts.isPropertyDeclaration(member) && made(member.initializer, where);
+  }
+  return false;
 }
 
 /** The component of the snapshot that a call of an injected library service creates, and the row that says how the caller reaches its instance. */
@@ -174,7 +201,7 @@ function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
 
 /**
  * Whether only a written call runs a method. The member carries no decorator, and for its class and each class below it,
- * whose instances run it too: no decorator does more than make it injectable, no type above it is one of a library,
+ * whose instances run it too: no code reads it by a computed key, no decorator does more than make it injectable, no type above it is one of a library,
  * whose code would call the members it declares, and it is never handed to code that could build and drive an instance of
  * it. A class is handed on by any value use but the ones that only obtain or register an instance: `inject(X)`,
  * `X.member`, `instanceof X` and an element of a `providers` list.
@@ -182,7 +209,7 @@ function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
 export function runsWhereWritten(program: Program, ref: ClassRef, name: string): boolean {
   const member = memberDeclaration(ref.cls, name);
   const decorated = member !== undefined && ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0;
-  return !decorated && familyOf(program, ref.cls).every(({ unit, cls }) =>
+  return !decorated && !keyedClasses(program).has(ref.cls) && familyOf(program, ref.cls).every(({ unit, cls }) =>
     cls.name !== undefined && !handedOn(program).has(cls.name.text) && (ts.getDecorators(cls) ?? []).every((decorator) => onlyInjectable(unit, decorator)) && ownHierarchy(program, unit, cls, new Set()));
 }
 
@@ -199,27 +226,51 @@ function ownHierarchy(program: Program, unit: Unit, declaration: ts.ClassDeclara
   });
 }
 
-const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();
+const KEYED = new WeakMap<Program, ReadonlySet<ts.ClassDeclaration>>();
 
-/** The names the sources write in value position where the value goes on, whatever they name. */
-function handedOn(program: Program): ReadonlySet<string> {
-  const held = HANDED_ON.get(program);
+/** The classes a member of which some code reads by a key that is no literal, through `this`, an injected instance or a name declared of the class: those above and below that class too, whose members its instances hold. */
+function keyedClasses(program: Program): ReadonlySet<ts.ClassDeclaration> {
+  const held = KEYED.get(program);
   if (held !== undefined) return held;
-  const names = new Set<string>();
+  const keyed = new Set<ts.ClassDeclaration>();
   const visit = (unit: Unit, node: ts.Node): void => {
-    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
-    if (ts.isIdentifier(node) && !obtains(unit, node)) names.add(node.text);
+    if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression) && !ts.isNumericLiteral(node.argumentExpression)) {
+      const ref = instanceClass(program, unit, unwrapped(node.expression));
+      for (const { cls } of ref === undefined ? [] : [...lineage(program, ref), ...familyOf(program, ref.cls)]) keyed.add(cls);
+    }
     node.forEachChild((child) => visit(unit, child));
   };
   for (const unit of program.index.units.values()) visit(unit, unit.tree);
-  HANDED_ON.set(program, names);
-  return names;
+  KEYED.set(program, keyed);
+  return keyed;
 }
 
-function obtains(unit: Unit, node: ts.Identifier): boolean {
-  const { parent } = node;
-  if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
-  if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
-  if (ts.isCallExpression(parent)) return parent.expression === node || injectedToken(parent, unit) === node;
-  return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
+/** The class of the instance an expression denotes: `this`, one the framework injects, or a name or a field declared of the class. */
+function instanceClass(program: Program, unit: Unit, receiver: ts.Expression): ClassRef | undefined {
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword) {
+    const cls = thisClass(receiver);
+    return cls !== undefined && ts.isClassDeclaration(cls) ? { unit, cls } : undefined;
+  }
+  const injected = injectedInstance(program, unit, receiver);
+  if (injected !== undefined) return injected;
+  const field = ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword ? thisClass(receiver)?.members.find((member) => ts.isPropertyDeclaration(member) && propertyNameText(member.name) === receiver.name.text) : undefined;
+  const type = ts.isIdentifier(receiver) ? declaredType(receiver) : field !== undefined && ts.isPropertyDeclaration(field) ? field.type : undefined;
+  const name = type === undefined ? undefined : typeName(type);
+  return name === undefined ? undefined : classNamed(program, unit, name);
+}
+
+const OPEN = new WeakMap<Program, ReadonlySet<string>>();
+
+function open(program: Program): ReadonlySet<string> {
+  const held = OPEN.get(program) ?? openNames(program.index.units.values());
+  OPEN.set(program, held);
+  return held;
+}
+
+const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();
+
+function handedOn(program: Program): ReadonlySet<string> {
+  const held = HANDED_ON.get(program) ?? handedOnNames(program.index.units.values());
+  HANDED_ON.set(program, held);
+  return held;
 }

@@ -270,7 +270,8 @@ entry, and S1 needs no edit in `http-call-sites.adapter.ts` to own it.
    initializer calls a repository function, what every value that function returns runs. Returns that run different code,
    or one the snapshot does not read, keep the dispatch undecided.
    Virtual calls retain their candidate declarations as one group, including empty or unread bodies; an abstract
-   declaration has no body to run, so it is a candidate only where the snapshot holds nothing that implements it; their request
+   declaration has no body to run, so it is a candidate only where the snapshot holds nothing that implements it or a class
+   it does not name may (RFC-0022 "Classes the snapshot does not name"); their request
    alternatives are compared after substitution at the first eligible call, with every candidate's evidence retained.
 4. **Forwarding calls.** The closed table `FORWARDING_ROWS: readonly ForwardingRow[]` (the contract's type) has one row
    per construct: `defer` (carries argument 0, a callback run later, returns a container `observable`), `from` (argument

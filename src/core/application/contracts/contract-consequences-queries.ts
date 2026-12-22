@@ -14,7 +14,7 @@ import type { Link, LinkBasis } from "../../domain/topology/link.ts";
 import { callSiteReach, type PlacedCallSite } from "../../domain/topology/call-site.ts";
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
 import type { ContractConsequencesQueries } from "../../ports/contract-consequences-queries.port.ts";
-import type { ConsumerPlacedSites, ConsumerSession, ConsumerSources, PreparedWorkspace } from "../../ports/consumer-sources.port.ts";
+import type { ConsumerPlacedSites, ConsumerSession, ConsumerSources, PreparedWorkspace, WrittenElsewhere } from "../../ports/consumer-sources.port.ts";
 import type { RequestOriginReader } from "../../ports/request-origins.port.ts";
 import type { Result } from "../../domain/shared/result.ts";
 import { isCallOf } from "./consumer-sources.ts";
@@ -171,8 +171,10 @@ function selectCalls(session: ConsumerSession, operation: string): Result<CallSe
     open.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: `ambiguous:${repos.join("|")}`, hops: [] }, [], from.repo));
   }
 
+  const reported = new Set(sites.map(({ repo, path, line }) => `${repo}\0${path}\0${line}`));
   const unresolved = [...new Map(session.unresolvedCalls
     .filter((call) => call.reach === undefined || !session.excludes(call.reach, call.addresses))
+    .filter((call) => call.addresses === undefined || !reported.has(`${call.repo}\0${call.file}\0${call.line}`))
     .flatMap((call) => [
       located({ path: call.file, line: call.line, via: UNRESOLVED_CALL }, call.repo),
       ...(call.evidence ?? []).filter((place) => place.path !== call.file || place.line !== call.line).map((place) => located(place, call.repo)),
@@ -271,12 +273,24 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     if (carrier.site.kind === "return") {
       const returned = returnsOf(readCallers, carrier.site, carrier.path, chain, entries, result);
       for (const frontier of returned.frontiers) lost.push(frontierItem(frontier, chain, repo, carried));
-      if (returned.uncalled !== undefined) uncalled.push(located(returned.uncalled, repo));
+      if (returned.uncalled !== undefined) {
+        const elsewhere = await session.writtenElsewhere(carrier.site);
+        if (isNowhere(elsewhere)) uncalled.push(located(returned.uncalled, repo));
+        else lost.push(namedAt(frontierItem({ at: returned.uncalled, cause: "no-caller", reason: "unresolved", hops: [] }, chain, repo, carried), elsewhere));
+      }
       queue.push(...returned.next.map((next) => ({ ...next, link, trail: nextTrail, evidence: carried })));
     }
   }
 
   return { ...(hypothesis.change.values === undefined ? {} : { silent }), ...uncalledOf(uncalled), findings: [...selected.open, ...selected.unlinked, ...uses, ...lost].sort(compareFindings), lost };
+}
+
+const isNowhere = (elsewhere: WrittenElsewhere): boolean => elsewhere !== "not-read" && elsewhere.length === 0;
+
+/** A doubt about who calls a function, with the places that write its name before the function's own. */
+function namedAt<T extends Unread>(item: T, elsewhere: WrittenElsewhere): T {
+  if (elsewhere === "not-read") return item;
+  return { ...item, evidence: [...item.evidence.slice(0, -1), ...elsewhere.map((place) => ({ ...place, via: "written-name" })), ...item.evidence.slice(-1)] };
 }
 
 /** Whether the guards of a use keep every value the change introduces from it, so nothing of the change goes on. */
@@ -409,10 +423,14 @@ async function producerOf(session: ConsumerSession, link: Link, hypothesis: Requ
   const start: Origin[] = reader === undefined ? [unreadable] : [...(await reader.ofBody({ file: from.file, line: from.line, symbol: from.symbol, ...(from.column === undefined ? {} : { column: from.column }) }, hypothesis.property))];
   const work: OriginStep[] = start.map((origin) => ({ origin, through: [] }));
   const settled: SettledOrigin[] = [];
+  const named = new Map<SettledOrigin, WrittenElsewhere>();
   for (let index = 0; index < work.length; index++) {
-    const { origin, through } = work[index]!;
+    const { origin, through, elsewhere } = work[index]!;
     if (origin.kind === "parameter") work.push(...(await resolveParameter(session, reader!, repo, origin, through, uncalled)));
-    else settled.push(origin);
+    else {
+      settled.push(origin);
+      if (elsewhere !== undefined) named.set(origin, elsewhere);
+    }
   }
   const { rejected, unread } = hypothesis.change;
   const verdict = decideProducer(settled, rejected, unread);
@@ -425,7 +443,7 @@ async function producerOf(session: ConsumerSession, link: Link, hypothesis: Requ
   const frontiers = settled.flatMap((origin): ConsequenceFinding<ProducerConsequence>[] => {
     if (origin.kind !== "frontier") return [];
     const via = origin.detail === undefined ? origin.reason : `${origin.reason}:${origin.detail}`;
-    return [{ status: "unknown", reason: "unresolved", evidence: chainEvidence([call, ...origin.hops], { ...origin.at, via }, repo) }];
+    return [namedAt({ status: "unknown", reason: "unresolved", evidence: chainEvidence([call, ...origin.hops], { ...origin.at, via }, repo) }, named.get(origin) ?? [])];
   });
   return [decided, ...frontiers];
 }
@@ -434,6 +452,8 @@ async function producerOf(session: ConsumerSession, link: Link, hypothesis: Requ
 interface OriginStep {
   origin: Origin;
   through: readonly string[];
+  /** Where the name of the function it is lost at is written. */
+  elsewhere?: WrittenElsewhere;
 }
 
 /** What a parameter holds at each proven caller of its function; a caller the graph cannot prove, a function a library may call and a recursion are frontiers, and one nobody calls sends nothing. */
@@ -448,7 +468,8 @@ async function resolveParameter(session: ConsumerSession, reader: RequestOriginR
   if (found.kind === "unresolved") return [lost(declaration, "unresolved")];
   if (found.callers.length === 0) {
     const run = session.flow.follow({ site: { kind: "return", repo, file: parameter.file, symbol: parameter.symbol, line: parameter.line }, path: parameter.path });
-    if (run.calledOnlyWhereWritten !== true) return [lost(declaration, "no-caller")];
+    const elsewhere = run.calledOnlyWhereWritten === true ? await session.writtenElsewhere({ repo, file: parameter.file, symbol: parameter.symbol, line: parameter.line }) : "not-read";
+    if (!isNowhere(elsewhere)) return [{ ...lost(declaration, "no-caller"), elsewhere }];
     uncalled.push(located(declaration, repo));
     return [];
   }

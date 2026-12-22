@@ -65,7 +65,7 @@ only the port and the answer's assembly change.
 | `answers[].derivedFrom` | `ofChange` only: the operation, the property, the rules of the differences it answers (RFC-0022 P6) and its contract places at base and head |
 | `answers[].status` | `complete`, `partial` with its cuts, or `unknown` with its reason (an operation no repository serves, a workspace read that failed for it) |
 | `answers[].findings` | uses or producers with their verdicts, and frontiers as `unknown` findings, as today |
-| `answers[].uncalled` | the functions the value ends at because no code of the given repositories calls them; absent when there is none (ADR-0174 decision 4) |
+| `answers[].uncalled` | the functions the value ends at because no text of the given repositories writes their name again; absent when there is none (ADR-0174 decision 4) |
 | `change` | `ofChange` only: `base`, `head`, the resolved `snapshots`, and the `derivation` section; retained even when `answers` is empty |
 | `change.derivation` | a fact whose value holds every classified difference (rule, level, side, operation, property, delta, places; RFC-0022 P6) and the frontiers of the derivation (unreadable contract, unsupported delta, unclassified difference, unread request, unserved or ambiguous operation) as `unknown` findings, a derivation frontier on the request naming its side; `partial` preserves the source-read cuts from both base and head, and `unknown` carries its reason and evidence without a value |
 
