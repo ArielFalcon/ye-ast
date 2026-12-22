@@ -605,6 +605,17 @@ test("the class body of an enum constant extends its enum, settled by its own fi
   assert.deepEqual(await createJavaNameBindings(createJavaParser, [unit], KOTLIN([unit])).declaredSupertypes!(sites), [placed, { kind: "unknown" }]);
 });
 
+test("a supertype named by on-demand imports is qualified only by a platform package that offers it in every release, or by the one package that may", async () => {
+  const outsideNamed = async (imports: string) => {
+    const row = java("Row.java", ["package app;", imports, "interface Row extends Comparable<Row>, SequencedCollection<String> {}"]);
+    const [read] = await createJavaNameBindings(createJavaParser, [row]).declaredSupertypes!([{ file: row.path, line: 3, name: "Row" }]);
+    return read?.kind === "supertypes" ? read.supertypes.map((supertype) => (supertype.kind === "outside" ? supertype.qualifiedName ?? "outside" : supertype.kind)) : read?.kind;
+  };
+
+  assert.deepEqual(await outsideNamed("import java.util.*; import vendor.*;"), ["java.lang.Comparable", "outside"]);
+  assert.deepEqual(await outsideNamed("import java.util.*;"), ["java.lang.Comparable", "java.util.SequencedCollection"]);
+});
+
 /** `Repo` writes statements before `super(...)`, so its constructor body is unread; that body calls `task.run()`, and declares a local and an anonymous `Task`. */
 const UNREAD_BODY = {
   task: java("Task.java", ["package app;", "", "public interface Task { void run(); }"]),

@@ -17,7 +17,7 @@ import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
-import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
+import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
 import { questions } from "./java-declaration-questions.ts";
@@ -485,8 +485,8 @@ function declaredSupertypesOf(type: TypeDecl, project: JavaProject): DeclaredSup
  * `java.lang`, the on-demand imports and the member types of the types around the scope (JLS 6.4.1, 7.5.2, 8.5); by its
  * qualified name where the sources settle it. A package whose names are listed offers the name by its listing, and a
  * package the sources do not declare may offer any name; under the repository-compiles assumption the name is the one
- * listed package's that offers it, else the one unlisted package's, and several such packages leave it outside without
- * a name; so does a name none of them offers, which a package of the repository gains from sources the snapshot does
+ * listed package's that offers it in every release, else the one package's that may offer it, and several such packages
+ * leave it outside without a name; so does a name none of them offers, which a package of the repository gains from sources the snapshot does
  * not hold. A type around the scope with a supertype the sources do not declare may declare a member type of the name
  * outside the repository, which leaves it outside without a name; one the repository declares more than once may declare
  * it inside, and an on-demand import of a type offers its members, so either proves nothing.
@@ -511,7 +511,8 @@ function onDemandOutside(name: string, scope: Scope, project: JavaProject): { qu
     } else if (project.lookupType(container, { file: scope.file, type: undefined }) !== undefined) return undefined;
     else if (!project.declaresTypesIn(container)) unlisted.push(offered);
   }
-  const offered = listed.length > 0 ? listed : unlisted;
+  const settled = listed.filter(everyReleaseDeclares);
+  const offered = settled.length > 0 ? settled : [...listed, ...unlisted];
   return offered.length === 1 && !outsideAround ? { qualifiedName: offered[0]! } : {};
 }
 
