@@ -28,7 +28,17 @@ test("input the slice does not support or that contradicts itself is refused wit
   assert.equal(refusal({ change: [] }), "unsupported-change");
   assert.equal(refusal({ property: "a..b" }), "invalid-property");
   assert.equal(refusal({ property: "" }), "invalid-property");
-  assert.equal(refusal({ property: "owners[]" }), "element-is-not-a-property");
+});
+
+test("an element of an array changes its value, never its place, and only of a response", () => {
+  const read = (overrides: Partial<HypothesisInput>) => {
+    const parsed = parseHypothesis(input({ property: "owners[]", ...overrides }));
+    return parsed.ok ? formatHypothesis(parsed.value) : parsed.fault.kind;
+  };
+  assert.equal(read({ change: "nullable" }), "GET /api/owners/{id} response owners[] nullable");
+  assert.equal(read({ property: "[]", change: [{ type: "string" }, { meaning: "a code" }] }), 'GET /api/owners/{id} response [] [{"type":"string"},{"meaning":"a code"}]');
+  for (const change of ["removed", "optional", { renamed: "people" }, { wrapped: "value" }, ["nullable", "optional"]]) assert.equal(read({ change }), "element-is-not-a-property", JSON.stringify(change));
+  assert.equal(read({ target: "request", change: "non-nullable" }), "element-is-not-a-property");
 });
 
 test("a request hypothesis states a rejection, and the response kinds are refused for it", () => {

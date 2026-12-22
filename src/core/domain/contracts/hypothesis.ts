@@ -2,7 +2,7 @@ import { HTTP_METHODS, type HttpMethod } from "../entrypoints/http-route.ts";
 import { canonicalJson } from "../shared/canonical-json.ts";
 import type { Result } from "../shared/result.ts";
 import { ELEMENT, formatAccessPath, parseAccessPath, type AccessPath } from "./access-path.ts";
-import { formatChange, parseChange, RESPONSE_ENTRY_FORMS, type Change, type ChangeInput, type ChangeRefusal } from "./change.ts";
+import { changesPlace, formatChange, parseChange, RESPONSE_ENTRY_FORMS, type Change, type ChangeInput, type ChangeRefusal } from "./change.ts";
 import { parseRequestChange, REQUEST_ENTRY_FORMS, writtenRequestChange, type RequestChange } from "./request-change.ts";
 
 
@@ -29,7 +29,7 @@ interface HypothesisOf<Target extends (typeof TARGETS)[number], Kind> {
   change: Kind;
 }
 
-/** One property of one operation's response changing, under the old guarantee that it was present and non-null. */
+/** One property, or any element of an array, of one operation's response changing, under the old guarantee that it was present and non-null. */
 export type ResponseHypothesis = HypothesisOf<"response", Change>;
 
 /** One property of one operation's request body that the server stops accepting a value of. */
@@ -50,13 +50,15 @@ export function parseHypothesis(input: HypothesisInput): Result<Hypothesis, Hypo
   if (target === undefined) return refuse("unsupported-target", input.target);
   const property = parseAccessPath(input.property);
   if (property === undefined || property.length === 0) return refuse("invalid-property", input.property);
-  if (property[property.length - 1] === ELEMENT) return refuse("element-is-not-a-property", input.property);
+  const ofElement = property.at(-1) === ELEMENT;
   if (target === "request") {
+    if (ofElement) return refuse("element-is-not-a-property", input.property);
     const rejection = parseRequestChange(input.change);
     return rejection.ok ? { ok: true, value: { method, path: input.path, target, property, change: rejection.value } } : rejection;
   }
   const change = parseChange(input.change, property);
   if (!change.ok) return change;
+  if (ofElement && changesPlace(change.value)) return refuse("element-is-not-a-property", input.property);
   return { ok: true, value: { method, path: input.path, target, property, change: change.value } };
 }
 

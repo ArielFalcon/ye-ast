@@ -1444,3 +1444,15 @@ test("what a predicate keeps has passed it", async () => {
   assert.deepEqual(await kept(".pipe(first()).subscribe((order) => order.name.first)", "name"), ["", []]);
   assert.deepEqual(await kept(".pipe(takeWhile((order) => order.name.first))", "name"), ["", []]);
 });
+
+test("a method that reads the elements of an array uses a changed element, and one that only moves them does not", async () => {
+  const read = async (body: string, path: string) => {
+    const result = await follow([source("a.ts", SERVICE("this.http.get('/o')")), source("b.ts", ["class Page {", "  constructor(private http: HttpClient) {}", `  load() { this.http.get('/o').subscribe((order) => { ${body} }) }`, "}"])], callSite("b.ts", 3, "Page.load"), path);
+    return [result.uses.map(({ operation }) => operation.end), frontiers(result)];
+  };
+  for (const name of ["join", "includes", "indexOf", "lastIndexOf"]) {
+    assert.deepEqual(await read(`order.tags.${name}('a')`, "tags[]"), [[{ kind: "unmodelled", detail: `method:${name}` }], []]);
+    assert.deepEqual(await read(`order.tags.${name}('a')`, "tags[].id"), [[], []]);
+  }
+  assert.deepEqual(await read("order.tags.push('a')", "tags[]"), [[], []]);
+});

@@ -525,6 +525,7 @@ export class Walker {
     if (!isElement(attached.origin[0])) return false;
     const element = this.hopped({ origin: attached.origin.slice(1), hops: attached.hops, guards: translate(attached.guards, [{ from: [ELEMENT], to: [] }]) }, "iterate", call, [{ from: [...(attached.projected ?? []), ELEMENT], to: [] }]);
     const callback = row.callback === undefined ? undefined : call.arguments[row.callback.argument];
+    if (row.reads === true && element.origin.length === 0) this.use(call, element, [], { steps: [], end: { kind: "unmodelled", detail: `method:${calleeName(call)}` } }, element.guards);
     const kept = row.keeps === true ? this.keptBy(callback, element) : [];
     if (callback !== undefined && row.callback !== undefined && !this.isTruthTest(callback)) {
       if (isFunctionNode(callback)) this.callbackResults.set(callback, row.result);

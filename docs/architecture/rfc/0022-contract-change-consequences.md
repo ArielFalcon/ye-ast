@@ -22,7 +22,8 @@ value reaches each one.
 - **Hypothesis.** An operation (HTTP method and path as its handler declares them), the response, a property path
   (`a.b`, `[]` for an array element: `[].owner.name`) and a change: `nullable`, `optional`, `removed`,
   `{ "renamed": "<name>" }`, `{ "type": "<kind>" }`, `{ "wrapped": "<property>" }`, or a non-empty list of them on the
-  same property. The old guarantee is "present and
+  same property. An array element of the response takes the changes of its value (`nullable`, `type`, `values`,
+  `meaning`): it has no name to change and is never absent from its array. The old guarantee is "present and
   non-null" and the answer states that assumption. Changes are data: a change is the set of values it introduces,
   normalized once per hypothesis (see "Change algebra"), never a code path per case.
 - **Chain.** Operation → qualified link → call site → flow steps → use. Each step carries its evidence and its path
@@ -374,8 +375,9 @@ place, and is not followed: a branch that tested for it may now be dead, which t
 nothing is introduced or retired derives no hypothesis; what else it may differ in is classified by P6. `renamed`, `wrapped` and `meaning` are never derived. The derived change is built
 normalized, as the parser builds a declared one; the parser stays the input of a written hypothesis, and its refusal of
 two `type` entries or of a literal outside a new type guards written input only. The base value set is the old
-guarantee the answer states, replacing the assumed one. A delta at the response root or at an array element itself (a
-path ending in `[]`) is an `unsupported-delta` frontier at its contract place until the hypothesis can address them.
+guarantee the answer states, replacing the assumed one. A delta at an array element of the response (a path ending in
+`[]`) derives a hypothesis of that element; one at the response root, or at an array element of a request, is an
+`unsupported-delta` frontier at its contract place until the hypothesis can address them.
 
 **Shared schemas.** Each pair of base and head schema nodes is compared once, and its relative delta is reported under
 every path that reaches it (`billing.city` and `shipping.city` both). A path that re-enters a pair it is already inside
@@ -572,8 +574,8 @@ difference is a delta with its place: a hypothesis's own (`removed`, `introduced
 stops declaring, and for everything below it, instead of one difference per class it then admits), a retired value (`retired-absence`,
 `retired-null`, `retired-class`), a property only the head declares (`added-required`, `added-optional`; nothing below
 it is compared), and a keyword the value set does not state. A difference at the body root or at an array element is
-listed too; a hypothesis cannot name that place, so it is also an `unsupported-delta` frontier when a reading would
-derive one there:
+listed too; a hypothesis cannot name the root, nor an element of a request, so it is also an `unsupported-delta` frontier
+when a reading would derive one there:
 
 | Keyword | Delta |
 |---|---|

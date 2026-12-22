@@ -17,6 +17,8 @@ export interface CallbackParameter {
 export interface MethodRow {
   callback?: { argument: number; parameters: readonly CallbackParameter[] };
   result: MethodResult;
+  /** The method itself reads the value of the elements: it compares them or writes them as text. */
+  reads?: true;
   /** The result holds only elements the callback returned a truthy value for. */
   keeps?: true;
 }
@@ -25,6 +27,7 @@ const array = (result: MethodResult, callback?: MethodRow["callback"]): MethodRo
 const iteratee = { argument: 0, parameters: [{ index: 0, holds: "element" }, { index: 2, holds: "array" }] } as const satisfies MethodRow["callback"];
 const comparator = { argument: 0, parameters: [{ index: 0, holds: "element" }, { index: 1, holds: "element" }] } as const satisfies MethodRow["callback"];
 const predicate = array("none", iteratee);
+const reading: MethodRow = { result: "none", reads: true };
 
 /**
  * The methods of the language's arrays, read when the carried value is an array that holds the change in its elements:
@@ -53,10 +56,10 @@ export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow
   ["at", array("element")],
   ["pop", array("element")],
   ["shift", array("element")],
-  ["indexOf", array("none")],
-  ["lastIndexOf", array("none")],
-  ["includes", array("none")],
-  ["join", array("none")],
+  ["indexOf", reading],
+  ["lastIndexOf", reading],
+  ["includes", reading],
+  ["join", reading],
   ["push", array("none")],
   ["unshift", array("none")],
 ]);

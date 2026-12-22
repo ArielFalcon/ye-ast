@@ -162,10 +162,13 @@ test("a pair cut by a recursion above it is not reused from another path, where 
   assert.deepEqual(derived.frontiers.map(({ path }) => formatAccessPath(path)), ["first.b.a", "second.a.b.a"]);
 });
 
-test("a delta at the response root or at an array element is an unsupported delta at that place, and still a listed difference", () => {
+test("a delta at the root of a payload or at an array element of a request is an unsupported delta at that place, and still a listed difference", () => {
   assert.deepEqual(deriveChanges(TEXT, NULLABLE_TEXT), { hypotheses: [], differences: [{ path: [], delta: "introduced-null" }], frontiers: [{ path: [], kind: "unsupported-delta" }] });
-  const derived = deriveChanges(object([property("tags", array(TEXT))]), object([property("tags", array(NULLABLE_TEXT))]));
-  assert.deepEqual([derived.hypotheses, derived.frontiers.map(({ path, kind }) => [formatAccessPath(path), kind])], [[], [["tags[]", "unsupported-delta"]]]);
+  const tags = (element: typeof TEXT) => object([property("tags", array(element))]);
+  const written = deriveChanges(tags(NULLABLE_TEXT), tags(TEXT), REQUEST_READING);
+  assert.deepEqual([written.hypotheses, written.frontiers.map(({ path, kind }) => [formatAccessPath(path), kind])], [[], [["tags[]", "unsupported-delta"]]]);
+  const read = deriveChanges(tags(TEXT), tags(NULLABLE_TEXT));
+  assert.deepEqual([read.hypotheses.map(({ property: path, change }) => [formatAccessPath(path), change.entries]), read.frontiers], [[["tags[]", ["nullable"]]], []]);
 });
 
 test("read as a request, the same comparison derives what the server stops accepting, answering the retired differences, while a response derives nothing from them", () => {
