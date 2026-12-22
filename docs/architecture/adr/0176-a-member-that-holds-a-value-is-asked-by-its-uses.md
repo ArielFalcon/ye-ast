@@ -2,7 +2,8 @@
 
 - Status: Accepted, 2026-12-22, owner; amends decision 6 of
   [ADR-0083](0083-the-reads-of-a-java-constant-are-read-from-the-sources.md), extends
-  [ADR-0175](0175-the-declarations-a-source-writes-are-completed-once-for-every-family.md)
+  [ADR-0175](0175-the-declarations-a-source-writes-are-completed-once-for-every-family.md), amended by
+  [ADR-0177](0177-the-members-a-snapshot-names-are-bound-in-the-pass-that-binds-its-calls.md)
 - Decision source: the owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la
   corrección robusta del problema raíz" and "Sigue con todo el proceso de mejora", ordering the program whose census
   found that 29.8 % of the `callers` questions were refused for this reason, in all eight repositories.
@@ -31,7 +32,7 @@ nobody.
      `this`, `T.this` and `super`, a static import, or the selector of a `switch`. A call of an accessor or a builder's
      setter that a record or Lombok generates is a use of its field (ADR-0067). A file that cannot reach the member by its
      access is not read. A receiver of a library type rules the member out (ADR-0089).
-   - **TypeScript**, by the compiler's own symbols, over the files that spell the name, with the options of the
+   - **TypeScript**, by the compiler's own symbols, in the one pass of ADR-0177, with the options of the
      configuration that owns each: a read, a destructuring, an assignment, an indexed type, an object literal whose context
      gives it the type. A read through a type the member's class extends or implements is a use of the member, and a
      property below that redeclares it is a use of the one above. A field of `this` the compiler cannot type is read by the
@@ -57,7 +58,6 @@ nobody.
 ## Consequences
 
 - Without its installed packages a TypeScript source types what a library returns as `any`, so a property read on it is a
-  cut and the answer is `partial`.
+  cut and the answer is `partial`; a declared `node_modules` types it (ADR-0177).
 - Not read, as for a method: reflection, a name in a query or a serializer, and a value read through a TypeScript type of
-  the same shape that neither extends nor implements the member's. A template types no value but its component's own
-  members, so a member it reads on any other value is a cut.
+  the same shape that neither extends nor implements the member's.

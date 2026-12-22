@@ -1,7 +1,7 @@
 import type { DeclaredBuildOutput, StaleInstall } from "../domain/shared/build-outputs.ts";
 import type { BuildOutputInput } from "../domain/shared/fact.ts";
 import type { SymbolRef } from "../domain/relations/relation.ts";
-import type { TemplateSupply } from "./template-usage.port.ts";
+import type { TemplatePropertyUse, TemplateSupply } from "./template-usage.port.ts";
 import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 
@@ -36,11 +36,57 @@ export interface TypeBinding {
   target: TypeTarget;
 }
 
-/** What one component's template adds to the calls of its class: those it makes on the component's members, by the callee the class would write, and the members it gives other objects. */
+/** A member a component's template names, and the reading of it the component's class would write; absent where no class could write it. */
+export type TemplateRead = Omit<TemplatePropertyUse, "own"> & { file: string };
+
+/** What one component's template adds to its class: the calls it makes on the component's members, by the callee the class would write, the members it names, and those it gives other objects. */
 export interface TemplateCalls {
   component: SymbolRef;
   calls: readonly { file: string; line: number; column: number; callee: string }[];
+  reads?: readonly TemplateRead[];
   supplies: readonly TemplateSupply[];
+}
+
+/** A member a class, an interface, a type literal or an enum declares, where its name stands; the others are named by their index. */
+export interface DeclaredMember {
+  file: string;
+  line: number;
+  column: number;
+  name: string;
+  /** Every declaration of the member: a merged interface's, an accessor's pair, its own. */
+  same: readonly number[];
+  /** The members of the types above that it answers for: a read of one may read it. */
+  above: readonly number[];
+  /** Only the code of its own class may name it. */
+  enclosed?: true;
+  /** It is given its value where it is declared. */
+  writes?: true;
+}
+
+/**
+ * A place that names a member. `of`: the members the type of what it is read on gives it. `mayBe`: those of the types an
+ * object nothing gives a type would fit. Neither: nothing types what it is read on, which `through` names when it is a
+ * field of `this`. `component`: the one whose template the place is in.
+ */
+export interface MemberPlace {
+  file: string;
+  line: number;
+  column: number;
+  name: string;
+  of?: readonly number[];
+  mayBe?: readonly number[];
+  /** It gives a value of that very type, never of one below it. */
+  exact?: true;
+  writes?: true;
+  called?: true;
+  through?: string;
+  component?: SymbolRef;
+}
+
+/** The members the sources declare and every place that names one, as the compiler binds them. */
+export interface MemberPlaces {
+  members: readonly DeclaredMember[];
+  places: readonly MemberPlace[];
 }
 
 /** A source no configuration owns (`configurations` names the nearest one, if any), or that two own. */
@@ -75,6 +121,7 @@ export type TypeBindingsAnswer =
       refused: readonly string[];
       /** Every declaration, used; a snapshot without a lockfile leaves it unverified. */
       outputs: readonly BuildOutputInput[];
+      members: MemberPlaces;
     }
   | { status: "unused"; outputs: readonly UnusedOutput[] }
   | { status: "fault"; fault: TypeBindingsFault };
@@ -82,4 +129,6 @@ export type TypeBindingsAnswer =
 export interface TypeBindings {
   /** The bindings of the calls of `sources` and of their `templates`, a template's at its place in the template. With `facts`, the snapshot's derived facts (ADR-0035), the answer is kept between requests and shared by concurrent ones; `signal` then ends only this request's wait. */
   of(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], signal?: AbortSignal, facts?: DerivedFacts, templates?: readonly TemplateCalls[]): Promise<TypeBindingsAnswer>;
+  /** The members of `sources` and of their `templates` by the sources alone, kept and shared as the bindings are; what a package types is read of nothing. */
+  membersOf(sources: readonly SourceFile[], templates: readonly TemplateCalls[], signal?: AbortSignal, facts?: DerivedFacts): Promise<MemberPlaces>;
 }

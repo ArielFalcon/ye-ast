@@ -1,8 +1,9 @@
 import { EDGE_POLICY, isValueMember } from "../../domain/impact/edge-policy.ts";
-import { hasTyping, profileOf } from "../../domain/languages/profiles.ts";
+import { hasTyping } from "../../domain/languages/profiles.ts";
 import { joinsFact } from "../../domain/shared/code-node.ts";
 import type { CodeGraphReader, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { ImportOrigins, MemberUse } from "../../ports/import-origins.port.ts";
+import type { MemberPlaces } from "../../ports/type-bindings.port.ts";
 import type { ComponentTemplate } from "../relations/relation-extractor.ts";
 import type { CallBinder } from "./call-binder.ts";
 import type { GraphNavigation } from "./graph-navigation.ts";
@@ -38,11 +39,12 @@ export interface MemberUsesDeps {
   /** What a field the compiler does not type holds; absent where nothing binds receivers. */
   binder?: Pick<CallBinder, "fieldOf" | "declares"> | undefined;
   origins: Pick<ImportOrigins, "memberUses">;
+  places: () => Promise<MemberPlaces>;
   /** The templates of the repository's components. */
   templates: readonly ComponentTemplate[];
 }
 
-export function createMemberUses({ store, navigation, binder, origins, templates }: MemberUsesDeps): MemberUsesReader {
+export function createMemberUses({ store, navigation, binder, origins, places, templates }: MemberUsesDeps): MemberUsesReader {
   const holders: readonly string[] = EDGE_POLICY.memberUses.from;
   const symbols = new Map<string, readonly GraphSymbol[]>();
   const symbolsIn = (file: string): readonly GraphSymbol[] => {
@@ -50,8 +52,8 @@ export function createMemberUses({ store, navigation, binder, origins, templates
     symbols.set(file, known);
     return known;
   };
-  const holderOf = ({ file, line, column }: MemberUse): GraphSymbol | undefined =>
-    innermost(symbolsIn(file).filter(({ kind }) => holders.includes(kind)), { line, column: column - 1 }) ?? symbolsIn(file).find(({ kind }) => kind === EDGE_POLICY.fileKind);
+  const holderOf = ({ file, line, column, component }: MemberUse): GraphSymbol | undefined =>
+    component !== undefined ? symbolsIn(component.path).find((candidate) => joinsFact(candidate, component)) : innermost(symbolsIn(file).filter(({ kind }) => holders.includes(kind)), { line, column: column - 1 }) ?? symbolsIn(file).find(({ kind }) => kind === EDGE_POLICY.fileKind);
 
   /** The classes a member belongs to: the one that declares it, and those below it that do not declare it again. */
   const classesOf = (node: GraphSymbol): GraphSymbol[] =>
@@ -68,24 +70,12 @@ export function createMemberUses({ store, navigation, binder, origins, templates
     const isAbove = navigation.ownersOf(node).some((owner) => navigation.typesAround(owner, "up").some((above) => above.type.id === type.id));
     return isAbove || binder?.declares(type, node) === true ? "ours" : "other";
   };
-  /** A name a template reads on its component is the component's member; one it reads on another value is not typed here. */
-  const inTemplates = (node: GraphSymbol, enclosed: boolean): { held: HeldMemberUse[]; open: Omit<HeldUse, "from">[] } => {
-    const held: HeldMemberUse[] = [];
-    const open: Omit<HeldUse, "from">[] = [];
+  /** A template nobody can read may name any member of its component. */
+  const unreadTemplatesOf = (node: GraphSymbol): Omit<HeldUse, "from">[] => {
+    const unread = templates.filter(({ unreadable }) => unreadable !== undefined);
+    if (unread.length === 0) return [];
     const classes = classesOf(node);
-    for (const { component, lines, properties = [], unreadable } of templates) {
-      const from = classes.find((candidate) => joinsFact(candidate, component));
-      if (profileOf(component.path) !== profileOf(node.file)) continue;
-      if (from !== undefined && unreadable !== undefined) open.push({ node, file: unreadable.path, line: unreadable.line, name: node.name });
-      if (lines === undefined) continue;
-      for (const { line, name, own, called, writes } of properties) {
-        if (name !== node.name) continue;
-        const place = { node, file: lines.path, line, name };
-        if (!own && !enclosed && (isValueMember(node) || called !== true)) open.push(place);
-        else if (own && from !== undefined) held.push({ ...place, from, ...(called === true && !isValueMember(node) ? { calls: called } : {}), ...(writes === true ? { writes } : {}), ...(lines.path === from.file ? {} : { resource: lines.path }) });
-      }
-    }
-    return { held, open };
+    return unread.flatMap(({ component, unreadable }) => (classes.some((candidate) => joinsFact(candidate, component)) ? [{ node, file: unreadable!.path, line: unreadable!.line, name: node.name }] : []));
   };
 
   return {
@@ -93,26 +83,28 @@ export function createMemberUses({ store, navigation, binder, origins, templates
       const held = new Map<GraphNodeId, readonly HeldMemberUse[]>();
       const unsettled: Omit<HeldUse, "from">[] = [];
       const beside: HeldMemberUse[] = [];
+      const rendered = new Set(templates.flatMap(({ properties = [] }) => properties.map(({ name }) => name)));
       const asked = members.filter((node) => isValueMember(node) || (node.kind === "method" && hasTyping(node.file, "structural")));
-      const answers = asked.length === 0 ? [] : (await origins.memberUses?.(asked.map(({ file, startLine, endLine, name }) => ({ file, startLine, endLine, name })), signal)) ?? [];
+      const sites = asked.map(({ file, startLine, endLine, name }) => ({ file, startLine, endLine, name, ...(rendered.has(name) ? { rendered: true as const } : {}) }));
+      const answers = asked.length === 0 ? [] : (await origins.memberUses?.(sites, places, signal)) ?? [];
       for (const [index, node] of asked.entries()) {
         const answer = answers[index];
+        const holdsValue = isValueMember(node);
         if (answer?.kind !== "uses") {
-          if (isValueMember(node)) unsettled.push({ node, file: node.file, line: node.startLine, name: node.name });
-          else beside.push(...inTemplates(node, true).held);
+          if (holdsValue) unsettled.push({ node, file: node.file, line: node.startLine, name: node.name });
           continue;
         }
-        const rendered = inTemplates(node, answer.enclosed === true);
-        /** The binder of the calls owns a call of a member the index holds as a method, and a write that may replace what it runs (ADR-0108). */
-        const read = ({ called }: MemberUse): boolean => isValueMember(node) || called !== true;
-        const open = await Promise.all(answer.open.filter((use) => read(use) && (isValueMember(node) || use.writes !== true)).map(async (use) => ({ use, verdict: await settledThrough(node, holderOf(use), use.through) })));
-        const written = [...answer.uses.filter(read), ...open.filter(({ verdict }) => verdict === "ours").map(({ use }) => use)].flatMap((use): HeldMemberUse[] => {
+        /** The binder of the calls owns what a class does with a member the index holds as a method: a call of it, and a write that may replace what it runs (ADR-0108). */
+        const isRead = ({ called, component }: MemberUse): boolean => holdsValue || component !== undefined || called !== true;
+        const open = await Promise.all(answer.open.filter((use) => isRead(use) && (holdsValue || use.component !== undefined || use.writes !== true)).map(async (use) => ({ use, verdict: await settledThrough(node, holderOf(use), use.through) })));
+        const uses = [...answer.uses.filter(isRead), ...open.filter(({ verdict }) => verdict === "ours").map(({ use }) => use)].flatMap((use): HeldMemberUse[] => {
           const from = holderOf(use);
-          return from === undefined ? [] : [{ node, from, file: use.file, line: use.line, name: node.name, ...(use.writes === true ? { writes: true as const } : {}) }];
+          if (from === undefined) return [];
+          return [{ node, from, file: use.file, line: use.line, name: node.name, ...(use.called === true && !holdsValue ? { calls: true as const } : {}), ...(use.writes === true ? { writes: true as const } : {}), ...(use.file === from.file ? {} : { resource: use.file }) }];
         });
-        if (isValueMember(node)) held.set(node.id, [...written, ...rendered.held]);
-        else beside.push(...written, ...rendered.held);
-        unsettled.push(...open.filter(({ verdict }) => verdict === "open").map(({ use: { file, line } }) => ({ node, file, line, name: node.name })), ...rendered.open);
+        if (holdsValue) held.set(node.id, uses);
+        else beside.push(...uses);
+        unsettled.push(...open.filter(({ verdict }) => verdict === "open").map(({ use: { file, line } }) => ({ node, file, line, name: node.name })), ...unreadTemplatesOf(node));
       }
       return { held, beside, unsettled };
     },

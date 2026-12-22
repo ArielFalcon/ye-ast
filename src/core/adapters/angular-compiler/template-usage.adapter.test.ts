@@ -139,6 +139,24 @@ test("a call states what its callee is read from: the component's members, writt
   assert.equal(read("form.at({ a: 1 }).get()"), "template-form");
 });
 
+test("a member a template names is written as its class would read it, on the value a loop's item, a @let or an alias stands for; one no class could write states nothing", () => {
+  const read = (text: string): (string | undefined)[] => (createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 1 }).properties ?? []).flatMap(({ name, written }) => (name === "at" ? [written] : []));
+  const shapes: readonly [string, string | undefined][] = [
+    ["{{ at }}", "this.at"],
+    ["{{ pet?.at }}", "this.pet?.at"],
+    ["{{ pet['at'] }}", "this.pet[\"at\"]"],
+    ["@for (pet of owner.pets; track $index) { {{ pet.at }} }", "[...(this.owner.pets)!][0]!.at"],
+    ["<p *ngFor=\"let pet of pets; let i = index\">{{ pet.at }}</p>", "[...(this.pets)!][0]!.at"],
+    ["<p *ngFor=\"let pet of pets; let i = index\">{{ i.at }}</p>", undefined],
+    ["@let first = pets()[0]; {{ first.at }}", "this.pets()[0].at"],
+    ["@if (owner.pet; as pet) { {{ pet.at }} }", "this.owner.pet.at"],
+    ["<p *ngIf=\"owner.pet as pet\">{{ pet.at }}</p>", "this.owner.pet.at"],
+    ["<p *ngIf=\"owner$ | async as owner\">{{ owner.at }}</p>", undefined],
+    ["<input #pet />{{ pet.at }}", undefined],
+  ];
+  for (const [text, written] of shapes) assert.deepEqual(read(text), [written], text);
+});
+
 test("a call is read wherever a template holds an expression, what a loop tracks by and a trigger waits for included", () => {
   const text = "@for (a of one(); track two(a)) {} @empty { {{ three() }} } @defer (when four(); prefetch when five()) {} @switch (six()) { @case (seven()) {} } @if (eight()) {} @let b = nine();";
   const { renderHandlers } = createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 1 });

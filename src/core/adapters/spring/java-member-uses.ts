@@ -139,7 +139,7 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
     });
   };
 
-  return async (sites, signal) => {
+  return async (sites, _places, signal) => {
     if (sites.length === 0 || signal?.aborted) return sites.map(() => ({ kind: "unknown" }));
     const read = await parser();
     const unreadJvm = paths.some(isUncoveredJvmSource);

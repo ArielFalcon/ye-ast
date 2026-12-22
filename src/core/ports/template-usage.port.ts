@@ -67,14 +67,16 @@ export interface TemplateSupply {
 }
 
 /**
- * A property a template reads or writes, where its name stands: a member of the component itself, or one of a value
- * nothing here types. A template variable is neither.
+ * A property a template reads or writes, where its name stands: a member of the component itself (`own`), or one of
+ * another value. A template variable is neither. `written`: the reading as the component's class would write it, absent
+ * where the class could not (`TemplateOrigin`).
  */
 export interface TemplatePropertyUse {
   line: number;
   column: number;
   name: string;
   own: boolean;
+  written?: string;
   called?: true;
   writes?: true;
 }

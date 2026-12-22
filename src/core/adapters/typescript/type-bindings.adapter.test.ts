@@ -71,7 +71,7 @@ function memo(): DerivedFacts & { derivations: number } {
 
 /** Bindings asked with `facts` on every call, as a query hands over its snapshot's derived facts. */
 function withFacts(bindings: TypeBindings, facts: DerivedFacts): TypeBindings {
-  return { of: (snapshot, outputs, signal) => bindings.of(snapshot, outputs, signal, facts) };
+  return { of: (snapshot, outputs, signal) => bindings.of(snapshot, outputs, signal, facts), membersOf: (snapshot, templates, signal) => bindings.membersOf(snapshot, templates, signal, facts) };
 }
 
 function sources(files: Record<string, string>): SourceFile[] {

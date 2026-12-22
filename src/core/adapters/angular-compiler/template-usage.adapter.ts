@@ -29,7 +29,11 @@ import {
   type DirectiveMeta,
   type TmplAstBoundEvent,
   type TmplAstElement,
-  type TmplAstTemplate,
+  TmplAstForLoopBlock,
+  TmplAstIfBlockBranch,
+  TmplAstLetDeclaration,
+  TmplAstTemplate,
+  TmplAstVariable,
 } from "@angular/compiler";
 import { relation, type Relation, type RelationKind, type SymbolRef } from "../../domain/relations/relation.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
@@ -54,6 +58,13 @@ function read(units: readonly TemplateUnit[]): TemplateUsage {
 const byPlace = (a: { line: number; column: number }, b: { line: number; column: number }): number => a.line - b.line || a.column - b.column;
 
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "===", "!=", "!=="]);
+type MemberRead = PropertyRead | SafePropertyRead | KeyedRead | SafeKeyedRead;
+const isMemberRead = (ast: AST): ast is MemberRead => ast instanceof PropertyRead || ast instanceof SafePropertyRead || ast instanceof KeyedRead || ast instanceof SafeKeyedRead;
+/** The name a read of a member writes, after a dot or as a string key, and where; none for a key only running it gives. */
+function nameIn(read: MemberRead): { name: string; offset: number } | undefined {
+  if (read instanceof PropertyRead || read instanceof SafePropertyRead) return { name: read.name, offset: read.nameSpan.start };
+  return read.key instanceof LiteralPrimitive && typeof read.key.value === "string" ? { name: read.key.value, offset: read.key.sourceSpan.start } : undefined;
+}
 /** Inside an event binding Angular resolves this name to the event, never to a component member. */
 const EVENT_VALUE = "$event";
 
@@ -69,15 +80,15 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     if (!(read instanceof PropertyRead)) return undefined;
     return read.receiver instanceof ThisReceiver || (read.receiver instanceof ImplicitReceiver && !isLocal(read)) ? read : undefined;
   };
-  const originOf = (ast: AST): TemplateOrigin => {
+  const originOf = (ast: AST, localOf: (read: PropertyRead) => TemplateOrigin = () => "template-local"): TemplateOrigin => {
     const written = (parts: readonly AST[], write: (...texts: string[]) => string): TemplateOrigin => {
-      const origins = parts.map(originOf);
+      const origins = parts.map((part) => originOf(part, localOf));
       const texts = origins.flatMap((origin) => (typeof origin === "string" ? [] : [origin.written]));
       return texts.length === parts.length ? { written: write(...texts) } : origins.includes("template-local") ? "template-local" : "template-form";
     };
     if (ast instanceof PropertyRead) {
       if (ast.receiver instanceof ThisReceiver) return { written: `this.${ast.name}` };
-      if (ast.receiver instanceof ImplicitReceiver) return isLocal(ast) ? "template-local" : { written: `this.${ast.name}` };
+      if (ast.receiver instanceof ImplicitReceiver) return isLocal(ast) ? localOf(ast) : { written: `this.${ast.name}` };
       return written([ast.receiver], (receiver) => `${receiver}.${ast.name}`);
     }
     if (ast instanceof SafePropertyRead) return written([ast.receiver], (receiver) => `${receiver}?.${ast.name}`);
@@ -92,6 +103,28 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     if (ast instanceof LiteralPrimitive) return { written: ast.value === undefined ? "undefined" : JSON.stringify(ast.value) };
     if (ast instanceof Binary && !(ast instanceof Unary) && !Binary.isAssignmentOperation(ast.operation)) return written([ast.left, ast.right], (left, right) => `(${left} ${ast.operation} ${right})`);
     return "template-form";
+  };
+  /**
+   * What a name the template holds stands for, as its class would write a value of that type: the item of a loop, what an
+   * `@let` states, and what a condition is read `as`.
+   */
+  const heldBy = (read: PropertyRead): TemplateOrigin => {
+    const target = bound.getExpressionTarget(read);
+    const of = (value: AST): TemplateOrigin => originOf(value instanceof ASTWithSource ? value.ast : value, heldBy);
+    const itemOf = (values: AST): TemplateOrigin => {
+      const origin = of(values);
+      return typeof origin === "string" ? origin : { written: `[...(${origin.written})!][0]!` };
+    };
+    if (target instanceof TmplAstLetDeclaration) return of(target.value);
+    if (!(target instanceof TmplAstVariable)) return "template-local";
+    const holder = bound.getDefinitionNodeOfSymbol(target);
+    if (holder instanceof TmplAstForLoopBlock && holder.item === target) return itemOf(holder.expression);
+    if (holder instanceof TmplAstIfBlockBranch && holder.expression !== null) return of(holder.expression);
+    if (!(holder instanceof TmplAstTemplate)) return "template-local";
+    const given = (input: string): AST | undefined => holder.templateAttrs.flatMap(({ name, value }) => (name === input && typeof value !== "string" ? [value] : []))[0];
+    const [values, condition] = [given("ngForOf"), given("ngIf")];
+    if (values !== undefined && target.value === "$implicit") return itemOf(values);
+    return condition !== undefined && (target.value === "ngIf" || target.value === "$implicit") ? of(condition) : "template-local";
   };
   const lineStarts = [0, ...[...template.text.matchAll(/\n/g)].map((match) => match.index + 1)];
   const lineOf = (offset: number): number => lineStarts.findLastIndex((start) => start <= offset);
@@ -113,15 +146,18 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   const reads: PropertyRead[] = [];
   const properties = new Map<number, TemplatePropertyUse>();
   /** A two-way binding states its place twice, as what it reads and as what it writes. */
-  const nameProperty = (read: PropertyRead | SafePropertyRead, as?: "called" | "writes"): void => {
+  const nameProperty = (read: MemberRead, as?: "called" | "writes"): void => {
     const own = read instanceof PropertyRead && ownField(read) === read;
-    if (!own && (read.receiver instanceof ImplicitReceiver || read.receiver instanceof ThisReceiver)) return;
-    const { line, column } = placeOf(read.nameSpan.start);
-    properties.set(read.nameSpan.start, { ...properties.get(read.nameSpan.start), line, column, name: read.name, own, ...(as === undefined ? {} : { [as]: true as const }) });
+    if (!own && read instanceof PropertyRead && (read.receiver instanceof ImplicitReceiver || read.receiver instanceof ThisReceiver)) return;
+    const named = nameIn(read);
+    if (named === undefined) return;
+    const { line, column } = placeOf(named.offset);
+    const origin = originOf(read, heldBy);
+    properties.set(named.offset, { ...properties.get(named.offset), line, column, name: named.name, own, ...(typeof origin === "string" ? {} : origin), ...(as === undefined ? {} : { [as]: true as const }) });
   };
   const nameWritten = (target: AST): void => {
     const written = peel(target);
-    if (written instanceof PropertyRead) nameProperty(written, "writes");
+    if (isMemberRead(written)) nameProperty(written, "writes");
   };
   const used = new Set<AST>();
   const use = (ast: AST): void => {
@@ -136,7 +172,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   const recordCall = (call: AST, callee: AST): void => {
     const own = ownField(callee);
     const named = peel(callee);
-    if (named instanceof PropertyRead || named instanceof SafePropertyRead) nameProperty(named, "called");
+    if (isMemberRead(named)) nameProperty(named, "called");
     if (own !== undefined) (inEvent ? handlers : renderHandlers).push({ ...placeOf(call.sourceSpan.start), member: own.name });
     else (inEvent ? eventCalls : renderCalls).push({ ...placeOf(call.sourceSpan.start), name: template.text.slice(callee.sourceSpan.start, callee.sourceSpan.end), callee: originOf(callee) });
   };
@@ -165,11 +201,13 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     }
 
     override visitKeyedRead(read: KeyedRead, context?: unknown): void {
+      nameProperty(read);
       use(read.receiver);
       super.visitKeyedRead(read, context);
     }
 
     override visitSafeKeyedRead(read: SafeKeyedRead, context?: unknown): void {
+      nameProperty(read);
       use(read.receiver);
       super.visitSafeKeyedRead(read, context);
     }

@@ -80,6 +80,7 @@ const FILES: Record<string, string> = Object.fromEntries([
 
 const TS: Record<string, string> = {
   "package.json": "{ \"dependencies\": { \"@angular/core\": \"20.0.0\", \"far\": \"1.0.0\" } }\n",
+  "package-lock.json": `${JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { far: "1.0.0" } }, "node_modules/far": { version: "1.0.0" } } })}\n`,
   "tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ES2022\", \"module\": \"ES2022\", \"moduleResolution\": \"bundler\" }, \"include\": [\"web\"] }\n",
   "web/model.ts": [
     "export interface Sized { size: number }",
@@ -107,8 +108,14 @@ const TS: Record<string, string> = {
     "export const label = { name: \"x\" };",
     "export function taken(vet: Vet): string { let name; ({ name } = vet); return name; }",
   ].join("\n") + "\n",
+  "web/far.ts": [
+    "import { load, tag } from \"far\";",
+    "import type { Vet } from \"./model\";",
+    "export function loaded(): string { return load<Vet>().name; }",
+    "export function tagged(): string { return tag().name; }",
+  ].join("\n") + "\n",
   "web/vet.component.ts": [
-    "import { Component, computed, inject } from \"@angular/core\"; import { Log } from \"./model\";",
+    "import { Component, computed, inject } from \"@angular/core\"; import { Log, Site } from \"./model\";",
     "@Component({ selector: \"app-vet\", standalone: true, templateUrl: \"./vet.component.html\" })",
     "export class VetComponent {",
     "  title = \"\";",
@@ -118,9 +125,11 @@ const TS: Record<string, string> = {
     "  save(): void {}",
     "  log = inject(Log);",
     "  text = this.log.label;",
+    "  site = new Site();",
+    "  sitesOf(): Site[] { return [this.site]; }",
     "}",
   ].join("\n") + "\n",
-  "web/vet.component.html": "<h1>{{ title }}</h1>\n<input [(ngModel)]=\"title\" />\n<p *ngFor=\"let size of sizes\">{{ size }}</p>\n<b (click)=\"save()\">{{ vet?.label }}</b>\n",
+  "web/vet.component.html": "<h1>{{ title }}</h1>\n<input [(ngModel)]=\"title\" />\n<p *ngFor=\"let size of sizes\">{{ size }}</p>\n<b (click)=\"save()\">{{ vet?.label }}</b>\n<i>{{ site?.label }}</i>\n<i>{{ log.label }}</i>\n@for (each of sitesOf(); track each) { <i>{{ each.label }}</i> }\n",
 };
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" };
@@ -128,6 +137,12 @@ const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTE
 let root: string;
 let repo: string;
 let queries: ReturnType<typeof composeQueries>;
+
+/** What `npm install` would give the fixture: one package, at the version its lockfile states. */
+const INSTALLED = {
+  "far/package.json": "{ \"name\": \"far\", \"version\": \"1.0.0\", \"types\": \"index.d.ts\" }\n",
+  "far/index.d.ts": "export declare function fetchVet(read?: (vet: { name: string }) => string): any;\nexport declare function load<T>(): T;\nexport declare function tag(): { name: string };\n",
+};
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "ye-ast-member-uses-"));
@@ -137,6 +152,10 @@ before(async () => {
   for (const [path, text] of Object.entries({ ...FILES, ...TS })) {
     await mkdir(dirname(join(repo, path)), { recursive: true });
     await writeFile(join(repo, path), text);
+  }
+  for (const [install, version] of [["installed", "1.0.0"], ["stale", "2.0.0"]] as const) {
+    await mkdir(join(root, install, "far"), { recursive: true });
+    for (const [path, text] of Object.entries(INSTALLED)) await writeFile(join(root, install, path), text.replace("1.0.0", version));
   }
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo, env: ENV });
   execFileSync("git", ["add", "."], { cwd: repo, env: ENV });
@@ -149,16 +168,16 @@ after(async () => {
 });
 
 /** The direct users of a member, each with the lines that read it and, marked `=`, those that write it; and the places of the cuts at it. */
-async function usersOf(file: string, target: string | number): Promise<{ status: string; users: string[]; open: string[] }> {
+async function usersOf(file: string, target: string | number, install?: "installed" | "stale"): Promise<{ status: string; users: string[]; open: string[] }> {
   const path = file.includes("/") ? file : `src/main/java/p/${file}.java`;
-  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [typeof target === "string" ? { file: path, symbol: target } : { file: path, start: target, end: target }] });
+  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [typeof target === "string" ? { file: path, symbol: target } : { file: path, start: target, end: target }], ...(install === undefined ? {} : { buildOutputs: [{ kind: "node-modules", at: "", path: join(root, install) }] }) });
   assert.ok(result.ok, JSON.stringify(result));
   assert.ok(result.value.status !== "unknown", JSON.stringify(result.value));
   const cuts = result.value.status === "partial" ? result.value.cuts : [];
   return {
     status: result.value.status,
     users: result.value.value.symbols.filter(({ depth, via }) => depth === 1 && via !== undefined && via.basis !== "contains").map(({ symbol: user, file: at, via }) => `${user} ${basename(via!.resource ?? at)}:${via!.lines!.map((line) => (via!.writes?.includes(line) ? `${line}=` : line)).join(",")}`).sort(),
-    open: cuts.flatMap(({ at }) => at.slice(1).map((place) => place.split("/").at(-1)!)),
+    open: cuts.flatMap(({ kind, at }) => (kind === "build-output" ? [kind] : at.slice(1).map((place) => place.split("/").at(-1)!))),
   };
 }
 
@@ -189,8 +208,21 @@ test("a name a method and a field share asks for the method, and the field's own
 });
 
 test("a TypeScript property is used by a read, a destructuring, a typed object literal and an assignment, and a place the compiler types as nothing is a cut", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["far.ts:3 name", "far.ts:4 name", "use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
   assert.deepEqual((await usersOf("web/model.ts", "Mode.On")).users, ["labelled use.ts:10"]);
+});
+
+test("a declared node_modules types what the sources alone cannot: a library's value of the member's type uses it, one of the library's own type is nothing", async () => {
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name", "installed"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "loaded far.ts:3", "rename use.ts:5=", "taken use.ts:14"], open: ["use.ts:12 name", "use.ts:6 name"] });
+});
+
+test("a node_modules its lockfile contradicts types nothing: the places stay open, and the cut says why", async () => {
+  const [without, stale] = [await usersOf("web/model.ts", "Vet.name"), await usersOf("web/model.ts", "Vet.name", "stale")];
+  assert.deepEqual([stale.users, stale.open.toSorted()], [without.users, [...without.open, "build-output"].toSorted()]);
+});
+
+test("a template reads a member of the type its component gives the value, and nothing of another type's", async () => {
+  assert.deepEqual(await usersOf("web/model.ts", "Site.label"), { status: "partial", users: ["VetComponent vet.component.html:5,7"], open: ["vet.component.html:4 label"] });
 });
 
 test("a property is read through the interface its class implements, and the property of the class answers to the interface's", async () => {
@@ -199,8 +231,7 @@ test("a property is read through the interface its class implements, and the pro
 });
 
 test("a parameter property is used in its constructor and through the class, and only the class can name a private one", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Log.label"), { status: "partial", users: ["constructor model.ts:5", "labelled use.ts:10", "text vet.component.ts:10"], open: ["vet.component.html:4 label"] }, "a field is typed by what it is injected with");
-  assert.deepEqual(await usersOf("web/model.ts", "Site.label"), { status: "partial", users: [], open: ["vet.component.html:4 label"] });
+  assert.deepEqual(await usersOf("web/model.ts", "Log.label"), { status: "partial", users: ["VetComponent vet.component.html:6", "constructor model.ts:5", "labelled use.ts:10", "text vet.component.ts:10"], open: ["vet.component.html:4 label"] }, "a field is typed by what it is injected with");
   const secret = await usersOf("web/model.ts", "Log.secret");
   assert.deepEqual([secret.users, secret.open.filter((place) => place.endsWith(" secret"))], [["constructor model.ts:5"], []]);
 });
