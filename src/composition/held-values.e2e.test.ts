@@ -43,6 +43,8 @@ const FILES: Record<string, string> = {
     "}",
     "export const actions = { save: debounce(() => { one(); }) };",
     "export function saveAll(): void { actions.save(); }",
+    "export class Counter { readonly named = derived(one); constructor() {} }",
+    "export function countTwice(): void { const counter = new Counter(); counter.named(); }",
     "export function read(value: Cell<number>): number { return value(); }",
     "",
   ].join("\n"),
@@ -239,6 +241,12 @@ test("one trace that builds a member and calls it states both runs, with a reque
 
 test("the function a library makes a value of runs with a call of the value", async () => {
   assert.deepEqual(await traced("src/store.ts", "View.readTotal"), ["total", "total > total", "total > total > one"]);
+});
+
+test("a call of a value an earlier step made names the library's code it runs", async () => {
+  const result = await ask.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/store.ts", symbol: "countTwice" }] });
+  assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
+  assert.deepEqual(result.value.value.steps.filter(({ symbol, seen }) => symbol === "named" && seen !== undefined).map(({ external }) => external), [[{ kind: "import", module: "kit", names: ["counter.named"] }]]);
 });
 
 test("an async function called where it is written runs as its body does", async () => {

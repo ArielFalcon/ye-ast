@@ -121,6 +121,7 @@ test("a call of a value only a library makes runs its code, read through the dec
   assert.deepEqual(await runsOf("value", panel("cell({ title: '', tags: [store.count()] })")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 hands"]);
   assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 hands"]);
+  assert.deepEqual(await runsOf("value", panel("derived(one)", "function one() { return 1; }\n")), ["code kit :6 hands"]);
   assert.deepEqual(await runsOf("value", panel("made()", "const made = () => cell(2);\n")), ["code kit :6"]);
   assert.deepEqual(await runsOf("value", "export const use = (value: Cell<number>) => value();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("value", "class Panel {\n  constructor(private value: Cell<number>) {}\n  run() { this.value(); }\n}\n"), ["open :3"]);
@@ -135,8 +136,9 @@ test("a value under a type any function fits is the library's where it is read t
 });
 
 test("a member the repository states as data and a call finds callable is the library's that assembled the object, unless something of the repository supplies a function", async () => {
-  const use = (model: string, held = "tree(model)") => `interface Pet { name: string; run: () => void }\nconst model = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
+  const use = (model: string, held = "tree(model)", type = "") => `interface Pet { name: string; run?: () => void }\nconst model${type} = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
   assert.deepEqual(await runsOf("name", use("{ name: '' }")), ["code kit"]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' }", "tree(model)", ": Pet")), ["code kit :4 hands"]);
   assert.deepEqual(await runsOf("name", use("{ name: { first: '' } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: {} as { [key: string]: string } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: () => '' }")), ["open :3"]);

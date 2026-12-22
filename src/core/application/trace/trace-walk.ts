@@ -1222,6 +1222,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const owesAdvice = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) && construction === undefined && joinPoint !== "none" && origins.advice !== undefined && !adviceRead.has(declaration.id) && profileOf(symbol.file) !== undefined && (await declaredOf(symbol))?.construction !== true;
     if (first !== undefined && !owesMembers && !entersUncovered && !owesAdvice) {
       step.seen = first;
+      if (value !== undefined && value.ofReceiver === undefined) step.external = [value.leaf];
       if (owed) await readOwedDispatch(declaration.id, symbol!, receiver);
       return;
     }

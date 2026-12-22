@@ -335,6 +335,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (others.length > 0) return undefined;
     if (ts.isBindingElement(declaration)) return throughElement(declaration, next);
     if (ts.isParameter(declaration)) return givenOutside(declaration) ? [] : undefined;
+    if (!ts.isVariableDeclaration(declaration) && !ts.isClassElement(declaration) && !ts.isTypeElement(declaration) && !ts.isObjectLiteralElement(declaration)) return undefined;
     /** A member the repository states as plain data and the program calls is one the library that made the object put there. */
     if (!ts.isVariableDeclaration(declaration) && isData(checker, checker.getTypeAtLocation(declaration)) && !isData(checker, seenAs)) return isMade() ? [] : undefined;
     const name = ts.getNameOfDeclaration(declaration);
