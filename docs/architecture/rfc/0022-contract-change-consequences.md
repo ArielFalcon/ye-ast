@@ -675,13 +675,28 @@ of an `incompatible` one; the guards of an `admits` one, whose places join its e
 repository they are in and the link they came through (its id, basis, call site and handler); frontiers
 are `unknown` findings with a reason and evidence, every place with its repository. Each HTTP call site is matched once
 over every repository of the workspace, its own included: a call two repositories serve is an ambiguous frontier. The
-call sites whose target no read could evaluate are always listed as one `unknown` item, since any of them may call the
-operation; when no call site links, that item also names the handler. Output is
+call sites whose target no read could evaluate and that may call the operation are listed as one `unknown` item; when no
+call site links, that item also names the handler. A call site is left out of it only by what it states ("Requests that
+cannot be the operation"). Output is
 sorted and reproducible; the hypothesis is echoed as normalized (a single change as written, a combined one as its
 list), with its assumed old guarantee and, for a rename, the property's new path, for a wrapped array, the path of its
 elements, once. F0 had no MCP, CLI or protocol surface; the family is exposed on every surface by
 [RFC-0023](0023-consequences-surfaces.md) under [ADR-0033](../adr/0033-contract-consequences-as-one-query-family.md),
 as `ye_ast_contract_consequences` ([ADR-0034](../adr/0034-name-contract-consequences-explicitly.md)).
+
+### Requests that cannot be the operation
+
+A request whose address is not fully decided still states a part of it: its method, the text before, between and after
+the values nobody decided, and the run-time values that fill one segment. The topology matcher (`excludedFrom`) compares
+that part with the routes of the operation over the rungs of a decided call, with a gap for each undecided value that may
+hold any number of segments, none included. The call site is out of the question only when no filling of the gaps lands
+on the operation, for every address it may be sent to:
+
+- a text belongs to the path from the segment it starts; what it glues to an undecided value is part of that value;
+- a text with `&` or `=` after an undecided value may sit in the query that value opened, so it states no path;
+- a method the code does not state, an address with no text and a call whose callee is the undecided part exclude nothing;
+- an address the join linked (a stated path after an undecided base, ADR-0054) is reported at the operation it reaches
+  with its basis, and is no doubt at any other.
 
 ## Ownership
 

@@ -149,7 +149,7 @@ function selectCalls(session: ConsumerSession, operation: string): Result<CallSe
   }
 
   const unresolved = [...new Map(session.unresolvedCalls
-    .filter((call) => call.reach === undefined || !session.excludes(call.reach))
+    .filter((call) => call.reach === undefined || !session.excludes(call.reach, call.addresses))
     .flatMap((call) => [
       located({ path: call.file, line: call.line, via: "unresolved-call-site" }, call.repo),
       ...(call.evidence ?? []).filter((place) => place.path !== call.file || place.line !== call.line).map((place) => located(place, call.repo)),
