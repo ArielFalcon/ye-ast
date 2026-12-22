@@ -20,7 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { type Answer, type AnswerComparison, type Expectation, ExpectationError, type Violation, compareAnswers, parseExpectations, violations } from "./corpus-gate-diff.ts";
-import { type CallCauseRow, type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type DeclaredPairRow, type LedgerDifference, type LedgerValues, callCauseRows, cutLedger, cutViolations, declaredArms, declaredPairs, ledgerDifference, parseCutExpectations, reasonsMoved } from "./corpus-gate-ledger.ts";
+import { type CallCauseRow, type CutExpectation, type CutLedger, CutLedgerError, type CutViolation, type DeclaredPairRow, type LedgerDifference, type LedgerValues, callCauseRows, cutLedger, cutViolations, declaredArms, declaredPairs, ledgerDifference, parseCutExpectations, reasonsMoved, type LedgerSide } from "./corpus-gate-ledger.ts";
 import { type ClassCounts, type Lead, type OccurrenceDifferenceRow, type OccurrenceKey, type OccurrenceLedger, OCCURRENCE_CLASSES, type RelationsAt, SET_APART_CLASSES, type SnapshotRelations, type WrittenAt, type WrittenLine, leadsText, occurrenceDifference, occurrenceLedger, occurrenceSnapshots, setApartText } from "./corpus-gate-occurrences.ts";
 import { createJavaImportsReader } from "../src/core/adapters/spring/java-imports.adapter.ts";
 import { withJavaSources } from "../src/core/adapters/spring/java-project.ts";
@@ -504,7 +504,7 @@ async function report(context: Context, options: ReturnType<typeof parseOptions>
   const comparisons = baseResult.answers.map((answer) => compareAnswers(answer, candidateById.get(answer.id) as Answer));
   const found = violations(comparisons, options.expectations);
   const twins = declaredTwins(context.manifest);
-  const ledgers = { base: sideLedger(baseResult, twins), candidate: sideLedger(candidateResult, twins) };
+  const ledgers = { base: sideLedger(baseResult, twins, "base"), candidate: sideLedger(candidateResult, twins, "candidate") };
   const foundCuts = cutViolations(ledgers.base, ledgers.candidate, options.cutExpectations);
   const verdict = found.length === 0 && foundCuts.length === 0 ? "pass" : "fail";
   const writtenAt = corpusWrittenAt(context);
@@ -533,7 +533,7 @@ async function report(context: Context, options: ReturnType<typeof parseOptions>
       callCauses: { base: callCauseRows(ledgers.base), candidate: callCauseRows(ledgers.candidate) },
       reasonsMoved: reasonsMoved(ledgers.base, ledgers.candidate),
     },
-    declared: { base: declaredSection(baseResult, twins), candidate: declaredSection(candidateResult, twins) },
+    declared: { base: declaredSection(baseResult, twins, "base"), candidate: declaredSection(candidateResult, twins, "candidate") },
     values: { base: valueLedger(baseResult.answers), candidate: valueLedger(candidateResult.answers), difference: valueDifference(baseResult.answers, candidateResult.answers) },
     occurrences: {
       rows: occurrenceRows(occurrences.base, occurrences.candidate),
@@ -674,14 +674,14 @@ function gitGrep(source: string, commit: string, name: string): WrittenLine[] {
   });
 }
 
-/** A side's main cut ledger, over the answers no twin replaces; a cut reason outside the facts contract is a fault of the run. */
-function sideLedger(result: SideResult, twins: ReadonlyMap<string, string>): CutLedger {
-  return ledgerOf(result.answers.filter((answer) => !twins.has(answer.id)), result.directory);
+/** A side's main cut ledger, over the answers no twin replaces; a cut reason of the candidate outside the facts contract is a fault of the run. */
+function sideLedger(result: SideResult, twins: ReadonlyMap<string, string>, side: LedgerSide): CutLedger {
+  return ledgerOf(result.answers.filter((answer) => !twins.has(answer.id)), result.directory, side);
 }
 
-function ledgerOf(answers: readonly Answer[], directory: string): CutLedger {
+function ledgerOf(answers: readonly Answer[], directory: string, side: LedgerSide): CutLedger {
   try {
-    return cutLedger(answers);
+    return cutLedger(answers, side);
   } catch (error) {
     if (error instanceof CutLedgerError) throw new GateFault(error.code, `${directory}: ${error.detail}`);
     throw error;
@@ -701,10 +701,10 @@ interface DeclaredSection {
   rows: DeclaredPairRow[];
 }
 
-function declaredSection(result: SideResult, twins: ReadonlyMap<string, string>): DeclaredSection {
+function declaredSection(result: SideResult, twins: ReadonlyMap<string, string>, side: LedgerSide): DeclaredSection {
   const arms = declaredArms(result.answers, twins);
-  const without = ledgerOf(arms.without, result.directory);
-  const withOutputs = ledgerOf(arms.with, result.directory);
+  const without = ledgerOf(arms.without, result.directory, side);
+  const withOutputs = ledgerOf(arms.with, result.directory, side);
   return { pairs: twins.size, without, with: withOutputs, rows: declaredPairs(without, withOutputs) };
 }
 

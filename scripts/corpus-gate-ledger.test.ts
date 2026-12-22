@@ -85,6 +85,11 @@ describe("cutLedger", () => {
     assert.equal(code({ subReason: "other" }), "unknown-cut-sub-reason");
     assert.equal(code({ subReason: "several-bodies" }), "accepted");
   });
+
+  it("counts a reason the base still states after the candidate removed it from the contract", () => {
+    const base = cutLedger([answer("g/a", "outline", partial([cut({ reason: "removed-since" })]))], "base");
+    assert.deepEqual(ledgerDifference(base, cutLedger([])).rows.map((row) => [row.reason, row.base?.cuts, row.candidate]), [["removed-since", 1, null]]);
+  });
 });
 
 describe("ledgerDifference", () => {

@@ -44,8 +44,9 @@ A pure reduction over the facts a gate run already produces. It adds no query an
 
 Rules:
 
-1. The reasons and sub-reasons are the closed sets of `src/core/domain/shared/fact.ts`. A reason the ledger does not
-   know is a failure of the gate, never an "other" row.
+1. The reasons and sub-reasons are the closed sets of `src/core/domain/shared/fact.ts`. A reason of the
+   candidate the ledger does not know is a failure of the gate, never an "other" row. The base states the reasons of its
+   own contract, checked when it was the candidate: one the candidate removed is a row whose cuts fall to none.
 2. The ledger is deterministic: sorted rows, no wall clock. Latency stays in the measurement record (RFC-0012).
 3. The reduction lives beside the gate (`scripts/`), since no query family needs it. It reads facts through the same
    seam as the gate's diff.

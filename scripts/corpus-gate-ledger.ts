@@ -73,8 +73,13 @@ interface HeldCut {
   steps: number | undefined;
 }
 
-/** The ledger of one side's answers. A cut whose reason or sub-reason is outside the closed sets of the facts contract throws. */
-export function cutLedger(answers: readonly Answer[]): CutLedger {
+export type LedgerSide = "base" | "candidate";
+
+/**
+ * The ledger of one side's answers. A cut of the candidate whose reason or sub-reason is outside the closed sets of the
+ * facts contract throws; the base states those of its own contract, checked when it was the candidate.
+ */
+export function cutLedger(answers: readonly Answer[], side: LedgerSide = "candidate"): CutLedger {
   const families = new Map<string, StatusCounts>();
   const held: HeldCut[] = [];
   const familiesWithSteps = new Set<string>();
@@ -86,7 +91,7 @@ export function cutLedger(answers: readonly Answer[]): CutLedger {
     counts[fact.status] += 1;
     const steps = expandedSteps(fact);
     if (steps !== undefined) familiesWithSteps.add(answer.family);
-    for (const cut of factCuts(fact)) held.push({ key: keyOf(answer.family, cut), answer, status: fact.status, steps });
+    for (const cut of factCuts(fact)) held.push({ key: keyOf(answer.family, cut, side), answer, status: fact.status, steps });
   }
   return {
     families: [...families.entries()].sort(([a], [b]) => compareText(a, b)).map(([family, answers]) => ({ family, answers })),
@@ -238,10 +243,11 @@ function nestedFacts(value: unknown): Record<string, unknown>[] {
   return Object.values(value).flatMap(nestedFacts);
 }
 
-function keyOf(family: string, cut: Record<string, unknown>): LedgerKey {
+function keyOf(family: string, cut: Record<string, unknown>, side: LedgerSide): LedgerKey {
+  const isKnown = (value: string, known: readonly string[]): boolean => side === "base" || known.includes(value);
   const { kind, reason, subReason, at } = cut;
-  if (typeof reason !== "string" || !(CUT_REASONS as readonly string[]).includes(reason)) throw new CutLedgerError("unknown-cut-reason", `${family}: ${JSON.stringify(reason)}`);
-  if (subReason !== undefined && (typeof subReason !== "string" || !(CUT_SUB_REASONS as readonly string[]).includes(subReason))) throw new CutLedgerError("unknown-cut-sub-reason", `${family}: ${JSON.stringify(subReason)}`);
+  if (typeof reason !== "string" || !isKnown(reason, CUT_REASONS)) throw new CutLedgerError("unknown-cut-reason", `${family}: ${JSON.stringify(reason)}`);
+  if (subReason !== undefined && (typeof subReason !== "string" || !isKnown(subReason, CUT_SUB_REASONS))) throw new CutLedgerError("unknown-cut-sub-reason", `${family}: ${JSON.stringify(subReason)}`);
   const first = Array.isArray(at) ? at[0] : undefined;
   return keyFields({ family, language: languageOf(typeof first === "string" ? first : undefined), kind: String(kind), reason, subReason });
 }
