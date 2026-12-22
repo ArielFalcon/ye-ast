@@ -189,7 +189,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
   async function receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]> {
     const answers = await origins.receiverMethods(sites, signal);
     for (const answer of answers) if (answer.kind === "unproven" && answer.repositoryWide === true) {
-      for (const cause of answer.causes ?? []) if (cause.reach === "repository") recorded.set(placeAt(cause.path, cause.line, cause.kind), cause);
+      for (const cause of answer.causes ?? []) recorded.set(placeAt(cause.path, cause.line, cause.kind), cause);
     }
     return answers;
   }

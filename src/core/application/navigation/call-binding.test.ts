@@ -14,15 +14,15 @@ import { createGraphNavigation } from "./graph-navigation.ts";
 const USE = "src/use.ts";
 const API = "src/api.ts";
 
-test("receiver readings record repository causes once and exclude call-scoped causes", async () => {
+test("receiver readings record the causes of a repository-wide answer once, and those of no other", async () => {
   const store = fakeCodeGraph([], []);
   const navigation = createGraphNavigation(store, () => false);
   const declarations = createDeclarationModel({ store, declarationsIn: async () => [] });
   const importedDeclarations = async () => new Map();
   const binder = createCallBinder({ store, navigation, declarations, importedDeclarations, syntaxIn: async () => ({ receiverBindings: new Map(), callees: new Map() }), proofs: async () => ({ fields: [], locals: [] }), callablesIn: async () => [] });
   const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3, reach: "repository" as const };
-  const callCause = { kind: "dynamic-implementation" as const, path: "src/Proxy.java", line: 4, reach: "call" as const };
-  const origins = { receiverMethods: async () => [{ kind: "unproven", repositoryWide: true, causes: [cause, cause] }, { kind: "unproven", causes: [callCause] }] } as unknown as ImportOrigins;
+  const other = { kind: "dynamic-implementation" as const, path: "src/Proxy.java", line: 4, reach: "repository" as const };
+  const origins = { receiverMethods: async () => [{ kind: "unproven", repositoryWide: true, causes: [cause, cause] }, { kind: "unproven", causes: [other] }] } as unknown as ImportOrigins;
   const bindings = createCallBindings({ store, navigation, declarations, binder, importedDeclarations, origins });
   assert.deepEqual(bindings.causeCuts(), []);
   const sites = [{ file: USE, line: 1, column: 1, member: "load" }];

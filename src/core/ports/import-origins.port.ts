@@ -308,14 +308,13 @@ export type ArgumentCount = { kind: "count"; count: number } | { kind: "unknown"
  */
 export type AcceptedCounts = { kind: "counts"; count: number; upward?: true } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
-/** How far a cause of an unproven reading reaches. */
-export type UnprovenReach = "repository" | "call";
 /** A cause of an unproven reading, at a repository-relative path and 1-based line. */
 export interface UnprovenCause {
   kind: Extract<CutCause, "unparsed-source" | "unread-source" | "unreadable-declaration" | "dynamic-implementation" | "call-rewriting">;
   path: string;
   line: number;
-  reach: UnprovenReach;
+  /** How far the cause reaches: every call of the repository. */
+  reach: "repository";
 }
 
 /**

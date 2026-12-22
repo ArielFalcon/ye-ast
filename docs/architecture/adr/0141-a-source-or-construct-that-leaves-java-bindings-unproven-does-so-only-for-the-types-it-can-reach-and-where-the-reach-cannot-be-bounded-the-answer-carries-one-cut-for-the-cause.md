@@ -52,8 +52,8 @@ Options weighed:
 
 1. **Every unproven answer caused by a source or construct names the cause.** The answer states, per cause, its kind
    (`unparsed-source`, `unread-source`, `unreadable-declaration`, `dynamic-implementation`, `call-rewriting`), its place
-   (path and line) and its reach (`repository` or `call`). The repository-wide flag is true if and only if some cause
-   has reach `repository`.
+   (path and line) and its reach. The repository-wide flag is true if and only if some cause has reach `repository`,
+   the one reach the port holds while decision 6 builds no narrower rule.
 2. **A call-reach cause leaves unproven only the calls it can reach.** A dynamic implementation reaches only a call
    whose receiver's static type is not a placed repository class (a class cannot be the type of a runtime-made
    interface instance). `@Delegate` reaches a call on the carrier, on a type below it, or on a type whose hierarchy has
@@ -69,7 +69,9 @@ Options weighed:
    (ADR-0042); the calls it affects keep their own per-call cuts. A family that today keeps the edge without a cut for
    such an answer (`callers`, `impact`) emits it, and its status follows the cut.
 6. **A cause is proven narrower only by what the sources prove, and every measurement precedes a rule.** A narrower
-   rule is built only for a condition a corpus measurement shows firing (RFC-0047 U0).
+   rule is built only for a condition a corpus measurement shows firing (RFC-0047 U0). U0 measured no repository of the
+   corpus where a condition of decision 2 fires, so the reach `call` is not built: no reader produces it, the port does
+   not name it, and each of those conditions stays repository-wide.
 7. **The dispatch closure's vetoes are not changed.** This decision concerns whether a call's declaration is proven,
    not which bodies may run.
 
@@ -78,7 +80,7 @@ Options weighed:
 - A repository with one Kotlin or unparsed file keeps its repository-wide answer, now with one cut that names the file,
   and `callers` and `impact` stop reporting `complete` for it.
 - A repository with a dynamic implementation or a `@Delegate` recovers the proofs of every call the construct cannot
-  reach.
+  reach once the rules of decision 2 are built; until then its cause is one repository-wide cut.
 - A wrong reach is a wrong proof: the tests of RFC-0047 name each excluded input.
 - `CUT_CAUSES` gains four members and the `unproven` answer gains one optional field; no schema version changes.
 
