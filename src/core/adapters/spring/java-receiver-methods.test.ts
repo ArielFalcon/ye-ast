@@ -200,6 +200,14 @@ test("a call on a receiver a type variable types names, as a dependence only, th
   assert.deepEqual(await methodAt([STORE, JDBC, typed("<T extends Runnable>", "item.run()")], "run"), { kind: "outside", type: "java.lang.Runnable", module: "java.lang" });
 });
 
+test("a call on an inherited member a type variable of another class types names no method, since the type below its bound may declare, overload or inherit another", async () => {
+  const holder = (bound: string) => java("Holder.java", ["package app;", "", `class Holder<T extends ${bound}> { T first; }`]);
+  const below = (bound: string, call: string) => java("Use.java", ["package app;", "", `class Use<U extends ${bound}> extends Holder<U> {`, `  void run() { ${call}; }`, "}"]);
+
+  assert.deepEqual(await methodAt([STORE, JDBC, holder("Store"), below("Jdbc", "first.save(\"x\")")]), { kind: "unproven" });
+  assert.deepEqual(await methodAt([STORE, JDBC, holder("Runnable"), below("Runnable", "first.run()")], "run"), { kind: "unproven" });
+});
+
 test("a call on a parameter, a stated local, a field or a repository method's declared return of a type outside the repository is that type, by its qualified name (ADR-0079 decision 4)", async () => {
   const lib = java("Lib.java", ["package app;", "", "class Lib {", "  java.util.Map<String, String> values() { return null; }", "}"]);
   const outside = (type: string) => ({ kind: "outside", type, module: type.slice(0, type.lastIndexOf(".")) });

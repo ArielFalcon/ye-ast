@@ -290,7 +290,7 @@ test("generic arguments must agree before conditional types or subtyping are pro
   });
 });
 
-test("a member's type is what the receiver states for the type variable it writes, and at most its bound where nothing states it", async () => {
+test("a member's type is what the receiver states for the type variable it writes and at most its bound where nothing states it, and a member of a value at most of a type has none, since a type below may declare it again", async () => {
   const sources = [
     java("Animal.java", ["package app;", "class Animal {}"]),
     java("Dog.java", ["package app;", "class Dog extends Animal {}"]),
@@ -298,7 +298,7 @@ test("a member's type is what the receiver states for the type variable it write
     java("Box.java", ["package app;", "class Box<T extends Animal, S extends Size> { T item; T[] many; S size; T one() { return item; } Animal pet() { return item; } <T> T as(Object x) { return null; } }"]),
     java("DogBox.java", ["package app;", "class DogBox extends Box<Dog, Size> {}"]),
     java("Holder.java", ["package app;", "class Holder<B extends DogBox> { B box; }"]),
-    java("Use.java", ["package app;", "class Use {", " void run(DogBox dogs, Box<Dog, Size> own, SomeBox<?, ?> open, SomeHolder<?> holder) {", "  use(dogs.item, dogs.one(), own.many, own.as(dogs), open.item, open.size, holder.box.pet(), dogs.pet());", " }", "}"]),
+    java("Use.java", ["package app;", "class Use {", " void run(DogBox dogs, Box<Dog, Size> own, SomeBox<?, ?> open, SomeHolder<?> holder) {", "  use(dogs.item, dogs.one(), own.many, own.as(dogs), open.item, open.size, holder.box, holder.box.pet(), holder.box.size, dogs.pet());", " }", "}"]),
     java("SomeBox.java", ["package app;", "class SomeBox<A extends Dog, B extends Size> extends Box<A, B> {}"]),
     java("SomeHolder.java", ["package app;", "class SomeHolder<C extends DogBox> extends Holder<C> {}"]),
   ];
@@ -310,7 +310,8 @@ test("a member's type is what the receiver states for the type variable it write
   assert.deepEqual(await typeAt(sources, "own.as(dogs)"), { kind: "unknown", cause: "type-variable" });
   assert.deepEqual(await typeAt(sources, "open.item"), { ...animal, atMost: true, bound: true });
   assert.deepEqual(await typeAt(sources, "open.size"), { kind: "repository", type: "app.Size", bound: true });
-  assert.deepEqual(await typeAt(sources, "holder.box.pet()"), { ...animal, atMost: true });
+  assert.deepEqual(await typeAt(sources, "holder.box"), { kind: "repository", type: "app.DogBox", atMost: true, bound: true });
+  for (const member of ["holder.box.pet()", "holder.box.size"]) assert.deepEqual(await typeAt(sources, member), { kind: "unknown", cause: "type-variable" }, member);
   assert.deepEqual(await typeAt(sources, "dogs.pet()"), animal);
 });
 
@@ -451,13 +452,18 @@ test("a conditional over primitives and wrappers has the type the language gives
     ["b ? c : call()", "int"], ["b ? c : count", "int"], ["b ? c : late", "int"], ["b ? c : this.count", "int"], ["b ? c : i + 1", "int"], ["b ? c : local", "int"],
     ["b ? c : ZERO", undefined], ["b ? c : Use.ZERO", undefined], ["b ? c : fixed", undefined], ["b ? c : 1 + 1", undefined],
     ["b ? i : I", "int"], ["b ? S : Y", "short"], ["b ? C : 0", "char"], ["b ? C : I", "int"], ["b ? c : I", "int"], ["b ? c : boxed", "int"], ["b ? I : L", "long"], ["b ? true : B", "boolean"],
-    ["b ? id(I) : 0", undefined], ["b ? true : i", undefined],
+    ["b ? id(I) : 0", undefined], ["b ? true : i", undefined], ["b ? t : 5", undefined], ["b ? c : t", undefined],
   ];
   const use = java("Use.java", ["package app;", "class Use {", " static final int ZERO = 0; int count; final int late; Use() { late = 1; }", " int call() { return 1; }", " Integer id(Integer x) { return x; }",
-    " void run(boolean b, byte y, short s, char c, int i, Byte Y, Short S, Character C, Integer I, Long L, Boolean B) {", "  int local = 0; final int fixed = 3; final Integer boxed = 3;", ...conditionals.map(([text]) => `  use(${text});`), " }", "}"]);
+    " <T extends Character> void run(boolean b, byte y, short s, char c, int i, Byte Y, Short S, Character C, Integer I, Long L, Boolean B, T t) {", "  int local = 0; final int fixed = 3; final Integer boxed = 3;", ...conditionals.map(([text]) => `  use(${text});`), " }", "}"]);
   await overSources([use], undefined, ({ typeOf }) => {
     assert.deepEqual(conditionals.map(([text]) => [text, ((type) => type.kind === "primitive" ? type.name : undefined)(typeOf(text))]), conditionals);
   });
+});
+
+test("a primitive passed as a library type variable makes the variable its wrapper", async () => {
+  const use = java("Use.java", ["package app;", "import java.util.Optional;", "class Use {", " void run(int id, Integer boxed) { use(Optional.ofNullable(id).get(), Optional.ofNullable(boxed).get()); }", "}"]);
+  for (const value of ["id", "boxed"]) assert.deepEqual(await typeAt([use], `Optional.ofNullable(${value}).get()`, librariesOf()), { kind: "library", fqn: "java.lang.Integer", basis: "named" }, value);
 });
 
 test("return typing drops only overloads proven inapplicable", async () => {

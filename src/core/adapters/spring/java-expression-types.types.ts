@@ -67,6 +67,11 @@ export type Subtyping = "yes" | "no" | "undecided";
 
 export interface ExpressionTyping {
   typeOf(expression: Node, file: JavaFile): JavaExpressionType;
+  /**
+   * The type whose members a call, a field access or a method reference on the value names; unknown where the static type
+   * may be below the one read, since a type there may declare the member again, overload it or inherit another (JLS 8.3, 15.12.2).
+   */
+  receiverTypeOf(object: Node, file: JavaFile): JavaExpressionType;
   /** The type a written type node states (`type_identifier`, `scoped_type_identifier`, `generic_type`, `array_type`, a primitive keyword). */
   writtenType(type: Node, file: JavaFile): JavaType;
   /** The type of the variable a declaration node of `variableInScope` declares. */

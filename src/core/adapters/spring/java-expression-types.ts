@@ -264,15 +264,15 @@ function inScope(type: JavaType): JavaType {
   return { ...scoped, ...(type.args === undefined ? {} : { args: type.args.map((argument) => argument === undefined ? undefined : inScope(argument)) }) };
 }
 
-/**
- * The type a member of `owner` writes, as a value of the receiver's type has it; none where it is a type variable nothing
- * states. A type below the receiver's may declare the member again, so where the receiver's is at most the one read, so is
- * the member's.
- */
+/** The type a member of `owner` writes, as a value of the receiver's type has it; none where it is a type variable nothing states. */
 function memberTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType | undefined): JavaType | undefined {
   const stated = receiver === undefined ? undefined : typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
-  const type = stated ?? (typeVariableAround(written) !== undefined ? undefined : writtenTypeOf(sources, written, owner.file));
-  return type !== undefined && receiver?.atMost === true ? atMostOf(type) : type;
+  return stated ?? (typeVariableAround(written) !== undefined ? undefined : writtenTypeOf(sources, written, owner.file));
+}
+
+function receiverTypeOf(sources: ExpressionTypingSources, object: Node, file: JavaFile): JavaExpressionType {
+  const type = typeOfOf(sources, object, file);
+  return type.kind !== "array" && isAtMost(type) ? unknown("type-variable") : type;
 }
 
 /**
@@ -324,13 +324,12 @@ export function argumentsOf(invocation: Node): Node[] {
 export function libraryCandidates(receiver: LibraryJavaType, typeName: boolean, name: string, args: readonly Node[], file: JavaFile, sources: ExpressionTypingSources): readonly LibraryCandidate[] | undefined {
   const closure = libraryTypes(receiver, file, sources);
   if (closure === undefined) return undefined;
-  const typing = createExpressionTyping(sources);
   return closure.flatMap(({ fqn, type, environment }) => {
     const inherited = fqn !== receiver.fqn && (type.kind === "interface" || type.kind === "annotation");
     return type.members.filter((member) => {
       const applies = member.parameters.length === args.length || (member.varargs && args.length >= member.parameters.length - 1);
       return member.name === name && applies && (member.static || !typeName) && !(member.static && inherited);
-    }).map((member) => ({ member, environment: withMemberVariables(member, environment, args, file, typing) }));
+    }).map((member) => ({ member, environment: withMemberVariables(member, environment, args, file, sources) }));
   });
 }
 
@@ -362,8 +361,8 @@ function environmentOf(fqn: string, args: readonly TypeArgument[] | undefined, s
   return new Map(names.map((variable, index) => [variable, args?.length === names.length ? args[index] : undefined]));
 }
 
-/** A member's own type variables, each the type of the arguments passed as a parameter of exactly that variable, and unknown where those disagree or there is none. */
-function withMemberVariables(member: LibraryMember, environment: Environment, args: readonly Node[], file: JavaFile, typing: ExpressionTyping): Environment {
+/** A member's own type variables, each the type of the arguments passed as a parameter of exactly that variable, a primitive's its wrapper (JLS 18.2.2), and unknown where those disagree or there is none. */
+function withMemberVariables(member: LibraryMember, environment: Environment, args: readonly Node[], file: JavaFile, sources: ExpressionTypingSources): Environment {
   const own = new Set(member.typeParameters.map(typeParameterName));
   const inferred = new Map<string, JavaType | undefined>();
   const conflicting = new Set<string>();
@@ -371,8 +370,9 @@ function withMemberVariables(member: LibraryMember, environment: Environment, ar
     const parsed = parseTypeText(parameter);
     const argument = args[index];
     if (parsed.kind !== "variable" || !own.has(parsed.name) || argument === undefined || (member.varargs && index === member.parameters.length - 1)) return;
-    const typed = typing.typeOf(argument, file);
-    const stated = typed.kind === "type-name" || typed.kind === "unknown" ? undefined : typed;
+    const typed = typeOfOf(sources, argument, file);
+    const passed = typed.kind === "primitive" ? libraryOf(sources, JAVA_BOXES[typed.name], file) : typed;
+    const stated = passed.kind === "type-name" || passed.kind === "unknown" ? undefined : passed;
     if (!inferred.has(parsed.name)) inferred.set(parsed.name, stated);
     else if (keyOf(inferred.get(parsed.name)) !== keyOf(stated)) conflicting.add(parsed.name);
   });
@@ -445,7 +445,7 @@ function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaF
   if (name === "hashCode" && args.length === 0) return { kind: "primitive", name: "int" };
   if (name === "equals" && args.length === 1) return { kind: "primitive", name: "boolean" };
   if (OBJECT_METHODS.has(name)) return unknown("member-unsettled");
-  const receiver = object === null || object.type === "this" ? undefined : typeOfOf(sources, object, file);
+  const receiver = object === null || object.type === "this" ? undefined : receiverTypeOf(sources, object, file);
   const around = receiver === undefined ? thisType(invocation, file, sources.project) : undefined;
   const holder: RepositoryJavaType | undefined = receiver?.kind === "repository" ? receiver : around === undefined ? undefined : { kind: "repository", type: around };
   const selected = sources.selected?.(invocation, file);
@@ -667,7 +667,7 @@ function lambdaParameterType(sources: ExpressionTypingSources, parameter: Node, 
     const name = invocation.childForFieldName("name")?.text;
     if (position < 0 || name === undefined) return unknown("inference-needed");
     const receiver = object === null ? thisType(invocation, file, sources.project) : undefined;
-    const typed = object === null ? (receiver === undefined ? unknown("name-unbound") : { kind: "repository" as const, type: receiver }) : typeOfOf(sources, object, file);
+    const typed = object === null ? (receiver === undefined ? unknown("name-unbound") : { kind: "repository" as const, type: receiver }) : receiverTypeOf(sources, object, file);
     const value = typed.kind === "type-name" ? typed.names : typed;
     if (value.kind === "library") {
       const candidates = libraryCandidates(value, typed.kind === "type-name", name, args, file, sources);
@@ -837,7 +837,7 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       const object = expression.childForFieldName("object");
       const name = expression.childForFieldName("field")?.text;
       if (object === null || name === undefined) return unknown("member-unsettled");
-      const receiver = typeOfOf(sources, object, file);
+      const receiver = receiverTypeOf(sources, object, file);
       if (receiver.kind === "repository") return fieldOn(sources, receiver, name) ?? unknown("member-unsettled");
       if (receiver.kind === "array" && name === "length") return { kind: "primitive", name: "int" };
       if (receiver.kind === "type-name" && receiver.names.kind === "repository") {
@@ -938,10 +938,11 @@ interface PrimitiveArm {
 /**
  * The type of a conditional whose arms are two different types, each a primitive or a wrapper (JLS 15.25.1, 15.25.2).
  * Unknown where the rule rests on what is not read: whether an int is a constant, and, for a wrapper a call returns or a
- * conditional has, whether a type variable of the method called makes the conditional a reference one.
+ * conditional has, whether a type variable of the method called makes the conditional a reference one, as one a wrapper
+ * bounds does.
  */
 function conditionalOfPrimitives(sources: ExpressionTypingSources, arms: readonly [PrimitiveArm, PrimitiveArm], file: JavaFile): JavaType {
-  if (arms.some(({ node, type }) => type.kind !== "primitive" && ["method_invocation", "ternary_expression"].includes(unwrapped(node).type))) return unknown("union-type");
+  if (arms.some(({ node, type }) => type.kind === "library" && (type.bound === true || ["method_invocation", "ternary_expression"].includes(unwrapped(node).type)))) return unknown("union-type");
   const [first, second] = arms;
   if (first.primitive === second.primitive) return { kind: "primitive", name: first.primitive };
   const names = [first.primitive, second.primitive];
@@ -1105,5 +1106,5 @@ export function createExpressionTyping(sources: ExpressionTypingSources): Expres
     if (type.kind === "primitive" || of.kind === "primitive") return "no";
     return "undecided";
   };
-  return { typeOf, writtenType, variableType, isSubtype, members: readingOf(sources).members };
+  return { typeOf, receiverTypeOf: (object, file) => receiverTypeOf(sources, object, file), writtenType, variableType, isSubtype, members: readingOf(sources).members };
 }

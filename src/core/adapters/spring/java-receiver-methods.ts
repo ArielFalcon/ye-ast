@@ -891,7 +891,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const searched = searchedType(invocation, file, object === null);
       return searched === "unproven" || searched === undefined ? searched : "outside" in searched ? undefined : { type: searched.type, bound: false, typeName: searched.typeName };
     }
-    const answer = typing.typeOf(object, file);
+    const answer = typing.receiverTypeOf(object, file);
     if (object.type === "method_invocation") {
       const called = settledMember(object, file);
       if (called !== undefined && "generated" in called && called.generated.kind === "builder") return generatedResult(called.generated);
@@ -914,7 +914,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const type = held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
       return type === undefined ? undefined : { type, module: packageOf(type) };
     }
-    const answer = typing.typeOf(object, file);
+    const answer = typing.receiverTypeOf(object, file);
     if (answer.kind === "type-name" && answer.names.kind === "library") return { type: answer.names.fqn, module: packageOf(answer.names.fqn), exact: true };
     return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? outsideValue(answer.fqn, file, invocation.childForFieldName("name")?.text, argumentCount(invocation)) : undefined;
   };
@@ -1036,7 +1036,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const name = reference.namedChildren.at(-1)?.text;
     if (object === undefined || object === null || name === undefined) return undefined;
     const written = object.type === "generic_type" || object.type === "type_identifier" || object.type === "scoped_type_identifier" ? typing.writtenType(object, file) : undefined;
-    const answer = written?.kind === "library" ? { kind: "type-name" as const, names: written } : typing.typeOf(object, file);
+    const answer = written?.kind === "library" ? { kind: "type-name" as const, names: written } : typing.receiverTypeOf(object, file);
     const type = answer.kind === "type-name" ? answer.names : answer;
     if (type.kind !== "library" || MEMBERLESS_PLATFORM_INTERFACES.has(type.fqn)) return undefined;
     const closure = heldLibraryTypes(type.fqn, file);
@@ -1052,7 +1052,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (object === undefined || object === null) return undefined;
     const constructor = reference.children.some((child) => child?.type === "new");
     const name = constructor ? undefined : reference.namedChildren.at(-1)?.text;
-    const answer = typing.typeOf(object, file);
+    const answer = typing.receiverTypeOf(object, file);
     const typed = answer.kind === "type-name" ? answer.names : answer;
     const type = typed.kind === "repository" ? typed.type : undefined;
     if (type === undefined) return undefined;

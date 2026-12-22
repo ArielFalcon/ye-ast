@@ -29,7 +29,7 @@ export function libraryParameterClasses(invocation: Node, position: number, file
   const object = invocation.childForFieldName("object");
   if (name === undefined || object === null) return undefined;
   const typing: ExpressionTypingSources = { project: sources.project, libraries: { of: () => sources.signatures }, ancestors: sources.ancestors, above: sources.above };
-  const receiver = createExpressionTyping(typing).typeOf(object, file);
+  const receiver = createExpressionTyping(typing).receiverTypeOf(object, file);
   const library = receiver.kind === "library" ? { type: receiver, typeName: false } : receiver.kind === "type-name" && receiver.names.kind === "library" ? { type: receiver.names, typeName: true } : undefined;
   if (library === undefined) return undefined;
   const candidates = libraryCandidates(library.type, library.typeName, name, argumentsOf(invocation), file, typing);
