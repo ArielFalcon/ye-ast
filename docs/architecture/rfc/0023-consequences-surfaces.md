@@ -116,6 +116,8 @@ with `hypotheses` (a cross-field issue refuses `live` with `base`, as the use ca
 (`fresh("contractConsequences")`): no `select`, `page` or `expect` (ADR-0022 decision 1). Renderer `renderContractConsequences` in
 `src/mcp/render.ts` under the shared header, status and guidance helpers; `summary` counts verdicts and frontiers per
 answer, `details` lists each finding with its place, `full` adds chains and witnesses, with RFC-0017 §1 counted elision.
+Both text modes state the doubts of an answer once per cause, with their count and every place they stand at; a use
+reached in several ways once, with the other ways counted; and the `uncalled` functions with their places.
 New fault kinds join `QueryFault` and `fault-presentation.ts`. The instructions' "When to call" list gains one line:
 before changing a response or request contract, or to see what a diff of contracts breaks. Tool description:
 "Assess how hypothetical or committed HTTP request/response contract changes affect consumers and request producers,

@@ -15,13 +15,14 @@ import type { FrameworkValueFactory, FrameworkValues } from "../../ports/framewo
 import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
 import { declarationCounts } from "./syntax-names.ts";
 import { defaultExportOf } from "./import-bindings.ts";
-import { bindingNames, constructorParameters, lineOf, objectOf, ownBindings, propertyOf, sourceBindings, thisClass, typeName, unwrapped } from "./syntax.ts";
+import { bindingNames, constructorParameters, hasModifier, lineOf, objectOf, ownBindings, propertyOf, sourceBindings, thisClass, typeName, unwrapped } from "./syntax.ts";
 import { leafResultOf, memberOf, requestCallOf, requestGapCalls, requestShapeTrace, requestShapeUrls, resultBodyAccess, summariesOf, type RequestCall, type RequestMethod, type SummaryResolver } from "./request-summaries.ts";
 import { requestValueSyntax } from "./request-value-syntax.ts";
 import { readRequestValue, valueHasParameter, valueUnknown, type RequestValue } from "./request-values.ts";
 import { addWrittenRoots, type WrittenRoots } from "./written-roots.ts";
 import type { RequestShape, RequestSummary, ResultShape, SummaryGap } from "../../domain/topology/request-summary.ts";
 import { ANONYMOUS_DEFAULT, recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
+import { constantValue } from "./consumer-flow.syntax.ts";
 import { createDeclarationLookup, type DeclarationLookup } from "./declaration-lookup.ts";
 
 const HTTP_CLIENT_PACKAGE = "@angular/common/http";
@@ -168,6 +169,8 @@ export interface RequestBody {
 export interface RequestCallLookup {
   at(site: { file: string; line: number; column?: number; symbol: string }): ts.CallExpression | undefined;
   isRequest(call: ts.CallExpression): boolean;
+  /** The options a request of the client writes; undefined for one that writes none, and for a call that enters a repository function. */
+  optionsOf(call: ts.CallExpression): ts.Expression | undefined;
   of(call: ts.CallExpression): ((RequestSummary | { kind: "direct"; result: ResultShape }) & { bodyAccess?: "json" }) | undefined;
   bodyOf(call: ts.CallExpression): RequestBody | undefined;
   bodiesOf(call: ts.CallExpression): readonly RequestBody[];
@@ -259,6 +262,10 @@ async function prepareRequestCalls(files: readonly SourceFile[], options?: CallS
       return found.length === 1 ? found[0] : undefined;
     },
     isRequest(call) { const summary = callSummaries.get(call); const group = groups.get(call); return direct.has(call) || (summary !== undefined && (summary.shapes.length > 0 || summary.gaps.length > 0)) || (group?.some((candidate) => candidate.body === undefined || candidate.summary === undefined || candidate.summary.shapes.length > 0 || candidate.summary.gaps.length > 0) ?? false); },
+    optionsOf(call) {
+      const recognized = direct.has(call) ? requestCallOf(shapes.get(call.getSourceFile().fileName)!, call) : undefined;
+      return recognized?.kind === "undecided" && recognized.response.kind === "options" ? recognized.response.expression : undefined;
+    },
     of(call) {
       const directResult = directResults.get(call);
       if (directResult !== undefined) return directResult;
@@ -514,6 +521,12 @@ function methodDeclared(declaration: ts.ClassDeclaration, name: string): ReturnT
   const implementations = functions.filter((fn) => fn?.body !== undefined);
   if (implementations.length > 1) return "ambiguous";
   return implementations[0] ?? functions[0];
+}
+
+/** The methods of one name a call can run: an abstract declaration only stands for the ones that implement it, so it is left alone where the snapshot holds none. */
+function implementing(methods: readonly HeldMethod[]): readonly HeldMethod[] {
+  const written = methods.filter(({ method }) => !hasModifier(method, ts.SyntaxKind.AbstractKeyword));
+  return written.length === 0 ? methods : written;
 }
 
 function parameterNames(parameters: readonly ts.ParameterDeclaration[]): RunTime {
@@ -793,7 +806,7 @@ class Reader {
   }
 
   /** The declaration a member read through a receiver runs: a gap when the dispatch is undecided, undefined when it runs no repository code. */
-  private async memberCallee(shape: FileShape, call: ts.CallExpression, receiver: HeldClass & { virtual: boolean }, name: string, reading: ReadonlySet<ts.PropertyDeclaration>): Promise<Callee> {
+  private async memberCallee(shape: FileShape, call: ts.CallExpression, receiver: HeldClass & { virtual: boolean }, name: string, reading: ReadonlySet<ts.Node>): Promise<Callee> {
     const gap: Callee = { gap: { cause: "dispatch-disagreement", evidence: [placeOf(shape, call)] } };
     if (await this.assignedAbove(receiver, name)) return (await this.onceWrittenCallee(receiver, name)) ?? gap;
     const method = await this.inheritedMethod(receiver.shape, receiver.declaration, name, new Set());
@@ -805,7 +818,7 @@ class Reader {
     }
     if (method === "ambiguous" || overrides === undefined) return gap;
     if (method === undefined) return undefined;
-    const candidates = [method, ...overrides].map((item) => {
+    const candidates = implementing([method, ...overrides]).map((item) => {
       const owner = ownClassDeclaration(item.method);
       return owner?.name === undefined ? undefined : { key: `${item.shape.source.fileName}\0${owner.name.text}.${name}`, file: item.shape.source.fileName, body: item.method.body };
     });
@@ -865,7 +878,7 @@ class Reader {
    * What reading a field runs when a framework's vocabulary says what its initializer holds: nothing, the callback it
    * was given, or what the field it aliases runs. Undefined when the vocabulary does not decide it.
    */
-  private async valueCell(shape: FileShape, call: ts.CallExpression, receiver: HeldClass, name: string, reading: ReadonlySet<ts.PropertyDeclaration>): Promise<{ callee: Callee } | undefined> {
+  private async valueCell(shape: FileShape, call: ts.CallExpression, receiver: HeldClass, name: string, reading: ReadonlySet<ts.Node>): Promise<{ callee: Callee } | undefined> {
     if (this.cells.length === 0 || await this.assignedBelow(receiver.declaration, name, new Set())) return undefined;
     const seen = new Set<ts.ClassDeclaration>();
     for (let current: HeldClass | undefined = receiver; current !== undefined && !seen.has(current.declaration);) {
@@ -874,7 +887,7 @@ class Reader {
       if (members.length > 0) {
         const property = members[0];
         if (members.length !== 1 || property === undefined || !ts.isPropertyDeclaration(property) || property.initializer === undefined || reading.has(property)) return undefined;
-        return this.cellValue(shape, call, current, unwrapped(property.initializer), new Set(reading).add(property));
+        return this.cellValue(shape, call, current.shape, unwrapped(property.initializer), new Set(reading).add(property));
       }
       const base = baseClassName(current.declaration);
       current = base === undefined ? undefined : await this.classOf(current.shape, base);
@@ -882,9 +895,9 @@ class Reader {
     return undefined;
   }
 
-  private async cellValue(shape: FileShape, call: ts.CallExpression, holder: HeldClass, value: ts.Expression, reading: ReadonlySet<ts.PropertyDeclaration>): Promise<{ callee: Callee } | undefined> {
+  private async cellValue(shape: FileShape, call: ts.CallExpression, holder: FileShape, value: ts.Expression, reading: ReadonlySet<ts.Node>): Promise<{ callee: Callee } | undefined> {
     if (ts.isPropertyAccessExpression(value)) {
-      const target = await this.aliasedClass(holder.shape, value.expression);
+      const target = await this.aliasedClass(holder, value.expression);
       return target === undefined ? undefined : { callee: await this.memberCallee(shape, call, target, value.name.text, reading) };
     }
     if (!ts.isCallExpression(value)) return undefined;
@@ -894,13 +907,43 @@ class Reader {
       const projected = ts.isCallExpression(cell) || ts.isPropertyAccessExpression(cell) ? await this.cellValue(shape, call, holder, cell, reading) : undefined;
       if (projected !== undefined) return projected;
     }
-    const exported = await this.packageExport(holder.shape, factory);
+    const exported = await this.packageExport(holder, factory);
     const run = exported === undefined ? undefined : this.cells.map((cells) => cells.runOf(exported)).find((one) => one !== undefined);
-    if (run === undefined) return undefined;
+    if (run === undefined) return exported === undefined ? this.builtValue(shape, call, holder, value, reading) : undefined;
     if (run.kind === "nothing") return { callee: undefined };
     const callback = value.arguments[run.argument] === undefined ? undefined : unwrapped(value.arguments[run.argument]!);
     if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return undefined;
-    return { callee: calleeOfFunction(holder.shape.source.fileName, callback) };
+    return { callee: calleeOfFunction(holder.source.fileName, callback) };
+  }
+
+  /** What reading the result of a repository function runs: what every value it returns runs, when they all run the same. */
+  private async builtValue(shape: FileShape, call: ts.CallExpression, holder: FileShape, built: ts.CallExpression, reading: ReadonlySet<ts.Node>): Promise<{ callee: Callee } | undefined> {
+    const target = await this.functionCalled(holder, built);
+    if (target === undefined || reading.has(target.declaration)) return undefined;
+    const inside = new Set(reading).add(target.declaration);
+    let agreed: { callee: Callee } | undefined;
+    for (const returned of returnsOf(target.declaration)) {
+      const value = returned === undefined ? undefined : heldValue(returned);
+      if (value === undefined) return undefined;
+      const run = ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? { callee: calleeOfFunction(target.shape.source.fileName, value) } : await this.cellValue(shape, call, target.shape, value, inside);
+      if (run === undefined || (agreed !== undefined && JSON.stringify(calleeKeys(agreed.callee)) !== JSON.stringify(calleeKeys(run.callee)))) return undefined;
+      agreed = run;
+    }
+    return agreed;
+  }
+
+  /** The one function of the repository a call enters, whichever way it is declared. */
+  private async functionCalled(shape: FileShape, call: ts.CallExpression): Promise<{ shape: FileShape; declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression } | undefined> {
+    if (ts.isIdentifier(call.expression)) {
+      const found = scopeOfCall(call).names.has(call.expression.text) ? undefined : await this.callTargetOf(shape, call.expression.text);
+      const declaration = found === undefined ? undefined : ts.isFunctionDeclaration(found.declaration) ? found.declaration : unwrapped(found.declaration);
+      return found !== undefined && declaration !== undefined && isBodied(declaration) ? { shape: found.target, declaration } : undefined;
+    }
+    const callee = await this.factoryCallee(shape, call);
+    if (callee === undefined || "gap" in callee || "candidates" in callee) return undefined;
+    const declaration = callee.body?.parent;
+    const held = this.shapes.get(callee.file);
+    return held !== undefined && declaration !== undefined && isBodied(declaration) ? { shape: held, declaration } : undefined;
   }
 
   /** The class an aliased field's receiver is an instance of: an injected class, or the one the receiver expression names. */
@@ -1019,15 +1062,22 @@ class Reader {
 
   private async request(shape: FileShape, call: ts.CallExpression, pathExpression: ts.Expression | undefined, method: HttpTarget["method"] | undefined, scope = scopeOfCall(call)): Promise<ReadTarget> {
     const read = pathExpression === undefined ? UNDECIDABLE : await this.evaluate(shape, pathExpression, scope);
-    const stated = method === undefined ? {} : { stated: { method } };
-    if (read.status === "undecided") return { ...unresolvedAt(shape, call, read), ...stated };
-    const path = textOf(read);
-    if (path === undefined || method === undefined || !startsSegments(path)) return { ...unresolvedAt(shape, call), ...stated };
+    const path = read.status === "undecided" ? undefined : textOf(read);
+    if (path === undefined || method === undefined || !startsSegments(path)) {
+      const why = read.status === "undecided" ? read : UNDECIDABLE;
+      return { ...unresolvedAt(shape, call, why), ...(method === undefined ? {} : { stated: { method, ...(pathExpression === undefined ? {} : await this.partsOf(pathExpression)) } }) };
+    }
     const own = callUrl(path);
     const base = own.origin === undefined ? await this.baseUrl(shape, call) : undefined;
     if (base?.status === "undecided") return { ...unresolvedAt(shape, call, base), stated: { method, path: namedHoles(own.path) } };
     const url = base === undefined ? own : joinedCallUrl(base.value, path);
     return { target: { status: "complete", value: { method, path: urlText({ ...url, path: namedHoles(url.path) }) }, evidence: [placeOf(shape, call)] } };
+  }
+
+  /** The parts of a URL the snapshot does not decide whole, when the code writes a text among them. */
+  private async partsOf(expression: ts.Expression): Promise<Pick<StatedRequest, "expressions">> {
+    const { url, alternatives = [url] } = readRequestValue(await this.valueOf(expression));
+    return alternatives.some((parts) => parts.some((part) => part.kind === "text")) ? { expressions: alternatives } : {};
   }
 
   /** The base URL the call's options declare: undefined when they declare none. */
@@ -1432,7 +1482,7 @@ class Reader {
     if (inherited === undefined || inherited === "ambiguous") return UNDECIDABLE;
     const overrides = receiver.virtual ? await this.overrides(receiver.declaration, callee.name.text, new Set()) : [];
     if (overrides === undefined) return UNDECIDABLE;
-    const methods = [inherited, ...overrides];
+    const methods = implementing([inherited, ...overrides]);
     let agreed: Read | undefined;
     for (const { shape: held, method } of methods) {
       const visited = `${held.source.fileName}\0method ${method.pos}`;
@@ -1711,6 +1761,18 @@ function constructorWrite(declaration: ts.ClassDeclaration, name: string): ts.Ex
 function calleeOfFunction(file: string, fn: ts.ArrowFunction | ts.FunctionExpression): { key: string; file: string; body: ts.Node } {
   return { key: `${file}\0@${fn.getStart()}`, file, body: fn.body };
 }
+
+const isBodied = (node: ts.Node): node is ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression =>
+  ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+/** The value a returned expression is: itself, or what the constant it names holds. */
+function heldValue(returned: ts.Expression): ts.Expression | undefined {
+  const value = unwrapped(returned);
+  return ts.isIdentifier(value) ? constantValue(value) : value;
+}
+
+/** The declarations a resolved call runs, by key; none when it runs no repository code, and undefined when that is undecided. */
+const calleeKeys = (callee: Callee): readonly string[] | undefined => (callee === undefined ? [] : "gap" in callee ? undefined : "candidates" in callee ? callee.candidates.map(({ key }) => key) : [callee.key]);
 
 /** The one function a function body returns, when its single return states one. */
 function returnedFunction(body: ts.Node | undefined): ts.ArrowFunction | ts.FunctionExpression | undefined {
