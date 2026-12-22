@@ -638,7 +638,9 @@ class Reader {
     clientReceiver: async (file, call) => {
       const shape = this.shapes.get(file);
       if (shape === undefined || !ts.isPropertyAccessExpression(call.expression)) return false;
-      const owner = await this.ownerClass(shape, call.expression.expression);
+      const receiver = call.expression.expression;
+      if (ts.isCallExpression(receiver)) return isAngularHttpClientName(shape, injectedClass(receiver, shape));
+      const owner = await this.ownerClass(shape, receiver);
       return owner !== undefined && isAngularHttpClientName(owner.shape, owner.name);
     },
   };

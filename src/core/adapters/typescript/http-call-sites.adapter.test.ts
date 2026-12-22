@@ -1519,6 +1519,12 @@ test("an abstract declaration stays a candidate while a class the snapshot does 
   assert.deepEqual(await read("", manifest({ name: "shop" })), ["complete"], "an application offers nothing to import");
 });
 
+test("a request sent on the client the call itself injects is a request", async () => {
+  const file = (token: string) => source("injected.ts", ["import { HttpClient } from '@angular/common/http'; import { inject } from '@angular/core'; import { Cache } from './cache'", `export const load = () => inject(${token}).get('/items')`].join("\n"));
+  assert.deepEqual(sites(await reader.of([file("HttpClient")], "repo")), ["GET /items@injected.ts:2"]);
+  assert.deepEqual(sites(await reader.of([file("Cache")], "repo")), []);
+});
+
 test("an abstract declaration stays a candidate in a class that may send a request the snapshot does not recognise", async () => {
   const read = async (base: string) => (await reader.of([source("unstated.ts", ["import { HttpClient } from '@angular/common/http'; import { Cache } from './cache'", `abstract class Base { ${base} abstract root(): string }`, "class Child extends Base { root() { return '/items' } }"].join("\n"))], "repo")).map(({ line, target }) => [line, target.status]);
   assert.deepEqual(await read("abstract http: any; all() { return this.http.get(this.root()) }"), [[2, "unknown"]]);
