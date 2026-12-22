@@ -88,7 +88,10 @@ Recognized when they test the path up to and including the changed segment, or i
 a condition on the value (truthiness, an equality with an absence or a literal, `typeof`, `Array.isArray`) in `@if`,
 `*ngIf`, `if`, `&&`, `?:`; an early `return` or `throw` on the negation in the same block; `??` or `||` directly on the
 changed value with any right side, which replaces the values its test rejects; a destructuring default (`{ x = [] }`),
-which replaces `undefined` only; a `switch` clause on the covered path (see "Change algebra", Guards). Each guard states the test it applies and where the use runs; what a guard rejects is
+which replaces `undefined` only; a `switch` clause on the covered path (see "Change algebra", Guards); the predicate of an
+array's `filter`, `find` or `findLast`, or of the operators `filter`, `first` and `last`, on what it keeps: the conditions
+that hold where it returns the value it keeps by, and what that value tests. A predicate that is not written in place, or
+keeps by more than one `return`, is a test not read. Each guard states the test it applies and where the use runs; what a guard rejects is
 derived by evaluating the test, never listed. A guard on one element (`items[0]`) protects only reads of that same index. A read after
 a write to the guarded path or a prefix of it reads the written value, and one that only a guard outside its closure
 would protect is not decided where the closure runs: both are frontiers. A caller edge the code graph only guesses, or matched by name alone on a value receiver no source proof binds

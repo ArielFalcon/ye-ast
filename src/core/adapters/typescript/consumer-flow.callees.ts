@@ -17,6 +17,8 @@ export interface CallbackParameter {
 export interface MethodRow {
   callback?: { argument: number; parameters: readonly CallbackParameter[] };
   result: MethodResult;
+  /** The result holds only elements the callback returned a truthy value for. */
+  keeps?: true;
 }
 
 const array = (result: MethodResult, callback?: MethodRow["callback"]): MethodRow => ({ result, ...(callback === undefined ? {} : { callback }) });
@@ -32,11 +34,11 @@ const predicate = array("none", iteratee);
 export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow>([
   ["map", array("returns", iteratee)],
   ["flatMap", array("flattened-returns", iteratee)],
-  ["filter", array("same", iteratee)],
+  ["filter", { ...array("same", iteratee), keeps: true }],
   ["sort", array("same", comparator)],
   ["toSorted", array("same", comparator)],
-  ["find", array("element", iteratee)],
-  ["findLast", array("element", iteratee)],
+  ["find", { ...array("element", iteratee), keeps: true }],
+  ["findLast", { ...array("element", iteratee), keeps: true }],
   ["findIndex", predicate],
   ["findLastIndex", predicate],
   ["some", predicate],

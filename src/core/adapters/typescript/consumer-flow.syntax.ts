@@ -53,6 +53,19 @@ export function onlyReturn(fn: FunctionNode): ts.Expression | undefined {
   return returns === 1 && last !== undefined && ts.isReturnStatement(last) ? last.expression : undefined;
 }
 
+/** The value a predicate keeps an element by: its expression body, or the one `return` of its block that does not write `false`. */
+export function keepingReturn(fn: FunctionNode): ts.Expression | undefined {
+  if (fn.body === undefined || !ts.isBlock(fn.body)) return fn.body;
+  const kept: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isFunctionNode(node)) return;
+    if (ts.isReturnStatement(node) && node.expression !== undefined && unwrapped(node.expression).kind !== ts.SyntaxKind.FalseKeyword) kept.push(node.expression);
+    node.forEachChild(visit);
+  };
+  fn.body.forEachChild(visit);
+  return kept.length === 1 ? kept[0] : undefined;
+}
+
 /**
  * How a function receives the argument at `index`: `parameter` is the declared parameter that holds it, `rest` the
  * position of the rest parameter that gathers it among its elements, `hidden` that the function's own `arguments` also

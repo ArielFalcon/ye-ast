@@ -13,6 +13,7 @@ import {
   declaredScope,
   discardsValue,
   isUndeclaredName,
+  keepingReturn,
   enclosingFunction,
   enclosingLoop,
   exits,
@@ -99,7 +100,9 @@ const KEEPING_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 /** The operators that emit what their projection returns, or what a container it returns holds. */
 const PROJECTING_OPERATORS: ReadonlySet<string> = new Set(["map", "switchMap", "mergeMap", "concatMap", "exhaustMap"]);
-const CALLBACK_OPERATORS: ReadonlySet<string> = new Set(["tap", "filter"]);
+const CALLBACK_OPERATORS: ReadonlySet<string> = new Set(["tap", "filter", "first", "last", "takeWhile", "skipWhile"]);
+/** The operators that emit only values their predicate returned a truthy value for. */
+const SELECTING_OPERATORS: ReadonlySet<string> = new Set(["filter", "first", "last"]);
 const ACCESSORS: ReadonlySet<string> = new Set(["value", "json"]);
 
 function translate(guards: readonly Guard[], mappings: readonly PathMapping[]): Guard[] {
@@ -522,7 +525,8 @@ export class Walker {
     if (!isElement(attached.origin[0])) return false;
     const element = this.hopped({ origin: attached.origin.slice(1), hops: attached.hops, guards: translate(attached.guards, [{ from: [ELEMENT], to: [] }]) }, "iterate", call, [{ from: [...(attached.projected ?? []), ELEMENT], to: [] }]);
     const callback = row.callback === undefined ? undefined : call.arguments[row.callback.argument];
-    if (callback !== undefined && row.callback !== undefined) {
+    const kept = row.keeps === true ? this.keptBy(callback, element) : [];
+    if (callback !== undefined && row.callback !== undefined && !this.isTruthTest(callback)) {
       if (isFunctionNode(callback)) this.callbackResults.set(callback, row.result);
       for (const { index, holds } of row.callback.parameters) {
         const held = this.hopped(holds === "element" ? element : attached, "argument", call);
@@ -530,8 +534,8 @@ export class Walker {
         else this.passToCallback(unwrapped(callback), index, call, held);
       }
     }
-    if (row.result === "same") this.read(call, this.hopped(anywhere(attached), "pipe", call));
-    else if (row.result === "element") this.read(call, element);
+    if (row.result === "same") this.read(call, this.hopped(guarded(anywhere(attached), kept, [ELEMENT]), "pipe", call));
+    else if (row.result === "element") this.read(call, guarded(element, kept));
     else if ((row.result === "returns" || row.result === "flattened-returns") && (callback === undefined || !isFunctionNode(callback))) this.frontier(call, "unmodelled-flow", "callback result", attached);
     return true;
   }
@@ -786,11 +790,30 @@ export class Walker {
       if (!KEEPING_OPERATORS.has(name)) return this.frontier(operator, "unmodelled-flow", `operator ${name}`, t);
       if (CALLBACK_OPERATORS.has(name) && ts.isCallExpression(operator)) {
         const [callback] = operator.arguments;
-        if (callback !== undefined && isFunctionNode(callback)) this.bindLambda(callback, 0, t);
-        else if (callback !== undefined) this.passTo(unwrapped(callback), 0, operator, this.hopped(t, "argument", operator));
+        if (callback === undefined || isNullishLiteral(callback)) continue;
+        if (isFunctionNode(callback)) this.bindLambda(callback, 0, t);
+        else if (!this.isTruthTest(callback)) this.passTo(unwrapped(callback), 0, operator, this.hopped(t, "argument", operator));
+        if (SELECTING_OPERATORS.has(name)) t = guarded(t, this.keptBy(callback, t));
       }
     }
     this.read(pipe, t);
+  }
+
+  /** The guards on a value a predicate kept: those that hold where it returns the value it keeps by, and what that value tests; a test not read where no such return over a named parameter is written in place. */
+  private keptBy(predicate: ts.Expression | undefined, t: Trail): Guard[] {
+    if (predicate === undefined) return [];
+    if (this.isTruthTest(predicate)) return [this.tested("condition", [], TRUTHY, true, predicate)];
+    const returned = isFunctionNode(predicate) ? keepingReturn(predicate) : undefined;
+    const parameter = isFunctionNode(predicate) ? predicate.parameters[0]?.name : undefined;
+    if (returned === undefined || parameter === undefined || !ts.isIdentifier(parameter)) return [this.untested("case", t.origin, predicate)];
+    const binding = declaredBinding(parameter, predicate);
+    return [...(this.dominating(returned, { ...t, binding }) ?? []), ...this.conditionGuards(returned, true, binding)];
+  }
+
+  /** The language's `Boolean` as a predicate: it tests the value and reads nothing of it. */
+  private isTruthTest(predicate: ts.Expression): boolean {
+    const test = unwrapped(predicate);
+    return ts.isIdentifier(test) && test.text === "Boolean" && isUndeclaredName(test);
   }
 
   private operatorName(operator: ts.Expression): string | undefined {
@@ -1281,6 +1304,9 @@ const isPosition = (segment: string | undefined): boolean => isElement(segment) 
 
 /** The trail once its array may have moved its elements: the change sits in some element. */
 const anywhere = (t: Trail): Trail => ({ ...t, origin: [ELEMENT, ...t.origin.slice(1)] });
+
+/** The value with guards that hold on the part of it at `prefix`. */
+const guarded = (t: Trail, guards: readonly Guard[], prefix: AccessPath = []): Trail => ({ ...t, guards: [...t.guards, ...guards.map((guard) => ({ ...guard, covers: [...prefix, ...guard.covers] }))] });
 
 const callStep = (call: ts.CallExpression): AccessStep => ({ kind: "call", optional: call.questionDotToken !== undefined });
 

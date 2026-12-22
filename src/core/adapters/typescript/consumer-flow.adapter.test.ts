@@ -1420,3 +1420,27 @@ test("a value given to the component a library creates is what the member of tha
   assert.deepEqual(await ends("this.modals.open(OrderDialog).result.order = order"), [[], ["5 unmodelled-flow:assignment target"]]);
   assert.deepEqual(await ends("if (order.owner) this.dialogs.open(OrderDialog, { context: { order } })"), [[], ["5 unmodelled-flow:guard does not cross a boundary"]]);
 });
+
+test("what a predicate keeps has passed it", async () => {
+  const kept = async (body: string, path = "items[].name") => {
+    const result = await follow([source("a.ts", ["import { filter, first, takeWhile } from 'rxjs'; import { present } from './present'", ...SERVICE("this.http.get('/o')"), `class Page { constructor(private http: HttpClient) {} load() { this.http.get('/o')${body} } }`])], callSite("a.ts", 6, "Page.load"), path);
+    return [guardsOf(result).at(-1)?.join(" & "), frontiers(result)];
+  };
+  const inside = (body: string) => kept(`.subscribe((order) => { ${body} })`);
+  assert.deepEqual(await inside("order.items.filter((item) => item.name != null).map((item) => item.name.first)"), ["condition != null true", []]);
+  assert.deepEqual(await inside("order.items.find((item) => { return !item.name }).name.first"), ["condition truthy false", []]);
+  assert.deepEqual(await inside("order.items.filter((item) => item.id > 1).map((item) => item.name.first)"), ["", []]);
+  assert.deepEqual(await inside("order.items.some((item) => item.name != null); order.items[0].name.first"), ["", []]);
+  assert.deepEqual(await inside("order.items.filter((item) => { if (item.name) return true; return false }).map((item) => item.name.first)"), ["condition truthy true", []]);
+  assert.deepEqual(await inside("order.items.filter((item) => { const id = item.id; if (seen.has(id)) return false; return true }).map((item) => item.name.first)"), ["", []]);
+  assert.deepEqual(await inside("order.items.filter((item) => { if (item.id) return true; return item.name }).map((item) => item.name.first)"), ["case", []]);
+  assert.deepEqual(await inside("order.items.filter(present).map((item) => item.name.first)"), ["case", ["6 unmodelled-sink:present", "6 unmodelled-sink:present"]]);
+  assert.deepEqual(await inside("order.items.filter(Boolean).map((item) => item.name.first)"), ["", []]);
+  assert.deepEqual(await kept(".subscribe((order) => { order.items.filter(Boolean).map((item) => item.name) })", "items[]"), ["condition truthy true", []]);
+
+  assert.deepEqual(await kept(".pipe(filter((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);
+  assert.deepEqual(await kept(".pipe(first((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);
+  assert.deepEqual(await kept(".pipe(filter(Boolean)).subscribe((order) => order.name.first)", "name"), ["", []]);
+  assert.deepEqual(await kept(".pipe(first()).subscribe((order) => order.name.first)", "name"), ["", []]);
+  assert.deepEqual(await kept(".pipe(takeWhile((order) => order.name.first))", "name"), ["", []]);
+});
