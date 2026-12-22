@@ -5,7 +5,7 @@ import { isTypeScriptFile } from "../../domain/languages/typescript.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { installVerdict, LOCKFILE_NAMES, type DeclaredBuildOutput } from "../../domain/shared/build-outputs.ts";
-import type { DeclaredEntry, DeclaredTrees } from "../../ports/declared-tree.port.ts";
+import type { DeclaredEntry, DeclaredTree, DeclaredTrees } from "../../ports/declared-tree.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { Digest } from "../../ports/digest.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -115,6 +115,15 @@ export function createTypeBindings({ trees, digest, shutdown }: { trees: Declare
     }
     return { answer: unused.length > 0 ? { status: "unused", outputs: unused } : { ...answer, outputs: used }, asked: [...asked.values()] };
   };
+  /** The identity under which each asked path was last read and found the same (ADR-0030 decision 8). */
+  const verified = new WeakMap<AskedPath, string>();
+  const stillHolds = (tree: DeclaredTree, asked: AskedPath): boolean => {
+    const identity = tree.identity(asked.path);
+    if (identity !== undefined && verified.get(asked) === identity) return true;
+    if (tagOf(tree.entry(asked.path)) !== asked.found) return false;
+    if (identity !== undefined && tree.identity(asked.path) === identity) verified.set(asked, identity);
+    return true;
+  };
   /** Whether every asked path answers the same. The listing of a directory answers for all the paths it lacks, which are most of what a resolution asks. */
   const unchanged = (outputs: readonly DeclaredBuildOutput[], asked: readonly AskedPath[]): boolean => {
     const opened = outputs.map((output) => trees.open(output));
@@ -128,7 +137,7 @@ export function createTypeBindings({ trees, digest, shutdown }: { trees: Declare
       }
       return listings.get(key)?.has(posix.basename(path).toLowerCase()) === false;
     };
-    return asked.every(({ output, path, found }) => opened[output] !== undefined && ((found === "absent" && path !== "" && stillLacks(output, path)) || tagOf(opened[output].entry(path)) === found));
+    return asked.every((each) => opened[each.output] !== undefined && ((each.found === "absent" && each.path !== "" && stillLacks(each.output, each.path)) || stillHolds(opened[each.output]!, each)));
   };
   return {
     async of(sources, outputs, signal, facts, templates = []) {

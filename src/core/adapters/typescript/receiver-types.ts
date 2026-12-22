@@ -7,7 +7,7 @@ import { createConfinedHost, REPOSITORY_ROOT } from "./confined-compiler-host.ts
 
 /** The compiler reads the snapshot and its own libraries only, with no configuration of the repository and no installed package. */
 const OPTIONS: ts.CompilerOptions = { noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], skipLibCheck: true, experimentalDecorators: true };
-const NO_TREES: DeclaredTrees = { open: () => ({ entry: () => ({ kind: "absent" }) }) };
+const NO_TREES: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: () => ({ kind: "absent" }) }) };
 const UNBOUNDED = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.Instantiable;
 
 export interface ReceiverTypes {

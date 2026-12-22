@@ -38,7 +38,7 @@ function declared(files: Record<string, string>, links: Record<string, DeclaredE
     const names = [...new Set([...Object.keys(files), ...Object.keys(links)].filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length).split("/")[0]!))];
     return names.length === 0 ? { kind: "absent" } : { kind: "directory", path, names: names.toSorted() };
   };
-  return { open: () => ({ entry }) };
+  return { open: () => ({ entry, identity: () => undefined }) };
 }
 
 const DIGEST: Digest = { of: (text) => text };
@@ -204,10 +204,32 @@ test("a kept answer is used only while every declared path it read answers the s
   assert.equal(facts.derivations, 1);
 });
 
+test("a declared file found the same is read again only when its identity is another, or moved while it was read", async () => {
+  const files: Record<string, string> = { ...KIT };
+  const read: string[] = [];
+  let identity = (_path: string): string | undefined => "1";
+  const trees: DeclaredTrees = { open: () => ({ identity: (path) => identity(path), entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
+  const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees }), memo());
+  const readsOf = async () => {
+    read.length = 0;
+    const made = bound(await bindings.of(sources(USE_KIT), [OUTPUT])).bindings.length;
+    return [read.filter((path) => path === "kit/index.d.ts").length, made];
+  };
+  assert.equal((await readsOf())[1], 1);
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [0, 1]]);
+  identity = (path) => (read.includes(path) ? "after" : "before");
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [1, 1]]);
+  identity = () => undefined;
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [1, 1]]);
+  identity = () => "2";
+  files["kit/index.d.ts"] = "export {};";
+  assert.equal((await readsOf())[1], 0);
+});
+
 test("a kept answer is not used once a path the declared directory lacked appears, and the paths one directory lacks are checked by one listing", async () => {
   const files: Record<string, string> = { "kit/package.json": KIT["kit/package.json"] };
   const read: string[] = [];
-  const trees: DeclaredTrees = { open: () => ({ entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
+  const trees: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
   const kept = memo();
   /** Without the directories the derivation listed, only the check of the lacked paths can tell that one appeared. */
   const facts: DerivedFacts = { ...kept, ofInputs: async (slot, inputs, derive) => {
@@ -319,18 +341,18 @@ test("a kept answer is not used once the snapshot's lockfile changed", async () 
 });
 
 test("a declared directory that will not be read is a fault naming each path, never kept, and binds nothing from it", async () => {
-  const unreadable: DeclaredTrees = { open: () => ({ entry: (path) => (path === "" ? declared(KIT).open(OUTPUT).entry(path) : { kind: "unreadable", path: "kit" }) }) };
+  const unreadable: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (path === "" ? declared(KIT).open(OUTPUT).entry(path) : { kind: "unreadable", path: "kit" }) }) };
   const facts = memo();
   const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees: unreadable }), facts);
   const snapshot = sources({ ...USE_KIT, "package-lock.json": lock("2.0.0") });
   for (let ask = 0; ask < 2; ask += 1) assert.deepEqual(await bindings.of(snapshot, [OUTPUT]), { status: "fault", fault: { kind: "unreadable", outputs: [{ kind: "node-modules", at: "", paths: ["kit"] }] } });
   assert.equal(facts.derivations, 2);
-  const root: DeclaredTrees = { open: () => ({ entry: () => ({ kind: "unreadable", path: "" }) }) };
+  const root: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: () => ({ kind: "unreadable", path: "" }) }) };
   assert.deepEqual(await createTypeBindings({ digest: DIGEST, trees: root }).of(sources({ "tsconfig.json": CONFIG, "src/plain.ts": "export const plain = 1;" }), [OUTPUT]), { status: "fault", fault: { kind: "unreadable", outputs: [{ kind: "node-modules", at: "", paths: [""] }] } });
 });
 
 test("the compiler failing while it binds is a fault, not an exception out of the query", async () => {
-  const crashing: DeclaredTrees = { open: () => ({ entry: (path) => (path.startsWith("kit") ? (() => { throw new Error("Debug Failure. False expression."); })() : declared(KIT).open(OUTPUT).entry(path)) }) };
+  const crashing: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (path.startsWith("kit") ? (() => { throw new Error("Debug Failure. False expression."); })() : declared(KIT).open(OUTPUT).entry(path)) }) };
   const answer = await withFacts(createTypeBindings({ digest: DIGEST, trees: crashing }), memo()).of(sources({ ...USE_KIT, "package-lock.json": lock("2.0.0") }), [OUTPUT]);
   assert.equal(answer.status === "fault" && answer.fault.kind, "checker-failed");
 });

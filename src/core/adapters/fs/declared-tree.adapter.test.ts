@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { DeclaredBuildOutput } from "../../domain/shared/build-outputs.ts";
@@ -88,4 +88,29 @@ test("a path the file system refuses to list or read is unreadable at that path"
     },
   }).open(output);
   assert.deepEqual([refusing.entry("kit"), refusing.entry("kit/index.d.ts")], [{ kind: "unreadable", path: "kit" }, { kind: "unreadable", path: "kit/index.d.ts" }]);
+});
+
+test("an entry's identity changes with a same-size write whose time is put back, a replaced file, a new name in a directory and a link that leads to another link of the same file, and with nothing else", async () => {
+  const output = await checkout("", { "checkout/node_modules/kit/index.d.ts": "export const a = 1;", "checkout/node_modules/kit/next.d.ts": "export const a = 1;" }, { "checkout/node_modules/link": "kit" });
+  const kit = join(output.path, "kit");
+  const identityOf = (path: string) => createDeclaredTrees().open(output).identity(path);
+  const changed = async (path: string, change: () => Promise<unknown>): Promise<boolean> => {
+    const before = identityOf(path);
+    assert.ok(before !== undefined && before === identityOf(path), path);
+    await change();
+    return identityOf(path) !== before;
+  };
+  const atOneTime = () => utimes(join(kit, "index.d.ts"), 1, 1);
+  await atOneTime();
+  assert.equal(await changed("kit/index.d.ts", async () => (await writeFile(join(kit, "index.d.ts"), "export const b = 1;"), atOneTime())), true);
+  assert.equal(await changed("kit/index.d.ts", () => writeFile(join(kit, "other.d.ts"), "")), false);
+  assert.equal(await changed("kit", () => writeFile(join(kit, "new.d.ts"), "")), true);
+  assert.equal(await changed("kit/index.d.ts", () => rename(join(kit, "next.d.ts"), join(kit, "index.d.ts"))), true);
+  await mkdir(join(output.path, "twin"));
+  await link(join(kit, "index.d.ts"), join(output.path, "twin", "index.d.ts"));
+  assert.equal(await changed("link/index.d.ts", async () => {
+    await rm(join(output.path, "link"));
+    await symlink("twin", join(output.path, "link"));
+  }), true);
+  assert.deepEqual([identityOf("kit/none.d.ts"), identityOf("../outside")], [undefined, undefined]);
 });

@@ -42,15 +42,21 @@ index, never for the calls the index left without a target.
    A call of a property that holds a library's value stays a step at the property, which states the library code it runs.
 6. A value an assertion or an `any` puts under a type it does not have is outside what types prove, as in ADR-0136.
 7. Two calls of one name in one chain that bind alike are one binding.
-8. A kept answer checks each path a declared directory lacked by one listing of the directory that would hold it.
+8. A kept answer checks each path a declared directory lacked by one listing of the directory that would hold it. A path
+   it holds is read again only when its identity is another than the one it was last found the same under: where its
+   links lead, device, inode, size and nanosecond mtime and ctime, equal before and after that reading. It is the rule,
+   and the residual, of ADR-0030 decision 8.
 
 ## Consequences
 
 - `callers`, `impact` and `importers` read the bindings as before; they gain decisions 7 and 8 and nothing of `runs`.
-- A trace that declares the directory pays the check of the kept answer on each request, as `callers` does.
+- A request that declares the directory pays the check of the kept answer, one status per path instead of one read and
+  digest, and is computed again: `head-reading.ts` keeps no answer over a declared output.
 - `--java-sources` stays refused on a trace.
 
 ## Not decided here
 
 - A property that holds the function a factory returned.
+- Keeping whole answers over a declared output, as for any other request (ADR-0151): the slot would name each output by
+  the digest its check has just found valid, for every kind of output.
 - The same answer for `callers` and `impact`, whose unresolved calls do not ask the checker.

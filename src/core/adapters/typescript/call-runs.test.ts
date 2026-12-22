@@ -15,7 +15,7 @@ export type Tree<T> = { [K in keyof T]: () => T[K] };
 export declare function tree<T>(model: T): Tree<T>;
 `;
 const PACKAGE: Readonly<Record<string, string>> = { "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": KIT };
-const TREES: DeclaredTrees = { open: () => ({ entry: (path) => (PACKAGE[path] !== undefined ? { kind: "file", path, content: PACKAGE[path] } : ["", "kit"].includes(path) ? { kind: "directory", path, names: path === "" ? ["kit"] : ["index.d.ts", "package.json"] } : { kind: "absent" }) }) };
+const TREES: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (PACKAGE[path] !== undefined ? { kind: "file", path, content: PACKAGE[path] } : ["", "kit"].includes(path) ? { kind: "directory", path, names: path === "" ? ["kit"] : ["index.d.ts", "package.json"] } : { kind: "absent" }) }) };
 const config = (options: object = {}) => JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", lib: ["es2022"], module: "ESNext", moduleResolution: "bundler", types: [], ...options }, include: ["."] });
 
 /** What each call of `name` in `src/use.ts` may run: the declarations as `file:line`, and the library code. */
