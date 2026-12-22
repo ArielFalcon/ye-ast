@@ -153,8 +153,8 @@ import type { JavaFile, JavaProject, MethodDecl } from "./java-symbols.ts";
 
 export type OverloadPhase = 1 | 2 | 3;
 export type OverloadSelection =
-  /** Every declaration of the one signature the arguments select, in the order given. */
-  | { kind: "selected"; methods: readonly MethodDecl[]; phase: OverloadPhase }
+  /** Every declaration of the one signature the arguments select, in the order given; `phase` is absent for the only signature given, whose applicability the arguments do not prove. */
+  | { kind: "selected"; methods: readonly MethodDecl[]; phase?: OverloadPhase }
   /** The declarations not proven inapplicable, in the order given; never empty. */
   | { kind: "candidates"; methods: readonly MethodDecl[] }
   /** Every declaration is proven inapplicable in every phase. */
@@ -431,6 +431,8 @@ if exactly one group g is identical -> return selected(g, 1)      // see "Soundn
 
 for phase in 1, 2, 3:
   yes = groups applicable yes;  maybe = groups applicable undecided
+  if maybe is not empty and there is one group, which no unwritten constructor may stand beside
+                        -> return selected(that group)            // see "Soundness", row "Overloads, one signature"
   if maybe is not empty -> return candidates(groups not "no" in every phase)
   if yes is empty       -> continue
   if yes has one group  -> return selected(that group, phase)
@@ -472,6 +474,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | X6, E2 | No repository declaration of the name can run under the type (ADR-0079 decision 5, per declaration), no callable is hidden from the index, and no function value can be the receiver | A library interface that narrows another into a functional interface: ADR-0133 decision 4's stated assumption; a lambda the same source binds to the receiver: RFC-0013 R6's function-value row still makes it a cut, since `settleByName` is not reached and `holdsFunctionValue` is asked first (unit U8 step 4) |
 | Overloads | A member is selected only in the first phase where one is certainly applicable and no other is possibly applicable, and only when certainly most specific | An argument whose type is not proven, a generic parameter, an open hierarchy: all `undecided`, which keeps the candidates |
 | Overloads, identity | A group whose parameter types are the arguments' own types is applicable in phase 1. Any other group applicable in phase 1 takes each argument by subtyping or primitive widening from that same type, so the identical group's parameters are below its parameters at every position and it is the most specific (JLS 15.12.2.5); two groups cannot both be identical, since they would state one signature | An argument whose static type is below the type the owner answers: only a wildcard capture under a declared bound, which `writtenType` answers `undefined` for. A type variable's bound (`bound: true`) is safe: the variable's supertypes are its bound's |
+| Overloads, one signature | Nothing is chosen between: the call compiles, so it names a declaration, and the candidates hold one signature (ADR-0134 decision 8: a call selected before the phases is selected the same way). It is no elimination: with two signatures an undecided one keeps both | A declaration the candidates leave out. A constructor of a record or of an annotated class may stand beside a canonical or generated one, so such a call keeps its candidates; the data-effect reading, whose interface inherits operations it does not list, takes the answer only for a name the vocabulary does not hold |
 
 ### Kept reads (ADR-0116 to ADR-0120)
 

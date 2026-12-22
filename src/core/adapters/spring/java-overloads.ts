@@ -1,10 +1,11 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
-import { namedChildren, readSignature, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature } from "./java-symbols.ts";
+import { namedChildren, readSignature, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
 import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, Subtyping } from "./java-expression-types.types.ts";
 
 export type OverloadPhase = 1 | 2 | 3;
-export type OverloadSelection = { kind: "selected"; methods: readonly MethodDecl[]; phase: OverloadPhase } | { kind: "candidates"; methods: readonly MethodDecl[] } | { kind: "none" };
+/** `phase` is absent for the only signature given, whose applicability the arguments do not prove: a reader whose candidates may leave a declaration out does not take it. */
+export type OverloadSelection = { kind: "selected"; methods: readonly MethodDecl[]; phase?: OverloadPhase } | { kind: "candidates"; methods: readonly MethodDecl[] } | { kind: "none" };
 
 const WIDENS: Record<JavaPrimitive, readonly JavaPrimitive[]> = {
   boolean: [], byte: ["short", "int", "long", "float", "double"], short: ["int", "long", "float", "double"], char: ["int", "long", "float", "double"],
@@ -78,6 +79,12 @@ function applicable(group: Group, args: readonly JavaExpressionType[], phase: Ov
   return verdicts.includes("no") ? "no" : verdicts.includes("undecided") ? "undecided" : "yes";
 }
 
+/** Whether a constructor the sources do not write may stand beside a written one: a record's canonical one (JLS 8.10.4), or one an annotation's processor adds. */
+function mayHaveUnwrittenConstructor(type: TypeDecl): boolean {
+  const modifiers = type.node.namedChildren.find((child) => child?.type === "modifiers");
+  return type.node.type === "record_declaration" || (modifiers?.namedChildren ?? []).some((modifier) => modifier?.type === "annotation" || modifier?.type === "marker_annotation");
+}
+
 export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject): OverloadSelection {
   const argsNode = invocation.childForFieldName("arguments");
   const args = (argsNode === null ? [] : namedChildren(argsNode)).map((arg) => typing.typeOf(arg, file));
@@ -94,6 +101,8 @@ export function selectOverload(candidates: readonly MethodDecl[], invocation: No
   for (const phase of [1, 2, 3] as const) {
     const statuses = groups.map((group) => applicable(group, args, phase, file, typing));
     if (statuses.includes("undecided")) {
+      const [only, other] = groups;
+      if (only !== undefined && other === undefined && (invocation.type === "method_invocation" || !only.methods.some(({ owner }) => mayHaveUnwrittenConstructor(owner)))) return { kind: "selected", methods: only.methods };
       const remaining = candidates.filter((method) => groups.some((g) => g.methods.includes(method) && ([1, 2, 3] as const).some((p) => applicable(g, args, p, file, typing) !== "no")));
       return remaining.length === 0 ? { kind: "none" } : { kind: "candidates", methods: remaining };
     }

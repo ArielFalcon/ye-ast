@@ -134,10 +134,10 @@ test("a static call through the name of a class whose only unread supertypes are
   assert.deepEqual(reached(fact), [`${JAVA}/Codes.java:4 parse`]);
 });
 
-test("a static call with an argument whose type is unproven keeps its cut", async () => {
+test("a static call binds the only signature its class chain declares, whatever its argument's type", async () => {
   const fact = await trace("byStaticUnknown");
-  assert.deepEqual(cuts(fact), [["receiver-unproven", `${JAVA}/Uses.java:36 parse`], ["callee-unknown", `${JAVA}/Uses.java:36 raw.trim`]]);
-  assert.deepEqual(reached(fact), []);
+  assert.deepEqual(reached(fact), [`${JAVA}/Codes.java:4 parse`]);
+  assert.ok(!cuts(fact).some(([reason]) => reason === "receiver-unproven"));
 });
 
 test("a call with an argument on an open hierarchy stays unproven: an unread supertype may declare a more specific overload", async () => {

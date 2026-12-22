@@ -1594,7 +1594,7 @@ test("a trace over a real index lists an implementation below a parameterized su
   const answer = await trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: [{ file: "src/Generic.java", symbol: "GUse.go" }] });
 
   assert.ok(answer.ok && answer.value.status === "partial");
-  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/Generic.java:4 send", "src/Generic.java::GImpl.send", "src/Generic.java::GPort.send", "src/Generic.java::GSub.send"]]);
+  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/Generic.java:1 send", "src/Generic.java::GImpl.send", "src/Generic.java::GSub.send"]]);
 });
 
 test("a trace over a real index keeps a member call a cut when a module exports a value under that name, renamed or re-exported", async () => {

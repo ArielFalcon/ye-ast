@@ -165,13 +165,13 @@ test("an interface a declared generator emits and the sources do not hold leaves
   assert.deepEqual(await select({ ...typed, content: typed.content.replace("implements Api", "implements org.springframework.context.ApplicationListener<Object>") }, "save"), { kind: "unproven" });
 });
 
-test("a call at an unsupported arity, an uncertain varargs call, inaccessible private members and Object methods remain unproven", async () => {
+test("a call no other declaration can take binds a variable-arity member, while an unsupported arity, an inaccessible private member and an Object method remain unproven", async () => {
   const varargs = java("Store.java", ["package app;", "", "public interface Store {", "  void save(String... value);", "  Store find();", "}"]);
   const hidden = java("Plain.java", ["package app;", "", "class Plain {", "  private void save(String value) {}", "}"]);
   const named = java("Plain.java", ["package app;", "", "class Plain {", "  public String toString() { return \"\"; }", "}"]);
 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(\"x\", \"y\")")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), { kind: "unproven", candidates: [place(varargs, 4)] });
+  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), method(varargs, 4));
   assert.deepEqual(await methodAt([hidden, use("plain.save(\"x\")", [], "Plain plain")]), { kind: "unproven" });
   assert.deepEqual(await methodAt([named, use("plain.toString()", [], "Plain plain")], "toString"), { kind: "unproven" });
 });
@@ -516,7 +516,7 @@ test("a call on a repository interface whose every outside parent is the Spring 
   assert.deepEqual(await repositoryCall("orders.save(order)", sources, "save"), { kind: "generated" });
   assert.deepEqual(await repositoryCall("orders.findByCode(text).get()", sources, "findByCode"), { kind: "generated" });
   const wildcard = orders(["import org.springframework.data.jpa.repository.*;"], "extends JpaRepository<Order, Long>", derived);
-  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "unproven", candidates: [place(wildcard[1]!, 4)], open: true });
+  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "generated" });
 });
 
 test("a default method of a repository interface is a child, not a generated member", async () => {
