@@ -404,7 +404,7 @@ function parameterOf(pattern: string, index: number, { method, hierarchy }: Join
   const written = method.parameterTypes[index]!.replace(/(\[\])+$/, "");
   if (name === undefined || method.typeVariables.has(written)) return "may";
   if (!globOf(name.split(/[.$]/).at(-1)!).test(written)) return "no";
-  const settled = hierarchy.signatureOf(method)?.[index];
+  const settled = hierarchy.members.signatureIn(method.owner, method)?.[index];
   if (settled === undefined || "variable" in settled || settled.name.startsWith("context:")) return "may";
   if (settled.dimensions !== dimensions!.length / 2) return "no";
   if (QUALIFIED_PATTERN.test(name) && !globOf(name).test(settled.name)) return "no";

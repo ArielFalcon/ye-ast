@@ -1,7 +1,11 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
-import { namedChildren, readSignature, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature } from "./java-symbols.ts";
-import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, Subtyping } from "./java-expression-types.types.ts";
+import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
+import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature } from "./java-symbols.ts";
+import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, RepositoryJavaType, Subtyping } from "./java-expression-types.types.ts";
+
+/** The type a call searches for its member, with the type arguments the receiver states for it; `bound` when a type variable types the receiver. */
+export type OverloadReceiver = Pick<RepositoryJavaType, "type" | "args"> & { bound?: boolean };
 
 export type OverloadPhase = 1 | 2 | 3;
 export type OverloadSelection = { kind: "selected"; methods: readonly MethodDecl[]; phase: OverloadPhase } | { kind: "candidates"; methods: readonly MethodDecl[] } | { kind: "none" };
@@ -15,18 +19,52 @@ const BOXES: Record<JavaPrimitive, string> = { boolean: "java.lang.Boolean", byt
 type Parameter = { type: JavaType; generic: boolean; variable: boolean; varargs: boolean };
 type Group = { methods: MethodDecl[]; parameters: Parameter[]; signature: Signature | undefined };
 
-function parameters(method: MethodDecl, typing: ExpressionTyping): Parameter[] {
+/**
+ * Whether a use of the receiver's type states what its members' type variables stand for: a generic type without
+ * arguments is raw, or read inside its own declaration. A receiver a type variable types keeps its candidates, since a
+ * reader takes the method a bound selects as unproven (ADR-0166).
+ */
+function statesArguments({ type, args, bound }: OverloadReceiver): boolean {
+  return bound !== true && (args !== undefined || type.typeVariables.size === 0);
+}
+
+/** The type a type variable of the class that declares `method` stands for in the receiver, or none where nothing states it. */
+function typeStatedFor(variable: Node, method: MethodDecl, receiver: OverloadReceiver, members: InheritedMembers, typing: ExpressionTyping): JavaType | undefined {
+  const binding = members.bindingOf(receiver.type, method.owner, variable);
+  if (binding === undefined) return undefined;
+  const stated = "variable" in binding ? receiver.args?.[[...receiver.type.typeVariables].indexOf(binding.variable.namedChildren[0]?.text ?? "")] : typing.writtenType(binding.written, binding.holder.file);
+  return stated === undefined || standsForBound(stated) ? undefined : arrayOf(stated, binding.dimensions);
+}
+
+/** Whether a type argument is a type variable of the call's scope, which its bound stands for: the parameter takes the variable, not the bound. */
+function standsForBound(type: JavaType): boolean {
+  return type.kind === "array" ? standsForBound(type.element) : (type.kind === "repository" || type.kind === "library") && type.bound === true;
+}
+
+function arrayOf(element: JavaType, dimensions: number): JavaType {
+  let type = element;
+  for (let count = dimensions; count > 0; count--) type = { kind: "array", element: type };
+  return type;
+}
+
+function parameters(method: MethodDecl, typing: ExpressionTyping, receiver: OverloadReceiver | undefined, members: InheritedMembers): Parameter[] {
   const list = (method.node.type === "compact_constructor_declaration" ? method.owner.node : method.node).childForFieldName("parameters");
   return (list === null ? [] : namedChildren(list)).map((parameter) => {
     const node = parameter.childForFieldName("type") ?? parameter.namedChildren.find((child) => child !== null && child.type !== "modifiers");
-    const element = node?.type === "array_type" ? node.childForFieldName("element") : node;
-    const variable = element !== null && element !== undefined && typeVariableAround(element) !== undefined;
-    let type: JavaType = node === null || node === undefined ? { kind: "unknown", cause: "declaration-untyped" } : typing.writtenType(node, method.owner.file);
-    const dimensions = parameter.children.filter((child) => child?.type === "dimensions").reduce((sum, child) => sum + (child?.text.match(/\[/g)?.length ?? 0), 0);
     const varargs = parameter.type === "spread_parameter";
-    for (let i = 0; i < dimensions + Number(varargs); i++) type = { kind: "array", element: type };
-    return { type, variable, varargs, generic: node !== null && node !== undefined && (node.type === "generic_type" || node.descendantsOfType("type_arguments").length > 0) };
+    const dimensions = dimensionsOf(parameter) + Number(varargs);
+    if (node === null || node === undefined) return { type: arrayOf({ kind: "unknown", cause: "declaration-untyped" }, dimensions), variable: false, varargs, generic: false };
+    const element = node.type === "array_type" ? node.childForFieldName("element") : node;
+    const variable = element === null ? undefined : typeVariableAround(element);
+    const stated = variable === undefined || receiver === undefined ? undefined : typeStatedFor(variable, method, receiver, members, typing);
+    if (stated !== undefined) return { type: arrayOf(stated, dimensionsOf(node) + dimensions), variable: false, varargs, generic: statesTypeArguments(stated) };
+    return { type: arrayOf(typing.writtenType(node, method.owner.file), dimensions), variable: variable !== undefined, varargs, generic: node.type === "generic_type" || node.descendantsOfType("type_arguments").length > 0 };
   });
+}
+
+function statesTypeArguments(type: JavaType): boolean {
+  if (type.kind === "array") return statesTypeArguments(type.element);
+  return (type.kind === "repository" || type.kind === "library") && type.args !== undefined;
 }
 
 function identical(a: JavaExpressionType, b: JavaType): boolean {
@@ -78,16 +116,22 @@ function applicable(group: Group, args: readonly JavaExpressionType[], phase: Ov
   return verdicts.includes("no") ? "no" : verdicts.includes("undecided") ? "undecided" : "yes";
 }
 
-export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject): OverloadSelection {
+/**
+ * The declaration a call's arguments select among `candidates` (JLS 15.12.2). A class type variable in a parameter is the
+ * type `receiver` states for it, by its own type arguments or by its hierarchy's clauses; without one it stays undecided.
+ */
+export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject, receiver?: OverloadReceiver): OverloadSelection {
+  const members = inheritedMembers(project);
+  const stating = receiver !== undefined && statesArguments(receiver) ? receiver : undefined;
   const argsNode = invocation.childForFieldName("arguments");
   const args = (argsNode === null ? [] : namedChildren(argsNode)).map((arg) => typing.typeOf(arg, file));
   const groups: Group[] = [];
   for (const method of candidates) {
     const declaration = method.node.type === "compact_constructor_declaration" ? { ...method, node: method.owner.node } : method;
-    const signature = readSignature(declaration, project);
+    const signature = members.signatureIn(stating?.type ?? method.owner, declaration);
     const group = signature === undefined ? undefined : groups.find((g) => g.signature !== undefined && sameSignature(signature, g.signature));
     if (group !== undefined) group.methods.push(method);
-    else groups.push({ methods: [method], parameters: parameters(method, typing), signature });
+    else groups.push({ methods: [method], parameters: parameters(method, typing, stating, members), signature });
   }
   const exact = groups.filter((g) => g.parameters.length === args.length && g.parameters.every((p, i) => !p.generic && !p.variable && identical(args[i]!, p.type)));
   if (exact.length === 1) return { kind: "selected", methods: exact[0]!.methods, phase: 1 };

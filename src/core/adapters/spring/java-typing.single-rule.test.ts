@@ -20,6 +20,7 @@ interface Rule {
 const RULES: readonly Rule[] = [
   { concept: "typing a Java expression by node kind", pattern: /"cast_expression"|"ternary_expression"|"array_access"/, owners: ["spring/java-expression-types.ts", "spring/java-function-values.ts", "spring/java-symbols.ts", "spring/java-value-evaluator.ts", "tree-sitter/java-declared-variables.ts", "tree-sitter/java-function-value-calls.ts"], pending: [] },
   { concept: "substituting library member type variables", pattern: /\bparseTypeText\(/, owners: ["spring/java-expression-types.ts", "spring/java-library-type-text.ts"], pending: [] },
+  { concept: "comparing the signatures of two members of a type", pattern: /\bsameSignature\(/, owners: ["spring/java-inherited-members.ts", "spring/java-overloads.ts", "spring/java-symbols.ts"], pending: [] },
   { concept: "typing a call's arguments", pattern: /\breadArgumentSignature\b/, owners: [], pending: [] },
   { concept: "typing a method reference qualifier", pattern: /statedType\(local\)/, owners: ["tree-sitter/java-receiver-bindings.ts"], pending: [] },
 ];

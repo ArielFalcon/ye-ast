@@ -4,7 +4,8 @@
 - Related: [ADR-0132](../adr/0132-one-owner-types-a-java-expression-and-every-reader-of-a-receivers-or-an-arguments-type-asks-it.md),
   [ADR-0133](../adr/0133-a-java-call-on-a-receiver-proven-outside-the-repository-that-no-repository-declaration-can-run-under-is-an-external-call.md),
   [ADR-0134](../adr/0134-a-java-overload-is-selected-by-the-applicability-the-language-defines-and-kept-as-candidates-where-it-is-not-decidable.md)
-  (the decisions this RFC designs); [RFC-0013](0013-trace-and-patterns.md) R5, R6, R8;
+  (the decisions this RFC designs); [ADR-0166](../adr/0166-a-java-override-is-proven-through-the-type-arguments-its-hierarchy-states.md)
+  (a class type variable in a parameter); [RFC-0013](0013-trace-and-patterns.md) R5, R6, R8;
   [RFC-0021](0021-java-value-flow.md), [RFC-0024](0024-receiver-typed-settlement.md),
   [RFC-0031](0031-cut-ledger-and-outcome-control.md), [RFC-0033](0033-declared-classpath.md),
   [RFC-0039](0039-recorded-reads-for-the-java-project.md),
@@ -100,7 +101,7 @@ export type TypeArgument = JavaType | undefined;
 /** `bound`: a type variable's one bound stands for it. `exact`: the value is an instance of exactly this class. */
 export interface RepositoryJavaType { kind: "repository"; type: TypeDecl; args?: readonly TypeArgument[]; bound?: true; exact?: true }
 /** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. */
-export interface LibraryJavaType { kind: "library"; fqn: string; basis: LibraryBasis["basis"] | "named"; args?: readonly TypeArgument[]; exact?: true }
+export interface LibraryJavaType { kind: "library"; fqn: string; basis: LibraryBasis["basis"] | "named"; args?: readonly TypeArgument[]; bound?: true; exact?: true }
 
 export type JavaType =
   | RepositoryJavaType
@@ -161,7 +162,7 @@ export type OverloadSelection =
   | { kind: "none" };
 
 /** `candidates`: the declarations of one name the call's file reaches. `invocation`: a `method_invocation`, an `object_creation_expression` or an `explicit_constructor_invocation`. */
-export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject): OverloadSelection;
+export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject, receiver?: OverloadReceiver): OverloadSelection;
 ```
 
 ### Port changes (agnostic, additive, no schema version)
@@ -392,20 +393,24 @@ return kept
 
 ### Rules: overload selection (ADR-0134)
 
-`selectOverload(candidates, invocation, file, typing, project)`:
+`selectOverload(candidates, invocation, file, typing, project, receiver?)`, `receiver` being the type the call searches
+and the type arguments stated for it:
 
 ```text
 args   = the argument nodes of invocation, comments left out
 types  = args.map(a => typing.typeOf(a, file))                    // a type-name is unknown here
-groups = candidates grouped by stated signature: two declarations are one group when readSignature gives both
-         a signature and sameSignature holds; a declaration with no readable signature is its own group
+groups = candidates grouped by the signature each has as a member of the receiver's type (ADR-0166): two declarations
+         are one group when both have one and sameSignature holds; a declaration with none is its own group
 shape(g)   = the parameters of the group's first declaration: each a written type node, the last marked variable-arity
 arity ok(g, phase): phase 1, 2: parameters.length == args.length and (phase rule) ; phase 3: g is variable-arity and
                     args.length >= parameters.length - 1
 
 verdict(A, P, phase):                                              // one argument type against one parameter type
   if A is unknown or a type-name                                   -> undecided
-  if P is a type variable of the method or of a type around it     -> undecided
+  if P is a type variable of the class that declares the method, and the receiver states what it stands for by a
+     clause of its hierarchy or by its own type argument (ADR-0166)  -> P is that type
+  if P is any other type variable, the receiver is raw, or the argument stated is a wildcard or a type variable of
+     the call's scope                                              -> undecided
   T = typing.writtenType(P), erased (args dropped); generic = P states type arguments
   if T is unknown                                                  -> undecided
   if A, T primitive:   same name -> yes; A widens to T (JLS 5.1.2 table below) -> yes; else no
@@ -472,6 +477,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | X5 | An anonymous class cannot be extended, and its body declares no method of the name, so the member it inherits runs | A member an enclosing type also has: the language searches the anonymous class first, and the rule requires the closure to state the member |
 | X6, E2 | No repository declaration of the name can run under the type (ADR-0079 decision 5, per declaration), no callable is hidden from the index, and no function value can be the receiver | A library interface that narrows another into a functional interface: ADR-0133 decision 4's stated assumption; a lambda the same source binds to the receiver: RFC-0013 R6's function-value row still makes it a cut, since `settleByName` is not reached and `holdsFunctionValue` is asked first (unit U8 step 4) |
 | Overloads | A member is selected only in the first phase where one is certainly applicable and no other is possibly applicable, and only when certainly most specific | An argument whose type is not proven, a generic parameter, an open hierarchy: all `undecided`, which keeps the candidates |
+| Overloads, substituted parameter | The members of a parameterized type take its arguments (JLS 4.5.2), which the clauses or the receiver write | A type variable of the call's scope as the argument, typed by its bound: marked `bound` and undecided |
 | Overloads, identity | A group whose parameter types are the arguments' own types is applicable in phase 1. Any other group applicable in phase 1 takes each argument by subtyping or primitive widening from that same type, so the identical group's parameters are below its parameters at every position and it is the most specific (JLS 15.12.2.5); two groups cannot both be identical, since they would state one signature | An argument whose static type is below the type the owner answers: only a wildcard capture under a declared bound, which `writtenType` answers `undefined` for. A type variable's bound (`bound: true`) is safe: the variable's supertypes are its bound's |
 
 ### Kept reads (ADR-0116 to ADR-0120)

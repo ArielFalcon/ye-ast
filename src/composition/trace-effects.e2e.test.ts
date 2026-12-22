@@ -592,7 +592,7 @@ class Other { void create(String value) {} }
   const result = await trace("src/Flow.java:Flow.run");
   const declarations = result.value.steps.flatMap((step) => [step.file, ...(step.leaves ?? []).map((leaf) => leaf.file)]);
   assert.ok(!declarations.includes("src/right/Right.java"));
-  assert.ok(result.cuts?.some((cut) => cut.at.includes("src/base/Port.java::base.Port.create")));
+  assert.ok(declarations.includes("src/base/Port.java"));
   assert.ok(declarations.includes("src/base/Base.java"));
   assert.equal(result.status, "partial");
   const unknown = await trace("src/Flow.java:Flow.unknown");

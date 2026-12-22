@@ -1578,23 +1578,25 @@ test("a trace over a real index matches a decorated method to its syntax from th
   assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/deco.ts:4 run", "src/deco.ts::Child.run"]]);
 });
 
-test("a trace over a real index lists an implementation below a parameterized supertype the index left unresolved when a lambda may implement the functional owner", async () => {
-  writeFileSync(join(repo, "src", "Generic.java"), [
-    "interface GPort<T> { void send(T x); }",
-    "interface GSub extends GPort<String> { void send(String x); }",
-    "class GImpl implements GSub { public void send(String x) {} }",
-    "class GUse { void go(GPort<String> p) { p.send(\"x\"); } }",
-    "class GLambda { Runnable task = () -> {}; }",
-    "",
-  ].join("\n"));
-  git("add", "-A");
-  git("commit", "-q", "-m", "generic");
-  const { trace } = composeQueries({ scratchRoot });
+test("a trace over a real index runs the implementation below a parameterized supertype the index left unresolved, and lists it when a lambda may implement the functional owner", async () => {
+  const traced = async (task: string) => {
+    writeFileSync(join(repo, "src", "Generic.java"), [
+      "interface GPort<T> { void send(T x); }",
+      "interface GSub extends GPort<String> { void send(String x); }",
+      "class GImpl implements GSub { public void send(String x) {} }",
+      "class GUse { void go(GPort<String> p) { p.send(\"x\"); } }",
+      `class GLambda { Object task = ${task}; }`,
+      "",
+    ].join("\n"));
+    git("add", "-A");
+    git("commit", "-q", "-m", "generic");
+    const answer = await composeQueries({ scratchRoot }).trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: [{ file: "src/Generic.java", symbol: "GUse.go" }] });
+    assert.ok(answer.ok && answer.value.status !== "unknown");
+    return { alternatives: answer.value.value.steps.at(-1)?.alternatives?.map(({ start }) => start), cuts: (answer.value.status === "partial" ? answer.value.cuts : []).map((cut) => [cut.kind, ...cut.at]) };
+  };
 
-  const answer = await trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: [{ file: "src/Generic.java", symbol: "GUse.go" }] });
-
-  assert.ok(answer.ok && answer.value.status === "partial");
-  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, ...cut.at]), [["unresolved-link", "src/Generic.java:4 send", "src/Generic.java::GImpl.send", "src/Generic.java::GPort.send", "src/Generic.java::GSub.send"]]);
+  assert.deepEqual(await traced("(Runnable) () -> {}"), { alternatives: [3], cuts: [] });
+  assert.deepEqual(await traced("java.util.stream.Stream.of(1).map(x -> x)"), { alternatives: undefined, cuts: [["unresolved-link", "src/Generic.java:1 send", "src/Generic.java::GImpl.send", "src/Generic.java::GSub.send"]] });
 });
 
 test("a trace over a real index keeps a member call a cut when a module exports a value under that name, renamed or re-exported", async () => {
