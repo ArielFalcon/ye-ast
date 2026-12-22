@@ -61,14 +61,14 @@ A value is followed only through these steps; anything else it flows into is a f
 | `pipe(...)`: pass-through operators listed as data (`catchError`, `tap`, `filter`, `take`, `first`, `finalize`, `shareReplay`, `takeUntil`, ...) | none |
 | `map(p => e)` where `e` is an access path on `p` or an object literal of access paths | projection or property-wise rename |
 | `map(p => { ... return e })`: each `return` of a block body | as for an expression body |
-| a flattening operator (`switchMap`, `mergeMap`, `concatMap`, `exhaustMap`) | the value is the projection's parameter; what the projection returns, or its inner stream holds, goes on |
-| `forkJoin`, `combineLatest`, `zip` of an array or object literal | each value at its own place (`[1]`, a property), so a destructured name or an index takes its own element only |
+| a flattening operator (`switchMap`, `mergeMap`, `concatMap`, `exhaustMap`) | the value is the projection's parameter; what the stream or promise it returns holds goes on. The call has that one argument (a second one selects another result), and an array the projection returns is taken apart by the operator, so a value whose elements changed goes on only where the code states a stream |
+| `forkJoin`, `combineLatest`, `zip` of an array or object literal | each value at its own place (`[1]`, a property), so a destructured name or an index takes its own element only. The literal is the only argument, and no spread precedes the element. Where the place is no longer told (a method that moves elements or answers other ones, a computed index, a member of a class) the value is lost |
 | `subscribe(p => ...)`, `subscribe({ next: p => ... })`, `await firstValueFrom/lastValueFrom(...)`, `toSignal(...)` | bound to the parameter, variable or signal |
 | `httpResource(...)`; the value a `resource`/`rxResource` `loader`/`stream` returns | the resource's `value()` signal |
 | assignment to a field, a local, or `signal.set(...)`; `e ?? f`, `e \|\| f` with the value on the left | bound to the holder |
-| argument of a call to a function or method declared in the repository, on the class or the nearest of the classes it extends, and on every class below that overrides it unless the call is on `super`; an abstract declaration only stands for the ones that implement it, and an overloaded method runs its implementation. A declaration without a body is a frontier | the parameter at that position; an argument a rest parameter gathers is the element at its place, a spread argument some element of it |
-| the callback of a signal's `update` | bound to its parameter; what it returns is what the signal holds |
-| `x.clone({ ...replacements })` of a library value | the copy: the replacements, and the properties they do not name |
+| argument of a call to a function or method declared in the repository, on the class or the nearest of the classes it extends, and on every class below that overrides it unless the call is on `super`; an abstract declaration only stands for the ones that implement it (see "Classes the snapshot does not name"), and an overloaded method runs its implementation. A declaration without a body is a frontier | the parameter at that position; an argument a rest parameter gathers is the element at its place, a spread argument some element of it |
+| the callback of the `update` of a field or a constant that holds a signal Angular's `signal` or `linkedSignal` made | bound to its parameter; what it returns is what the signal holds. An `update` of any other receiver is a frontier |
+| `x.clone({ ...replacements })` where `x` is built or declared as an `HttpRequest` or `HttpResponse`, or holds the response the call asked for | the copy: the replacements, and the properties they do not name |
 | a property given to a component of the snapshot that a library service creates (`COMPONENTS` in `consumer-flow.callees.ts`): a member of the instance the call hands back, read from the call or a constant (`ref.componentInstance.x = v`), or a property of the option the library assigns to the instance (`open(C, { context: { x } })`) | the member of that component |
 | an argument of the platform's `console`, or of a request the client sends (its body or its options) | none: a use of the changed property (`shown`, `handed-on`), since no code of the repository reads it there |
 | route resolver registered under `resolve: { key }`, when every root router of the repository binds component inputs (`withComponentInputBinding()` passed to `provideRouter(...)` directly or in a spread array of features, or `RouterModule.forRoot(..., { bindToComponentInputs: true })`; routes under `forChild` or lazy loading inherit it). A feature written in the array is in it while every use of its name spreads it or calls `push` or `unshift` on it; one only added later may be there or not | the component input whose public name is `key`; nothing when the component is known to have none: its class extends no other and its decorators name no `inputs` |
@@ -91,7 +91,8 @@ a condition on the value (truthiness, an equality with an absence or a literal, 
 changed value with any right side, which replaces the values its test rejects; a destructuring default (`{ x = [] }`),
 which replaces `undefined` only; a `switch` clause on the covered path (see "Change algebra", Guards); the predicate of an
 array's `filter`, `find` or `findLast`, or of the operators `filter`, `first` and `last`, on what it keeps: the conditions
-that hold where it returns the value it keeps by, and what that value tests. A predicate that is not written in place,
+that hold where it returns the value it keeps by, and what that value tests. An async or generator predicate returns an object
+whatever it computes, so it keeps everything and guards nothing. A predicate that is not written in place,
 or keeps by more than one `return`, is a test not read. A guarded value handed to another function, a member or a
 caller stops there: a change whose every introduced value its guards keep out is decided at the hand-over (`admits`,
 or `review` for a property that is gone), and any other is a lost flow, since what follows does not know the guards.
@@ -701,6 +702,15 @@ list), with its assumed old guarantee and, for a rename, the property's new path
 elements, once. F0 had no MCP, CLI or protocol surface; the family is exposed on every surface by
 [RFC-0023](0023-consequences-surfaces.md) under [ADR-0033](../adr/0033-contract-consequences-as-one-query-family.md),
 as `ye_ast_contract_consequences` ([ADR-0034](../adr/0034-name-contract-consequences-explicitly.md)).
+
+### Classes the snapshot does not name
+
+What a member of a class runs is known only where every class that can extend it is: a base's abstract declaration is left
+out for its implementations, and a method is taken as never declared again, when the class and each class below it is
+extended by classes a module names and by no other. A class expression, a class inside a function and a call that receives
+the class (a mixin) are others, and so is another repository: it can import one that a manifest offers, a named package that
+is not private and states an entry or the peers it expects. Otherwise the abstract declaration stays a candidate without a
+body and the value a method builds is a frontier. A provider that names the class registers it and extends nothing.
 
 ### Requests that cannot be the operation
 
