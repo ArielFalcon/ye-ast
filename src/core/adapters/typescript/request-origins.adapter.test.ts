@@ -338,6 +338,15 @@ test("a call through a wrapper method follows the wrapped call's body with its p
   assert.deepEqual(await origins(10, "Page.three", "kind"), ['"v"@4']);
 });
 
+test("of two requests on one line, each is read at its column", async () => {
+  const line = "  save(vet: Vet) { this.http.post('/v', { id: 1 }).subscribe(() => this.http.post('/w', { id: 2 })) }";
+  const reader = readerOf([source("a.ts", ["class Page {", "  constructor(private http: HttpClient) {}", line, "}"])]);
+  const origins = async (column?: number) => show(await reader.ofBody({ file: "a.ts", line: at(3), symbol: "Page.save", ...(column === undefined ? {} : { column }) }, ["id"]));
+  assert.deepEqual(await origins(line.indexOf("this.http") + 1), ["1@3"]);
+  assert.deepEqual(await origins(line.lastIndexOf("this.http") + 1), ["2@3"]);
+  assert.deepEqual(await origins(), ["frontier untracked@3"]);
+});
+
 test("a chain of wrapper methods is followed through every forwarding call down to the HttpClient body", async () => {
   const chain = ["class Crud {", "  constructor(private http: HttpClient) {}", "  post(url: string, data: any) { return this.put(url, data) }", "  put(url: string, data: any) { return this.http.put(url, { ...data, id: 1 }) }", "}"];
   const lines = [...chain, "class Page {", "  constructor(private crud: Crud) {}", "  one() { this.crud.post('/v', { id: null, name: 'n' }) }", "}"];

@@ -994,6 +994,15 @@ test("each producer call site of a request is judged on its own, with the witnes
   assert.deepEqual(first.value.chain.map((hop) => hop.step), ["http-call"]);
 });
 
+test("two requests written on one line are read each at its own column", async () => {
+  const placedAt = (column: number, id: string) => ({ ...postLink(10), id, from: { ...postLink(10).from, column } });
+  const reader: RequestOriginReader = { ofBody: async ({ column }) => [literalOrigin(column === 5 ? null : "ok", 10)], ofArgument: async () => ({ kind: "omitted" }) };
+
+  const fact = await requestSetup({ links: [placedAt(5, "first"), placedAt(40, "second")], reader }).ask();
+
+  assert.deepEqual(producers(fact).sort(), ["admits@10", "incompatible@10"]);
+});
+
 test("the answer echoes the normalized request hypothesis and the old acceptance it assumes", async () => {
   const { reader } = readerFor({});
 

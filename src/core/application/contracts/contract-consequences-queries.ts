@@ -400,7 +400,7 @@ async function producerOf(session: ConsumerSession, link: Link, hypothesis: Requ
   const repo = from.repo;
   const call: Hop = { step: "http-call", evidence: { path: from.file, line: from.line, via: `basis:${basis}` } };
   const unreadable: Origin = { kind: "frontier", reason: "untracked", detail: "no-origin-reader", at: { path: from.file, line: from.line }, hops: [], conditions: [] };
-  const start: Origin[] = reader === undefined ? [unreadable] : [...(await reader.ofBody({ file: from.file, line: from.line, symbol: from.symbol }, hypothesis.property))];
+  const start: Origin[] = reader === undefined ? [unreadable] : [...(await reader.ofBody({ file: from.file, line: from.line, symbol: from.symbol, ...(from.column === undefined ? {} : { column: from.column }) }, hypothesis.property))];
   const work: OriginStep[] = start.map((origin) => ({ origin, through: [] }));
   const settled: SettledOrigin[] = [];
   for (let index = 0; index < work.length; index++) {
