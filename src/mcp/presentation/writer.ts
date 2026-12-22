@@ -314,8 +314,12 @@ function tierCounts(tiers: readonly number[]): readonly string[] {
   return [...Map.groupBy(tiers, (tier) => tier)].toSorted(([a], [b]) => a - b).map(([tier, ofTier]) => `tier ${tier}: ${ofTier.length}`);
 }
 
+/** The rows of a completeness list by cause, with the places they stopped at where some stopped at more than one. */
 const causeCounts = (rows: readonly Row[]): readonly string[] =>
-  [...Map.groupBy(rows, (row) => plainText(row.label))].map(([label, ofLabel]) => `${ofLabel.length === 1 ? "" : `${ofLabel.length} `}${label}`);
+  [...Map.groupBy(rows, (row) => plainText(row.label))].map(([label, ofLabel]) => {
+    const places = ofLabel.flatMap(({ children = [] }) => children.filter(({ place }) => place?.line !== undefined)).length;
+    return `${ofLabel.length === 1 ? "" : `${ofLabel.length} `}${label}${places > ofLabel.length ? ` at ${places} places` : ""}`;
+  });
 
 function countedCauses(section: Section, beside: readonly Row[], last: Context["last"]): Rendered {
   const counts = beside.length === 0 ? [] : [`${countsOf(beside).join(", ")}${listName(section, last)}`];

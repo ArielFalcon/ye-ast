@@ -156,6 +156,14 @@ test("a dependence placed in a component's template names the template beside it
   assert.ok(renderImpact(fact, "details").includes("via src/archive.api.ts:archive at src/report.page.html 2"), renderImpact(fact, "details"));
 });
 
+test("a use that gives the member its value names the lines that write it after the ones that name it, and a reader names none", () => {
+  const user = (symbol: string, line: number, writes?: readonly number[]) => ({ file: "src/pet.service.ts", symbol, kind: "method", line, endLine: line + 9, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/pet.ts", symbol: "name", lines: [line + 1, line + 2], ...(writes === undefined ? {} : { writes }), basis: "reference" } });
+  const fact = { ...base, status: "complete", cuts: [], value: { ...impact, symbols: [user("rename", 10, [12]), user("label", 30)] } } as unknown as Fact<ImpactValue>;
+  const text = renderImpact(fact, "details");
+  assert.match(text, /rename[^\n]*via src\/pet\.ts:name at 11, 12 \(reference, writes 12\)/, text);
+  assert.match(text, /label[^\n]*via src\/pet\.ts:name at 31, 32 \(reference\)/, text);
+});
+
 function traceFact(cuts: readonly unknown[] = []): Fact<TraceValue> {
   const value: TraceValue = {
     roots: [{ target: "src/order.ts:1-30", steps: [0] }],
