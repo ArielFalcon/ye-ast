@@ -251,7 +251,7 @@ test("a function runs only where the sources call it unless a library may: throu
   assert.equal(await called(svc("implements Outside")), false);
   assert.equal(await called([...svc("implements Own"), "interface Own extends Outside {}"]), false);
   assert.equal(await called(svc("", "@Listen() load() { return 1 }")), false);
-  assert.equal(await called(["@Component({ template: '<b (click)=\"load()\"></b>' })", ...svc()]), false);
+  assert.equal(await called(["import { Component } from '@angular/core'", "@Component({ templateUrl: './a.html' })", ...svc()]), false);
   assert.equal(await called(["import { Injectable } from '@angular/core'", "@Injectable({ providedIn: 'root' })", ...svc()]), true);
   assert.equal(await called(["import { Injectable } from 'elsewhere'", "@Injectable()", ...svc()]), false);
   assert.equal(await called(svc(), "load", ["@Component({ templateUrl: './b.html' }) class Page extends Svc {}"]), false);
