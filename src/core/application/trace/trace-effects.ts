@@ -46,10 +46,9 @@ function holderOf(bodies: readonly Body[], values: readonly SourceSpan[], at: So
  * when a function value of the body stands around it, and a cut when the extraction does not decide its target. A site in
  * the expanded body that B9 places no call at is a cut at the site, never dropped; a site another declaration of the
  * index owns (a nested function the walk did not expand, a sibling on the same line) is not this step's, and one in a
- * source whose function values were not read is a cut, as is a data operation in a function value: `DataEffect` states no
- * mark that it runs later. Where the place cannot be told (no column, or a line on which parsers may count
- * columns apart), a site that some expanded body may own is a cut, never an effect. Sets `effects` and `unsettled` on the
- * steps and returns the cuts.
+ * source whose function values were not read is a cut. Where the place cannot be told (no column, or a line on which
+ * parsers may count columns apart), a site that some expanded body may own is a cut, never an effect. Sets `effects` and
+ * `unsettled` on the steps and returns the cuts.
  */
 export async function placeEffects(roots: readonly WalkedStep[], { store, declarations, heldIn, callsOf, sites, lineOf, functionValuesOf }: TraceEffectsInput): Promise<Cut[]> {
   const expanded = expandedSteps(roots);
@@ -105,10 +104,6 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
       }
       let deferred = !declared && holder.deferred;
       const read = effectOf(site);
-      if (deferred && "effect" in read && read.effect.kind === "data") {
-        markCut(step, cutOfPlaced(placed, site), cuts);
-        continue;
-      }
       const origins = "origins" in placed ? placed.origins : undefined;
       const reached = origins === undefined ? undefined : expandedSteps(step.children.filter((child) => child.at?.line === site.line && child.at.column === placed.column! + 1));
       const producingBodies = new Set<string>();

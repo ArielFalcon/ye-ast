@@ -29,8 +29,8 @@ every function value, and the walk already said it of the calls beside the reque
 1. A place belongs to the innermost declaration around it. When that declaration is one only the syntax states, each body
    around it holds the place too, up to the innermost declaration the index holds (`holdersAt`): a member of a literal is
    a value of the body that builds the literal. A declaration of the index a call can name keeps its own calls.
-2. A call or a request a body holds through a function value is `deferred`: a step, a folded leaf and an effect alike,
-   whether the index recorded the call or only the syntax states it.
+2. A call, a request or a data operation a body holds through a function value is `deferred`: a step, a folded leaf and
+   an effect alike, whether the index recorded the call or only the syntax states it.
 3. A held call nothing binds is a cut at its place, like any other call. One that leaves the repository is not listed as
    an external call of an indexed body, as before: the body does not make it.
 4. A request belongs to the innermost body among its holders that the walk expanded. No vocabulary of callees is read to
@@ -46,7 +46,5 @@ every function value, and the walk already said it of the calls beside the reque
 
 ## Not decided here
 
-- A data operation in a function value keeps its `effect-unplaced` cut: `DataEffect` and the MCP reply schema carry no
-  `deferred` mark, and an unmarked effect would state that it executes. It follows decision 2 once both carry it.
 - A nested function the index holds that a body only returns (`return go`) is not a step: the index records no reference
   for it.

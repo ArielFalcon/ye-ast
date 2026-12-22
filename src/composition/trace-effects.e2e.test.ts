@@ -339,7 +339,7 @@ export class Build {
   }
 });
 
-test("data effects belong to project method bodies, preserve exact ownership and cut an uninvoked function value", async () => {
+test("data effects belong to project method bodies, preserve exact ownership and run later in a function value", async () => {
   commit({
     "src/main/java/shop/Store.java": `package shop;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -365,8 +365,8 @@ class Store {
     ["save", "write", { kind: "entity", name: "shop.Order" }],
   ]);
   const dead = await trace("src/main/java/shop/Store.java:Store.dead");
-  assert.deepEqual(effectsOf(dead.value), []);
-  assert.ok(dead.cuts?.some((cut) => cut.at[0]?.includes("data effect")));
+  assert.deepEqual(dead.value.steps.flatMap((step) => step.effects ?? []), [{ kind: "data", line: 13, column: 39, operation: "update", access: "write", deferred: true }]);
+  assert.equal(dead.cuts?.some((cut) => cut.at[0]?.includes("data effect")) ?? false, false);
 });
 
 test("after a commit changes one file's receiver binding, a warm composition's data effects move as a cold composition's do", async () => {

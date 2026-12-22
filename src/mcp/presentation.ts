@@ -36,8 +36,8 @@ export const messageText = ({ protocol, destination, exchange }: EventTarget): s
 
 /** An effect as one phrase, with its operation, proven target and whether it runs later. */
 export function effectText(effect: TraceEffect): string {
-  if (effect.kind === "data") return `data ${effect.access} ${effect.operation}${effect.target === undefined ? "" : ` ${effect.target.kind} ${effect.target.name}`}`;
   const later = effect.deferred ? " (deferred)" : "";
+  if (effect.kind === "data") return `data ${effect.access} ${effect.operation}${effect.target === undefined ? "" : ` ${effect.target.kind} ${effect.target.name}`}${later}`;
   if (effect.kind === "http") return `http ${effect.target.method} ${effect.target.path}${effect.target.base === undefined ? "" : ` base ${effect.target.base}`}${effect.authority === undefined ? "" : " base-url undecided"}${later}`;
   return `message ${messageText(effect.target)}${later}`;
 }
