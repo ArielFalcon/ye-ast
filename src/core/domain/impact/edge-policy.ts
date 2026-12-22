@@ -223,6 +223,15 @@ export function readsPastRoot(kind: string, names: number): boolean {
   return kind === "calls" && names > 2;
 }
 
+/**
+ * A root as the edge at its site reads it: a qualified type name (`a.b.C`) whose scoping places its declaration at `C`
+ * itself names that declaration as a root spelled alone does. A call's chain ends in a member, never in its root.
+ */
+export function rootOfName(root: RootOrigin | undefined, { kind, name }: { kind: string; name: string }): RootOrigin | undefined {
+  if (root?.status !== "complete" || root.bare === true || kind === "calls" || root.value.kind !== "repository") return root;
+  return root.value.declared?.split(".").at(-1) === name ? { ...root, bare: true } : root;
+}
+
 /** What an edge the graph resolved really reaches: its own target, nothing, or another declaration the source proves. */
 export type EdgeVerdict<D> = { kind: "keep" } | { kind: "drop" } | { kind: "redirect"; to: D };
 

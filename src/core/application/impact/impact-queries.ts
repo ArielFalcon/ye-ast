@@ -66,7 +66,7 @@ import type { DeclaredMemberNamesReader } from "../../ports/declared-member-name
 import type { ReceiverSettlement } from "../../domain/impact/edge-policy.ts";
 import { createConstructions, statedConstructors, type Construction, type ConstructionChoice, type Constructions } from "../navigation/constructions.ts";
 import { createGraphNavigation } from "../navigation/graph-navigation.ts";
-import { edgeKey, followsUnproven, type EdgeTargets, type FollowedEdge, type UnprovenCallInto } from "../navigation/edge-targets.ts";
+import { edgeKey, followsUnproven, settlementOf, type EdgeTargets, type FollowedEdge, type UnprovenCallInto } from "../navigation/edge-targets.ts";
 import type { AttributedCall, ReverseCalls, SettledReference } from "../navigation/reverse-calls.ts";
 import { createQualifiedUses, namesByQualifier, type QualifiedUses } from "../navigation/qualified-uses.ts";
 import { createWrittenUses, type HeldUse, type WrittenUses } from "../navigation/written-uses.ts";
@@ -993,14 +993,17 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
     for (const [index, followed] of judged.entries()) {
       const verdict = verdicts[index]!;
       if (verdict.kind === "keep" && followsUnproven(verdict, followed.target)) {
-        if (verdict.derivation !== undefined) {
-          settled.set(edgeKey(followed.edge), verdict.derivation);
+        const settlement = settlementOf(verdict);
+        if (settlement !== undefined) {
+          settled.set(edgeKey(followed.edge), settlement);
           changed = true;
         }
         continue;
       }
       dropped.add(edgeKey(followed.edge));
       changed = true;
+      /** A call the language binds outside the repository that may still run its index target when it dispatches. */
+      if (verdict.kind === "keep" && verdict.unproven?.dispatch !== undefined) unproven.push({ node: followed.target, followed, reason: "name-only", kept: false });
       if (verdict.kind === "redirect") {
         moveTo(verdict.to, followed);
         if (verdict.derivation !== undefined) settled.set(edgeKey(followed.edge), verdict.derivation);

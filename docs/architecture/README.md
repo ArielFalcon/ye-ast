@@ -180,6 +180,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0167](adr/0167-a-spring-stereotype-on-an-interface-implements-nothing-unless-a-scan-the-sources-configure-reads-it.md) | A Spring stereotype on an interface is no dispatch veto, so a trace follows its implementation; the veto stays where a mapper scan or a scanner the sources configure may implement the interface, or an XML configuration is unread. Amends RFC-0013 R7 | Accepted |
 | [0169](adr/0169-a-constructor-is-depended-on-by-whoever-runs-it.md) | From a reached constructor the walk follows whoever runs it: a construction its number of arguments selects, a subclass constructor that chains to it, a construction of a subclass that writes none, an enum constant; an undecided construction is a cut. Amends 0017 | Accepted |
 | [0170](adr/0170-a-qualified-name-is-a-use-of-the-type-it-names.md) | `X.m()`, `X.VALUE.name()` and `X::m` are uses of the type `X` in a nominal language, read from the sources and bound by the language's scoping; a type entered through a member follows none. Amends 0083 decision 5 | Accepted |
+| [0171](adr/0171-an-index-call-edge-is-resolved-only-where-something-besides-its-name-ties-it-to-its-target.md) | An index call edge is `resolved` where a reading of the sources offers its target too, a `name-match` where only its name does, and none where the receiver's stated type rules the target out; a call on an outside type is a cut. Amends 0089 decision 1 | Accepted |
 
 ## Designs (RFC)
 
