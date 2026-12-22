@@ -1,3 +1,4 @@
+import type { HostBinding } from "../domain/relations/angular-class.ts";
 import type { Relation, SymbolRef } from "../domain/relations/relation.ts";
 import type { Finding } from "../domain/shared/fact.ts";
 
@@ -81,10 +82,19 @@ export interface TemplatePropertyUse {
   writes?: true;
 }
 
+/** An attribute, a property binding or an event binding of an element, on one class whose component or directive the element matches; `writes` when it gives a value. */
+export interface TemplateBindingUse {
+  line: number;
+  column: number;
+  name: string;
+  on: SymbolRef;
+  writes?: true;
+}
+
 /** What each unit's template uses, and in which order: the declarations, in the order they first appear in its text. */
 export interface TemplateUsage {
   relations: readonly Finding<Relation>[];
-  uses: readonly { component: SymbolRef; uses: readonly SymbolRef[] }[];
+  uses: readonly { component: SymbolRef; uses: readonly SymbolRef[]; bindings: readonly TemplateBindingUse[] }[];
 }
 
 /** What one template does through the component's own fields: its member calls, its writes, and the fields it passes on. */
@@ -114,4 +124,6 @@ export interface TemplateUsageReader {
   read(units: readonly TemplateUnit[]): TemplateUsage;
   /** What one template does through the component's own fields; calls in text order. */
   effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): TemplateEffects;
+  /** The properties the bindings of a class to its host element name, as a template of its own would. */
+  hostProperties(path: string, bindings: readonly HostBinding[]): readonly TemplatePropertyUse[];
 }

@@ -44,13 +44,17 @@ async function extractRelations(deps: AngularRelationsDeps, files: readonly Sour
   const { classes, findings, fields, locals, memberUses, externalUses, reassignedUses } = await deps.metadata.read(files, { ...options, templateEffects });
   const { units, findings: unitFindings } = templateUnitsOf(classes, contents);
   const usage = deps.templates.read(units);
-  const usesOf = new Map(usage.uses.map(({ component, uses }) => [classKey(component), uses]));
+  const usesOf = new Map(usage.uses.map((use) => [classKey(use.component), use]));
   const templates = classes.flatMap((candidate): ComponentTemplate[] => {
     if (candidate.kind !== "component") return [];
     const { effects, unreadable, lines } = templateRead(candidate);
-    return [{ component: candidate.ref, ...(lines === undefined ? {} : { lines }), handlers: effects.handlers, eventCalls: effects.eventCalls, ...(effects.properties === undefined ? {} : { properties: effects.properties }), ...(effects.renderHandlers?.length ? { renderHandlers: effects.renderHandlers } : {}), ...(effects.renderCalls?.length ? { renderCalls: effects.renderCalls } : {}), ...(effects.supplies?.length ? { supplies: effects.supplies } : {}), uses: usesOf.get(classKey(candidate.ref)) ?? [], ...(unreadable === undefined ? {} : { unreadable }) }];
+    return [{ component: candidate.ref, ...(lines === undefined ? {} : { lines }), handlers: effects.handlers, eventCalls: effects.eventCalls, ...(effects.properties === undefined ? {} : { properties: effects.properties }), ...(effects.renderHandlers?.length ? { renderHandlers: effects.renderHandlers } : {}), ...(effects.renderCalls?.length ? { renderCalls: effects.renderCalls } : {}), ...(effects.supplies?.length ? { supplies: effects.supplies } : {}), uses: usesOf.get(classKey(candidate.ref))?.uses ?? [], ...(usesOf.get(classKey(candidate.ref))?.bindings.length ? { bindings: usesOf.get(classKey(candidate.ref))!.bindings } : {}), ...(unreadable === undefined ? {} : { unreadable }) }];
   });
-  return { relations: sortFindings([...findings, ...unitFindings, ...usage.relations]), fields, locals, ...(memberUses === undefined ? {} : { memberUses }), ...(externalUses === undefined ? {} : { externalUses }), ...(reassignedUses === undefined ? {} : { reassignedUses }), templates };
+  const hosts = classes.flatMap((candidate) => {
+    const properties = (candidate.kind === "component" || candidate.kind === "directive") && candidate.host !== undefined ? deps.templates.hostProperties(candidate.ref.path, candidate.host) : [];
+    return properties.length === 0 ? [] : [{ component: candidate.ref, properties }];
+  });
+  return { ...(hosts.length === 0 ? {} : { hosts }), relations: sortFindings([...findings, ...unitFindings, ...usage.relations]), fields, locals, ...(memberUses === undefined ? {} : { memberUses }), ...(externalUses === undefined ? {} : { externalUses }), ...(reassignedUses === undefined ? {} : { reassignedUses }), templates };
 }
 
 type TemplateTexts = Pick<ReadonlyMap<string, string>, "get">;

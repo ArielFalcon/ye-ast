@@ -51,4 +51,6 @@ the reader gave the spelling of the callee, and a spelling does not say whether 
 
 - The type of a template local: a `let` takes the context type its directive declares, a reference the element's or the
   directive's, an item the element type of what the loop reads.
+  [ADR-0177](0177-the-members-a-snapshot-names-are-bound-in-the-pass-that-binds-its-calls.md) decides it for the members a
+  template names, not for its calls in a trace.
 - A model member that holds an object with library methods (a `Date`) which a library makes callable, as a form's field.

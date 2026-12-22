@@ -32,7 +32,9 @@ export function memberUsesIn({ members, places }: MemberPlaces): (site: ValueMem
     const reachable = <T extends { file: string }>(found: readonly T[]): readonly T[] => (member.enclosed === true ? found.filter((each) => each.file === file) : found);
     const uses: MemberUse[] = reachable(declared.get(name)!).flatMap(({ index, above, file: at, line, column, writes }) => (!own.has(index) && above.some((each) => own.has(each)) ? [{ file: at, line, column, ...(writes === true ? { writes } : {}) }] : []));
     const open: MemberUse[] = [];
-    for (const place of reachable(named.get(name) ?? [])) {
+    /** A read that calls nothing, on a value nothing types, is no sign of a method. */
+    const read = reachable(named.get(name) ?? []).filter(({ called, of }) => member.method !== true || of !== undefined || called === true);
+    for (const place of read) {
       const { of, mayBe, exact } = place;
       if (of !== undefined ? of.some((each) => (exact === true ? own : answered).has(each)) : false) uses.push(useAt(place));
       else if (of === undefined && (mayBe === undefined || mayBe.some((each) => own.has(each)))) open.push(useAt(place));

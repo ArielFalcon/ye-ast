@@ -152,7 +152,10 @@ test("a member a template names is written as its class would read it, on the va
     ["@if (owner.pet; as pet) { {{ pet.at }} }", "this.owner.pet.at"],
     ["<p *ngIf=\"owner.pet as pet\">{{ pet.at }}</p>", "this.owner.pet.at"],
     ["<p *ngIf=\"owner$ | async as owner\">{{ owner.at }}</p>", undefined],
-    ["<input #pet />{{ pet.at }}", undefined],
+    ["<input type=\"text\" #pet />{{ pet.at }}", "globalThis.document.createElement(\"input\").at"],
+    ["<input appPet #pet />{{ pet.at }}", undefined],
+    ["<app-pet #pet />{{ pet.at }}", undefined],
+    ["<form #pet=\"ngForm\"></form>{{ pet.at }}", undefined],
   ];
   for (const [text, written] of shapes) assert.deepEqual(read(text), [written], text);
 });

@@ -12,7 +12,8 @@ import type { RevisionSources } from "../../ports/revision-sources.port.ts";
 import type { SourceReading } from "../../domain/change/source-tokens.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
-import type { MemberPlaces, TemplateCalls, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
+import type { TemplatePropertyUse } from "../../ports/template-usage.port.ts";
+import type { MemberPlaces, TemplateCalls, TemplateRead, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
@@ -75,10 +76,19 @@ function revivedProofs({ external, bound, localParameters, validOccurrences, thi
 }
 
 /** What the type checker can answer of a component's template: its calls of the component's own methods and of what its members give, and the members it names. */
-function templateCallsOf({ component, lines, renderHandlers = [], handlers, renderCalls = [], eventCalls, supplies = [], properties = [] }: ComponentTemplate): TemplateCalls {
+function templateCallsOf({ component, lines, renderHandlers = [], handlers, renderCalls = [], eventCalls, supplies = [], properties = [], bindings = [] }: ComponentTemplate): TemplateCalls {
   const own = [...renderHandlers, ...handlers].map(({ file, line, column, member }) => ({ file, line, column, callee: `this.${member}` }));
   const others = [...renderCalls, ...eventCalls].flatMap(({ file, line, column, callee }) => (typeof callee === "string" ? [] : [{ file, line, column, callee: callee.written }]));
-  return { component, calls: [...own, ...others], reads: lines === undefined ? [] : properties.map(({ own: _own, ...read }) => ({ file: lines.path, ...read })), supplies };
+  return { component, calls: [...own, ...others], reads: lines === undefined ? [] : [...properties.map((use) => templateReadOf(lines.path, use)), ...bindings.map((use) => ({ file: lines.path, ...use }))], supplies };
+}
+
+function templateReadOf(file: string, { own: _own, ...read }: TemplatePropertyUse): TemplateRead {
+  return { file, ...read };
+}
+
+/** What the type checker reads beside the classes: their templates and the bindings of their host elements. */
+function templatesTyped({ templates = [], hosts = [] }: RelationExtraction): TemplateCalls[] {
+  return [...templates.map(templateCallsOf), ...hosts.map(({ component, properties }) => ({ component, calls: [], reads: properties.map((use) => templateReadOf(component.path, use)), supplies: [] }))];
 }
 
 /** What a declared JDK gave the origins, as its validated identity: each used one's signature digest and release, each unused one's reason (ADR-0143 decision 3). */
@@ -276,7 +286,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     if (!read.ok) return read.fault.kind === "aborted" ? "aborted" : { buildOutputs: unread("inputs-unreadable"), inputsLeftOut: [] };
     let answer;
     try {
-      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts, (await relations()).templates?.map(templateCallsOf));
+      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts, templatesTyped(await relations()));
     } catch (error) {
       if (signal?.aborted) return "aborted";
       throw error;
@@ -412,7 +422,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
       memberPlaces: once(async () => {
         const read = await typed();
         if (read !== "aborted" && read.members !== undefined) return read.members;
-        return deps.typeBindings?.membersOf(tree.sources, ((await relations()).templates ?? []).map(templateCallsOf), request.signal, prepared?.facts) ?? NO_MEMBERS;
+        return deps.typeBindings?.membersOf(tree.sources, templatesTyped(await relations()), request.signal, prepared?.facts) ?? NO_MEMBERS;
       }),
       edgeTargets(typed) {
         const read = origins();

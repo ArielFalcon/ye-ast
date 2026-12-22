@@ -1,3 +1,4 @@
+import type { HostBinding } from "../../domain/relations/angular-class.ts";
 import ts from "typescript";
 import { declarationCounts } from "./syntax-names.ts";
 import type { RawRouteFile } from "./angular-router.extractor.ts";
@@ -28,6 +29,7 @@ export interface RawAngularClass {
   declarations: RawOperand[];
   exports: RawOperand[];
   hostDirectives: RawOperand[];
+  host?: HostBinding[];
 }
 
 /** What an injection asks for: a name, or an expression that is none. */
@@ -198,6 +200,16 @@ export function readAngularMetadataFile(sf: ts.SourceFile, shape: Pick<RawRouteF
     return text === undefined ? { unreadable: true, line: line(expression) } : { text };
   };
 
+  const hostOf = (expression: ts.Expression): HostBinding[] => {
+    const e = unwrapped(expression);
+    return !ts.isObjectLiteralExpression(e) ? [] : e.properties.flatMap((property): HostBinding[] => {
+      if (!ts.isPropertyAssignment(property) || !ts.isStringLiteralLike(property.name)) return [];
+      const text = textOf(property.initializer);
+      const start = sf.getLineAndCharacterOfPosition(unwrapped(property.initializer).getStart(sf) + 1);
+      return text === undefined ? [] : [{ name: property.name.text, text, line: start.line + 1, column: start.character + 1 }];
+    });
+  };
+
   const classOf = (name: ts.Identifier, decorators: Map<string, ts.CallExpression>): void => {
     const [kindName, decorator] = [...decorators].find(([decorated]) => decorated in KINDS) ?? [];
     if (kindName === undefined || decorator === undefined) return;
@@ -216,6 +228,8 @@ export function readAngularMetadataFile(sf: ts.SourceFile, shape: Pick<RawRouteF
       exports: read("exports", operandsOf) ?? [],
       hostDirectives: read("hostDirectives", hostDirectivesOf) ?? [],
     };
+    const host = read("host", hostOf) ?? [];
+    if (host.length > 0) raw.host = host;
     const selector = read("selector", textOrUnreadable);
     if (selector !== undefined) raw.selector = selector;
     const pipeName = read("name", textOrUnreadable);

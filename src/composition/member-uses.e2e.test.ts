@@ -90,7 +90,7 @@ const TS: Record<string, string> = {
     "  constructor(public label: string, private readonly secret: string) { this.size = label.length + secret.length; }",
     "}",
     "export enum Mode { On, Off }",
-    "export class Site { label = \"\"; }",
+    "export class Site { label = \"\"; adopt(): void { this.tidy(); } tidy(): void {} }",
   ].join("\n") + "\n",
   "web/use.ts": [
     "import { Log, Mode, type Sized, type Vet } from \"./model\";",
@@ -107,6 +107,7 @@ const TS: Record<string, string> = {
     "export const draft = { name: \"x\", id: 2 };",
     "export const label = { name: \"x\" };",
     "export function taken(vet: Vet): string { let name; ({ name } = vet); return name; }",
+    "export function flat(): Sized { return { size: 3 }; }",
   ].join("\n") + "\n",
   "web/far.ts": [
     "import { load, tag } from \"far\";",
@@ -114,11 +115,37 @@ const TS: Record<string, string> = {
     "export function loaded(): string { return load<Vet>().name; }",
     "export function tagged(): string { return tag().name; }",
   ].join("\n") + "\n",
+  "web/keys.ts": [
+    "import type { Vet } from \"./model\";",
+    "function prop<T, K extends keyof T>(from: T, key: K): T[K] { return from[key]; }",
+    "export function chosen(vet: Vet, key: \"id\" | \"far\"): unknown { return (vet as Vet & { far: string })[key]; }",
+    "export function anyOf(vet: Vet, key: string, at: number, all: string[]): unknown { return [(vet as never as Record<string, string>)[key], all[at]]; }",
+    "export function keyed(vet: Vet): number { return prop(vet, \"id\") + keyless(); }",
+    "export function keyless(): number { return form.get(\"id\"); }",
+    "declare const form: { get(name: string): number };",
+    "export function shows(page: any): unknown { return page.shown(); }",
+  ].join("\n") + "\n",
+  "web/card.component.ts": [
+    "import { Component, EventEmitter, Input, Output, input, model } from \"@angular/core\";",
+    "@Component({ selector: \"app-card\", standalone: true, template: \"<b>{{ heading }}</b>\", host: { \"(click)\": \"pick(rank)\", \"[class.on]\": \"chosen\", \"class\": \"heading\" } })",
+    "export class CardComponent {",
+    "  @Input() heading = \"\";",
+    "  @Input(\"tone\") shade = \"\";",
+    "  @Output() closed = new EventEmitter<void>();",
+    "  open = model(false);",
+    "  size = input.required<number>({ alias: \"wide\" });",
+    "  chosen = false;",
+    "  rank = 0;",
+    "  pick(rank: number): void { this.rank = rank; }",
+    "}",
+  ].join("\n") + "\n",
+  "web/shell.ts": "import { VetComponent } from \"./vet.component\";\nexport const shell = [VetComponent];\n",
+  "web/lost.component.ts": "import { Component } from \"@angular/core\";\n@Component({ selector: \"app-lost\", standalone: true, templateUrl: \"./lost.component.html\" })\nexport class LostComponent { kept = 1; }\n",
   "kiosk/tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ES2020\", \"moduleResolution\": \"bundler\", \"module\": \"ES2022\" }, \"include\": [\".\"] }\n",
   "kiosk/page.ts": "import { tag } from \"far\";\nexport function shown(): string { return tag().name; }\n",
   "web/vet.component.ts": [
-    "import { Component, computed, inject } from \"@angular/core\"; import { Log, Site } from \"./model\";",
-    "@Component({ selector: \"app-vet\", standalone: true, templateUrl: \"./vet.component.html\" })",
+    "import { Component, computed, inject } from \"@angular/core\"; import { Log, Site } from \"./model\"; import { CardComponent } from \"./card.component\";",
+    "@Component({ selector: \"app-vet\", standalone: true, imports: [CardComponent], templateUrl: \"./vet.component.html\" })",
     "export class VetComponent {",
     "  title = \"\";",
     "  size = 1;",
@@ -128,10 +155,11 @@ const TS: Record<string, string> = {
     "  log = inject(Log);",
     "  text = this.log.label;",
     "  site = new Site();",
-    "  sitesOf(): Site[] { return [this.site]; }",
+    "  sitesOf(): Site[] { this.tidyUp(); return [this.site]; }",
+    "  tidyUp(): void {}",
     "}",
   ].join("\n") + "\n",
-  "web/vet.component.html": "<h1>{{ title }}</h1>\n<input [(ngModel)]=\"title\" />\n<p *ngFor=\"let size of sizes\">{{ size }}</p>\n<b (click)=\"save()\">{{ vet?.label }}</b>\n<i>{{ site?.label }}</i>\n<i>{{ log.label }}</i>\n@for (each of sitesOf(); track each) { <i>{{ each.label }}</i> }\n",
+  "web/vet.component.html": "<h1>{{ title }}</h1>\n<input [(ngModel)]=\"title\" />\n<p *ngFor=\"let size of sizes\">{{ size }}</p>\n<b (click)=\"save()\">{{ vet?.label }}</b>\n<i>{{ site?.label }}</i>\n<i>{{ log.label }}{{ (vets | first).label }}</i>\n@for (each of sitesOf(); track each) { <i>{{ each.label }}</i> }\n<app-card [heading]=\"title\" tone=\"red\" [wide]=\"size\" [(open)]=\"size\" rank=\"3\" (closed)=\"save()\" />\n<b (click)=\"vet.adopt()\"></b>\n<i>{{ vet.adopt }}</i>\n",
 };
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" };
@@ -224,32 +252,68 @@ test("a node_modules its lockfile contradicts types nothing: the places stay ope
 });
 
 test("a template reads a member of the type its component gives the value, and nothing of another type's", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Site.label"), { status: "partial", users: ["VetComponent vet.component.html:5,7"], open: ["vet.component.html:4 label"] });
+  assert.deepEqual(await usersOf("web/model.ts", "Site.label"), { status: "partial", users: ["VetComponent vet.component.html:5,7"], open: ["vet.component.html:4 label", "vet.component.html:6 label"] });
 });
 
 test("a property is read through the interface its class implements, and the property of the class answers to the interface's", async () => {
   assert.deepEqual((await usersOf("web/model.ts", "Log.size")).users, ["constructor model.ts:5=", "measure use.ts:9"]);
-  assert.deepEqual((await usersOf("web/model.ts", "Sized.size")).users, ["measure use.ts:9", "size model.ts:4="]);
+  assert.deepEqual((await usersOf("web/model.ts", "Sized.size")).users, ["flat use.ts:15=", "measure use.ts:9", "size model.ts:4="]);
 });
 
 test("a parameter property is used in its constructor and through the class, and only the class can name a private one", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Log.label"), { status: "partial", users: ["VetComponent vet.component.html:6", "constructor model.ts:5", "labelled use.ts:10", "text vet.component.ts:10"], open: ["vet.component.html:4 label"] }, "a field is typed by what it is injected with");
+  assert.deepEqual(await usersOf("web/model.ts", "Log.label"), { status: "partial", users: ["VetComponent vet.component.html:6", "constructor model.ts:5", "labelled use.ts:10", "text vet.component.ts:10"], open: ["vet.component.html:4 label", "vet.component.html:6 label"] }, "a field is typed by what it is injected with");
   const secret = await usersOf("web/model.ts", "Log.secret");
   assert.deepEqual([secret.users, secret.open.filter((place) => place.endsWith(" secret"))], [["constructor model.ts:5"], []]);
 });
 
 test("a component's template uses the property it names, never a variable of its own", async () => {
-  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.title")).users, ["VetComponent vet.component.html:1,2="]);
-  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.size")).users, ["shown vet.component.ts:6"]);
+  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.title")).users, ["VetComponent vet.component.html:1,2=,8"]);
+  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.size")).users, ["VetComponent vet.component.html:8=", "shown vet.component.ts:6"]);
+});
+
+test("a template that binds an input or an output of a component uses it, by its name or its alias, and an attribute of another name uses nothing", async () => {
+  const usersOfCard = async (member: string) => (await usersOf("web/card.component.ts", `CardComponent.${member}`)).users;
+  assert.deepEqual(await usersOfCard("heading"), ["CardComponent card.component.ts:2", "VetComponent vet.component.html:8="]);
+  assert.deepEqual([await usersOfCard("shade"), await usersOfCard("size"), await usersOfCard("open")], [["VetComponent vet.component.html:8="], ["VetComponent vet.component.html:8="], ["VetComponent vet.component.html:8="]]);
+  assert.deepEqual(await usersOfCard("closed"), ["VetComponent vet.component.html:8"]);
+});
+
+test("a binding of a component to its host element uses the members its expression names", async () => {
+  assert.deepEqual((await usersOf("web/card.component.ts", "CardComponent.chosen")).users, ["CardComponent card.component.ts:2"]);
+  assert.deepEqual((await usersOf("web/card.component.ts", "CardComponent.rank")).users, ["CardComponent card.component.ts:2", "pick card.component.ts:11="]);
+});
+
+test("a method a template calls on a value nothing types is a cut at the method, and a read that calls nothing is not", async () => {
+  assert.deepEqual(await usersOf("web/model.ts", "Site.adopt"), { status: "partial", users: [], open: ["vet.component.html:9 adopt"] });
+  assert.deepEqual(await usersOf("web/model.ts", "Site.tidy"), { status: "partial", users: ["adopt model.ts:8"], open: ["vet.component.html:9 adopt"] }, "at the method a walk passes too");
+});
+
+test("a key that may name the member is a cut: a computed one its type allows, and a string given as the key of a type", async () => {
+  const { users, open } = await usersOf("web/model.ts", "Vet.id");
+  assert.deepEqual([users.filter((user) => user.includes("keys.ts")), open.filter((place) => place.startsWith("keys.ts"))], [[], ["keys.ts:3 id", "keys.ts:5 id"]]);
 });
 
 test("a property whose initializer calls with a function is read where it is named, not only where it is called", async () => {
-  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.shown")).users, ["wide vet.component.ts:7"]);
+  const shown = await usersOf("web/vet.component.ts", "VetComponent.shown");
+  assert.deepEqual([shown.users, shown.open.filter((place) => place.endsWith(" shown"))], [["shows keys.ts:8", "wide vet.component.ts:7"], []], "a class's call on an untyped value is the call binder's");
 });
 
-test("a method the component's own template runs is shown with the template's lines, on the class that holds it", async () => {
-  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [{ file: "web/vet.component.ts", symbol: "VetComponent.save" }] });
+test("a template that cannot be read may name any member of its component", async () => {
+  assert.deepEqual(await usersOf("web/lost.component.ts", "LostComponent.kept"), { status: "partial", users: [], open: ["lost.component.ts:2 source-unreadable", "lost.component.ts:2 kept"] });
+});
+
+async function reachedFrom(method: string) {
+  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [{ file: "web/vet.component.ts", symbol: `VetComponent.${method}` }] });
   assert.ok(result.ok && result.value.status !== "unknown");
-  const holder = result.value.value.symbols.find(({ symbol }) => symbol === "VetComponent");
-  assert.deepEqual([holder?.depth, holder?.via?.resource, holder?.via?.lines, holder?.via?.basis], [0, "web/vet.component.html", [4], "call"]);
+  return new Map(result.value.value.symbols.map(({ symbol, via }) => [symbol, via]));
+}
+
+test("a method a request names is shown with the lines of its component's template that run it, on the class that holds it", async () => {
+  const via = (await reachedFrom("save")).get("VetComponent");
+  assert.deepEqual([via?.symbol, via?.resource, via?.lines, via?.basis, via?.derivation], ["save", "web/vet.component.html", [4, 8], "call", "proven"]);
+});
+
+test("a component whose template runs a method of its own that a walk only passes stays the type that holds it, and opens nothing", async () => {
+  const reached = await reachedFrom("tidyUp");
+  assert.deepEqual([reached.get("VetComponent")?.basis, reached.has("sitesOf"), reached.has("shell")], ["contains", true, false]);
 });

@@ -4,13 +4,14 @@ import { joinsFact } from "../../domain/shared/code-node.ts";
 import type { CodeGraphReader, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { ImportOrigins, MemberUse } from "../../ports/import-origins.port.ts";
 import type { MemberPlaces } from "../../ports/type-bindings.port.ts";
-import type { ComponentTemplate } from "../relations/relation-extractor.ts";
+import type { ComponentTemplate, RelationExtraction } from "../relations/relation-extractor.ts";
 import type { CallBinder } from "./call-binder.ts";
 import type { GraphNavigation } from "./graph-navigation.ts";
 import { innermost, type HeldUse } from "./written-uses.ts";
 
-/** A place that uses a member, held by the declaration that writes it; `resource` when that is a component and the place its template. */
+/** A place that uses a member, held by the declaration that writes it; `resource` when that is a component and the place its template, `typed` when only the type of what a template calls it on says so. */
 export interface HeldMemberUse extends HeldUse {
+  typed?: true;
   calls?: true;
   writes?: true;
   resource?: string;
@@ -40,11 +41,14 @@ export interface MemberUsesDeps {
   binder?: Pick<CallBinder, "fieldOf" | "declares"> | undefined;
   origins: Pick<ImportOrigins, "memberUses">;
   places: () => Promise<MemberPlaces>;
-  /** The templates of the repository's components. */
+  /** The templates of the repository's components, and the bindings of their host elements. */
   templates: readonly ComponentTemplate[];
+  hosts?: RelationExtraction["hosts"] | undefined;
+  /** Whether a request names the member. The component whose template names a method of its own holds it already (ADR-0017), so only an answer about that method says where. */
+  isNamed: (node: GraphSymbol) => boolean;
 }
 
-export function createMemberUses({ store, navigation, binder, origins, places, templates }: MemberUsesDeps): MemberUsesReader {
+export function createMemberUses({ store, navigation, binder, origins, places, templates, hosts = [], isNamed }: MemberUsesDeps): MemberUsesReader {
   const holders: readonly string[] = EDGE_POLICY.memberUses.from;
   const symbols = new Map<string, readonly GraphSymbol[]>();
   const symbolsIn = (file: string): readonly GraphSymbol[] => {
@@ -83,7 +87,7 @@ export function createMemberUses({ store, navigation, binder, origins, places, t
       const held = new Map<GraphNodeId, readonly HeldMemberUse[]>();
       const unsettled: Omit<HeldUse, "from">[] = [];
       const beside: HeldMemberUse[] = [];
-      const rendered = new Set(templates.flatMap(({ properties = [] }) => properties.map(({ name }) => name)));
+      const rendered = new Set([...templates, ...hosts].flatMap(({ properties = [] }) => properties.map(({ name }) => name)));
       const asked = members.filter((node) => isValueMember(node) || (node.kind === "method" && hasTyping(node.file, "structural")));
       const sites = asked.map(({ file, startLine, endLine, name }) => ({ file, startLine, endLine, name, ...(rendered.has(name) ? { rendered: true as const } : {}) }));
       const answers = asked.length === 0 ? [] : (await origins.memberUses?.(sites, places, signal)) ?? [];
@@ -97,10 +101,14 @@ export function createMemberUses({ store, navigation, binder, origins, places, t
         /** The binder of the calls owns what a class does with a member the index holds as a method: a call of it, and a write that may replace what it runs (ADR-0108). */
         const isRead = ({ called, component }: MemberUse): boolean => holdsValue || component !== undefined || called !== true;
         const open = await Promise.all(answer.open.filter((use) => isRead(use) && (holdsValue || use.component !== undefined || use.writes !== true)).map(async (use) => ({ use, verdict: await settledThrough(node, holderOf(use), use.through) })));
+        const own = holdsValue ? [] : classesOf(node);
         const uses = [...answer.uses.filter(isRead), ...open.filter(({ verdict }) => verdict === "ours").map(({ use }) => use)].flatMap((use): HeldMemberUse[] => {
           const from = holderOf(use);
           if (from === undefined) return [];
-          return [{ node, from, file: use.file, line: use.line, name: node.name, ...(use.called === true && !holdsValue ? { calls: true as const } : {}), ...(use.writes === true ? { writes: true as const } : {}), ...(use.file === from.file ? {} : { resource: use.file }) }];
+          const calls = use.called === true && !holdsValue;
+          const isOwn = !holdsValue && use.component !== undefined && own.some(({ id }) => id === from.id);
+          if (isOwn && !isNamed(node)) return [];
+          return [{ node, from, file: use.file, line: use.line, name: node.name, ...(calls ? { calls } : {}), ...(calls && !isOwn ? { typed: true as const } : {}), ...(use.writes === true ? { writes: true as const } : {}), ...(use.file === from.file ? {} : { resource: use.file }) }];
         });
         if (holdsValue) held.set(node.id, uses);
         else beside.push(...uses);

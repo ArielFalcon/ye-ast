@@ -33,8 +33,34 @@ was left out in silence.
    never loads the member's file: such a value may come from anywhere. An object nothing gives a type is open to the
    members of the interfaces and type literals it would fit.
 4. **A member a template names is typed as its class would read it**, after the template's calls and by the same text. A
-   name the template holds stands for its value: the item of a loop, what an `@let` states, what a condition is read `as`.
-   A read no class could write (a pipe's result, a reference, `$event`) is typed by nothing.
+   name the template holds stands for its value: the item of a loop, what an `@let` states, what a condition is read `as`,
+   and the element a reference names when no component can stand at it. A read no class could write (a pipe's result,
+   `$event`, a reference to a component) is typed by nothing.
+5. **One rule for a name written on a value nothing types**, in a class, a template of its own file or inline, or a
+   binding of the host element: it is one place of the one `hidden-caller` cut at the member. It holds for a method too,
+   at every method a walk of `callers` or `impact` passes, where a call is written: a read that calls nothing is no sign
+   of a method. The call binder still owns the calls a class writes.
+6. **A template that binds an input or an output of a component or a directive uses that member**, by its name or its
+   alias, and gives it a value where it binds an input. An attribute that names neither uses nothing.
+7. **A template call that only the type of its receiver names is a `typed` dependence**, and `proven` where the relations
+   prove it. A member some code may replace is still called there.
+8. **A key that may name the member is a cut**: a computed key, for the members of the receiver's type its own type
+   allows, and a string given to a parameter declared as `keyof` a type.
+
+What each other place that spells a member's name gives:
+
+| Place | Answer |
+|---|---|
+| `value["name"]`, in a class or a template | as `value.name` |
+| `value[key]` on a typed value | a cut at each member `key` may name (8); none for a number |
+| `value[key]` on a value nothing types | nothing: no name is written |
+| `pick(value, "name")` with a `keyof` parameter | a cut (8) |
+| `form.get("name")`, `params.get("id")`: a string parameter | nothing: the string is a key of the library's object |
+| `JSON.parse(text).name`, a value read from a `.json` file | a cut: the value is `any` |
+| `@let`, `@for`, `*ngFor`, `@if … as`, `*ngIf … as` | typed by the value it stands for (4) |
+| the keys of an object nothing types | a cut at the members of the types it would fit (3) |
+| the keys of an object a template writes | nothing |
+| a `@HostListener` or a `@HostBinding` | nothing: it decorates the member and names no other |
 
 ## Alternatives considered
 
@@ -49,4 +75,8 @@ was left out in silence.
 
 - The first question about a member at a snapshot pays the pass; the ones after it read what was kept. An edit of a live
   tree is a new snapshot.
+- `callers` and `impact` of a method reach every component whose template calls it on a value of its class, where they
+  named none. A component that runs a method of its own holds it already
+  ([ADR-0017](0017-owner-of-a-member-expands-only-whole-type-edges.md)): only an answer about that method shows the
+  template's lines.
 - Installed packages make an answer more complete, never different in kind: without them the same places are cuts.

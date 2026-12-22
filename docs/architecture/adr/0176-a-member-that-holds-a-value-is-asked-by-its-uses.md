@@ -37,7 +37,8 @@ nobody.
      gives it the type. A read through a type the member's class extends or implements is a use of the member, and a
      property below that redeclares it is a use of the one above. A field of `this` the compiler cannot type is read by the
      class it is injected with.
-   - **An Angular template**: a name it reads on its component is the component's member, never a template variable.
+   - **An Angular template**: what it names is bound as its component's class would bind it (ADR-0177), never as a variable
+     of the template.
 3. **An unproven receiver is a cut, never a caller.** All such places are one `hidden-caller` cut at the member. The name
    of a private member is read in its own file only.
 4. **A use says whether it writes.** `via.writes` holds the lines of `via.lines` that give the member its value.

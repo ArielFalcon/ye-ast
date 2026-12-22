@@ -119,9 +119,6 @@ for (const [control, component] of [
   ["a top-level @let shadows the field", "LetPage"],
   ["an @for variable shadows the field", "ForPage"],
   ["a template reference shadows the field", "RefPage"],
-  ["a field constructed with new is no injection", "NewPage"],
-  ["the template assigns the field", "WritePage"],
-  ["the class deletes the field", "ClassWritePage"],
 ] as const) {
   test(`no reach is claimed when ${control}`, async () => {
     const value = await callersOf("src/app/archive.api.ts", "archive");
@@ -129,6 +126,11 @@ for (const [control, component] of [
     assert.ok(!callerNames(value).includes(component), JSON.stringify(value.symbols));
   });
 }
+
+test("a template call through a field of the class's type reaches the component, however the field gets its value", async () => {
+  const value = await callersOf("src/app/archive.api.ts", "archive");
+  assert.deepEqual(["NewPage", "WritePage", "ClassWritePage"].map((component) => value.symbols.find(({ symbol }) => symbol === component)?.via?.derivation), ["typed", "typed", "typed"], JSON.stringify(value.symbols));
+});
 
 test("a template call of a callable property of the receiver reaches the component at that property", async () => {
   const value = await callersOf("src/app/callable.api.ts", "archive");

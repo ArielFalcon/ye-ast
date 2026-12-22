@@ -18,6 +18,8 @@ export interface OwnedSource {
 export interface MemberPlacesReading {
   /** `loaded`: every source of the repository the program of `sources` holds. */
   read(checker: ts.TypeChecker, sources: readonly OwnedSource[], loaded: readonly ts.SourceFile[]): void;
+  /** A place of a template that binds an input or an output of `symbol`, a class of `tree`, by its name or its alias; a name of neither is an attribute of the element. */
+  bound(checker: ts.TypeChecker, tree: ts.SourceFile, symbol: string, component: SymbolRef, read: TemplateRead): void;
   /** A place of a template no class could write. */
   untyped(component: SymbolRef, read: TemplateRead): void;
   all(): MemberPlaces;
@@ -45,7 +47,9 @@ export function createMemberPlaces(fileOf: (file: ts.SourceFile) => string | und
     const of = typeof denoted === "object" ? keysOf(denoted.of) : undefined;
     const candidates = keysOf(mayBe);
     if (of?.length === 0 || (denoted === undefined && candidates.length === 0)) return;
-    places.set(`${place.file}\0${place.line}\0${place.column}\0${place.component?.path ?? ""}\0${place.component?.symbol ?? ""}`, { ...place, ...(of === undefined ? {} : { of }), ...(typeof denoted === "object" && denoted.exact === true ? { exact: true as const } : {}), ...(denoted === undefined ? { mayBe: candidates } : {}) });
+    const key = [place.file, place.line, place.column, place.name, place.component?.path, place.component?.symbol, place.component === undefined ? "" : of?.join()].join("\0");
+    /** A two-way binding names its member twice at one place, once to give it a value. */
+    places.set(key, { ...places.get(key), ...place, ...(of === undefined ? {} : { of }), ...(typeof denoted === "object" && denoted.exact === true ? { exact: true as const } : {}), ...(denoted === undefined ? { mayBe: candidates } : {}) });
   };
 
   return {
@@ -58,12 +62,13 @@ export function createMemberPlaces(fileOf: (file: ts.SourceFile) => string | und
             if (declaration !== undefined) {
               const symbol = ts.isParameter(declaration) ? checker.getSymbolsOfParameterPropertyDeclaration(declaration, node.text).find(({ flags }) => (flags & ts.SymbolFlags.Property) !== 0) : checker.getSymbolAtLocation(node);
               const enclosed = ts.isPrivateIdentifier(node) || (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Private) !== 0;
-              members.set(keyOf(declaration)!, { ...at(tree, node), name: node.text, same: keysOf(symbol?.declarations ?? []), above: keysOf(membersAbove(checker, holderOf(declaration), node.text)), ...(enclosed ? { enclosed } : {}), ...(givesValue(node) ? { writes: true as const } : {}) });
+              members.set(keyOf(declaration)!, { ...at(tree, node), name: node.text, same: keysOf(symbol?.declarations ?? []), above: keysOf(membersAbove(checker, holderOf(declaration), node.text)), ...(enclosed ? { enclosed } : {}), ...(isMethod(declaration) ? { method: true as const } : {}), ...(givesValue(node) ? { writes: true as const } : {}) });
             } else {
               const denoted = denotedAt(checker, node);
               if (typeof denoted !== "object" || !denoted.of.every(isMethod)) hold({ ...at(tree, node), name: node.text, ...usedAs(node), ...(denoted === "open" ? throughField(node) : {}) }, denoted, denoted === undefined ? shapes.members(node) : []);
             }
           }
+          if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression)) for (const property of keyedBy(checker, node)) hold({ ...at(tree, node.argumentExpression), name: property.name, ...usedAt(node) }, undefined, property.declarations ?? []);
           ts.forEachChild(node, visit);
         };
         for (const statement of own) visit(statement);
@@ -74,6 +79,12 @@ export function createMemberPlaces(fileOf: (file: ts.SourceFile) => string | und
           hold({ ...place, component, ...(denoted === "open" && name !== undefined ? throughField(name) : {}) }, denoted);
         }
       }
+    },
+    bound(checker, tree, symbol, component, { on: _on, written: _written, ...place }) {
+      const holder = tree.statements.filter(ts.isClassDeclaration).find(({ name }) => name?.text === symbol);
+      if (holder === undefined) return;
+      const properties = checker.getTypeAtLocation(holder).getProperties().filter((property) => (property.declarations ?? []).some((declaration) => bindingNames(checker, declaration).includes(place.name)));
+      for (const property of properties) hold({ ...place, name: property.name, component }, { of: property.declarations ?? [] });
     },
     untyped(component, { written: _written, ...place }) {
       hold({ ...place, component }, "open");
@@ -149,8 +160,30 @@ function denotedAt(checker: ts.TypeChecker, name: Named): Denoted {
     const given = context === undefined ? undefined : onType(context);
     return typeof given === "object" ? { ...given, exact: true } : given;
   }
+  if (ts.isStringLiteralLike(name) && isKeyArgument(checker, name)) return "open";
   if (ts.isStringLiteralLike(name)) return ts.isLiteralTypeNode(parent) && ts.isIndexedAccessTypeNode(parent.parent) && parent.parent.indexType === parent ? onType(checker.getTypeFromTypeNode(parent.parent.objectType)) : undefined;
   return { of: checker.getSymbolAtLocation(name)?.declarations ?? [] };
+}
+
+/** The members a key only running the code gives may name: those of the receiver's type its own type allows. */
+function keyedBy(checker: ts.TypeChecker, { expression, argumentExpression }: ts.ElementAccessExpression): readonly ts.Symbol[] {
+  const [receiver, key] = [checker.getTypeAtLocation(expression), checker.getTypeAtLocation(argumentExpression)];
+  if (isUntyped(receiver)) return [];
+  const keys = key.isUnion() ? key.types : [key];
+  const allows = (name: string): boolean => keys.some((part) => (part.isStringLiteral() ? part.value === name : (part.flags & (ts.TypeFlags.Any | ts.TypeFlags.String | ts.TypeFlags.Index | ts.TypeFlags.TypeParameter)) !== 0));
+  return (receiver.isUnion() ? receiver.types : [receiver]).flatMap((part) => checker.getPropertiesOfType(checker.getApparentType(part))).filter(({ name }) => allows(name));
+}
+
+/** Whether a string is given to a parameter its function declares as the key of a type. */
+function isKeyArgument(checker: ts.TypeChecker, name: ts.StringLiteralLike): boolean {
+  const call = name.parent;
+  const index = ts.isCallExpression(call) || ts.isNewExpression(call) ? (call.arguments ?? ([] as readonly ts.Expression[])).indexOf(name) : -1;
+  const declaration = index < 0 ? undefined : checker.getResolvedSignature(call as ts.CallExpression | ts.NewExpression)?.declaration;
+  const type = declaration === undefined || ts.isJSDocSignature(declaration) ? undefined : declaration.parameters[index]?.type;
+  if (type === undefined) return false;
+  const constraints = ts.isTypeReferenceNode(type) ? (declaration!.typeParameters ?? []).flatMap((parameter) => (ts.isTypeParameterDeclaration(parameter) && parameter.name.text === type.typeName.getText() && parameter.constraint !== undefined ? [parameter.constraint] : [])) : [];
+  const statesKey = (node: ts.Node): boolean => (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.KeyOfKeyword) || (ts.forEachChild(node, (child) => statesKey(child) || undefined) ?? false);
+  return [type, ...constraints].some(statesKey);
 }
 
 const isUntyped = (type: ts.Type): boolean => (type.flags & ts.TypeFlags.Any) !== 0;
@@ -205,6 +238,36 @@ function destructuredInto(literal: ts.Node): { pattern: ts.Node; value?: ts.Expr
   return ts.isForOfStatement(parent) && parent.initializer === node ? { pattern: node } : undefined;
 }
 
+const BOUND_BY_DECORATOR: ReadonlySet<string> = new Set(["Input", "Output"]);
+const BOUND_BY_CALL: ReadonlySet<string> = new Set(["input", "output", "model"]);
+
+/** The names a template binds a declared member by, as Angular reads its decorators and its initializer: its alias where it states one, its own name otherwise; a `model` also by the event that says it changed. None for a member that is no input or output. */
+function bindingNames(checker: ts.TypeChecker, declaration: ts.Declaration): string[] {
+  const name = isMember(declaration) && isName(declaration.name) ? declaration.name.text : undefined;
+  if (name === undefined) return [];
+  const decorated = (ts.canHaveDecorators(declaration) ? ts.getDecorators(declaration) ?? [] : []).flatMap(({ expression }) => (ts.isCallExpression(expression) && BOUND_BY_DECORATOR.has(coreExport(checker, expression.expression) ?? "") ? [aliasIn(expression) ?? name] : []));
+  const initializer = ts.isPropertyDeclaration(declaration) ? declaration.initializer : undefined;
+  const callee = initializer !== undefined && ts.isCallExpression(initializer) ? coreExport(checker, ts.isPropertyAccessExpression(initializer.expression) ? initializer.expression.expression : initializer.expression) : undefined;
+  if (callee === undefined || !BOUND_BY_CALL.has(callee)) return decorated;
+  const alias = aliasIn(initializer as ts.CallExpression) ?? name;
+  return callee === "model" ? [alias, `${alias}Change`] : [alias];
+}
+
+/** The name `@angular/core` exports what an identifier imports from it by. */
+function coreExport(checker: ts.TypeChecker, expression: ts.Expression): string | undefined {
+  const specifier = ts.isIdentifier(expression) ? checker.getSymbolAtLocation(expression)?.declarations?.find(ts.isImportSpecifier) : undefined;
+  const module = specifier?.parent.parent.parent.moduleSpecifier;
+  return module !== undefined && ts.isStringLiteral(module) && module.text === "@angular/core" ? (specifier!.propertyName ?? specifier!.name).text : undefined;
+}
+
+/** The alias a binding states: `@Input("alias")`, or `alias` in its options. */
+function aliasIn({ arguments: given }: ts.CallExpression): string | undefined {
+  const [first] = given;
+  if (first !== undefined && ts.isStringLiteralLike(first) && ts.isDecorator(first.parent.parent)) return first.text;
+  const stated = given.flatMap((argument) => (ts.isObjectLiteralExpression(argument) ? argument.properties : [])).find((property) => ts.isPropertyAssignment(property) && isName(property.name as ts.Node) && (property.name as Named).text === "alias");
+  return stated !== undefined && ts.isPropertyAssignment(stated) && ts.isStringLiteralLike(stated.initializer) ? stated.initializer.text : undefined;
+}
+
 /** The name an expression reads as a member. */
 function nameRead(expression: ts.Expression): Named | undefined {
   if (ts.isPropertyAccessExpression(expression) && isName(expression.name)) return expression.name;
@@ -217,24 +280,26 @@ function throughField({ parent }: Named): { through?: string } {
 }
 
 function usedAs(name: Named): { writes?: true; called?: true } {
-  const target = readAs(name);
-  return { ...(givesValue(name) ? { writes: true as const } : {}), ...(ts.isCallExpression(target.parent) && target.parent.expression === target ? { called: true as const } : {}) };
-}
-
-/** The expression a name is read as a member of, outside the parentheses and assertions around it; the name itself where it is read alone. */
-function readAs(name: Named): ts.Node {
   const { parent } = name;
-  let target: ts.Node = (ts.isPropertyAccessExpression(parent) && parent.name === name) || ts.isElementAccessExpression(parent) ? parent : name;
-  while (ts.isParenthesizedExpression(target.parent) || ts.isNonNullExpression(target.parent)) target = target.parent;
-  return target;
+  const used = usedAt((ts.isPropertyAccessExpression(parent) && parent.name === name) || ts.isElementAccessExpression(parent) ? parent : name);
+  return declaredBy(name) === undefined && !isLiteralKey(parent, name) ? used : givesValue(name) ? { writes: true } : {};
 }
 
+function usedAt(node: ts.Node): { writes?: true; called?: true } {
+  let target = node;
+  while (ts.isParenthesizedExpression(target.parent) || ts.isNonNullExpression(target.parent)) target = target.parent;
+  return { ...(isAssigned(target) ? { writes: true as const } : {}), ...(ts.isCallExpression(target.parent) && target.parent.expression === target ? { called: true as const } : {}) };
+}
+
+/** Whether a declaration or an object literal gives the member it names its value. */
 function givesValue(name: Named): boolean {
   const { parent } = name;
   const declared = declaredBy(name);
   if (declared !== undefined) return "initializer" in declared && declared.initializer !== undefined;
-  if (isLiteralKey(parent, name)) return destructuredInto(parent.parent) === undefined;
-  const target = readAs(name);
+  return isLiteralKey(parent, name) && destructuredInto(parent.parent) === undefined;
+}
+
+function isAssigned(target: ts.Node): boolean {
   const { parent: around } = target;
   if (ts.isBinaryExpression(around)) return around.left === target && around.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && around.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
   return ts.isDeleteExpression(around) || ((ts.isPrefixUnaryExpression(around) || ts.isPostfixUnaryExpression(around)) && (around.operator === ts.SyntaxKind.PlusPlusToken || around.operator === ts.SyntaxKind.MinusMinusToken));

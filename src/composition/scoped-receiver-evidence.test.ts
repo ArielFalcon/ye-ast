@@ -109,7 +109,7 @@ async function loadCallers(files: Record<string, string>) {
     assert.notEqual(result.value.status, "unknown");
     if (result.value.status === "unknown") throw new Error("unknown");
     const places = result.value.status === "partial" ? result.value.cuts.flatMap((cut) => cut.at) : [];
-    return { status: result.value.status, places, callers: result.value.value.symbols.map((symbol) => `${symbol.file}:${symbol.symbol}`) };
+    return { status: result.value.status, places, callers: result.value.value.symbols.map((symbol) => `${symbol.file}:${symbol.symbol}`), derivations: new Map(result.value.value.symbols.map((symbol) => [`${symbol.file}:${symbol.symbol}`, symbol.via?.derivation])) };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -142,7 +142,7 @@ for (const [name, template, proven] of [
   ["only calls the member", "<button (click)=\"other(); api.load()\"></button>", true],
 ] as const) {
   test(`a template call through an injected field when the template ${name}`, async () => {
-    const { callers } = await loadCallers({ "src/page.ts": PAGE(template, " other = () => 2; key = 'load';") });
-    assert.equal(callers.includes("src/page.ts:Page"), proven, JSON.stringify(callers));
+    const { derivations } = await loadCallers({ "src/page.ts": PAGE(template, " other = () => 2; key = 'load';") });
+    assert.equal(derivations.get("src/page.ts:Page"), proven ? "proven" : "typed", "the field's type names the member; nothing proves it was not replaced");
   });
 }

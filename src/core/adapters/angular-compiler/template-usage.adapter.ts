@@ -2,6 +2,7 @@ import {
   type ArrowFunction,
   type AST,
   ASTWithSource,
+  DomElementSchemaRegistry,
   Binary,
   Call,
   Conditional,
@@ -28,17 +29,19 @@ import {
   type BoundTarget,
   type DirectiveMeta,
   type TmplAstBoundEvent,
-  type TmplAstElement,
+  TmplAstElement,
   TmplAstForLoopBlock,
   TmplAstIfBlockBranch,
   TmplAstLetDeclaration,
+  TmplAstReference,
   TmplAstTemplate,
   TmplAstVariable,
 } from "@angular/compiler";
+import type { HostBinding } from "../../domain/relations/angular-class.ts";
 import { relation, type Relation, type RelationKind, type SymbolRef } from "../../domain/relations/relation.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import type { Evidence, Finding, UnknownReason } from "../../domain/shared/fact.ts";
-import type { ScopeMember, TemplateEffects, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateOrigin, TemplatePropertyUse, TemplateSupply, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
+import type { ScopeMember, TemplateEffects, TemplateBindingUse, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateOrigin, TemplatePropertyUse, TemplateSupply, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
 import { bindTemplate, parsedTemplate, TemplateVisitor } from "./template-binding.ts";
 
 /**
@@ -47,17 +50,31 @@ import { bindTemplate, parsedTemplate, TemplateVisitor } from "./template-bindin
  * desugaring and the control-flow blocks included; nothing is type-checked.
  */
 export function createTemplateUsageReader(): TemplateUsageReader {
-  return { read, effects };
+  return { read, effects, hostProperties };
+}
+
+function hostProperties(path: string, bindings: readonly HostBinding[]): TemplatePropertyUse[] {
+  return bindings.flatMap(({ name, text, line, column }) => {
+    const opened = `<i ${name}="`;
+    const { properties = [] } = effects({ path, text: `${opened}${text.replaceAll('"', "'")}"></i>`, firstLine: 1 });
+    return properties.map((use) => ({ ...use, line: line + use.line - 1, column: use.line === 1 ? use.column - opened.length + column - 1 : use.column }));
+  });
 }
 
 function read(units: readonly TemplateUnit[]): TemplateUsage {
   const read = units.map(usagesOf);
-  return { relations: sortFindings(read.flatMap(({ findings }) => findings)), uses: units.map((unit, index) => ({ component: unit.component, uses: read[index]!.uses })) };
+  return { relations: sortFindings(read.flatMap(({ findings }) => findings)), uses: units.map(({ component }, index) => ({ component, uses: read[index]!.uses, bindings: read[index]!.bindings })) };
 }
 
 const byPlace = (a: { line: number; column: number }, b: { line: number; column: number }): number => a.line - b.line || a.column - b.column;
 
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "===", "!=", "!=="]);
+const DOM = new DomElementSchemaRegistry();
+/** Whether no component can stand at the element: the DOM knows it and every attribute it writes. */
+function isPlainElement({ name, attributes, inputs }: TmplAstElement): boolean {
+  return DOM.hasElement(name, []) && [...attributes, ...inputs].every((attribute) => DOM.hasProperty(name, DOM.getMappedPropName(attribute.name), []));
+}
+
 type MemberRead = PropertyRead | SafePropertyRead | KeyedRead | SafeKeyedRead;
 const isMemberRead = (ast: AST): ast is MemberRead => ast instanceof PropertyRead || ast instanceof SafePropertyRead || ast instanceof KeyedRead || ast instanceof SafeKeyedRead;
 /** The name a read of a member writes, after a dot or as a string key, and where; none for a key only running it gives. */
@@ -106,7 +123,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   };
   /**
    * What a name the template holds stands for, as its class would write a value of that type: the item of a loop, what an
-   * `@let` states, and what a condition is read `as`.
+   * `@let` states, what a condition is read `as`, and the element a reference names.
    */
   const heldBy = (read: PropertyRead): TemplateOrigin => {
     const target = bound.getExpressionTarget(read);
@@ -116,6 +133,10 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
       return typeof origin === "string" ? origin : { written: `[...(${origin.written})!][0]!` };
     };
     if (target instanceof TmplAstLetDeclaration) return of(target.value);
+    if (target instanceof TmplAstReference) {
+      const element = target.value === "" ? bound.getReferenceTarget(target) : null;
+      return element instanceof TmplAstElement && isPlainElement(element) ? { written: `globalThis.document.createElement(${JSON.stringify(element.name)})` } : "template-local";
+    }
     if (!(target instanceof TmplAstVariable)) return "template-local";
     const holder = bound.getDefinitionNodeOfSymbol(target);
     if (holder instanceof TmplAstForLoopBlock && holder.item === target) return itemOf(holder.expression);
@@ -290,10 +311,10 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
 }
 
 /** The relations of one unit, and the declarations it uses in the order they first appear in its text. */
-function usagesOf(unit: TemplateUnit): { findings: Finding<Relation>[]; uses: SymbolRef[] } {
+function usagesOf(unit: TemplateUnit): { findings: Finding<Relation>[]; uses: SymbolRef[]; bindings: TemplateBindingUse[] } {
   const at = (line: number): Evidence => ({ path: unit.path, line: unit.firstLine + line });
   const template = bindTemplate(unit);
-  if ("errorLine" in template) return { findings: [unknown("source-unreadable", at(template.errorLine))], uses: [] };
+  if ("errorLine" in template) return { findings: [unknown("source-unreadable", at(template.errorLine))], uses: [], bindings: [] };
 
   const findings: Finding<Relation>[] = template.unreadable.map((ref) => unknown("no-extractor", { path: ref.path, line: ref.line }));
   const { members } = template;
@@ -309,7 +330,12 @@ function usagesOf(unit: TemplateUnit): { findings: Finding<Relation>[]; uses: Sy
     const first = firstOffset.get(key);
     if (first === undefined || first.offset > offset) firstOffset.set(key, { to, offset });
   };
+  const bindings: TemplateBindingUse[] = [];
   const visitor = new UsageVisitor(template.bound, {
+    binding: (meta, name, writes, { line, col }) => {
+      const member = members.get(meta.ref.key);
+      if (member !== undefined) bindings.push({ line: unit.firstLine + line, column: col + 1, name, on: member.ref, ...(writes ? { writes: true as const } : {}) });
+    },
     directive: (meta, line, offset) => {
       const member = members.get(meta.ref.key);
       if (member !== undefined) use(meta.isComponent ? "uses-component" : "uses-directive", member.ref, line, offset);
@@ -323,12 +349,13 @@ function usagesOf(unit: TemplateUnit): { findings: Finding<Relation>[]; uses: Sy
     },
   });
   for (const node of template.nodes) visitor.visit(node);
-  return { findings: [...findings, ...found.values()], uses: [...firstOffset.values()].sort((a, b) => a.offset - b.offset).map(({ to }) => to) };
+  return { findings: [...findings, ...found.values()], uses: [...firstOffset.values()].sort((a, b) => a.offset - b.offset).map(({ to }) => to), bindings };
 }
 
 /** `offset` is the place in the template text, which orders uses on one line. */
 interface UsageSink {
   directive(meta: DirectiveMeta, line: number, offset: number): void;
+  binding(meta: DirectiveMeta, name: string, writes: boolean, at: { line: number; col: number }): void;
   clash(line: number): void;
   pipe(name: string, line: number, offset: number): void;
 }
@@ -371,7 +398,13 @@ class UsageVisitor extends TemplateVisitor {
     const matched = this.bound.getDirectivesOfNode(node) ?? [];
     const components = matched.filter((meta) => meta.isComponent);
     if (components.length > 1) this.sink.clash(node.sourceSpan.start.line);
-    for (const meta of matched) if (!meta.isComponent || components.length === 1) this.sink.directive(meta, node.sourceSpan.start.line, node.sourceSpan.start.offset);
+    const given = [...node.attributes, ...node.inputs, ...(node instanceof TmplAstTemplate ? node.templateAttrs : [])];
+    for (const meta of matched) {
+      if (meta.isComponent && components.length !== 1) continue;
+      this.sink.directive(meta, node.sourceSpan.start.line, node.sourceSpan.start.offset);
+      for (const { name, keySpan, sourceSpan } of given) this.sink.binding(meta, name, true, (keySpan ?? sourceSpan).start);
+      for (const { name, keySpan } of node.outputs) this.sink.binding(meta, name, false, keySpan.start);
+    }
   }
 }
 

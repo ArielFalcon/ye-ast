@@ -36,8 +36,11 @@ export interface TypeBinding {
   target: TypeTarget;
 }
 
-/** A member a component's template names, and the reading of it the component's class would write; absent where no class could write it. */
-export type TemplateRead = Omit<TemplatePropertyUse, "own"> & { file: string };
+/**
+ * A member a component's template names, and the reading of it the component's class would write; absent where no class
+ * could write it. `on`: the class whose input or output the place binds, by the name the template gives it.
+ */
+export type TemplateRead = Omit<TemplatePropertyUse, "own"> & { file: string; on?: SymbolRef };
 
 /** What one component's template adds to its class: the calls it makes on the component's members, by the callee the class would write, the members it names, and those it gives other objects. */
 export interface TemplateCalls {
@@ -59,6 +62,7 @@ export interface DeclaredMember {
   above: readonly number[];
   /** Only the code of its own class may name it. */
   enclosed?: true;
+  method?: true;
   /** It is given its value where it is declared. */
   writes?: true;
 }

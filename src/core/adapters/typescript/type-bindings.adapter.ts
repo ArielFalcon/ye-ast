@@ -273,9 +273,11 @@ function openPrograms(sources: readonly SourceFile[], templates: readonly Templa
   type Call = TemplateCalls["calls"][number];
   const reads = new Map<Call, { component: SymbolRef; read: TemplateRead }>();
   const unwritten = new Set<{ component: SymbolRef; read: TemplateRead }>();
+  const given: { component: SymbolRef; read: TemplateRead; on: SymbolRef }[] = [];
   const named = templates.map((template): TemplateCalls => {
     const written = (template.reads ?? []).flatMap((read): Call[] => {
       const use = { component: template.component, read };
+      if (read.on !== undefined) return given.push({ ...use, on: read.on }), [];
       unwritten.add(use);
       if (read.written === undefined) return [];
       const call = { file: read.file, line: read.line, column: read.column, callee: read.written };
@@ -323,6 +325,11 @@ function openPrograms(sources: readonly SourceFile[], templates: readonly Templa
           }) };
         });
         places.read(checker, read, program.getSourceFiles().filter((file) => fileOf(file) !== undefined));
+      }
+      const programOf = new Map([...programs, ...others].flatMap(({ checker, owned }) => owned.map((tree) => [fileOf(tree)!, { checker, tree }] as const)));
+      for (const { component, read, on } of given) {
+        const holder = programOf.get(on.path);
+        if (holder !== undefined) places.bound(holder.checker, holder.tree, on.symbol, component, read);
       }
       for (const { component, read } of unwritten) places.untyped(component, read);
       return places.all();
