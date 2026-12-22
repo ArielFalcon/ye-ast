@@ -195,6 +195,17 @@ test("a require of a relative string literal is a module dependency", async () =
   ]);
 });
 
+test("a triple-slash path and an augmentation of a module name the file they lead to, as type-only statements that bind nothing", async () => {
+  const content = '/// <reference path="lib/item.ts" />\n/// <reference types="node" />\nimport "./other";\ndeclare module "./lib/item" { interface Item { extra: string } }';
+  const ambient = 'declare module "./lib/item" { export const item: string }';
+  const read = await createModuleDependenciesReader().extract([{ path: "src/lib/item.ts", content: "export interface Item {}" }, { path: "src/other.ts", content: "export {};" }, { path: "src/use.ts", content }, { path: "src/ambient.ts", content: ambient }]);
+
+  assert.deepEqual(read.dependencies.filter(({ specifier }) => specifier !== "./other").map(({ file, line, specifier, kind, typeOnly, form, target, bindings }) => ({ file, line, specifier, kind, typeOnly, form, target, bindings })), [
+    { file: "src/use.ts", line: 1, specifier: "./lib/item.ts", kind: "import", typeOnly: true, form: undefined, target: { kind: "repository", file: "src/lib/item.ts" }, bindings: [] },
+    { file: "src/use.ts", line: 4, specifier: "./lib/item", kind: "import", typeOnly: true, form: undefined, target: { kind: "repository", file: "src/lib/item.ts" }, bindings: [] },
+  ]);
+});
+
 test("a require the file binds, a computed require, or one the snapshot writes the loader from stays outside module traversal", async () => {
   const own = ["function require(name: string) { return name; }", "require('./lib/item');"].join("\n");
   const bound = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: own }]);

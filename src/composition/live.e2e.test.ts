@@ -351,24 +351,24 @@ test("one composition answers a repeated live query from its retained data, an e
 });
 
 const ANGULAR_PACKAGE = JSON.stringify({ dependencies: { "@angular/core": "20.0.0", "@angular/router": "20.0.0" } });
-const ROUTES = 'import { Routes } from "@angular/router";\nexport const routes: Routes = [\n  { path: "list", loadComponent: () => import("./list.component") },\n];\n';
-const LIST = 'import { Component } from "@angular/core";\n@Component({ selector: "app-list", template: "" })\nexport default class ListComponent {}\n';
-const HOME = 'import { Component } from "@angular/core";\n@Component({ selector: "app-home", templateUrl: "./home.component.html" })\nexport default class HomeComponent {}\n';
+const CARD = 'import { Component } from "@angular/core";\n@Component({ selector: "app-card", template: "" })\nexport class CardComponent {}\n';
+const HOME = 'import { Component } from "@angular/core";\n@Component({ selector: "app-home", templateUrl: "./home.component.html", standalone: false })\nexport class HomeComponent {}\n';
+const MODULE = 'import { NgModule } from "@angular/core";\nimport { CardComponent } from "./card.component";\nimport { HomeComponent } from "./home.component";\n@NgModule({ declarations: [HomeComponent], imports: [CardComponent] })\nexport class AppModule {}\n';
 
 test("a live importers answer after an edit that only touched a template agrees with committing the same bytes", async () => {
-  commit({ "package.json": ANGULAR_PACKAGE, "web/app.routes.ts": ROUTES, "web/list.component.ts": LIST, "web/home.component.ts": HOME, "web/home.component.html": '<a routerLink="/list">List</a>\n' });
+  commit({ "package.json": ANGULAR_PACKAGE, "web/app.module.ts": MODULE, "web/card.component.ts": CARD, "web/home.component.ts": HOME, "web/home.component.html": "<app-card></app-card>\n" });
   await trust("trusted");
   const users = (answer: Answer): unknown => (answer.fact.value as unknown as { files: { users: string[] }[] }).files[0]?.users;
-  const linked = await ye("importers", ["--live"], ["web/app.routes.ts"]);
-  assert.deepEqual(users(linked), ["web/home.component.ts"]);
+  const linked = await ye("importers", ["--live"], ["web/card.component.ts"]);
+  assert.deepEqual(users(linked), ["web/app.module.ts", "web/home.component.ts"]);
 
   write({ "web/home.component.html": "<p>Home</p>\n" });
-  const live = await ye("importers", ["--live"], ["web/app.routes.ts"]);
+  const live = await ye("importers", ["--live"], ["web/card.component.ts"]);
   commit({ "web/home.component.html": "<p>Home</p>\n" });
-  const sha = await ye("importers", [], ["web/app.routes.ts"]);
+  const sha = await ye("importers", [], ["web/card.component.ts"]);
 
   assert.equal(live.code, EXIT_CODE.ok, live.stderr);
-  assert.deepEqual(users(sha), []);
+  assert.deepEqual(users(sha), ["web/app.module.ts"]);
   assert.deepEqual(users(live), users(sha));
 });
 

@@ -37,7 +37,7 @@ export interface ImportersValue {
 export const NOT_DECLARED_KINDS: readonly string[] = ["file", "import", "export", "route"];
 
 /** The file name without its last extension; a module is named by a path that ends with it. */
-function stemOf(file: string): string {
+export function stemOf(file: string): string {
   const name = file.slice(file.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(0, dot) : name;

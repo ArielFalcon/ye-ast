@@ -82,7 +82,18 @@ test("annotations and qualified types use declaration binding while var remains 
   ]);
   assert.deepEqual(answer.cuts, []);
   assert.ok(answer.unresolved.some((use) => use.file === "model/package-info.java" && use.name === "PackageMarker"));
-  assert.deepEqual(answer.relations.map((finding) => finding.status === "complete" && [finding.value.from.symbol, finding.value.to.symbol, finding.evidence[0]?.line]), [["Port", "Target", 1], ["Use", "Marker", 1], ["Use", "Target", 2], ["Use", "Target", 3]]);
+  assert.deepEqual(answer.relations.map((finding) => finding.status === "complete" && [finding.value.from.symbol, finding.value.to.symbol, finding.evidence[0]?.line]), [["Port", "Target", 1], ["Use", "Marker", 1], ["Use", "Target", 2], ["Use", "Target", 3], ["model", "PackageMarker", 1]]);
+});
+
+test("a name in a type's header is read in the scope around the type, where no member an absent supertype gives is in scope; a record's components are read inside it", async () => {
+  const namesOf = async (content: string) => {
+    const { relations, unresolved } = await createJavaRelations(createJavaParser).extract([{ path: "app/Rule.java", content: "package app; class Rule {}" }, { path: "app/Use.java", content }]);
+    return { placed: relations.flatMap((finding) => (finding.status === "complete" ? [`${finding.value.from.symbol}>${finding.value.to.symbol}:${finding.evidence[0]?.line}`] : [])), open: unresolved.filter(({ candidates }) => candidates?.includes("app.Rule")).map(({ line }) => line) };
+  };
+
+  assert.deepEqual(await namesOf("package app;\n@Check(Rule.class)\nclass Use<T extends Rule> extends lib.Base<\n Rule> {\n  Rule field;\n}"), { placed: ["Use>Rule:2", "Use>Rule:3", "Use>Rule:4"], open: [5] });
+  assert.deepEqual(await namesOf("package app;\nclass Around extends lib.Base {\n  class Use implements java.util.List<Rule> {}\n}"), { placed: [], open: [3] });
+  assert.deepEqual(await namesOf("package app;\nrecord Use(\n Rule rule) implements\n lib.Port<Rule> {}"), { placed: ["Use>Rule:4"], open: [3] });
 });
 
 const GENERATOR_POM = { path: "pom.xml", content: "<project><build><plugins><plugin><groupId>org.openapitools</groupId><artifactId>openapi-generator-maven-plugin</artifactId></plugin></plugins></build></project>" };

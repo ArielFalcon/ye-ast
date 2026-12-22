@@ -8,6 +8,17 @@ import { composeQueries } from "./compose.ts";
 import type { ImportedFile } from "../core/domain/impact/importers-fact.ts";
 
 const J = "src/main/java/shop";
+const WORD = `${J}/Word.java`;
+/** Every form in which a file of the package writes the type `Word` without an import, each the only one of its file. */
+const FORMS: Record<string, string> = {
+  AnnotationLiteral: "@Marked(by = Word.class)\nclass AnnotationLiteral {}",
+  ArgumentLiteral: "class ArgumentLiteral {\n  Object run() { return String.valueOf(Word.class); }\n}",
+  Bound: "class Bound<T extends Word> {}",
+  Argument: "class Argument {\n  java.util.List<Word> all;\n}",
+  Array: "class Array {\n  Word[] all;\n}",
+  Permits: "sealed class Permits permits Word {}",
+  Component: "record Component(Word word) {}",
+};
 const component = (selector: string, name: string, template: string, imports = "") =>
   `import { Component } from "@angular/core";\n${imports}\n@Component({ selector: "${selector}", ${template}${imports === "" ? "" : ", imports: [Card]"} })\nexport class ${name} {}\n`;
 
@@ -16,6 +27,16 @@ const FILES: Record<string, string> = {
   "tsconfig.json": JSON.stringify({ compilerOptions: { module: "ESNext", moduleResolution: "bundler" } }),
   [`${J}/Store.java`]: "package shop;\n\npublic interface Store {\n  int count();\n}\n",
   [`${J}/JdbcStore.java`]: "package shop;\n\npublic class JdbcStore implements Store {\n  public int count() {\n    return 1;\n  }\n}\n",
+  [WORD]: "package shop;\n\npublic final class Word extends Permits {}\n",
+  [`${J}/Marked.java`]: "package shop;\n\npublic @interface Marked {\n  Class<?> by() default Object.class;\n}\n",
+  [`${J}/Fault.java`]: "package shop;\n\npublic class Fault extends Exception {}\n",
+  [`${J}/Raises.java`]: "package shop;\n\nclass Raises {\n  void run(@Marked String text) throws Fault {}\n}\n",
+  [`${J}/package-info.java`]: "@Marked\npackage shop;\n",
+  [`${J}/Documented.java`]: "package shop;\n\n/** Unlike {@link Word}. */\nclass Documented {}\n",
+  [`${J}/Outside.java`]: "package shop;\n\nclass Outside extends org.lib.Base {\n  Object run() { return String.valueOf(Word.class); }\n}\n",
+  "src/main/java/other/Word.java": "package other;\n\npublic class Word {}\n",
+  "src/main/java/other/Own.java": "package other;\n\nclass Own {\n  Object run() { return String.valueOf(Word.class); }\n}\n",
+  ...Object.fromEntries(Object.entries(FORMS).map(([name, text]) => [`${J}/${name}.java`, `package shop;\n\n${text}\n`])),
   "src/app/card.ts": component("app-card", "Card", 'template: "<p></p>"'),
   "src/app/shown.ts": component("app-shown", "Shown", 'templateUrl: "./shown.html"', 'import { Card } from "./cards";\n'),
   "src/app/shown.html": "<h1></h1>\n<app-card></app-card>\n",
@@ -63,4 +84,21 @@ test("a template that renders a component makes a user at the template's line, a
 
   assert.deepEqual(entry.users, ["src/app/cards.ts", "src/app/shown.ts"]);
   assert.deepEqual(linesOf(entry, "src/app/shown.html"), [2]);
+});
+
+test("a Java file that writes a type of its package without an import is a user of the file that declares it, whatever the form", async () => {
+  const { status, entry } = await importersOf(WORD);
+
+  assert.equal(status, "complete");
+  assert.deepEqual(entry.users, Object.keys(FORMS).map((name) => `${J}/${name}.java`).sort());
+  assert.deepEqual(linesOf(entry, `${J}/AnnotationLiteral.java`), [3]);
+});
+
+test("an annotation of a parameter or a package and a thrown type are uses of the files that declare them", async () => {
+  assert.deepEqual((await importersOf(`${J}/Marked.java`)).entry.users, [`${J}/AnnotationLiteral.java`, `${J}/Raises.java`, `${J}/package-info.java`]);
+  assert.deepEqual((await importersOf(`${J}/Fault.java`)).entry.users, [`${J}/Raises.java`]);
+});
+
+test("a type name a supertype outside the sources may also bind makes a namer of the package's own type", async () => {
+  assert.deepEqual((await importersOf(WORD)).entry.unresolvedNamers, [`${J}/Outside.java`]);
 });

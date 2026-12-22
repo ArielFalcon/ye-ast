@@ -23,6 +23,7 @@ const COMMON = [
   java(`${APP}/Base.java`, "public class Base {", "  public Base(int x) {}", "}"),
   java(`${APP}/NameRepo.java`, "public class NameRepo extends Repo<String> {", "  public NameRepo() { super(1); }", "  public String find(String key) { return key; }", "}"),
   java(`${APP}/Client.java`, "public class Client {", "  public String via(Repo<String> repo) { return repo.find(\"a\"); }", "}"),
+  java(`${APP}/Registry.java`, "public class Registry {", "  Object type() { return String.valueOf(Client.class); }", "}"),
   java(`${APP}/Pre.java`, "public class Pre {", "  public Pre(int x) {", "    if (x < 0) throw new IllegalArgumentException();", "    this(x, 1);", "  }", "  public Pre(int x, int y) {}", "}"),
 ];
 const REPO = (constructor: readonly string[]) => java(`${APP}/Repo.java`, "import org.lib.Lib;", "public abstract class Repo<T> extends Base {", ...constructor, "  public abstract String find(T key);", "}");
@@ -83,6 +84,11 @@ test("a supertype a single-type import names is proven outside while a source's 
   assert.deepEqual(supertypeCuts(called.cuts), []);
   assert.deepEqual(unreadableFiles(called.cuts), UNREADABLE);
   assert.deepEqual(await importers("confined", `${APP}/Controller.java`), []);
+});
+
+test("while a source is unread, the importers of a type are cut only at the sources that write its name and are no user of it", async () => {
+  assert.deepEqual(relationUnread(await importers("confined", `${APP}/Client.java`)), [[`${APP}/Registry.java`, `${APP}/Registry.java:3 Client`]]);
+  assert.deepEqual(await importers("confined", `${APP}/NameRepo.java`), []);
 });
 
 test("a supertype written with type arguments is placed at the class the source with an unread body declares, so its caller is listed", async () => {

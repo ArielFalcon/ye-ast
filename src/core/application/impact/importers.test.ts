@@ -88,3 +88,13 @@ test("the template guess of a component whose template uses the sources leave un
 
   assert.deepEqual({ users: read?.users, unresolvedNamers: read?.unresolvedNamers }, { users: [], unresolvedNamers: ["src/page.ts"] });
 });
+
+test("a type name the sources leave between declarations makes a namer of the files that declare one of them, and a user stays one", async () => {
+  const store = fakeCodeGraph([fakeNode("Panel", "class", PANEL, 2, 9)], []);
+  const use = (file: string, candidates: string[]) => ({ kind: "references", file, line: 6, column: 1, name: "Panel", candidates });
+  const unresolved = [use("src/open.ts", ["src/other.ts.Panel", `${PANEL}.Panel`]), use("src/elsewhere.ts", ["src/other.ts.Panel"]), use("src/outside.ts", []), use("src/menu.ts", [`${PANEL}.Panel`])];
+
+  const [read] = (await readImporters(store, [PANEL], [], { relations: { relations: [related("references", "src/menu.ts", { path: "src/menu.ts", line: 5 })], unresolved } })).files;
+
+  assert.deepEqual({ users: read?.users, unresolvedNamers: read?.unresolvedNamers, places: read?.places }, { users: ["src/menu.ts"], unresolvedNamers: ["src/open.ts"], places: [{ file: "src/menu.ts", line: 5 }, { file: "src/menu.ts", line: 6 }, { file: "src/open.ts", line: 6 }] });
+});

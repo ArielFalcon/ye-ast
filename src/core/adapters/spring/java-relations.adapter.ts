@@ -20,7 +20,7 @@ import { readHierarchy } from "./java-dispatch-targets.ts";
 import { javaDeclarationIndex } from "./java-declaration-index.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
-import { createJavaProject, isTypeDeclaration, platformTypeName, type JavaFile, type JavaProject, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, namedChildren, platformTypeName, type JavaFile, type JavaProject, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const ref = (type: TypeDecl): SymbolRef => ({ path: type.file.path, symbol: type.name, line: (type.node.childForFieldName("name") ?? type.node).startPosition.row + 1 });
 const named = (path: string, name: Node): SymbolRef => ({ path, symbol: name.text, line: name.startPosition.row + 1 });
@@ -36,6 +36,20 @@ function writerOf(node: Node, path: string): SymbolRef | undefined {
     if (name !== null && name !== undefined) return named(path, name);
   }
   return undefined;
+}
+
+/**
+ * The type whose members are in scope at a node of `type`: `type` itself inside its body and a record's component list,
+ * and the type around it in the rest of its header (JLS 6.3), where no member its supertypes give binds a name.
+ */
+function scopedBy(type: TypeDecl, node: Node): TypeDecl | undefined {
+  const scoped = [type.node.childForFieldName("body"), type.node.childForFieldName("parameters")];
+  return scoped.some((part) => part !== null && part.startIndex <= node.startIndex && node.endIndex <= part.endIndex) ? type : type.outer;
+}
+
+/** The name a file's package declaration writes, which stands for the package where an annotation of it names a type outside every declaration. */
+function packageNameOf(file: JavaFile): Node | undefined {
+  return namedChildren(file.root).find(({ type }) => type === "package_declaration")?.namedChildren.find((part) => part?.type.endsWith("identifier")) ?? undefined;
 }
 
 /** The relations a file states, and the unresolved constant reads left to the end of the read: what one derivation of one file answers. */
@@ -86,15 +100,19 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
   const variables = declaredVariablesOnce();
   const referenced = new Set<string>();
   const pairOf = (owner: TypeDecl, bound: TypeDecl) => JSON.stringify([ref(owner), ref(bound)]);
+  const refer = (from: SymbolRef, node: Node, bound: TypeDecl) => {
+    const at = { path: file.path, line: node.startPosition.row + 1 };
+    relations.push({ status: "complete", value: { ...relation("references", from, ref(bound)), at }, evidence: [at] });
+  };
   const place = (owner: TypeDecl, node: Node, bound: TypeDecl, name: string) => {
     if (placesOf(owner).length > 1 || placesOf(bound).length > 1) unplaced(node, placesOf(bound).map((type) => type.fqn), name);
     else if (bound !== owner) {
-      relations.push({ status: "complete", value: { ...relation("references", ref(owner), ref(bound)), at: { path: file.path, line: node.startPosition.row + 1 } }, evidence: [{ path: file.path, line: node.startPosition.row + 1 }] });
+      refer(ref(owner), node, bound);
       referenced.add(pairOf(owner, bound));
     }
   };
   const read = (owner: TypeDecl, node: Node, name: string, settled: boolean) => {
-    const scope = { file, type: owner, at: node };
+    const scope = { file, type: scopedBy(owner, node), at: node };
     const bound = project.resolveTypeName(name, scope);
     if (!incomplete && settled && typeof bound === "object" && !("local" in bound)) place(owner, node, bound, name);
     else if (bound === undefined && !incomplete) {
@@ -121,6 +139,9 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
     const owner = enclosingType(node, file, project);
     if (owner === undefined) {
       unplaced(node, declared.typesNamed(node.text.split(".").at(-1)!));
+      const annotated = packageNameOf(file);
+      const bound = incomplete ? undefined : project.resolveTypeName(node.text, { file, type: undefined, at: node });
+      if (annotated !== undefined && typeof bound === "object" && !("local" in bound) && placesOf(bound).length === 1) refer(named(file.path, annotated), node, bound);
       continue;
     }
     if (typeVariableAround(node, node.text.split(".")[0])) continue;

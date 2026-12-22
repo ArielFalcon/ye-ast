@@ -336,7 +336,9 @@ policy of the walk ([ADR-0169](../adr/0169-importers-reads-the-edges-by-the-shar
 the edges codegraph synthesizes for a template or an interface bridge and `navigates` make no user, a heuristic edge no
 proof settles is a name match, and an edge whose name is rooted outside the repository, or that an import moves to a
 declaration of another file, makes no user of the file the graph matched (`EdgeTargets`). The injections and template uses
-of rows A2 and A4 make users, at the place that writes them: a template's own file for a template use. A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
+of rows A2 and A4 make users, at the place that writes them: a template's own file for a template use. So does every
+type name a Java source writes, with or without an import, and a name the sources leave open makes a namer of the files
+that declare one of its candidates. A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
 stem. The snapshot, `inputs.content` and `inputs.config` are `head`'s sha, the in-scope files of the revision and the
 requested targets (sorted) with the budget.
 
@@ -380,7 +382,8 @@ identities and binding chain.
 `impact.importers` is `complete` unless a cut applies: a requested file outside the declared scope or that the index
 holds no node of (`no-extractor`, with no entry for it), a file that loads modules by a computed name outside the tests
 (`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a staged file
-the index did not hold (`no-extractor`), or an export cut. `unresolvedNamers` are reported in
+the index did not hold (`no-extractor`), an export cut, or, while a Java source does not parse, a source that writes the
+name of a type of the asked file and is no user of it (`relation-unread`). `unresolvedNamers` are reported in
 the value, not cut. Not yet read by `users`: references from files outside the declared scope. An Angular impact whose relations
 were all read carries no cut for them. Measured on one Angular store, about 15 % of the project's method names
 collide with an unresolved reference outside test files, so `unresolved-link` cuts will be frequent; they stay, since dropping them gives false `complete` facts, and receiver scoping waits for measurements.

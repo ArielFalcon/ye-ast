@@ -1,12 +1,14 @@
 import { isJsonModuleResource } from "../../domain/languages/typescript.ts";
-import { NOT_DECLARED_KINDS, sortedUnique, unresolvedNamersOf, unresolvedPlacesOf, type ImportedFile, type ImportPlace } from "../../domain/impact/importers-fact.ts";
+import { isJavaSource } from "../../domain/languages/java.ts";
+import { NOT_DECLARED_KINDS, sortedUnique, stemOf, unresolvedNamersOf, unresolvedPlacesOf, type ImportedFile, type ImportPlace } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
-import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge } from "../../domain/impact/edge-policy.ts";
-import type { UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
+import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge, isOwnerKind } from "../../domain/impact/edge-policy.ts";
+import type { UnreadRelation, UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { ModuleDependencies } from "../../domain/impact/module-dependency.ts";
 import type { Relation } from "../../domain/relations/relation.ts";
 import type { Finding } from "../../domain/shared/fact.ts";
+import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { RelationExtraction } from "../relations/relation-extractor.ts";
 import type { EdgeTargets, FollowedEdge } from "../navigation/edge-targets.ts";
 import type { AttributedCall } from "../navigation/reverse-calls.ts";
@@ -23,7 +25,7 @@ const IMPORT = "imports";
 /** The edges that are no use (RFC-0010 "Edge policy"): containment is structure, and a router link is navigation. Every other kind makes its source file a user. */
 const NO_USE: readonly string[] = [CONTAINMENT, "navigates"];
 /** The relations a source states by naming the target; advice selects a method that names nothing of it. */
-const WRITTEN_RELATIONS: readonly string[] = EDGE_POLICY.relations.kinds;
+const WRITTEN_RELATIONS: readonly string[] = ["references", ...EDGE_POLICY.relations.kinds];
 
 /**
  * What the base binds into declarations beyond the index's edges into them (ADR-0041 U5): the edges it moves there and
@@ -34,7 +36,7 @@ export type BoundInto = (nodes: readonly GraphSymbol[], signal?: AbortSignal) =>
 /** What the snapshot's sources state beyond the index; a reading left out adds nothing. */
 export interface SourceReadings {
   modules?: ModuleDependencies | undefined;
-  relations?: Pick<RelationExtraction, "relations"> | undefined;
+  relations?: Pick<RelationExtraction, "relations" | "unresolved"> | undefined;
   targets?: EdgeTargets | undefined;
   into?: BoundInto | undefined;
   signal?: AbortSignal | undefined;
@@ -43,7 +45,8 @@ export interface SourceReadings {
 /**
  * The edges into a file are read by the policy every family follows (`isIgnoredEdge`, `followedEdge`): what the index
  * synthesizes for dispatch or a template makes no user, since the relations state the template uses, and a file whose
- * only edges into the file are name matches is one of its `unresolvedNamers`. With `targets`, an edge they judge to reach
+ * only edges into the file are name matches is one of its `unresolvedNamers`, as is one that writes a name the relations
+ * leave between declarations of several files. With `targets`, an edge they judge to reach
  * another declaration than the file's, or none, makes no user either.
  */
 export async function readImporters(store: CodeGraphReader, requested: readonly string[], references: readonly UnresolvedUse[], { modules, relations, targets, into, signal }: SourceReadings = {}): Promise<ImportersRead> {
@@ -89,12 +92,14 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
     const boundUsers = bound.edges.flatMap(({ source, target }) => (target.file === file ? [source.file] : []));
     const stated = related.get(file) ?? [];
     const users = sortedUnique([...from((edge) => !matched.has(edge)), ...boundUsers, ...stated.map(({ user }) => user), ...imports, ...reexports, ...dynamic, ...types].filter((source) => source !== file));
-    const matchers = [...from((edge) => matched.has(edge)), ...bound.attributed.map(({ call }) => call.reference.file)].filter((source) => source !== file && !users.includes(source));
+    const open = openNamesOf(relations?.unresolved ?? [], qualified);
+    const matchers = [...from((edge) => matched.has(edge)), ...open.map((use) => use.file), ...bound.attributed.map(({ call }) => call.reference.file)].filter((source) => source !== file && !users.includes(source));
     const candidates: { file: string; line: number | null }[] = [
       ...edges.flatMap((edge) => { const source = sourceFiles.get(edge.source); return source === undefined ? [] : [{ file: source, line: edge.line }]; }),
       ...bound.edges.filter(({ target }) => target.file === file).map(({ source, edge }) => ({ file: source.file, line: edge.line })),
       ...bound.attributed.map(({ call }) => ({ file: call.reference.file, line: call.reference.line })),
       ...stated.map(({ place }) => place),
+      ...open.map(({ file, line }) => ({ file, line })),
       ...(modules?.dependencies ?? []).filter((edge) => edge.target.kind === "repository" && edge.target.file === file).map(({ file, line }) => ({ file, line })),
       ...unresolvedPlacesOf(file, declared, qualified, references),
     ];
@@ -112,6 +117,28 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
     });
   }
   return { files, unheld };
+}
+
+/**
+ * The names a Java answer may miss while the relations are unread, because a source they are read over is: a use of a
+ * file hides only in a source that writes the name of a type the file declares, so each such source that is no user of it
+ * is one place, at the first line that writes the name.
+ */
+export function unreadNamesOf(files: readonly ImportedFile[], sources: readonly SourceFile[], store: Pick<CodeGraphReader, "symbolsInFiles">): UnreadRelation[] {
+  return files.filter(({ file }) => isJavaSource(file)).flatMap(({ file, users }) => {
+    const names = new Set([stemOf(file), ...store.symbolsInFiles([file]).filter(({ kind }) => isOwnerKind(kind)).map(({ name }) => name)]);
+    const known = new Set([file, ...users]);
+    return sources.filter(({ path }) => isJavaSource(path) && !known.has(path)).flatMap(({ path, content }) => {
+      for (const { 0: word, index } of content.matchAll(/[\p{L}_$][\p{L}\p{N}_$]*/gu)) if (names.has(word)) return [{ path, line: content.slice(0, index).split("\n").length, reason: word }];
+      return [];
+    });
+  });
+}
+
+/** The written names the relations place nowhere that may be one of the file's declarations; one without candidates is no declaration of the repository. */
+function openNamesOf(uses: readonly UnresolvedUse[], qualified: ReadonlySet<string>): readonly UnresolvedUse[] {
+  const paths = new Set([...qualified].map((name) => name.replaceAll("::", ".")));
+  return uses.filter(({ candidates }) => (candidates ?? []).some((candidate) => paths.has(candidate)));
 }
 
 /** By the file a written relation reaches: the file that states it, and where. */

@@ -15,7 +15,9 @@
 one policy (`edge-policy.ts`) and add what ye-ast reads of the sources itself (`RelationExtraction`). `importers` did
 neither, so it stated as uses the edges the policy discards, and omitted the uses only the sources state. In eight sample
 repositories, 18 of 320 answers listed a false user: an interface as a user of its implementation, or a component whose
-element stands in an HTML comment.
+element stands in an HTML comment. 25 omitted a Java file that uses the asked one, nearly all because it writes the type
+without an import (its own package, a class literal in an annotation, a type-parameter bound) or because the index holds
+no node of the type (a record).
 
 ## Decision
 
@@ -25,8 +27,24 @@ element stands in an HTML comment.
    that writes it. `advised-by` makes none: the pointcut selects a method that writes nothing of the aspect.
 3. **An unread template keeps the index's guess as a guess.** Where the relations leave a component's own file with an
    unread relation, its synthesized template edges make a namer instead of nothing.
+4. **A type name the sources write is a use, imported or not.** Every type name of a Java source the type placer binds
+   (`javaTypeReferences`, `resolveTypeName`) makes its file a user of the declaring file: an annotation and its arguments,
+   a bound, a type argument, `throws`, `permits`, an array, a record component, an annotation of a parameter or of a
+   package. Text in a comment is none. An annotation of a package is a relation whose source is the package's name.
+5. **A name in a type's header is read in the scope around the type.** The scope of an inherited member is the body of the
+   class, and a record's component list (JLS 6.3), so a supertype outside the sources leaves no name of the `extends`,
+   `implements` and `permits` clauses, the type parameters or the annotations of the type open.
+6. **A name the sources leave open is a namer of what it may be.** An unplaced name whose candidates include a declaration of
+   the file makes an unresolved namer; one without candidates names nothing of the repository.
+7. **An unread Java source hides only what is written.** While a source does not parse, the relations place nothing. A
+   hidden use then stands in a source that writes the name of a type of the asked file, so the answer is cut at each such
+   source that is no user, and at none otherwise. A JVM source no pack reads keeps its own cut.
+8. **TypeScript statements without an import clause are module statements.** `/// <reference path>` and the augmentation of a
+   module (`declare module "./x"` in a module file) are type-only dependencies on the file they name.
 
 ## Consequences
 
 - A test that only requests a route of a controller by its URL is a namer of the controller's file, not a user.
+- `callers` and `impact` read the same relations, so decision 5 also proves dependents they cut before.
+- `outline` lists the statements of decision 8 among a file's imports.
 - `callers`, `impact` and `importers` agree on what an edge is; a correction of the policy reaches the three.

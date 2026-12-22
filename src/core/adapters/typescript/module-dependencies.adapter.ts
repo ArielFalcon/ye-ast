@@ -41,8 +41,15 @@ function readSyntax(source: SourceFile, loaderWritten: boolean): FileSyntax {
   let unsupported = false;
   const imported = new Set<string>();
   const exported: string[] = [];
+  /** A statement of types alone that names a module and binds nothing: a triple-slash path, an augmentation. */
+  const typesOf = (specifier: string, start: number, end: number): void => {
+    pending.push({ file, line: tree.getLineAndCharacterOfPosition(start).line + 1, offset: start, endLine: tree.getLineAndCharacterOfPosition(end - 1).line + 1, specifier, kind: "import", typeOnly: true, bindings: [] });
+    statements.push(JSON.stringify({ types: specifier }));
+  };
+  for (const { fileName, pos, end } of tree.referencedFiles) typesOf(/^\.{0,2}\//.test(fileName) ? fileName : `./${fileName}`, pos, end);
   for (const statement of tree.statements) {
     if (ts.isEmptyStatement(statement)) continue;
+    if (ts.isModuleDeclaration(statement) && ts.isStringLiteral(statement.name) && ts.isExternalModule(tree)) typesOf(statement.name.text, statement.getStart(tree), statement.end);
     if (ts.isExportAssignment(statement)) {
       let expression = statement.expression;
       while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
