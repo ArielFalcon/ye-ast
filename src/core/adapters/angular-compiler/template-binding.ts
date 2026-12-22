@@ -1,5 +1,6 @@
 import {
   ClassPropertyMapping,
+  CombinedRecursiveAstVisitor,
   CssSelector,
   MatchSource,
   ParseErrorLevel,
@@ -8,7 +9,9 @@ import {
   SelectorMatcher,
   type BoundTarget,
   type DirectiveMeta,
+  type TmplAstForLoopBlock,
   type TmplAstNode,
+  type TmplAstSwitchExhaustiveCheck,
 } from "@angular/compiler";
 import type { SymbolRef } from "../../domain/relations/relation.ts";
 import type { ScopeMember, TemplateUnit } from "../../ports/template-usage.port.ts";
@@ -24,6 +27,23 @@ export interface BoundTemplate {
   unreadable: SymbolRef[];
 }
 
+/** `text` parsed with its white space: the parser places the expressions of a text it collapsed where the collapsed text has them, not where the source does. */
+export function parsedTemplate(text: string, path: string): ReturnType<typeof parseTemplate> {
+  return parseTemplate(text, path, { preserveWhitespaces: true });
+}
+
+/** Walks every node and expression of a template; the compiler's own walk leaves out what a loop tracks by and what a `@switch` states exhausted. */
+export class TemplateVisitor extends CombinedRecursiveAstVisitor {
+  override visitForLoopBlock(block: TmplAstForLoopBlock): void {
+    if (block.trackBy !== null) this.visit(block.trackBy);
+    super.visitForLoopBlock(block);
+  }
+
+  override visitSwitchExhaustiveCheck(block: TmplAstSwitchExhaustiveCheck): void {
+    if (block.expression !== null) this.visit(block.expression);
+  }
+}
+
 /** A template that does not parse is the 0-based line of its first error. */
 export type TemplateBinding = BoundTemplate | { errorLine: number };
 
@@ -32,7 +52,7 @@ export type TemplateBinding = BoundTemplate | { errorLine: number };
  * decides which components and directives match an element.
  */
 export function bindTemplate(unit: Pick<TemplateUnit, "path" | "text" | "scope">): TemplateBinding {
-  const parsed = parseTemplate(unit.text, unit.path);
+  const parsed = parsedTemplate(unit.text, unit.path);
   const [first] = (parsed.errors ?? []).filter((error) => error.level === ParseErrorLevel.ERROR);
   if (first !== undefined) return { errorLine: first.span.start.line };
 

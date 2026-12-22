@@ -11,6 +11,8 @@ export declare function cell<T>(value: T): Cell<T>;
 export declare function reader(): Reader;
 export type Callback = () => void;
 export declare function assemble<T>(parts: T): T & Reader;
+export type Tree<T> = { [K in keyof T]: () => T[K] };
+export declare function tree<T>(model: T): Tree<T>;
 `;
 const PACKAGE: Readonly<Record<string, string>> = { "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": KIT };
 const TREES: DeclaredTrees = { open: () => ({ entry: (path) => (PACKAGE[path] !== undefined ? { kind: "file", path, content: PACKAGE[path] } : ["", "kit"].includes(path) ? { kind: "directory", path, names: path === "" ? ["kit"] : ["index.d.ts", "package.json"] } : { kind: "absent" }) }) };
@@ -33,8 +35,9 @@ test("a member call on a library type runs the library's code unless a value of 
     "a class of the type's shape that names no type": { files: { "src/store.ts": "export class Store {\n  get(key: string) { return key; }\n  close() {}\n}\n" }, declarations: ["src/store.ts:2"] },
     "a class that inherits the rest": { files: { "src/store.ts": "class Base { close() {} }\nexport class Store extends Base {\n  get(key: string) { return key; }\n}\n" }, declarations: ["src/store.ts:3"] },
     "a class whose superclass is unread": { files: { "src/store.ts": "import { Base } from 'missing';\nexport class Store extends Base {\n  get(key: string) { return key; }\n}\n" }, declarations: ["src/store.ts:3"] },
-    "a literal, and one another literal spreads": { files: { "src/store.ts": "const part = {\n  get: (key: string) => key };\nexport const whole = { ...part, close() {} };\n" }, declarations: ["src/store.ts:2"] },
+    "a literal, and one another literal spreads": { files: { "src/store.ts": "const part = {\n  'get': (key: string) => key };\nexport const whole = { ...part, close() {} };\n" }, declarations: ["src/store.ts:2"] },
     "a member written on a value of the type": { files: { "src/store.ts": "import { reader } from 'kit';\nconst held = reader();\nheld.get = (key) => key;\n" }, declarations: ["src/store.ts:3"] },
+    "a member written by its quoted name": { files: { "src/store.ts": "import { reader } from 'kit';\nconst held = reader();\nheld['get'] = (key) => key;\n" }, declarations: ["src/store.ts:3"] },
     "a class a provider supplies unchecked": { files: { "src/store.ts": "export class Store {\n  get(key: string) { return key; }\n}\nexport const providers = [{ provide: 'reader', useClass: Store }];\n" }, declarations: ["src/store.ts:2"] },
     "a literal merged into another object": { files: { "src/store.ts": "export const merged = Object.assign({}, {\n  get: () => 'x' });\n" }, declarations: ["src/store.ts:2"] },
     "a class of another project": { files: { "app/tsconfig.json": config({ noImplicitOverride: true }), "app/store.ts": "export class Store {\n  get(key: string) { return key; }\n  close() {}\n}\n" }, declarations: ["app/store.ts:2"] },
@@ -66,6 +69,16 @@ test("a call of a primitive runs its global type's member whatever the repositor
 
 test("a member a library puts on the object it assembles from a literal runs the literal's", async () => {
   assert.deepEqual(await runsOf("save", "import { assemble } from 'kit';\nconst store = assemble({\n  save: () => 1 });\nexport const use = () => store.save();\n"), [[["src/use.ts:3"], undefined]]);
+});
+
+test("a member that holds a primitive where it is written is no function: a library that makes it callable runs its own, unless a value of the repository supplies one", async () => {
+  const use = (model: string, held = "tree(model)") => `import { tree, type Tree } from 'kit';\nexport interface Pet { name: string; run: () => void }\nexport type Mine<T> = { [K in keyof T]: () => T[K] };\nconst model = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
+  assert.deepEqual(await runsOf("name", use("{ name: '' }")), [[[], LIBRARY]]);
+  assert.deepEqual(await runsOf("name", use("{ name: '', run() {} } as Pet")), [[[], LIBRARY]]);
+  assert.deepEqual(await runsOf("name", use("{ name: () => '' }")), [[["src/use.ts:4"], undefined]]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' as string | (() => void) }")), [[["src/use.ts:4"], undefined]]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' }"), { "src/other.ts": "export const other = { name: () => '' };\n" }), [[["src/other.ts:1"], LIBRARY]]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' }", "{ name: 1 } as unknown as Mine<typeof model>")), [[[], undefined]]);
 });
 
 test("two calls of one name in one chain are one binding when they bind alike, and ambiguous when they do not", async () => {

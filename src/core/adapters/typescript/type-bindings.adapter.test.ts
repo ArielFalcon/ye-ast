@@ -117,6 +117,25 @@ test("a call, placed where it starts, binds the declaration its callee's name bi
   );
 });
 
+test("a template's call binds at its place what the same call in its class binds, and the sources keep their bindings", async () => {
+  const kit = declared({ "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": "export interface Reader { get(key: string): string }\nexport interface Writer { get(key: string): void }\n" });
+  const files: Record<string, string> = {
+    "tsconfig.json": CONFIG,
+    "src/list.ts": "import type { Reader } from 'kit';\nexport class List<T extends Reader> {\n  private held!: T;\n  load() { this.held.get('a'); }\n}\nnew List().load();",
+    "src/twin.ts": "import type { Writer } from 'kit';\nexport class Twin {\n  held!: Writer;\n}\n",
+    "src/broken.ts": "import type { Reader } from 'kit';\nexport class Broken {\n  held!: Reader;\n  load() { this.held.get('a');\n}\n",
+  };
+  const sources = Object.entries(files).map(([path, content]) => ({ path, content }));
+  const templateOf = (symbol: string, file: string) => ({ component: { path: `src/${symbol.toLowerCase()}.ts`, symbol, line: 2 }, calls: [{ file, line: 7, column: 3, callee: "this.held.get" }], supplies: [] });
+  const bindingsOf = async (templates: Parameters<TypeBindings["of"]>[4]) => bound(await createTypeBindings({ trees: kit, digest: DIGEST }).of(sources, [OUTPUT], undefined, undefined, templates)).bindings;
+  const plain = await bindingsOf([]);
+  const typed = await bindingsOf([templateOf("List", "src/list.html"), templateOf("Twin", "src/twin.html"), templateOf("Broken", "src/broken.html")]);
+  const inTemplates = typed.filter(({ file }) => file.endsWith(".html"));
+  assert.deepEqual(inTemplates.map(({ file, line, column, name, target }) => [file, line, column, name, target.kind === "external" && target.module]), [["src/list.html", 7, 3, "get", "kit"], ["src/twin.html", 7, 3, "get", "kit"]]);
+  assert.deepEqual(typed.filter(({ file }) => !file.endsWith(".html")), plain);
+  assert.equal((await bindingsOf([templateOf("List", "src/shared.html"), templateOf("List", "src/shared.html")])).filter(({ file }) => file === "src/shared.html").length, 1);
+});
+
 test("a source takes the options of the configuration that owns it through references, one no configuration owns is named, and a test file is not bound", async () => {
   const answer = await createTypeBindings({ digest: DIGEST, trees: declared({}) }).of(
     sources({

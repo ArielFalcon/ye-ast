@@ -1,5 +1,7 @@
 import type { DeclaredBuildOutput, StaleInstall } from "../domain/shared/build-outputs.ts";
 import type { BuildOutputInput } from "../domain/shared/fact.ts";
+import type { SymbolRef } from "../domain/relations/relation.ts";
+import type { TemplateSupply } from "./template-usage.port.ts";
 import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 
@@ -32,6 +34,13 @@ export interface TypeBinding {
   column: number;
   name: string;
   target: TypeTarget;
+}
+
+/** What one component's template adds to the calls of its class: those it makes on the component's members, by the callee the class would write, and the members it gives other objects. */
+export interface TemplateCalls {
+  component: SymbolRef;
+  calls: readonly { file: string; line: number; column: number; callee: string }[];
+  supplies: readonly TemplateSupply[];
 }
 
 /** A source no configuration owns (`configurations` names the nearest one, if any), or that two own. */
@@ -71,6 +80,6 @@ export type TypeBindingsAnswer =
   | { status: "fault"; fault: TypeBindingsFault };
 
 export interface TypeBindings {
-  /** With `facts`, the snapshot's derived facts (ADR-0035), the answer is kept between requests and shared by concurrent ones; `signal` then ends only this request's wait. */
-  of(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], signal?: AbortSignal, facts?: DerivedFacts): Promise<TypeBindingsAnswer>;
+  /** The bindings of the calls of `sources` and of their `templates`, a template's at its place in the template. With `facts`, the snapshot's derived facts (ADR-0035), the answer is kept between requests and shared by concurrent ones; `signal` then ends only this request's wait. */
+  of(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], signal?: AbortSignal, facts?: DerivedFacts, templates?: readonly TemplateCalls[]): Promise<TypeBindingsAnswer>;
 }

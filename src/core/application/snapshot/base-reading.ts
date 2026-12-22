@@ -12,7 +12,7 @@ import type { RevisionSources } from "../../ports/revision-sources.port.ts";
 import type { SourceReading } from "../../domain/change/source-tokens.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
-import type { TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
+import type { TemplateCalls, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
@@ -26,7 +26,7 @@ import { syntaxOncePerFile } from "../navigation/signatures.ts";
 import { createReconciledCalls, linesOncePerFile, type ContradictedRecord, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { referenceProofsOf, unresolvedOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
 import { createReverseCalls, type ReverseCalls } from "../navigation/reverse-calls.ts";
-import type { RelationExtraction, RelationExtractor } from "../relations/relation-extractor.ts";
+import type { ComponentTemplate, RelationExtraction, RelationExtractor } from "../relations/relation-extractor.ts";
 import { memberProofContextOf, retainedRelations } from "../relations/retained-relations.ts";
 import { declaredScope } from "../../domain/map/entrypoint-map.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
@@ -67,6 +67,13 @@ function plainProofs({ external, bound, localParameters, validOccurrences, thisM
 
 function revivedProofs({ external, bound, localParameters, validOccurrences, thisMemberCalls }: PlainReferenceProofs): ReferenceProofs {
   return { external: new Set(external), bound: new Map(bound), localParameters: new Set(localParameters), validOccurrences: new Set(validOccurrences), thisMemberCalls: new Set(thisMemberCalls) };
+}
+
+/** What the type checker can answer of a component's template: its calls of the component's own methods and of what its members give. */
+function templateCallsOf({ component, renderHandlers = [], handlers, renderCalls = [], eventCalls, supplies = [] }: ComponentTemplate): TemplateCalls {
+  const own = [...renderHandlers, ...handlers].map(({ file, line, column, member }) => ({ file, line, column, callee: `this.${member}` }));
+  const others = [...renderCalls, ...eventCalls].flatMap(({ file, line, column, callee }) => (typeof callee === "string" ? [] : [{ file, line, column, callee: callee.written }]));
+  return { component, calls: [...own, ...others], supplies };
 }
 
 /** What a declared JDK gave the origins, as its validated identity: each used one's signature digest and release, each unused one's reason (ADR-0143 decision 3). */
@@ -226,9 +233,9 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
    * contradicts, one that would not be read, or a failing checker withholds them all; then every declaration is named
    * in a `build-output` cut, at what withheld it where that is known.
    */
-  async function typedReading(source: ReadingSource, jdks: LibrariesRead | undefined): Promise<TypedReading | "aborted"> {
+  async function typedReading(source: ReadingSource, jdks: LibrariesRead | undefined, relations: () => Promise<RelationExtraction>): Promise<TypedReading | "aborted"> {
     const declared = source.request.buildOutputs ?? deps.declaredOutputs?.(source.request.repo) ?? [];
-    const typed = await nodeModulesReading(source, declared.filter(({ kind }) => kind === "node-modules"));
+    const typed = await nodeModulesReading(source, declared.filter(({ kind }) => kind === "node-modules"), relations);
     if (typed === "aborted" || jdks === undefined) return typed;
     const { libraries, outputs, evidence } = jdks;
     const reasons = [...(typed.buildOutputs === undefined ? [] : [typed.buildOutputs].flat()), ...evidence];
@@ -246,7 +253,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     return deps.libraries === undefined || !declared.some(({ kind }) => kind === "jdk") ? undefined : readLibraries(declared, tree.sources, deps.libraries);
   }
 
-  async function nodeModulesReading({ request, snapshot, tree, prepared }: ReadingSource, outputs: readonly DeclaredBuildOutput[]): Promise<TypedReading | "aborted"> {
+  async function nodeModulesReading({ request, snapshot, tree, prepared }: ReadingSource, outputs: readonly DeclaredBuildOutput[], relations: () => Promise<RelationExtraction>): Promise<TypedReading | "aborted"> {
     const bindings = deps.typeBindings;
     const inputs = deps.checkerInputs;
     if (bindings === undefined || inputs === undefined || outputs.length === 0) return NOT_TYPED;
@@ -257,7 +264,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     if (!read.ok) return read.fault.kind === "aborted" ? "aborted" : { buildOutputs: unread("inputs-unreadable"), inputsLeftOut: [] };
     let answer;
     try {
-      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts);
+      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts, (await relations()).templates?.map(templateCallsOf));
     } catch (error) {
       if (signal?.aborted) return "aborted";
       throw error;
@@ -366,7 +373,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
       origins,
       relations,
       referenceProofs: once(() => keptOverIndex("reference-proofs", () => referenceProofsOf(origins(), store, tree, request.signal, unresolved()), plainProofs, revivedProofs)),
-      typed: once(() => typedReading(source, jdks())),
+      typed: once(() => typedReading(source, jdks(), relations)),
       edgeTargets(typed) {
         const read = origins();
         if (read === undefined) return undefined;

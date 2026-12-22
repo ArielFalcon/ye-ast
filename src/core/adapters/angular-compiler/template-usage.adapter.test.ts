@@ -115,6 +115,47 @@ test("every other call an event binding makes is listed with its spelling, so no
   assert.deepEqual(effects.handlers.map(({ member }) => member), ["save"]);
 });
 
+test("a call states what its callee is read from: the component's members, written as the class would, a name only the template holds, or a form the class cannot write", () => {
+  const read = (expression: string, open = "", close = ""): unknown => {
+    const { renderCalls, eventCalls } = createTemplateUsageReader().effects({ path: "src/app/host.html", text: `${open}{{ ${expression} }}${close}`, firstLine: 1 });
+    return [...renderCalls ?? [], ...eventCalls].find(({ name }) => /(\bget|\(\))$/.test(name))?.callee;
+  };
+  const written: Record<string, string> = {
+    "form.get('a')": "this.form.get",
+    "this.form?.controls['a']!.get('b')": "this.form?.controls[\"a\"]!.get",
+    "form.at(0, !open, a === 1 ? b : null)?.[key].get('b')": "this.form.at(0, (!this.open), ((this.a === 1) ? this.b : null))?.[this.key].get",
+    "(form ?? other).get?.('a')": "((this.form ?? this.other)).get",
+    "save()()": "this.save()",
+  };
+  for (const [expression, callee] of Object.entries(written)) assert.deepEqual(read(expression), { written: callee }, expression);
+  assert.equal(read("item.get()", "@for (item of items; track item) {", "}"), "template-local");
+  assert.equal(read("$index.get()", "@for (item of items; track item) {", "}"), "template-local");
+  assert.deepEqual(read("this.item.get()", "@for (item of items; track item) {", "}"), { written: "this.item.get" });
+  assert.equal(read("box.get()", "<i #box></i>"), "template-local");
+  assert.equal(read("form.at(row).get()", "<ng-template let-row>", "</ng-template>"), "template-local");
+  assert.equal(read("rows.map((row) => row.get())"), "template-local");
+  assert.deepEqual(read("rows.map((row) => 1).concat(row.get())"), { written: "this.row.get" });
+  assert.equal(read("(form | async).get()"), "template-form");
+  assert.equal(read("form.at({ a: 1 }).get()"), "template-form");
+});
+
+test("a call is read wherever a template holds an expression, what a loop tracks by and a trigger waits for included", () => {
+  const text = "@for (a of one(); track two(a)) {} @empty { {{ three() }} } @defer (when four(); prefetch when five()) {} @switch (six()) { @case (seven()) {} } @if (eight()) {} @let b = nine();";
+  const { renderHandlers } = createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 1 });
+  assert.deepEqual(renderHandlers?.map(({ member }) => member), ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
+});
+
+test("a call written after white space stands where the source has it, by the spelling the source gives it", () => {
+  const { renderHandlers, renderCalls } = createTemplateUsageReader().effects({ path: "src/app/host.html", text: "<p>\n\n    {{ total() }} {{ store.count() }}\n</p>", firstLine: 1 });
+  assert.deepEqual([...renderHandlers ?? [], ...renderCalls ?? []].map((call) => `${call.line}:${call.column} ${"member" in call ? call.member : call.name}`), ["3:8 total", "3:22 store.count"]);
+});
+
+test("a member a template gives an object is a supply, unless its value cannot be a function", () => {
+  const text = "<a [run]=\"{ go: act, 'to': pick(), at: 1, not: !act, same: act === pick }\" (click)=\"held.go = act; held.at = 1; held[key] = act; go = act\"></a>\n<b [run]=\"{ go }\"></b>";
+  const effects = createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 3 });
+  assert.deepEqual(effects.supplies?.map(({ line, member }) => `${line} ${member}`), ["3 go", "3 to", "3 go", "4 go"]);
+});
+
 test("the declarations a template uses are listed in the order they first appear in its text, whatever their kind", () => {
   const scope = [directive("Mark", "[mark]"), pipe("Fmt", "fmt"), component("Child", "child-x")];
   const deferred = { ...HOST, symbol: "Deferred" };

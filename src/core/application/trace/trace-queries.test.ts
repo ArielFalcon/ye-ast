@@ -1142,7 +1142,7 @@ test("an event binding's call to a field's method runs the method the relations 
   const proof = { owner: PAGE_REF, receiver: storeRef, member: { path: B, symbol: "save", line: 32 }, reference: { file: PAGE_HTML, line: 2, column: 20, name: "store.save", kind: "calls" as const }, template: true as const };
   const relations: Pick<RelationExtraction, "relations" | "templates" | "memberUses"> = {
     relations: [],
-    templates: [{ component: PAGE_REF, handlers: [handlerCall("save", 5)], eventCalls: [{ file: PAGE_HTML, line: 2, column: 20, name: "store.save" }, { file: PAGE_HTML, line: 4, column: 9, name: "$event.stopPropagation" }], uses: [] }],
+    templates: [{ component: PAGE_REF, handlers: [handlerCall("save", 5)], eventCalls: [{ file: PAGE_HTML, line: 2, column: 20, name: "store.save", callee: { written: "this.store.save" } }, { file: PAGE_HTML, line: 4, column: 9, name: "$event.stopPropagation", callee: "template-local" }], uses: [] }],
     memberUses: [proof],
   };
   const fact = await factOf({ nodes: [...PAGE_NODES, ...store], edges: [...PAGE_EDGES, { from: "Store", to: "Store.save", kind: "contains" }], unresolved: [...PAGE_OUTWARD, OUTWARD_CALL("Store.save", B, 33)], relations, findings: [page("/p", handlerAt(A, "Page", 1))] }, [{ kind: "ui-route", name: "/p" }]);

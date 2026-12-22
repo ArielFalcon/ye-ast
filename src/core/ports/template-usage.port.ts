@@ -43,12 +43,27 @@ export interface TemplateHandlerCall {
   member: string;
 }
 
-/** Any other call an event binding makes, by the spelling of what it calls: `store.save`, a template local's, `$event.stopPropagation`. */
+/**
+ * What a template expression is read from: the component's members alone, so its class could write it as `written`; a
+ * name only the template holds (a `let`, a block's item, alias or `$index`, a reference, an arrow function's parameter,
+ * `$event`); or a form the class has no equal of, as a pipe.
+ */
+export type TemplateOrigin = { written: string } | "template-local" | "template-form";
+
+/** Any other call a template makes, by the spelling of what it calls (`store.save`, `$event.stopPropagation`), and what that is read from. */
 export interface TemplateEventCall {
   file: string;
   line: number;
   column: number;
   name: string;
+  callee: TemplateOrigin;
+}
+
+/** A member a template gives an object, in a literal it writes or by an assignment, with a value that may be a function. */
+export interface TemplateSupply {
+  file: string;
+  line: number;
+  member: string;
 }
 
 /** What each unit's template uses, and in which order: the declarations, in the order they first appear in its text. */
@@ -70,6 +85,7 @@ export interface TemplateEffects {
   writes: readonly TemplateWrite[];
   /** The fields whose value the template hands to something other than a member access, call or test of it. */
   passed: readonly string[];
+  supplies?: readonly TemplateSupply[];
   unreadable?: true;
 }
 

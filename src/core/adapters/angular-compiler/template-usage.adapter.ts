@@ -1,10 +1,12 @@
 import {
+  type ArrowFunction,
   type AST,
   Binary,
   Call,
-  CombinedRecursiveAstVisitor,
+  Conditional,
   ImplicitReceiver,
   KeyedRead,
+  type LiteralMap,
   LiteralPrimitive,
   NonNullAssert,
   ParenthesizedExpression,
@@ -14,8 +16,8 @@ import {
   SafePropertyRead,
   TaggedTemplateLiteral,
   TypeofExpression,
+  Unary,
   ParseErrorLevel,
-  parseTemplate,
   PropertyRead,
   R3TargetBinder,
   SelectorMatcher,
@@ -30,8 +32,8 @@ import {
 import { relation, type Relation, type RelationKind, type SymbolRef } from "../../domain/relations/relation.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import type { Evidence, Finding, UnknownReason } from "../../domain/shared/fact.ts";
-import type { ScopeMember, TemplateEffects, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
-import { bindTemplate } from "./template-binding.ts";
+import type { ScopeMember, TemplateEffects, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateOrigin, TemplateSupply, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
+import { bindTemplate, parsedTemplate, TemplateVisitor } from "./template-binding.ts";
 
 /**
  * Templates parsed with ye-ast's own `@angular/compiler` (never the analysed repository's copy, which would run its
@@ -54,15 +56,40 @@ const COMPARISONS: ReadonlySet<string> = new Set(["==", "===", "!=", "!=="]);
 const EVENT_VALUE = "$event";
 
 function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): TemplateEffects {
-  const parsed = parseTemplate(template.text, template.path);
+  const parsed = parsedTemplate(template.text, template.path);
   if ((parsed.errors ?? []).some((error) => error.level === ParseErrorLevel.ERROR)) return { calls: [], handlers: [], eventCalls: [], writes: [], passed: [], unreadable: true };
   const bound = new R3TargetBinder(new SelectorMatcher<DirectiveMeta[]>()).bind({ template: parsed.nodes });
   const peel = (ast: AST): AST => (ast instanceof ParenthesizedExpression || ast instanceof NonNullAssert ? peel(ast.expression) : ast);
+  /** A name the template holds itself; the binder places all but `$event` and the parameters of the arrow functions around the read. */
+  const isLocal = (read: PropertyRead): boolean => bound.getExpressionTarget(read) !== null || (inEvent && read.name === EVENT_VALUE) || parameters.includes(read.name);
   const ownField = (ast: AST): PropertyRead | undefined => {
     const read = peel(ast);
-    if (!(read instanceof PropertyRead) || bound.getExpressionTarget(read) !== null) return undefined;
-    if (read.receiver instanceof ThisReceiver) return read;
-    return read.receiver instanceof ImplicitReceiver && !(inEvent && read.name === EVENT_VALUE) ? read : undefined;
+    if (!(read instanceof PropertyRead)) return undefined;
+    return read.receiver instanceof ThisReceiver || (read.receiver instanceof ImplicitReceiver && !isLocal(read)) ? read : undefined;
+  };
+  const originOf = (ast: AST): TemplateOrigin => {
+    const written = (parts: readonly AST[], write: (...texts: string[]) => string): TemplateOrigin => {
+      const origins = parts.map(originOf);
+      const texts = origins.flatMap((origin) => (typeof origin === "string" ? [] : [origin.written]));
+      return texts.length === parts.length ? { written: write(...texts) } : origins.includes("template-local") ? "template-local" : "template-form";
+    };
+    if (ast instanceof PropertyRead) {
+      if (ast.receiver instanceof ThisReceiver) return { written: `this.${ast.name}` };
+      if (ast.receiver instanceof ImplicitReceiver) return isLocal(ast) ? "template-local" : { written: `this.${ast.name}` };
+      return written([ast.receiver], (receiver) => `${receiver}.${ast.name}`);
+    }
+    if (ast instanceof SafePropertyRead) return written([ast.receiver], (receiver) => `${receiver}?.${ast.name}`);
+    if (ast instanceof KeyedRead) return written([ast.receiver, ast.key], (receiver, key) => `${receiver}[${key}]`);
+    if (ast instanceof SafeKeyedRead) return written([ast.receiver, ast.key], (receiver, key) => `${receiver}?.[${key}]`);
+    if (ast instanceof Call) return written([ast.receiver, ...ast.args], (callee, ...args) => `${callee}(${args.join(", ")})`);
+    if (ast instanceof SafeCall) return written([ast.receiver, ...ast.args], (callee, ...args) => `${callee}?.(${args.join(", ")})`);
+    if (ast instanceof NonNullAssert) return written([ast.expression], (expression) => `${expression}!`);
+    if (ast instanceof ParenthesizedExpression) return written([ast.expression], (expression) => `(${expression})`);
+    if (ast instanceof PrefixNot) return written([ast.expression], (expression) => `(!${expression})`);
+    if (ast instanceof Conditional) return written([ast.condition, ast.trueExp, ast.falseExp], (condition, yes, no) => `(${condition} ? ${yes} : ${no})`);
+    if (ast instanceof LiteralPrimitive) return { written: ast.value === undefined ? "undefined" : JSON.stringify(ast.value) };
+    if (ast instanceof Binary && !(ast instanceof Unary) && !Binary.isAssignmentOperation(ast.operation)) return written([ast.left, ast.right], (left, right) => `(${left} ${ast.operation} ${right})`);
+    return "template-form";
   };
   const lineStarts = [0, ...[...template.text.matchAll(/\n/g)].map((match) => match.index + 1)];
   const lineOf = (offset: number): number => lineStarts.findLastIndex((start) => start <= offset);
@@ -72,6 +99,14 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   const renderCalls: TemplateEventCall[] = [];
   const eventCalls: TemplateEventCall[] = [];
   let inEvent = false;
+  /** The parameters of the arrow functions the walk is in. */
+  let parameters: readonly string[] = [];
+  const supplies: TemplateSupply[] = [];
+  /** `value` as what a template gives `member` of some object, unless it is no function whatever its type. */
+  const supply = (member: string, value: AST, offset: number): void => {
+    const given = peel(value);
+    if (!(given instanceof LiteralPrimitive || given instanceof PrefixNot || (given instanceof Binary && COMPARISONS.has(given.operation)))) supplies.push({ file: template.path, line: placeOf(offset).line, member });
+  };
   const writes: TemplateWrite[] = [];
   const reads: PropertyRead[] = [];
   const used = new Set<AST>();
@@ -87,9 +122,9 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   const recordCall = (call: AST, callee: AST): void => {
     const own = ownField(callee);
     if (own !== undefined) (inEvent ? handlers : renderHandlers).push({ ...placeOf(call.sourceSpan.start), member: own.name });
-    else (inEvent ? eventCalls : renderCalls).push({ ...placeOf(call.sourceSpan.start), name: template.text.slice(callee.sourceSpan.start, callee.sourceSpan.end) });
+    else (inEvent ? eventCalls : renderCalls).push({ ...placeOf(call.sourceSpan.start), name: template.text.slice(callee.sourceSpan.start, callee.sourceSpan.end), callee: originOf(callee) });
   };
-  const visitor = new (class extends CombinedRecursiveAstVisitor {
+  const visitor = new (class extends TemplateVisitor {
     override visitBoundEvent(event: TmplAstBoundEvent): void {
       inEvent = true;
       try {
@@ -138,6 +173,18 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
       super.visitTaggedTemplateLiteral(tagged, context);
     }
 
+    override visitArrowFunction(arrow: ArrowFunction, context?: unknown): void {
+      const outer = parameters;
+      parameters = [...outer, ...arrow.parameters.map(({ name }) => name)];
+      super.visitArrowFunction(arrow, context);
+      parameters = outer;
+    }
+
+    override visitLiteralMap(map: LiteralMap, context?: unknown): void {
+      for (const [index, key] of map.keys.entries()) if (key.kind === "property") supply(key.key, map.values[index]!, key.sourceSpan.start);
+      super.visitLiteralMap(map, context);
+    }
+
     override visitPrefixNot(not: PrefixNot, context?: unknown): void {
       use(not.expression);
       super.visitPrefixNot(not, context);
@@ -164,6 +211,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
           const field = ownField(left.receiver);
           const key = left instanceof PropertyRead ? left.name : peel(left.key) instanceof LiteralPrimitive && typeof (peel(left.key) as LiteralPrimitive).value === "string" ? (peel(left.key) as LiteralPrimitive).value as string : undefined;
           writes.push({ line, target: field === undefined ? { unplaced: true } : { field: field.name }, ...(key === undefined ? {} : { member: key }) });
+          if (key !== undefined) supply(key, binary.right, binary.sourceSpan.start);
         } else writes.push({ line, target: { unplaced: true } });
       }
       super.visitBinary(binary, context);
@@ -178,6 +226,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     renderCalls: renderCalls.sort(byPlace),
     writes,
     passed: [...new Set(reads.filter((read) => !used.has(read)).map((read) => read.name))].sort(),
+    supplies,
   };
 }
 
@@ -226,7 +275,7 @@ interface UsageSink {
 }
 
 /** Walks every node and expression of a template, with the line of the template node the walk is in. */
-class UsageVisitor extends CombinedRecursiveAstVisitor {
+class UsageVisitor extends TemplateVisitor {
   private line = 0;
 
   constructor(
@@ -236,7 +285,7 @@ class UsageVisitor extends CombinedRecursiveAstVisitor {
     super();
   }
 
-  override visit(node: Parameters<CombinedRecursiveAstVisitor["visit"]>[0]): void {
+  override visit(node: Parameters<TemplateVisitor["visit"]>[0]): void {
     const span = (node as { sourceSpan?: { start: unknown } }).sourceSpan;
     const outer = this.line;
     if (span !== undefined && typeof span.start === "object") this.line = (span as { start: { line: number } }).start.line;

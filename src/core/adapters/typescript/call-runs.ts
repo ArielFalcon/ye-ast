@@ -16,6 +16,8 @@ interface Supplier {
   /** Every member of the value's type; undefined for a value no type bounds where it is used. */
   members: ReadonlySet<string> | undefined;
   callable: boolean;
+  /** The member holds a primitive, which no call runs. */
+  primitive?: true;
   /** The class that declares the member, for a class a dependency-injection provider may supply for another token. */
   owner?: string;
 }
@@ -25,6 +27,8 @@ export interface SuppliedMembers {
   named(name: string): readonly Supplier[];
   /** Reads what `sources` supply, typed by `checker`; without one, their types are unknown and each supplies any value. */
   read(sources: readonly ts.SourceFile[], checker?: ts.TypeChecker): void;
+  /** Reads a member something other than a TypeScript source gives an object no type bounds. */
+  readUntyped(place: MemberPlace): void;
 }
 
 /** What running a call can run in the repository, and the library declaration that runs when it is none of it. */
@@ -41,6 +45,9 @@ const FUNCTION_MEMBERS: ReadonlySet<string> = new Set(["apply", "call", "bind", 
 const RUNS_RECEIVER: readonly string[] = ["call", "apply", "bind"];
 const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.ESSymbolLike;
 
+/** Whether every value of a type is a primitive, `null` or `undefined`, so none is a function. */
+const isPrimitive = (type: ts.Type): boolean => (type.isUnion() ? type.types.every(isPrimitive) : (type.flags & (PRIMITIVE | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0);
+
 /** A member's name without the symbol id a program gives a unique symbol or a private name, so two programs name it alike. */
 const memberKey = ({ escapedName }: ts.Symbol): string => String(escapedName).replace(/^__@(.*)@\d+$/, "__@$1").replace(/^__#\d+@/, "__#");
 const isCallable = (checker: ts.TypeChecker, type: ts.Type): boolean => checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0;
@@ -53,12 +60,14 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
   const keyOf = (node: ts.Node): string => `${fileOf(node.getSourceFile())}:${node.getStart()}`;
   return {
     named: (name) => (byName.get(name) ?? []).map((supplier) => (supplier.owner !== undefined && provided.has(supplier.owner) ? { ...supplier, members: undefined } : supplier)),
+    readUntyped: (place) => add({ place, members: undefined, callable: true }),
     read(sources, checker) {
       const typed = (type: ts.Type | undefined): Pick<Supplier, "members" | "callable"> =>
         checker === undefined || type === undefined || unbounded(type) || !basesResolved(checker, type) ? { members: undefined, callable: true } : { members: new Set(checker.getPropertiesOfType(type).map(memberKey)), callable: isCallable(checker, type) };
-      const supply = (name: ts.PropertyName | ts.BindingName | undefined, value: Pick<Supplier, "members" | "callable">, owner?: string): void => {
+      const supply = (name: ts.Node | undefined, value: Pick<Supplier, "members" | "callable">, owner?: string, held = name): void => {
         const place = name === undefined ? undefined : placeOfName(name, fileOf);
-        if (place !== undefined) add({ place, ...value, ...(owner === undefined ? {} : { owner }) });
+        const primitive = place !== undefined && checker !== undefined && isPrimitive(checker.getTypeAtLocation(held!));
+        if (place !== undefined) add({ place, ...value, ...(primitive ? { primitive } : {}), ...(owner === undefined ? {} : { owner }) });
       };
       const visit = (node: ts.Node, provides: boolean): void => {
         if (ts.isClassLike(node)) {
@@ -77,10 +86,10 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
           const type = checker?.getTypeAtLocation(node);
           const literal = provides || isMerged(node) ? { members: undefined, callable: true } : typed(type);
           for (const property of node.properties) supply(property.name, literal);
-          if (node.properties.some(ts.isSpreadAssignment)) for (const property of type === undefined ? [] : checker!.getPropertiesOfType(type)) for (const declaration of property.declarations ?? []) if (declaration.parent !== node) supply(ts.getNameOfDeclaration(declaration) as ts.PropertyName | undefined, literal);
+          if (node.properties.some(ts.isSpreadAssignment)) for (const property of type === undefined ? [] : checker!.getPropertiesOfType(type)) for (const declaration of property.declarations ?? []) if (declaration.parent !== node) supply(ts.getNameOfDeclaration(declaration), literal);
         }
-        if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isPropertyAccessExpression(node.left) && ts.isIdentifier(node.left.name)) {
-          supply(node.left.name, typed(checker?.getTypeAtLocation(node.left.expression)));
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))) {
+          supply(ts.isPropertyAccessExpression(node.left) ? node.left.name : node.left.argumentExpression, typed(checker?.getTypeAtLocation(node.left.expression)), undefined, node.left);
         }
         const key = ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) ? node.name.text : "";
         if (PROVIDED_CLASS.includes(key)) {
@@ -103,6 +112,8 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
  * supplied by the literal too, and what `Object.assign` merges by any value. That is necessary for
  * assignability in every mode of the language and holds whatever type arguments are, so a declaration is left out only
  * where no typed value can bring it. A call of a library value whose type requires more than a function has is bounded alike.
+ * A member the repository declares as a primitive is no function: where a call of it has a library's signature, the
+ * library assembled the object it is called on (as a form's fields from its model), so the library's code runs.
  */
 export function createCallRuns(checker: ts.TypeChecker, supplied: SuppliedMembers, isOutside: (file: ts.SourceFile) => boolean, fileOf: (source: ts.SourceFile) => string | undefined): (call: ts.CallExpression) => CallRuns | undefined {
   const requiredOf = (type: ts.Type): readonly ts.Symbol[] => checker.getPropertiesOfType(type).filter((property) => (property.flags & ts.SymbolFlags.Optional) === 0);
@@ -124,9 +135,12 @@ export function createCallRuns(checker: ts.TypeChecker, supplied: SuppliedMember
     if (unbounded(receiver) || named.length === 0) return undefined;
     const required = requiredOf(receiver);
     const own = new Set(named.flatMap((declaration) => placeKey(placeOfName(ts.getNameOfDeclaration(declaration), fileOf)) ?? []));
-    const suppliers = (held.flags & PRIMITIVE) !== 0 ? [] : supplied.named(callee.name.text).filter((supplier) => own.has(placeKey(supplier.place)!) || mayBring(supplier, required, isCallable(checker, receiver)));
+    const suppliers = (held.flags & PRIMITIVE) !== 0 ? [] : supplied.named(callee.name.text).filter((supplier) => supplier.primitive !== true && (own.has(placeKey(supplier.place)!) || mayBring(supplier, required, isCallable(checker, receiver))));
     const declarations = [...new Map(suppliers.map(({ place }) => [placeKey(place)!, place])).values()];
-    return named.every((declaration) => isOutside(declaration.getSourceFile())) ? { declarations, outside: named[0]! } : { declarations };
+    const written = named.filter((declaration) => !isOutside(declaration.getSourceFile()));
+    if (written.length === 0) return { declarations, outside: named[0]! };
+    const assembled = signature !== undefined && !ts.isJSDocSignature(signature) && isOutside(signature.getSourceFile()) && written.every((declaration) => isPrimitive(checker.getTypeAtLocation(declaration)));
+    return assembled ? { declarations, outside: signature } : { declarations };
   };
 }
 

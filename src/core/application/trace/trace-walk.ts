@@ -91,8 +91,8 @@ export interface PagePlan {
   lifecycle: readonly string[];
   /** What template rendering calls, in template text order. */
   render?: PagePlan["handlers"];
-  /** What event bindings call, in template text order: an own method or the method a proof names. */
-  handlers: readonly ({ file: string; line: number; column: number } & ({ member: string } | { runs: GraphSymbol }))[];
+  /** What event bindings call, in template text order: an own member, the method a proof names, or any other call by its spelling, with why none is named where the template says so. */
+  handlers: readonly ({ file: string; line: number; column: number } & ({ member: string } | { runs: TraceNode; exact?: true } | { calls: string; cause?: CutSubReason }))[];
   /** The declarations its template uses, in template order. */
   children: readonly GraphSymbol[];
   cuts: readonly Cut[];
@@ -1028,6 +1028,40 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     return settled;
   }
 
+  /**
+   * A page's plan with each call its template makes settled as the same call written in its class: a member the class
+   * runs, what the type checker proves it runs, or a cut at the binding. A field is called for the value it holds, which
+   * its own step does not state.
+   */
+  async function settledPlan(plan: PagePlan, body: Body): Promise<PagePlan> {
+    const members = new Set(body.children.flatMap((child) => {
+      const { name, kind } = child.symbol ?? child.declaration;
+      return child.via === "member" && !(FIELD_KINDS as readonly string[]).includes(kind) ? [name] : [];
+    }));
+    const external = new Map<string, ExternalCall>();
+    const settled = async (calls: PagePlan["handlers"]): Promise<PagePlan["handlers"]> => {
+      const kept: PagePlan["handlers"][number][] = [];
+      for (const call of calls) {
+        if ("runs" in call || ("member" in call && members.has(call.member))) {
+          kept.push(call);
+          continue;
+        }
+        const { file, line, column } = call;
+        const name = "member" in call ? call.member : call.calls;
+        const run = await typedRunOf({ file, line, column: column - 1, name });
+        if (run === undefined) body.cuts.push(callCut(placeAt(file, line, name), [], "page-unplanned", "member" in call ? undefined : call.cause));
+        else if ("leaf" in run) external.set(JSON.stringify(run.leaf), run.leaf);
+        else kept.push({ file, line, column, runs: run.to, exact: true });
+      }
+      return kept;
+    };
+    const render = await settled(plan.render ?? []);
+    const handlers = await settled(plan.handlers);
+    body.external.push(...external.values());
+    body.cuts.push(...plan.cuts);
+    return { ...plan, render, handlers };
+  }
+
   const expandedAt = new Map<string, WalkedStep>();
   const evidence: Evidence[] = [];
   const rootExpansions = new Set<WalkedStep>();
@@ -1109,7 +1143,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const plan = await pages!.of(symbol);
       if (plan === undefined) {
         if (depth === 0) body.cuts.push(callCut(placeAt(symbol.file, symbol.startLine, symbol.name), [], "page-unplanned"));
-      } else body.children = pageOrder(body.children, plan, body.cuts);
+      } else body.children = pageOrder(body.children, await settledPlan(plan, body));
     }
     if (exact !== undefined && symbol !== undefined && first === undefined) dispatchOwed.set(declaration.id, { step, depth });
     const dispatch = symbol === undefined || exact !== undefined ? undefined : await unboundDispatch(symbol, receiver);
@@ -1173,19 +1207,19 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
 /**
  * A page's children in the order it runs them (R9): its constructor, its field initializers and what its class body
  * calls, in source order; its lifecycle hooks in the framework's order; render calls then event handlers, each in
- * template order; the declarations its template uses; then its other members, in source order. A handler the class
- * runs no member of is a cut at the binding.
+ * template order; the declarations its template uses; then its other members, in source order.
  */
-function pageOrder(children: readonly Child[], plan: PagePlan, cuts: Cut[]): Child[] {
+function pageOrder(children: readonly Child[], plan: PagePlan): Child[] {
   const handlerRank = new Map<string, readonly [number, number]>();
   const runs: { child: Child; rank: readonly [number, number] }[] = [];
-  const members = new Set(children.filter(({ via }) => via === "member").map((child) => (child.symbol ?? child.declaration).name));
-  for (const [phase, calls] of [[2, plan.render ?? []], [3, plan.handlers]] as const) for (const [index, handler] of calls.entries()) {
-    if ("runs" in handler) runs.push({ child: { symbol: handler.runs, place: { line: null, column: null, spelling: handler.runs.name, target: handler.runs.id }, via: "template" }, rank: [phase, index] });
-    else if (!members.has(handler.member)) cuts.push(callCut(placeAt(handler.file, handler.line, handler.member), [], "page-unplanned"));
-    else if (!handlerRank.has(handler.member)) handlerRank.set(handler.member, [phase, index]);
+  for (const [phase, calls] of [[2, plan.render ?? []], [3, plan.handlers]] as const) for (const [index, call] of calls.entries()) {
+    if ("runs" in call) {
+      const { runs: node, exact } = call;
+      const symbol = indexedDeclaration(node);
+      const place = { line: null, column: null, spelling: node.name, target: node.id };
+      runs.push({ child: { ...(symbol === undefined ? { declaration: node as ModelDeclaration } : { symbol }), place, via: "template", ...(exact === undefined ? {} : { exact }) }, rank: [phase, index] });
+    } else if ("member" in call && !handlerRank.has(call.member)) handlerRank.set(call.member, [phase, index]);
   }
-  cuts.push(...plan.cuts);
   const rankOf = (child: Child): readonly [number, number] => {
     const { via, place } = child;
     const symbol = child.symbol ?? child.declaration;

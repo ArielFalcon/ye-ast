@@ -189,7 +189,7 @@ test("member proof eligibility and exact uses pass through relation extraction",
 
 test("each component's template comes with its handlers, its other event calls and the declarations it uses in order, or the place where no template can be read", async () => {
   const handler = { file: "src/app/host.ts", line: 21, column: 4, member: "save" };
-  const eventCall = { file: "src/app/host.ts", line: 21, column: 12, name: "store.load" };
+  const eventCall = { file: "src/app/host.ts", line: 21, column: 12, name: "store.load", callee: { written: "this.store.load" } };
   const bare: AngularClass = { kind: "component", ref: ref("Bare"), selector: "app-bare", imports: [], hostDirectives: [] };
   const classes = [
     component("Host", { template: inline("<ok>\n</ok>") }),
