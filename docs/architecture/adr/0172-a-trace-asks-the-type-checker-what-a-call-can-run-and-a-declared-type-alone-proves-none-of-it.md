@@ -72,8 +72,9 @@ index, never for the calls the index left without a target.
 9. **A trace holds every step it follows to what the sources write**, with or without an install. A member or a variable
    of a source's top level that something else writes is a step with a `function-value` cut whose cause is each write,
    `path:line reassignment`. A write on an object literal the source stores nothing else over reaches members of literals
-   alone. One on an object the syntax does not type reaches every member of the name it states, and one that states no
-   name there is left out: it says nothing of what it writes. An accessor is not replaced: a write of it runs its setter.
+   alone. One on an object the syntax does not type (`query.sort = …` on an `any`) is left out: it says nothing of which
+   declaration it writes, and its name alone would put a doubt on every member that shares it. An accessor is not
+   replaced: a write of it runs its setter.
 10. A value an assertion or an `any` puts under a type it does not have, and a write through an object whose type states
     no member, are outside what types prove, as in ADR-0136.
 11. Two calls of one name in one chain that bind alike are one binding.

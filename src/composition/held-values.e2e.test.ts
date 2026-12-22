@@ -89,7 +89,7 @@ const FILES: Record<string, string> = {
   "src/getters.ts": [
     "import { one } from './lib';",
     "export class Feed {",
-    "  private rows: string[] = [];",
+    "  private rows: string[] = []; constructor(from: object) { Object.assign(this, from); }",
     "  get all(): Promise<Response> { return fetch('/api/feed'); }",
     "  get names(): string[] { one(); return this.rows; }",
     "  set names(rows: string[]) { this.rows = rows; }",
@@ -98,8 +98,7 @@ const FILES: Record<string, string> = {
     "  join(): string { return this.last.join(','); }",
     "  joinNames(): string { return this.names.join(','); }",
     "}",
-    "export function note(target: any): void { target.last = one; }",
-    "export function count(): number { const count = Number(one()); return count; }",
+    "export function count(): number { const count = one(); return count; }",
     "export function recount(): number { return count(); }",
     "",
   ].join("\n"),
@@ -158,6 +157,10 @@ const FILES: Record<string, string> = {
     "  readLive(): number { return this.live.value(); }",
     "  choose(): void { this.pick(); }",
     "}",
+    "export class Shelf {",
+    "  private readonly built = new Built();",
+    "  reload(): void { this.built.live.value(); new Built(); }",
+    "}",
     "export function buildAndChoose(): void { const built = new Built(); built.choose(); }",
     "",
   ].join("\n"),
@@ -210,6 +213,8 @@ const FILES: Record<string, string> = {
     "export function relay(load: () => void): void { table.load = load; }",
     "export function goTable(): void { table.load(); }",
     "export function goLocal(): void { let load = (): void => { one(); }; load(); }",
+    "export class Sorter { sort(): void { one(); } go(): void { this.sort(); } }",
+    "export function order(query: any): void { query.sort = 'name'; query.sort = one; }",
     "export class Names { names = { en: 1 }; constructor(key: 'en', value: number) { this.names[key] = value; } }",
     "",
   ].join("\n"),
@@ -327,6 +332,10 @@ test("a call of a value runs nothing of what built it: what the initializer call
   assert.deepEqual(await traced("src/built.ts", "Built.readMade"), ["made", "CUT function-value src/built.ts:6 made"]);
   assert.deepEqual(await traced("src/built.ts", "Built.readRows"), ["rows", "rows > one later", "rows > two later"]);
   assert.deepEqual(await traced("src/built.ts", "Built.readLive"), ["live", "live > one later"]);
+  const read = await ask.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/built.ts", symbol: "Built.readLive" }] });
+  assert.ok(read.ok && read.value.status === "complete", JSON.stringify(read));
+  assert.deepEqual(read.value.value.steps.filter(({ symbol, external }) => symbol === "live" && external !== undefined), []);
+  assert.deepEqual((await traced("src/built.ts", "Shelf.reload")).filter((line) => line.includes("/api/live")), ["constructor > live > /api/live"]);
   for (const queries of [ask, askPlain]) assert.deepEqual(await traced("src/built.ts", "Built.choose", queries), ["pick", "pick > one", "pick > two"]);
   const both = await traced("src/built.ts", "buildAndChoose", askPlain);
   assert.deepEqual(both.filter((line) => line.includes("/api/") || line.startsWith("choose")), ["constructor > made > reader > /api/reader", "constructor > rows > flag > /api/flag", "constructor > live > /api/live", "choose", "choose > pick", "choose > pick > one", "choose > pick > two"]);
@@ -372,6 +381,6 @@ test("a member or a variable something else writes is a step with a cut naming e
     assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
     return result.value.status === "partial" ? result.value.cuts.flatMap(({ reason, cause = [] }) => cause.map((at) => `${reason} ${at.replace("src/writes.ts:", "")}`)) : [];
   };
-  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [], "Holder.go": [], "Swapped.go": [17], goTable: [19], goLocal: [] };
+  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [], "Holder.go": [], "Swapped.go": [], "Sorter.go": [], goTable: [19], goLocal: [] };
   for (const [symbol, lines] of Object.entries(written)) assert.deepEqual(await cutsOf(symbol), lines.map((line) => `function-value ${line} reassignment`), symbol);
 });

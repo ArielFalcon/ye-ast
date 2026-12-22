@@ -49,13 +49,13 @@ export interface HeldValue {
 
 /**
  * A write of `member`, or of members no name states, on an instance of the class whose name stands at a line of the
- * source, of the type a name states, on an object the source writes out, on a variable of the source's top level, or on
- * an object the syntax does not type.
+ * source, of the type a name states, on an object the source writes out, or on a variable of the source's top level. A
+ * write on an object the syntax does not type states no member of a declaration and is not listed.
  */
 export interface MemberWrite {
   member?: string;
   line: number;
-  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" } | { kind: "any" };
+  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" };
 }
 
 /** A type a source declares, by the index's kinds: a Java record is a class (JLS 8.10) and an annotation type an interface (JLS 9.6). */

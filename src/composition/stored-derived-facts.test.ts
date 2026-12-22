@@ -95,7 +95,7 @@ const MAPPED: readonly SourceFile[] = [
  * that changes what it derives changes its digest here, and the slot's version is bumped with it (ADR-0077).
  */
 const PINNED: Readonly<Record<string, readonly [version: number, digest: string]>> = {
-  "ts-member-names": [7, "54a1f484cae7aecc6f0bc6e69528219ce7c2c8f898e889406f3b9318da511103"],
+  "ts-member-names": [8, "54a1f484cae7aecc6f0bc6e69528219ce7c2c8f898e889406f3b9318da511103"],
   "java-member-names": [3, "a50a86b2912c2ef224e94865d6b3b51ad3459533eab1fb382570e07c40a25f13"],
   "ts-binding-uses": [1, "8f82a98a0c55b411ab24f9f3420c5162a0625f944447f7c91a5fb160544be31f"],
   "ts-script-globals": [1, "66e1183b6ebfc3a46590953747633de58924ee17f5ddfd3c9a63fd24ca55702e"],

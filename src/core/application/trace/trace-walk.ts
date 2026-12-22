@@ -177,7 +177,10 @@ interface LibraryValue {
   through: readonly { node: TraceNode; hands?: "shown" | "hidden" }[];
 }
 
-/** What one run of a declaration runs: the function values it calls itself (`executesInBody`) and, for a call of the value the declaration holds, nothing of what built the value (`buildsValue`). */
+/**
+ * What one run of a declaration runs: the function values it calls itself (`executesInBody`) and, for a call of the value
+ * the declaration holds, nothing of what built the value (`buildsValue`).
+ */
 interface ValueRun {
   functions: readonly SourceSpan[];
   calledValue?: SourceSpan;
@@ -340,9 +343,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     return kept.length > 0 || none ? kept : declarations;
   };
   /**
-   * The members of the same name, of `kinds`, that any type below `owners` declares: a re-declaration in an interface counts, since a
-   * body or a type below it may still replace the call. One whose language pack proves the supertype methods it implements
-   * or overrides, without `symbol` among them, is an overload and replaces nothing.
+   * The members of the same name, of `kinds`, that any type below `owners` declares: a re-declaration in an interface
+   * counts, since a body or a type below it may still replace the call. One whose language pack proves the supertype
+   * methods it implements or overrides, without `symbol` among them, is an overload and replaces nothing.
    */
   const implementationsBelow = async (symbol: GraphSymbol, owners: readonly GraphSymbol[], kinds: readonly string[] = ["method"]): Promise<GraphSymbol[]> => {
     const ownerIds = new Set(owners.map((owner) => owner.id));
@@ -1086,8 +1089,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
 
   /**
    * A page's plan with each call its template makes settled as the same call written in its class: a member the class
-   * runs, the library code the type checker proves it runs, or a cut at the binding. A field is called for the value it holds, which
-   * its own step does not state.
+   * runs, the library code the type checker proves it runs, or a cut at the binding. A field is called for the value it
+   * holds, which its own step does not state.
    */
   async function settledPlan(plan: PagePlan, body: Body, component: GraphSymbol): Promise<PagePlan> {
     const members = new Set(body.children.flatMap((child) => {
@@ -1134,9 +1137,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       : on.kind === "type" ? store.declarationsNamed([on.name]).filter((symbol) => isClassKind(symbol.kind)) : []);
   /**
    * Where the sources may give a declaration another value than the one it states: a write of its name on an instance of
-   * its class or of one above or below it, on an object written out for a member of one, or on an object nothing types; a
-   * write of members it does not name on such an instance; and a write of the variable itself. A write of an accessor
-   * runs its setter.
+   * its class or of one above or below it, or on an object written out for a member of one; a write of members it does not
+   * name on such an instance; and a write of the variable itself. A write of an accessor runs its setter.
    */
   const rewrittenAt = memoizedBy((node: TraceNode) => node.id, async (node): Promise<readonly string[]> => {
     const symbol = indexedDeclaration(node);
@@ -1146,7 +1148,6 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, kind, span }) => kind === "method" && name === node.name && span.start.line === node.startLine);
     const reaches = (write: PlacedWrite): boolean => {
       if (write.on.kind === "top-level") return !isMember && write.file === node.file;
-      if (write.on.kind === "any") return isMember;
       if (write.on.kind === "literal") return isMember && owner === undefined;
       return owner !== undefined && writtenClasses(write).some((written) => inLineage(written, owner) || inLineage(owner, written));
     };

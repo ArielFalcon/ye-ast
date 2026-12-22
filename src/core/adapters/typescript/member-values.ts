@@ -56,7 +56,8 @@ function isData(expression: ts.Expression): boolean {
 /**
  * The writes of a source that may give a member, or a variable of its top level, another function than its declaration
  * states: what `writesIn` reads, but for the data it stores, and each decorated field, which whoever reads the decorator
- * writes. An unnamed write on an object no class types is left out: it says nothing of what it writes.
+ * writes. A write on an object nothing types is left out, as an unnamed one on an object literal: it says nothing of which
+ * declaration it writes.
  */
 export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   const writes: MemberWrite[] = [];
@@ -68,7 +69,7 @@ export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   }));
   const add = (object: ts.Expression, member: string | undefined, at: ts.Node): void => {
     const on = holderOf(object, tree, stored);
-    if (member !== undefined || (on.kind !== "any" && on.kind !== "literal")) writes.push({ ...(member === undefined ? {} : { member }), line: lineOf(tree, at), on });
+    if (on !== undefined && (member !== undefined || on.kind !== "literal")) writes.push({ ...(member === undefined ? {} : { member }), line: lineOf(tree, at), on });
   };
   for (const { expression, value, members } of found) {
     if (value !== undefined && isData(value)) continue;
@@ -96,25 +97,26 @@ const variablesOf = (tree: ts.SourceFile): readonly ts.VariableDeclaration[] => 
 
 /**
  * The object a write changes, by the class around `this`, by the type the annotation or the construction of a name or a
- * field of `this` states, or as the object literal written there while the source stores nothing else in it (`stored`).
+ * field of `this` states, or as the object literal written there while the source stores nothing else in it (`stored`);
+ * none where nothing types it.
  */
-function holderOf(expression: ts.Expression, tree: ts.SourceFile, stored: ReadonlySet<string>): MemberWrite["on"] {
+function holderOf(expression: ts.Expression, tree: ts.SourceFile, stored: ReadonlySet<string>): MemberWrite["on"] | undefined {
   const object = unwrapped(expression);
   if (object.kind === ts.SyntaxKind.ThisKeyword) {
     const owner = thisClass(object);
-    return owner === undefined ? { kind: "any" } : { kind: "class", line: lineOf(tree, owner.name ?? owner) };
+    return owner === undefined ? undefined : { kind: "class", line: lineOf(tree, owner.name ?? owner) };
   }
-  const stated = (type: ts.TypeNode | undefined, initializer: ts.Expression | undefined, name: string): MemberWrite["on"] => {
+  const stated = (type: ts.TypeNode | undefined, initializer: ts.Expression | undefined, name: string): MemberWrite["on"] | undefined => {
     const made = initializer === undefined ? undefined : unwrapped(initializer);
     const named = annotated(type, tree)?.type ?? (made !== undefined && ts.isNewExpression(made) && ts.isIdentifier(made.expression) ? made.expression.text : undefined);
     if (named !== undefined) return { kind: "type", name: named };
-    return type === undefined && made !== undefined && ts.isObjectLiteralExpression(made) && !stored.has(name) ? { kind: "literal" } : { kind: "any" };
+    return type === undefined && made !== undefined && ts.isObjectLiteralExpression(made) && !stored.has(name) ? { kind: "literal" } : undefined;
   };
   if (ts.isPropertyAccessExpression(object) && unwrapped(object.expression).kind === ts.SyntaxKind.ThisKeyword) {
     const field = thisClass(unwrapped(object.expression))?.members.find((member): member is ts.PropertyDeclaration => ts.isPropertyDeclaration(member) && propertyNameText(member.name) === object.name.text);
-    return field === undefined ? { kind: "any" } : stated(field.type, field.initializer, object.name.text);
+    return field === undefined ? undefined : stated(field.type, field.initializer, object.name.text);
   }
-  if (!ts.isIdentifier(object)) return { kind: "any" };
+  if (!ts.isIdentifier(object)) return undefined;
   for (let at: ts.Node = object.parent; at !== undefined; at = at.parent) {
     const variable = ts.isSourceFile(at) ? variablesOf(at).find(({ name }) => ts.isIdentifier(name) && name.text === object.text) : undefined;
     const binding: Binding | undefined = variable === undefined ? ownBindings(at).get(object.text) : { declaration: variable, ...(variable.initializer === undefined ? {} : { initializer: variable.initializer }) };
@@ -122,5 +124,5 @@ function holderOf(expression: ts.Expression, tree: ts.SourceFile, stored: Readon
     const { declaration, initializer } = binding;
     return stated(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration) ? declaration.type : undefined, initializer, object.text);
   }
-  return { kind: "any" };
+  return undefined;
 }
