@@ -86,5 +86,5 @@ function provesNoUse(binding: SettledBinding, anchor: string, declaration: Remov
     || (binding.kind === "declaration" && elsewhere(binding.target))
     || (binding.kind === "receiver" && binding.target !== undefined && elsewhere(binding.target))
     || (syntax !== undefined && elsewhere(syntax))
-    || (binding.kind === "receiver" && binding.outside === true && binding.dispatch === undefined);
+    || (binding.kind === "receiver" && binding.outside === true && (binding.dispatch === undefined || binding.dispatch.holds === "library"));
 }

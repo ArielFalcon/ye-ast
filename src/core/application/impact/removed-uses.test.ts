@@ -33,17 +33,18 @@ test("a reference the binder places on another declaration, or outside the repos
     9: { kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], declaration: syntaxMember },
     10: { kind: "receiver", proof: { link: "external", holds: "lib" }, candidates: [], attributed: [], outside: true, dispatch: { type: "lib.Api" } },
     11: { kind: "receiver", proof: { link: "external", holds: "lib" }, candidates: [], attributed: [], outside: true },
+    12: { kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], outside: true, dispatch: { type: "String", global: true, holds: "library" } },
     13: { kind: "outside", form: "bare", origin: { kind: "external", module: "lib" } },
   };
   const removed: RemovedDeclaration = { file: "src/old.ts", name: "write" };
-  const references = [3, 4, 5, 6, 7, 8, 9, 10, 11].map((line) => reference(line)).concat(reference(13, "extends"));
+  const references = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((line) => reference(line)).concat(reference(13, "extends"));
   const candidates: RemovalCandidate[] = references.map((held) => ({ reference: held, declaration: removed }));
   const store = fakeCodeGraph([fakeNode("caller", "function", "src/owner.ts", 1, 20)], [], []);
 
   const notUses = await removedNotUses({ candidates, references, bindings: binderAnswering(answers), store });
 
   const anchor = declarationAnchor(removed.file, removed.name);
-  assert.deepEqual([...notUses].sort(), [3, 4, 7, 9, 11].map((line) => declarationUseKey(anchor, referenceKey(reference(line))!)).sort());
+  assert.deepEqual([...notUses].sort(), [3, 4, 7, 9, 11, 12].map((line) => declarationUseKey(anchor, referenceKey(reference(line))!)).sort());
 });
 
 test("owner evidence distinguishes unrelated receivers and same-anchor homonyms", async () => {
