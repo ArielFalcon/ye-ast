@@ -201,6 +201,8 @@ export interface LibraryField {
 }
 export interface LibraryType {
   // ... existing members ...
+  /** Set on a class nothing extends: `ACC_FINAL` in its class file. */
+  final?: true;
   /** Absent where the source reads no fields. */
   fields?: readonly LibraryField[];
 }
@@ -251,7 +253,7 @@ dimension; a name that is a type variable in scope (`typeVariableAround`) with e
 with `bound: true` and `atMost: true`, otherwise `type-variable`; inside the bound of a type parameter that its own
 bound comes back to, it is `recursive`. A type written where the value is read (V1, V3, V4, V6 to V9, T8, T10) drops
 `atMost`: its variables are in scope there, and a variable is below exactly what its bound is below (JLS 4.10.2). A
-class nothing extends (a `final` class, a record, an enum, `String`, a wrapper) never takes `atMost`. No member is read
+class nothing extends (a `final` class of the repository or, by its class file, of the declared JDK, a record, an enum; where the signatures do not hold the type, `String` and the wrappers) never takes `atMost`. No member is read
 on a value marked `atMost` (`receiverTypeOf` answers `type-variable`): the static type may be a type below that declares
 the field again, overloads the method or inherits another from a type beside the one read (JLS 8.3, 15.12.2). `var` is
 `declaration-untyped`; a name `resolve(node, file, project,
@@ -402,7 +404,8 @@ What the Java pack marks on an `outside` answer. `packageOf(fqn)` is the functio
 | X3 | `new T(...)` without a class body, and `T::new`, where `writtenType(T)` is a library type | `{ kind: "outside", type: fqn, exact: true, module }` |
 | X4 | `Q::m` where `Q` is a `type-name` of a library type the signatures hold and every member named `m` in its closure is static | `exact: true`; any other library qualifier: no `exact`, marks as X6 |
 | X5 | a call without a receiver inside an anonymous class body (`searchedType` reaches a holder that is an `object_creation_expression` with a class body) whose written type is a library type `T` the signatures hold with its whole closure, whose body declares no method of the name, where a member of the name is stated in that closure | `{ kind: "outside", type: T, exact: true, module }`; when the closure states no member of the name the search continues outward, as JLS 15.12.1 does; when a type of the closure is not held: `unproven`, as today |
-| X6 | a value receiver typed as a library type (R4) | `module: packageOf(fqn)`; `noFunctionValue: true` when the signatures hold the type and every type above it and either its `kind` is `class`, `enum` or `record` and it is not `java.lang.Object`, or its `kind` is `interface` or `annotation` and either no abstract method of its closure but `Object`'s has the call's name and argument count, or it is no functional interface: `functionalMember` is `not-functional`, since it has no abstract method, or two of different names, or several no `default` stands beside, once those of the name and arity of a method with a body are left out |
+| X5b | a value receiver typed as a library type (R4) the signatures state `final` | `{ kind: "outside", type: fqn, exact: true, module }` |
+| X6 | a value receiver typed as any other library type (R4) | `module: packageOf(fqn)`; `noFunctionValue: true` when the signatures hold the type and every type above it and either its `kind` is `class`, `enum` or `record` and it is not `java.lang.Object`, or its `kind` is `interface` or `annotation` and either no abstract method of its closure but `Object`'s has the call's name and argument count, or it is no functional interface: `functionalMember` is `not-functional`, since it has no abstract method, or two of different names, or several no `default` stands beside, once those of the name and arity of a method with a body are left out |
 
 What `trace` does with an `outside` answer (language-agnostic, `trace-walk.ts`):
 
@@ -526,6 +529,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | X1, X1b | A call on `super` and a chained constructor run the direct superclass's (JLS 8.8.7.1, 15.12.4.4), and the clause names that class from the scope around the class (JLS 6.3) | A name a repository type, a type variable or a local class binds, or that two packages may offer: the clause reading settles none of them outside |
 | X2, X3 | A static member and a constructor are not virtual | A name that is a variable: T3 requires that no variable or field can be it |
 | X5 | An anonymous class cannot be extended, and its body declares no method of the name, so the member it inherits runs | A member an enclosing type also has: the language searches the anonymous class first, and the rule requires the closure to state the member |
+| X5b | The value is an instance of exactly the class it is declared to be, since nothing extends a `final` class (JLS 8.1.1.2), so the member that class has is what runs | A type the declared release states final and the build's does not, or the reverse: ADR-0063 decision 3's stated residual. A receiver known only at most: `receiverTypeOf` answers none |
 | X6, E2 | No repository declaration of the name can run under the type (ADR-0079 decision 5, per declaration), no callable is hidden from the index, and no function value can be the receiver | A library interface that narrows another into a functional interface: ADR-0133 decision 4's stated assumption; a lambda the same source binds to the receiver: RFC-0013 R6's function-value row still makes it a cut, since `settleByName` is not reached and `holdsFunctionValue` is asked first (unit U8 step 4) |
 | X6, no functional interface | A lambda or a method reference has a functional interface as its type, which has one abstract method (JLS 9.8, 15.27.3). An abstract method whose name and arity no method with a body has is implemented by no `default`, so two of different names are two members | A `default` that implements an inherited abstract method (`Narrow` over `Wide`): its name and arity are left out, and so is an overload it stands beside, which only makes the rule answer less. Two generic overloads one signature merges: one name, never counted as two |
 | Overloads | A member is selected only in the first phase where one is certainly applicable and no other is possibly applicable, and only when certainly most specific | An argument whose type is not proven, a generic parameter, an open hierarchy: all `undecided`, which keeps the candidates |

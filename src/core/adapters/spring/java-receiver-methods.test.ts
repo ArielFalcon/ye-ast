@@ -1052,6 +1052,16 @@ test("library value receivers prove absence of function values only with a compl
   assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util", noFunctionValue: true });
 });
 
+test("a call on a value of a library class its class file states final runs exactly that class's member", async () => {
+  const types = jdkTypes();
+  types["java.util.Optional"] = { ...types["java.util.Optional"]!, final: true };
+  const call = use("found.toString()", [], "java.util.Optional<String> found");
+  const outside = { kind: "outside", type: "java.util.Optional", module: "java.util" };
+  assert.deepEqual(await methodWith(librariesOf(types), [call], "toString"), { ...outside, exact: true });
+  assert.deepEqual(await methodWith(librariesOf(), [call], "toString"), { ...outside, noFunctionValue: true });
+  assert.deepEqual(await methodAt([call], "toString"), outside);
+});
+
 test("a library interface no default leaves with one abstract name is called through no function value, whatever overload a default stands beside", async () => {
   const abstract = (name: string, parameters: readonly string[] = []) => member(name, parameters, "void", { abstract: true });
   const callOver = (task: readonly ReturnType<typeof member>[], wide: readonly ReturnType<typeof member>[] = []) => {

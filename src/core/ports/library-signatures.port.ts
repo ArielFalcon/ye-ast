@@ -24,6 +24,8 @@ export interface LibraryField {
 export interface LibraryType {
   kind: "class" | "interface" | "enum" | "record" | "annotation";
   abstract: boolean;
+  /** Set on a class nothing extends. */
+  final?: true;
   typeParameters: readonly string[];
   supertypes: readonly string[];
   members: readonly LibraryMember[];

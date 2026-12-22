@@ -83,8 +83,9 @@ const FLOATING_LITERALS: ReadonlySet<string> = new Set(["decimal_floating_point_
 const BOOLEAN_OPERATORS: ReadonlySet<string> = new Set(["&&", "||", "==", "!=", "<", ">", "<=", ">="]);
 const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "<<", ">>", ">>>", "&", "|", "^"]);
 const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
-/** Types nothing extends: a record and an enum (JLS 8.9, 8.10), the wrapper classes and `String`. */
+/** Types nothing extends: a record and an enum (JLS 8.9, 8.10). */
 const FINAL_KINDS: ReadonlySet<string> = new Set([...RECORD_KINDS, "enum_declaration"]);
+/** Library types nothing extends, for a read whose signatures do not hold them. */
 const FINAL_LIBRARY_TYPES: ReadonlySet<string> = new Set([...Object.values(JAVA_BOXES), "java.lang.String"]);
 /** The values an int constant is narrowed to in a conditional (JLS 15.25.2). */
 const NARROW_RANGES: Partial<Record<JavaPrimitive, readonly [number, number]>> = { byte: [-128, 127], short: [-32768, 32767], char: [0, 65535] };
@@ -228,7 +229,7 @@ function writtenArguments(sources: ExpressionTypingSources, type: Node, expected
 function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: JavaFile): JavaType {
   const bounds = parameter.namedChildren.find((child) => child !== null && child.type === "type_bound")?.namedChildren ?? [];
   if (bounds.length !== 1) return unknown("type-variable");
-  const bound = atMostOf(writtenTypeOf(sources, bounds[0]!, file));
+  const bound = atMostOf(writtenTypeOf(sources, bounds[0]!, file), signaturesOf(sources, file));
   return bound.kind === "repository" || bound.kind === "library" ? { ...bound, bound: true } : bound;
 }
 
@@ -249,10 +250,15 @@ function isInOwnBound(variable: Node, written: Node): boolean {
   return false;
 }
 
+function isFinalLibraryType(fqn: string, signatures: LibrarySignatures | undefined): boolean {
+  const held = signatures?.typeOf(fqn);
+  return held === undefined ? FINAL_LIBRARY_TYPES.has(fqn) : held.final === true;
+}
+
 /** The type as one the static type may be below, but for a class nothing extends. */
-function atMostOf(type: JavaType): JavaType {
-  if (type.kind === "array") return { kind: "array", element: atMostOf(type.element) };
-  if (type.kind === "library") return FINAL_LIBRARY_TYPES.has(type.fqn) ? type : { ...type, atMost: true };
+function atMostOf(type: JavaType, signatures: LibrarySignatures | undefined): JavaType {
+  if (type.kind === "array") return { kind: "array", element: atMostOf(type.element, signatures) };
+  if (type.kind === "library") return isFinalLibraryType(type.fqn, signatures) ? type : { ...type, atMost: true };
   return type.kind !== "repository" || FINAL_KINDS.has(type.type.node.type) || modifierWords(type.type.node).includes("final") ? type : { ...type, atMost: true };
 }
 

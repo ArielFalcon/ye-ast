@@ -315,6 +315,24 @@ test("a member's type is what the receiver states for the type variable it write
   assert.deepEqual(await typeAt(sources, "dogs.pet()"), animal);
 });
 
+test("a type variable a library class bounds is at most it unless its signature, or without signatures the language, lets nothing extend it", async () => {
+  const sources = [
+    java("Box.java", ["package app;", "class Box<T extends java.util.Optional<String>, S extends String> { T found; S text; }"]),
+    java("Some.java", ["package app;", "class Some<A extends java.util.Optional<String>, B extends String> extends Box<A, B> {}"]),
+    java("Use.java", ["package app;", "class Use { void run(Some<?, ?> box) { use(box.found, box.text); } }"]),
+  ];
+  const sealed = jdkTypes();
+  for (const fqn of ["java.util.Optional", "java.lang.String"]) sealed[fqn] = { ...sealed[fqn]!, final: true };
+  const read = async (text: string, libraries?: LibraryReading) => {
+    const { fqn, atMost } = (await typeAt(sources, text, libraries)) as { fqn: string; atMost?: true };
+    return [fqn, atMost === true];
+  };
+  assert.deepEqual(await read("box.found", librariesOf(sealed)), ["java.util.Optional", false]);
+  assert.deepEqual(await read("box.found", librariesOf()), ["java.util.Optional", true]);
+  assert.deepEqual(await read("box.text", librariesOf()), ["java.lang.String", true]);
+  assert.deepEqual(await read("box.text"), ["java.lang.String", false]);
+});
+
 test("a type variable a member writes among its type arguments is what the receiver states, at any depth, and keeps its declaration's reading for a raw receiver, a wildcard or a variable of the method", async () => {
   const sources = [
     java("Animal.java", ["package app;", "class Animal {}"]),

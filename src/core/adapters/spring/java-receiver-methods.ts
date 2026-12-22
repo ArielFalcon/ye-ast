@@ -785,7 +785,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return signatures === undefined || closure === undefined ? undefined : [...closure].map((name) => signatures.typeOf(name)!);
   };
 
-  const outsideValue = (fqn: string, file: JavaFile, name: string | undefined, arity: number | undefined): { type: string; module: string; noFunctionValue?: true } => {
+  const outsideValue = (fqn: string, file: JavaFile, name: string | undefined, arity: number | undefined): { type: string; module: string; exact?: true; noFunctionValue?: true } => {
+    if (libraries?.of(file.path)?.typeOf(fqn)?.final === true) return { type: fqn, module: packageOf(fqn), exact: true };
     const closure = heldLibraryTypes(fqn, file);
     const first = closure?.[0];
     let safe = first !== undefined && fqn !== ROOT_CLASS && (first.kind === "class" || first.kind === "enum" || first.kind === "record");
