@@ -1,5 +1,5 @@
 import type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
-import { advisedCallOf, belowOf, readAspects, type Advice } from "./java-advice.ts";
+import { advisedCallOf, ancestorsOf, belowOf, readAspects, type Advice } from "./java-advice.ts";
 import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import type { Node } from "web-tree-sitter";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
@@ -47,6 +47,7 @@ export const causeAt = (file: string, node: Node, cause: CutCause): string => pl
 const causeOfType = (type: TypeDecl, cause: CutCause): string => causeAt(type.file.path, type.node.childForFieldName("name") ?? type.node, cause);
 
 export type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
+export { ancestorsOf };
 
 /**
  * `ImportOrigins.dispatchTargets` for Java sources: the body each concrete class below the method's owner runs, its own
@@ -511,13 +512,6 @@ function overrides(declared: MethodDecl, method: MethodDecl, hierarchy: Hierarch
   const own = hierarchy.signatureOf(declared);
   const overridden = hierarchy.signatureOf(method);
   return own !== undefined && overridden !== undefined && sameSignature(own, overridden);
-}
-
-/** The type and every repository type above it. */
-export function ancestorsOf(type: TypeDecl, hierarchy: Pick<Hierarchy, "supertypes">): TypeDecl[] {
-  const above = new Set<TypeDecl>([type]);
-  for (const current of above) for (const parent of hierarchy.supertypes.get(current) ?? []) above.add(parent);
-  return [...above];
 }
 
 /** Reads every declaration's supertypes; `undefined` when an aspect or a JDK API that implements an interface at run time may run code behind any type. */

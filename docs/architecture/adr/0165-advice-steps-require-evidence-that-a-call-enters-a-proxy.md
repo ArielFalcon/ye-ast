@@ -20,9 +20,12 @@ an injected proxy from a constructed instance.
    through a proxy. A bean annotation, a non-`this` receiver, or an entrypoint target alone does not prove proxy entry.
 2. No current producer supplies that proof. For each readable advice whose pointcut selects or may select an entered
    method, record its place and the method anchor in the existing `advice-undecided` cut. An unreadable pointcut keeps
-   its existing cut. Self-invocation is also undecided.
-3. Advice is not queried for a root that is not an entrypoint target or for a construction. A dispatch child inherits
-   its parent's entry classification; a dispatch read late remains unproven.
+   its existing cut. Self-invocation is also undecided. Only a method an aspect may advise is cut: a pointcut is asked
+   about the execution of that method, by RFC-0045 R4, and not about the types related to it.
+3. Advice is not queried for a root that is not an entrypoint target, for a construction (the implicit one or a declared
+   constructor) or for a declaration no language pack reads. A method without a body is a join point only when no class
+   of the sources implements it. A dispatch child inherits its parent's entry classification; a dispatch read late
+   remains unproven.
 4. This delivery produces cuts and the existing `advised-by` reverse relations, not definite advice steps. A future
    producer may introduce a proxy-entry proof and its corresponding trace step under this decision; it must carry the
    proof to the join point. No new proxy analysis or inferred proof is introduced here.

@@ -72,9 +72,9 @@ export function placeAt(file: string, line: number, reason?: string): string {
   return reason === undefined ? `${file}:${line}` : `${file}:${line} ${reason}`;
 }
 
-export function repositoryWideCut(causes: readonly { kind: CutCause; path: string; line: number }[]): Cut | undefined {
+export function repositoryWideCut(causes: readonly { kind: CutCause; path: string; line: number }[], reason: CutReason = "receiver-unproven"): Cut | undefined {
   if (causes.length === 0) return undefined;
-  return { kind: "unresolved-link", at: [...new Set(causes.map(({ path, line }) => placeAt(path, line)))].sort(compareText), reason: "receiver-unproven", subReason: "repository-wide", cause: [...new Set(causes.map(({ path, line, kind }) => placeAt(path, line, kind)))].sort(compareText), reach: { kind: "anything", runtime: "java" } };
+  return { kind: "unresolved-link", at: [...new Set(causes.map(({ path, line }) => placeAt(path, line)))].sort(compareText), reason, subReason: "repository-wide", cause: [...new Set(causes.map(({ path, line, kind }) => placeAt(path, line, kind)))].sort(compareText), reach: { kind: "anything", runtime: "java" } };
 }
 
 /** Exact raw graph occurrence; missing or invalid coordinates cannot support a proof. */

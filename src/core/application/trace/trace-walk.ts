@@ -2,7 +2,7 @@ import { isSeedable } from "../../domain/change/seeds.ts";
 import { profileOf } from "../../domain/languages/profiles.ts";
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
 import { CALL_EDGE_KINDS, EDGE_POLICY, FIELD_KINDS, isClassKind } from "../../domain/impact/edge-policy.ts";
-import { declarationAnchor, placeAt } from "../../domain/impact/impact-cuts.ts";
+import { declarationAnchor, placeAt, repositoryWideCut } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { branchesOf, declarationPath } from "../../domain/shared/declaration-tree.ts";
 import { compareText, joinsFact } from "../../domain/shared/code-node.ts";
@@ -12,7 +12,7 @@ import type { TraceVia } from "../../domain/trace/trace-fact.ts";
 import type { ExternalCall, TraceDeclaration, WalkedStep } from "../../domain/trace/trace-tree.ts";
 import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
-import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots } from "../../ports/import-origins.port.ts";
+import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { TraceBudget } from "../../ports/trace-queries.port.ts";
 import { createGraphNavigation, placedBetween, placedMember, SUPERTYPE_EDGES } from "../navigation/graph-navigation.ts";
 import { containmentTree } from "../navigation/containment-tree.ts";
@@ -923,6 +923,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   const constructions = new Map<WalkedStep, readonly number[]>();
   const undecidedAdvice = new Map<string, Set<string>>();
   const unreadAdvice = new Set<string>();
+  const adviceCauses: UnprovenCause[] = [];
   const adviceRead = new Map<string, boolean>();
   /** The steps expanded for a call that is not virtual, by declaration, whose dispatch a later virtual call still owes. */
   const dispatchOwed = new Map<string, { step: WalkedStep; depth: number }>();
@@ -971,7 +972,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     /** A body entered through a receiver no earlier expansion covers runs its `this` calls on that receiver: it is expanded again. */
     const owed = exact === undefined && symbol !== undefined && dispatchOwed.has(declaration.id);
     const entersUncovered = exact === undefined && symbol !== undefined && !owed && !dispatchReadFor(declaration.id, receiver);
-    const owesAdvice = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) && construction === undefined && joinPoint !== "none" && origins.advice !== undefined && !adviceRead.has(declaration.id);
+    const owesAdvice = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) && construction === undefined && joinPoint !== "none" && origins.advice !== undefined && !adviceRead.has(declaration.id) && profileOf(symbol.file) !== undefined && (await declaredOf(symbol))?.construction !== true;
     if (first !== undefined && !owesMembers && !entersUncovered && !owesAdvice) {
       step.seen = first;
       if (owed) await readOwedDispatch(declaration.id, symbol!, receiver);
@@ -1006,6 +1007,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (answer?.kind === "read") {
         for (const place of answer.undecided) note(place);
         for (const place of answer.unread) { unreadAdvice.add(place); step.unsettled = true; }
+        adviceCauses.push(...answer.causes ?? []);
       } else if (answer?.kind === "unknown" && answer.reason !== CAPABILITY_ABSENT) body.cuts.push(callCut(anchor, [], "advice-undecided"));
       adviceRead.set(declaration.id, step.unsettled || (answer?.kind === "unknown" && answer.reason !== CAPABILITY_ABSENT));
     } else if (joinPoint !== "none" && adviceRead.get(declaration.id)) step.unsettled = true;
@@ -1039,6 +1041,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     ...[...undecidedAdvice].map(([place, anchors]): Cut => ({ kind: "unresolved-link", at: [place, ...[...anchors].sort()], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } })),
     ...[...unreadAdvice].map((place): Cut => ({ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "anything", runtime: "java" } })),
   ];
+  const unreadSources = repositoryWideCut(adviceCauses, "advice-undecided");
+  if (unreadSources !== undefined) adviceCuts.push(unreadSources);
   adviceCuts.sort((a, b) => compareText(a.at[0]!, b.at[0]!));
   return {
     roots: walked,
