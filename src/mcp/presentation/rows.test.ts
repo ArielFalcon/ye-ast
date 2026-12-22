@@ -42,11 +42,12 @@ test("cuts are one row each, the cause that cut most first, with the places as c
   assert.deepEqual(section.rows[0]!.children?.map(({ place, label }) => ({ place, label })), [{ place: { path: "a", line: 1 }, label: "" }]);
 });
 
-test("a cut place names its file once: a symbol of the type a file is named after loses the package its folders spell, and no other text does", () => {
-  const at = ["src/main/java/org/shop/orders/Orders.java::org.shop.orders.Orders.find", "src/app/api.ts::app.handle", "module:head:src/app/main.ts", "not a place"];
+test("a cut place names its file once: a name loses the package the folders of its file spell, and no other text does", () => {
+  const at = ["src/main/java/org/shop/orders/Orders.java::org.shop.orders.Orders.find", "src/main/java/org/shop/orders/Orders.java:43 org.shop.orders.OrdersBuilder.id", "src/main/java/org/shop/orders/Orders.java:44 org.shop.Money.of", "src/app/api.ts::app.handle", "module:head:src/app/main.ts", "not a place"];
   const [row] = cutSection([{ kind: "unresolved-link", at, reason: "dispatch", reach: { kind: "anything" } } as Cut], "cuts", "cuts", [], "shop").rows;
   assert.deepEqual(row!.children?.map(({ label }) => label), [
     [{ repo: "shop", path: "src/main/java/org/shop/orders/Orders.java" }, "::Orders.find"],
+    "OrdersBuilder.id", "org.shop.Money.of",
     [{ repo: "shop", path: "src/app/api.ts" }, "::app.handle"],
     ["module:head:", { repo: "shop", path: "src/app/main.ts" }],
     "not a place",

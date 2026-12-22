@@ -88,23 +88,22 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
 
 const CUT_PLACE = /^(module:\w+:)?(?:([^:]+):(\d+)(?:-(\d+))?(?=\s|$)|([^:]*\/[^:]*|[^:]+(?=::)))(?:::(\S+))?(.*)$/s;
 
-/** Where a cut stopped: a line is a place, and a qualified symbol does not repeat the folders of its file. */
+/** Where a cut stopped: a line is a place, and a qualified name does not repeat the folders of its file. */
 function cutPlace(at: string, repo?: string): Pick<Row, "place" | "label"> {
   const match = CUT_PLACE.exec(at);
   if (match === null) return { label: at };
   const [, side = "", placed, line, endLine, whole, symbol, rest] = match;
   const path = (placed ?? whole)!;
   const place: Place = { ...(repo === undefined ? {} : { repo }), path, ...(line === undefined ? {} : { line: Number(line) }), ...(endLine === undefined ? {} : { endLine: Number(endLine) }) };
-  if (side === "" && line !== undefined) return { place, label: rest!.trimStart() };
+  if (side === "" && line !== undefined) return { place, label: unqualified(rest!.trimStart(), path) };
   return { label: words`${side}${place}${symbol === undefined ? "" : `::${unqualified(symbol, path)}`}${rest!}` };
 }
 
-/** The symbol of a type named as its file, without the package the folders of that file already spell. */
-function unqualified(symbol: string, path: string): string {
-  const folders = path.split("/");
-  const type = folders.pop()!.split(".")[0]!;
-  const start = folders.findIndex((_, index) => symbol.startsWith(`${folders.slice(index).join(".")}.${type}`));
-  return start < 0 ? symbol : symbol.slice(folders.slice(start).join(".").length + 1);
+/** A qualified name without the package the folders of its file already spell; one folder alone may as well be the name of something else. */
+function unqualified(name: string, path: string): string {
+  const folders = path.split("/").slice(0, -1);
+  const packages = folders.slice(1).map((_, index) => `${folders.slice(index).join(".")}.`);
+  return name.slice(packages.find((spelled) => name.startsWith(spelled))?.length ?? 0);
 }
 
 function cutRow(cut: Cut, repo?: string): Row {
