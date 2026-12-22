@@ -46,8 +46,8 @@ export interface SourceReadings {
  * The edges into a file are read by the policy every family follows (`isIgnoredEdge`, `followedEdge`): what the index
  * synthesizes for dispatch or a template makes no user, since the relations state the template uses, and a file whose
  * only edges into the file are name matches is one of its `unresolvedNamers`, as is one that writes a name the relations
- * leave between declarations of several files. With `targets`, an edge they judge to reach
- * another declaration than the file's, or none, makes no user either.
+ * leave open between declarations. With `targets`, an edge they judge to reach another declaration than the file's, or
+ * none, makes no user either.
  */
 export async function readImporters(store: CodeGraphReader, requested: readonly string[], references: readonly UnresolvedUse[], { modules, relations, targets, into, signal }: SourceReadings = {}): Promise<ImportersRead> {
   const files: ImportedFile[] = [];
@@ -139,13 +139,12 @@ function consumersByFile(modules: ModuleDependencies | undefined): ReadonlyMap<s
   for (const { file, line, kind, form, target, takes } of dependencies) {
     if (target.kind !== "repository") continue;
     const place = { file, line };
-    const conditional = form === "dynamic-import" || form === "type-query";
     for (const reached of new Set([target.file, ...(takes ?? [])])) {
       const held = of(reached);
       held.places.push(place);
       (kind === "reexport" ? held.reexports : form === "dynamic-import" ? held.dynamic : form === "type-query" ? held.types : held.imports).add(file);
     }
-    if (conditional && takes === undefined) for (const reached of behind(target.file)) of(reached).handed.push(place);
+    if ((form === "dynamic-import" || form === "type-query") && takes === undefined) for (const reached of behind(target.file)) of(reached).handed.push(place);
   }
   for (const { file, line, target } of modules?.untraversed ?? []) if (target?.kind === "repository") of(target.file).handed.push({ file, line });
   return byFile;
@@ -174,15 +173,13 @@ function openNamesOf(uses: readonly UnresolvedUse[], qualified: ReadonlySet<stri
 }
 
 /** By the file a written relation reaches: the file that states it, and where. */
-function relatedInto(relations: readonly Finding<Relation>[]): ReadonlyMap<string, readonly { user: string; place: ImportPlace }[]> {
-  const into = new Map<string, { user: string; place: ImportPlace }[]>();
-  for (const finding of relations) {
-    if (finding.status !== "complete" || !WRITTEN_RELATIONS.includes(finding.value.kind)) continue;
+function relatedInto(relations: readonly Finding<Relation>[]): ReadonlyMap<string, readonly { target: string; user: string; place: ImportPlace }[]> {
+  return Map.groupBy(relations.flatMap((finding) => {
+    if (finding.status !== "complete" || !WRITTEN_RELATIONS.includes(finding.value.kind)) return [];
     const { from, to, at } = finding.value;
     const place = at ?? finding.evidence[0] ?? from;
-    into.set(to.path, [...(into.get(to.path) ?? []), { user: from.path, place: { file: place.path, line: place.line } }]);
-  }
-  return into;
+    return [{ target: to.path, user: from.path, place: { file: place.path, line: place.line } }];
+  }), ({ target }) => target);
 }
 
 /**

@@ -133,7 +133,6 @@ type Answer = Result<Fact<ImpactValue>, OfChangeFault>;
 
 export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
   const { vcs, digest } = deps;
-  const importersEngines = sortedEngines(deps.engines);
   const angularReadingEngines = sortedEngines({ ...deps.engines, ...deps.angularEngines });
   const walkBounds = (budget: ImpactBudget | undefined): Pick<DeclaredConfig, "walk"> => (budget === undefined ? {} : { walk: { ...budget } });
   /** The config a change fact records: the walk bounds, and the selection when the caller set one. */
@@ -246,7 +245,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
 
     async importers(request) {
       const files = sortedUnique(request.files);
-      const spec: FactSpec = { declaredConfig: { files }, engines: importersEngines };
+      const spec: FactSpec = { declaredConfig: { files }, engines: angularReadingEngines };
 
       return importerReader.atSources({ ...request, synthesized: true }, spec, async (head): Promise<Result<Fact<ImportersValue>, ImpactFault>> => {
         const headTree = head.tree;
