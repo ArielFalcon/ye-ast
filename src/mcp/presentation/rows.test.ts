@@ -184,6 +184,15 @@ test("the signature stands in the place of the name, its owner kept, and is no p
   assert.equal(row.key, declarationRow("A.java", method).key);
 });
 
+test("the contract that names a callback or a listener is a qualified name, and no route is one", () => {
+  const named = (kind: string, name: string) => entrypointRow({ kind, name, handler: { path: "src/A.java", symbol: "A.run", line: 7 }, depth: 1, confidence: 1, seeds: [] } as never).label;
+  const qualified = (label: ReturnType<typeof named>) => typeof label === "string" ? [] : label.filter((part) => typeof part !== "string");
+  assert.equal(plainText(named("listener", "event org.boot.context.Started")), "listener event org.boot.context.Started -> A.run");
+  assert.deepEqual(qualified(named("callback", "org.data.domain.AuditorAware.getCurrentAuditor")), [{ qualified: "org.data.domain.AuditorAware.getCurrentAuditor" }]);
+  assert.deepEqual(qualified(named("listener", "event org.boot.context.Started")), [{ qualified: "org.boot.context.Started" }]);
+  for (const [kind, name] of [["http-route", "GET /files/org.data.domain.Report"], ["ui-route", "/org.data.domain.Report"], ["job", "Jobs.nightly"]] as const) assert.equal(named(kind, name), `${kind} ${name} -> A.run`);
+});
+
 test("the handler of an entrypoint carries its signature whether the entrypoint was found or reached", () => {
   const handler = { path: "src/A.java", symbol: "A.get", line: 7, signature: "public Dto get(int id)" };
   const found = entrypointRow({ status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler, basePath: { status: "unknown", reason: "unresolved", evidence: [] } } });

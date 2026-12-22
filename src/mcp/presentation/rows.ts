@@ -21,7 +21,8 @@ import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
 import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
 import { chainsOf } from "./call-chains.ts";
-import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
+import { isQualified } from "./file-names.ts";
+import type { Place, QualifiedName, Qualifier, Row, Section, Words } from "./model.ts";
 
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
@@ -30,11 +31,11 @@ export const holderCount = (kind: string, basis: DependenceBasis | undefined): P
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
-const isWords = (value: Exclude<Words, string> | Place): value is Exclude<Words, string> => Array.isArray(value);
+const isWords = (value: Exclude<Words, string> | Place | QualifiedName): value is Exclude<Words, string> => Array.isArray(value);
 
 /** A template whose values may name files; each stays a place for the writer to name. */
-export function words(literals: TemplateStringsArray, ...values: readonly (Words | Place | number)[]): Words {
-  const parts = literals.flatMap((literal, index): readonly (string | Place)[] => {
+export function words(literals: TemplateStringsArray, ...values: readonly (Words | Place | QualifiedName | number)[]): Words {
+  const parts = literals.flatMap((literal, index): Exclude<Words, string> => {
     const value = index === 0 ? "" : values[index - 1]!;
     return typeof value === "string" || typeof value === "number" ? [String(value), literal] : [...(isWords(value) ? value : [value]), literal];
   }).filter((part) => part !== "");
@@ -68,7 +69,7 @@ function ownedSignature(symbol: string, signature: string): string {
 }
 
 /** The label that names a declaration, and the one that states its signature in the place of the name. */
-export function namedLabel(symbol: string, signature: string | undefined, labelOf: (named: string) => string): Pick<Row, "label" | "signature"> {
+export function namedLabel(symbol: string, signature: string | undefined, labelOf: (named: string) => Words): Pick<Row, "label" | "signature"> {
   const label = labelOf(symbol);
   return signature === undefined ? { label } : { label, signature: { text: signature, names: symbol, label: labelOf(ownedSignature(symbol, signature)) } };
 }
@@ -198,6 +199,11 @@ function accessRows(parent: string, entrypoint: Entrypoint): Row[] {
   }));
 }
 
+const QUALIFIED = /((?:[a-z_][\w$]*\.){2,}[A-Z][\w$]*(?:\.[\w$]+)*)/;
+
+/** The name of an entrypoint, with the contract that calls a callback or a listener as the qualified name it is. */
+const entrypointName = (kind: string, name: string): Words => (kind !== "callback" && kind !== "listener") || !QUALIFIED.test(name) ? name : name.split(QUALIFIED).map((part, index) => index % 2 === 1 ? { qualified: part } : part).filter((part) => part !== "");
+
 function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>, repo?: string): Row {
   const entrypoint = finding.value;
   const handler = entrypointHandler(entrypoint);
@@ -219,7 +225,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   return {
     key,
     ...(place === undefined ? {} : { place }),
-    ...namedLabel(handler?.symbol ?? "component unknown", handler?.signature, (named) => `${entrypoint.kind} ${entrypoint.name} -> ${named}`),
+    ...namedLabel(handler?.symbol ?? "component unknown", handler?.signature, (named) => words`${entrypoint.kind} ${entrypointName(entrypoint.kind, entrypoint.name)} -> ${named}`),
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(evidence.length === 0 ? {} : { evidence }),
     ...(children.length === 0 ? {} : { children }),
@@ -240,7 +246,7 @@ function originNames(indexes: readonly number[], seeds: readonly Seed[], repo: s
 
 function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, { seeds = [] }: ReachedOptions): Row {
   const place = placeOfHandler(reached.handler);
-  const name = reached.name === undefined ? reached.kind : `${reached.kind} ${reached.name}`;
+  const name = reached.name === undefined ? reached.kind : words`${reached.kind} ${entrypointName(reached.kind, reached.name)}`;
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
     ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: originNames(reached.seeds, seeds, repo) }]),
@@ -251,7 +257,7 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, { seed
   return {
     key: entrypointKey(repo, reached.kind, reached.name ?? "", place),
     place,
-    ...namedLabel(reached.handler.symbol, reached.handler.signature, (named) => `${name} -> ${named}`),
+    ...namedLabel(reached.handler.symbol, reached.handler.signature, (named) => words`${name} -> ${named}`),
     qualifiers,
     ...(observations.length === 0 ? {} : { children: observations, childrenAreAnswer: true }),
   };
@@ -267,7 +273,7 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
   return repo === undefined ? row : repositoryRow(row, repo);
 }
 
-const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
+const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" || isQualified(part) ? part : { ...part, repo });
 
 /** The external calls of a body, one row per module or library they are named in and one for the calls no declaration in scope names. */
 export const externalRows = (groups: readonly ExternalCalls[], keyOf: (group: ExternalCalls) => string): Row[] =>

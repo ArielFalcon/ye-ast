@@ -108,8 +108,22 @@ const NAME = "(?:[\\w-]+:)?(?:…/)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
 const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:…])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
 const GROUP = new RegExp(`^ {2}(?:@\\S+ )?(${NAME})(?: \\(each .*\\))?$`);
 
+const QUALIFIED = /(?<![\w./…])(?:[a-z_]\w*\.){2,}[A-Z]\w*(?:\.\w+)*|….[\w.$]+/g;
+/** A reply with every qualified name in full: `….` opens the end of exactly one of the ones above it. */
+function withQualifiedNames(text: string): string {
+  const above = new Set<string>();
+  return text.replace(QUALIFIED, (name) => {
+    if (name.startsWith("…/")) return name;
+    if (!name.startsWith("….")) { above.add(name); return name; }
+    const meant = [...above].filter((full) => full.endsWith(name.slice(1)));
+    assert.equal(meant.length, 1, `${name} may be ${meant.join(" or ") || "no name above"}`);
+    return meant[0]!;
+  });
+}
+
 /** A reply with every place in full, as its reader resolves it: what a name stands for, and the file a `:line` belongs to. */
-export function withFullPlaces(text: string): string {
+export function withFullPlaces(reply: string): string {
+  const text = withQualifiedNames(reply);
   const repositories = [...text.matchAll(/^snapshot: (\S+)/gm)];
   const read = nameReader(repositories.length === 1 ? repositories[0]![1] : "");
   let group = "", last = "";

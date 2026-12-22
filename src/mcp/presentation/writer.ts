@@ -2,7 +2,7 @@ import { snapshotLine } from "../presentation-context.ts";
 import { blockBytes } from "../presentation-sharing.ts";
 import type { ResponseMode } from "../presentation.ts";
 import { LISTED_ITEMS } from "../render-budget.ts";
-import { FileNames, named, plainText, spanText, type Draft } from "./file-names.ts";
+import { FileNames, isQualified, named, plainText, spanText, type Draft, type Named } from "./file-names.ts";
 import type { Place, Presentation, Qualifier, Row, Section, SectionRole, Words } from "./model.ts";
 import { joinLines, lineOf, type ReplyText } from "./reply-text.ts";
 
@@ -155,9 +155,9 @@ const joined = (presentation: Presentation, sections: readonly Rendered[], next:
 
 /** The repository of a place that names none: the one the reply reads. */
 const homeOf = ({ snapshots }: Presentation): string | undefined => snapshots.length === 1 ? snapshots[0]!.repo : undefined;
-const filesIn = (words: Words | undefined): readonly Place[] => words === undefined || typeof words === "string" ? [] : words.filter((part): part is Place => typeof part !== "string");
+const namedIn = (words: Words | undefined): readonly Named[] => words === undefined || typeof words === "string" ? [] : words.filter((part) => typeof part !== "string");
 const namesOf = (presentation: Presentation): FileNames => new FileNames(
-  presentation.sections.flatMap(({ rows }) => rows.flatMap(withParts)).flatMap((row) => [...(row.place === undefined ? [] : [row.place]), ...filesIn(row.label), ...(row.qualifiers ?? []).flatMap(({ value }) => filesIn(value)), ...(row.evidence ?? [])]),
+  presentation.sections.flatMap(({ rows }) => rows.flatMap(withParts)).flatMap((row) => [...(row.place === undefined ? [] : [row.place]), ...namedIn(row.label), ...(row.qualifiers ?? []).flatMap(({ value }) => namedIn(value)), ...(row.evidence ?? [])]),
   homeOf(presentation),
 );
 
@@ -307,7 +307,7 @@ const eachDraft = (shared: readonly Qualifier[], context: Context): Draft => sha
 const qualifierDraft = ({ name, value }: Qualifier, { last }: Context): Draft => value === undefined ? [name] : [`${name} `, ...wordsDraft(value, last)];
 
 /** A text with its files as the writer names them, each one then the file the text named last. */
-const wordsDraft = (words: Words, last: Context["last"]): Draft => typeof words === "string" ? [words] : words.flatMap((part) => typeof part === "string" ? part : locatedDraft([part], last));
+const wordsDraft = (words: Words, last: Context["last"]): Draft => typeof words === "string" ? [words] : words.flatMap((part) => typeof part === "string" || isQualified(part) ? part : locatedDraft([part], last));
 
 function tierCounts(tiers: readonly number[]): readonly string[] {
   if (tiers.every((tier) => tier === 0)) return [];

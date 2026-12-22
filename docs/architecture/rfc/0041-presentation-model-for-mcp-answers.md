@@ -87,8 +87,11 @@ export type SectionRole = "answer" | "completeness" | "context";
 
 export interface Place { repo?: string; path: string; line?: number; column?: number; endLine?: number; origin?: string }
 
-/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
-export type Words = string | readonly (string | Place)[];
+/** A name with its package, `org.springframework.context.annotation.Bean`. */
+export interface QualifiedName { qualified: string }
+
+/** Text that may name files, places in them or qualified names. Each is given as what it is, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place | QualifiedName)[];
 
 /** One stated fact about the row, printed in parentheses: depth, confidence, fan-in, via. */
 export interface Qualifier { name: string; value?: Words }
@@ -103,7 +106,7 @@ export interface Row {
   /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
   label: Words;
   /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
-  signature?: { text: string; names: string; label: string };
+  signature?: { text: string; names: string; label: Words };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` only. */
   evidence?: readonly Place[];
@@ -234,7 +237,7 @@ arguments.
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation, spans | Two spaces per level; a tree deeper than its content needs is not padded. A span of one line is that line (`54`, never `54-54`) | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
-| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by `…/` and the shortest end of its path, at whole folders, that no other file of the reply has (`…/OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all, and in full where that is no longer. A reply over one repository, which its `snapshot:` line names, states it on a file only where another repository has the same path. A reply knows its own files and not the snapshot's, so an end that is unique in it may be the path of another file: `…/` opens every shortened name, any other name is a path, and a call that receives a shortened name answers a fault that lists the snapshot paths with that end. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
+| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by `…/` and the shortest end of its path, at whole folders, that no other file of the reply has (`…/OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all, and in full where that is no longer. A reply over one repository, which its `snapshot:` line names, states it on a file only where another repository has the same path. A reply knows its own files and not the snapshot's, so an end that is unique in it may be the path of another file: `…/` opens every shortened name, any other name is a path, and a call that receives a shortened name answers a fault that lists the snapshot paths with that end. The contract that names a callback or a listener is shortened the same way, at its dots (`….Bean`). Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
 
 Total cost is linear in the rows plus the path bytes of the answer. Rendering is 3 to 58 ms per call today
 (RFC-0040 §2) and stays in that range.

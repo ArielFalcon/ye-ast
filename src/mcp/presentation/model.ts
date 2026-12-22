@@ -15,8 +15,11 @@ export interface Place {
   confidence?: number;
 }
 
-/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
-export type Words = string | readonly (string | Place)[];
+/** A name with its package, `org.springframework.context.annotation.Bean`. */
+export interface QualifiedName { qualified: string }
+
+/** Text that may name files, places in them or qualified names. Each is given as what it is, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place | QualifiedName)[];
 
 /** One stated fact about a row, printed in parentheses: depth, confidence, fan-in, via. */
 export interface Qualifier { name: string; value?: Words }
@@ -35,7 +38,7 @@ export interface Row {
    * declaration, `label` the same label with the header in its place. No part of the key; the writer decides where it
    * prints.
    */
-  signature?: { text: string; names: string; label: string };
+  signature?: { text: string; names: string; label: Words };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` for a row that is no `context`, and counted elsewhere. */
   evidence?: readonly Place[];

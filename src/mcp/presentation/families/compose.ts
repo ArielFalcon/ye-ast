@@ -7,7 +7,7 @@ import type { AnchorId, ComparisonRef, CompositionIssue, CompositionGraph, Entit
 import type { CompositionResult } from "../../composition-contract.ts";
 import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unresolvedLabel } from "../../presentation.ts";
 import { SESSION_SCOPE } from "../../presentation-context.ts";
-import { plainText } from "../file-names.ts";
+import { isQualified, plainText } from "../file-names.ts";
 import type { Place, Presentation, Row, Section, Words } from "../model.ts";
 import { confidenceQualifiers, cutSection, externalRows, holderCount, listed, qualifiedEvidence, statedUnknowns, words, type StatedEntrypoint } from "../rows.ts";
 
@@ -45,7 +45,7 @@ const distinct = (items: readonly Words[]): readonly Words[] => [...new Map(item
 /** A row whose places leave out the repository, for a composition of one repository: the snapshots name it. */
 function withoutRepository(row: Row): Row {
   const local = ({ repo: _repo, ...place }: Place): Place => place;
-  const text = (value: Words): Words => typeof value === "string" ? value : value.map(part => typeof part === "string" ? part : local(part));
+  const text = (value: Words): Words => typeof value === "string" ? value : value.map(part => typeof part === "string" || isQualified(part) ? part : local(part));
   return {
     ...row, label: text(row.label),
     ...(row.qualifiers === undefined ? {} : { qualifiers: row.qualifiers.map(({ name, value }) => ({ name, ...(value === undefined ? {} : { value: text(value) }) })) }),

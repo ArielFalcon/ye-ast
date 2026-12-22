@@ -141,6 +141,16 @@ test("a file named again is `…/` and the shortest end no other file of the rep
   ]);
 });
 
+test("a qualified name is given in full once and by `….` and the shortest end no other one of the reply has afterwards, and is no file", () => {
+  const label = (name: string) => ["callback ", { qualified: name }, " -> run"];
+  const names = ["org.spring.context.Bean", "org.spring.context.Bean", "com.acme.data.Bean", "org.spring.context.Bean", "java.util.Set", "java.util.Set.of", "java.util.Set.of"];
+  const rows = names.map((name, index) => row(`${index}`, { path: "src/a.ts", line: index + 1 }, { label: label(name) }));
+  assert.deepEqual(write(base([answer(rows, "list")]), "summary").text.split("\n").slice(3), [
+    "  src/a.ts:1 callback org.spring.context.Bean -> run", "  :2 callback ….context.Bean -> run", "  :3 callback com.acme.data.Bean -> run", "  :4 callback ….context.Bean -> run",
+    "  :5 callback java.util.Set -> run", "  :6 callback java.util.Set.of -> run", "  :7 callback ….of -> run",
+  ]);
+});
+
 test("a reply over one repository names it only where another one has the same path, and a span of one line is its line", () => {
   const places: Place[] = [{ repo: "app", path: "src/a.ts", line: 3, endLine: 3 }, { repo: "app", path: "src/b.ts", line: 4, endLine: 5 }, { repo: "web", path: "src/b.ts", line: 6 }];
   const printed = (presentation: Presentation) => write(presentation, "summary").text.split("\n").filter((line) => line.includes("label-")).map((line) => line.trim().split(" ")[0]);
