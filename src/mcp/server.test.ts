@@ -4642,7 +4642,7 @@ test("bounded responses deliver the result fields in _meta, not duplicated into 
   } finally { await session.close(); }
 });
 
-test("a details fallback retains its context lines or explicitly refuses", async () => {
+test("a bounded reply retains its context lines or explicitly refuses", async () => {
   const live = { repo: "shop-web", kind: "live" as const, head: "c".repeat(40), stateId: "web-state" };
   const { session } = await setup({
     map: async (request) => {
@@ -4664,6 +4664,24 @@ test("a details fallback retains its context lines or explicitly refuses", async
       assert.ok(Buffer.byteLength(textOf(smaller)) <= bound);
       if (smaller.isError) assert.equal(smaller._meta?.kind, "answer-over-bound");
       else for (const line of context) assert.ok(textOf(smaller).includes(line), line);
+    }
+  } finally { await session.close(); }
+});
+
+test("a bounded reply keeps the answer rows that fit, counts the rest and stays within the bound with its closing line", async () => {
+  const value = Array.from({ length: 40 }, (_, index) => ({ ...base(), status: "complete" as const, value: { ...ROUTE, name: `GET /orders/${index}`, handler: { path: `src/Order${index}Controller.java`, symbol: "show", line: 17 } } as Entrypoint }));
+  const fact = mapFact({ value: { entrypoints: { ...base(), status: "complete", value } } } as unknown as Partial<EntrypointMapFact>);
+  const { session } = await setup({ map: async () => ({ ok: true, value: fact }) }, undefined, undefined, REPOSITORY, fakeRedaction, 1500);
+  try {
+    for (const [args, bound] of [[{}, 1500], [{ mode: "details" }, 1500], [{ mode: "details", answerBytes: 900 }, 900]] as const) {
+      const result = await session.callTool("ye_ast_entrypoints", args);
+      const text = textOf(result);
+      assert.equal(result.isError, undefined);
+      assert.ok(Buffer.byteLength(text) <= bound);
+      const listed = text.match(/ http-route GET /g)!.length;
+      assert.ok(listed > 0);
+      assert.ok(text.includes(`+${40 - listed} more: answer.json value.entrypoints.value`), text);
+      assert.match(text, /^status: complete[\s\S]*\nanswer: answers\/entrypoints\/\d+\/answer\.json$/);
     }
   } finally { await session.close(); }
 });

@@ -190,7 +190,7 @@ is a pure function of its arguments.
 | W3 Common prefix | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. An evidence place in the row's own file prints as a line. Evidence lists equal across a run of rows print once for the run | Canonical place comparison; runs through `shareExactContext` (`presentation-sharing.ts`), O(rows) |
 | W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
-| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.cursor <cursor>`. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
+| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 
@@ -243,12 +243,19 @@ and `confidence`, which the writer prints beside it (W4 then keeps a place equal
 `answerBytes` (request or host) is today applied after rendering: the whole text, else the whole summary, else a
 refusal (`render-budget.ts:28-35`). The writer instead fills the bound:
 
-1. Reserve the envelope and one W6 line per non-empty section.
-2. Print the status and the completeness summary lines.
-3. Print `answer` rows in order, tier 0 first, until the next row would not fit; the remaining rows are counted (W6)
-   and, when the section is the primary one, a cursor continues them.
-4. With bytes left, print `completeness` places, then `context`, the same way.
+1. Reserve the envelope and one W6 line per non-empty section (or the section whole, when that is not longer).
+2. Print the status and the completeness summary lines; in `details` the W6 line of a completeness section counts its
+   cuts by cause.
+3. Print `answer` entries in reading order (§3.5), the tier 0 of every answer section first and then their upper
+   tiers, until the next one would not fit; the remaining ones are counted (W6) and, when the section is the primary
+   one, a cursor continues them. A cursor that would leave no room for a first entry is not printed: the list starts
+   again with `page` alone.
+4. With bytes left, print `completeness` places, the `next:` lines, then `context`, the same way.
 5. When step 2 plus the reserves does not fit, refuse as today (`answer-over-bound`, ADR-0051 decision 3).
+
+A bound that holds the whole text changes nothing. The guidance a family still prints after its sections (it leaves in
+U12) is printed only with the whole answer. The unit of the fill is the entry: a trace is cut between two steps, never
+between a step and its leaves.
 
 A bounded reply is a shorter projection with every omission counted, never a truncation, so ADR-0051 decision 3 holds.
 It is deterministic for a given bound. Without a bound nothing is cut by size: the design pillar "signals, never size

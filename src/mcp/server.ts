@@ -1,4 +1,4 @@
-import { boundedProjection, boundedText, type BoundedText } from "./render-budget.ts";
+import { NARROWING } from "./render-budget.ts";
 import { dependencyDiagnostic } from "./dependency-schema.ts";
 import { callSiteDiagnostic, inheritedGapSchema, unresolvedCallSiteSchema } from "./composition-schema-parts.ts";
 import { compactInput } from "./compact-schema.ts";
@@ -6,7 +6,8 @@ import { selectedOutputFor } from "./evidence-schema.ts";
 import { selectEvidence, type EvidenceSelection, type EvidenceSource, type EvidenceSelectionResult } from "./select-evidence.ts";
 import { decodeCursor, validateCursorRequest, validateCursorPosition, assertSourceIdentity, encodeCursor, selectionDigest, type CursorV1 } from "./evidence-cursor.ts";
 import { renderEvidenceSelection, type EvidencePage } from "./render-evidence.ts";
-import { answerPointer, delivered, envelopeText, unnamedRootLines, RESULT_META } from "./presentation/envelope.ts";
+import { write, writeWithin } from "./presentation/writer.ts";
+import { answerPointer, delivered, envelopeText, unnamedRootLines, RESULT_META, type EnvelopeParts } from "./presentation/envelope.ts";
 import { renderFactStatus, snapshotLine, SESSION_SCOPE } from "./presentation-context.ts";
 import { projectFull } from "./full-projection.ts";
 import { ANSWER_FILES_META, WITHHELD, answerInputs, keepAnswer, unwrittenReason, withheld, type Delivery } from "./answer-files.ts";
@@ -14,7 +15,7 @@ import { keyTraceLinks, keyWorkspaceImpactLinks, keyWorkspaceLinks, withKeyedVal
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { repositoryCatalog, type RepositoryBinding } from "./repository-targeting.ts";
-import type { ResponseMode, ResponseRenderer } from "./presentation.ts";
+import type { ReplyParts, ResponseMode, ResponseRenderer } from "./presentation.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
 import type { AnswerFiles } from "../core/ports/answer-files.port.ts";
 import { TRUST_MODES, UNKNOWN_REASONS } from "../core/domain/shared/fact.ts";
@@ -27,7 +28,7 @@ import type { PublicRead } from "../core/ports/evidence-composition.port.ts";
 import { COMPOSE_INPUT, composeOutput } from "./composition-schema.ts";
 import { runComposition } from "./compose-request.ts";
 import type { CompositionResult } from "./composition-contract.ts";
-import { composeFull, composeReceipt, renderComposition } from "./render-composition.ts";
+import { composeFull, composeReceipt, compositionParts, renderComposition } from "./render-composition.ts";
 import { controlFault, faultContext, renderFault, type CodedFault, type FaultQueryContext, type PublicFault } from "./fault-presentation.ts";
 import { renderContractConsequences, renderDecisions, renderEntrypointMap, renderImpact, renderImporters, renderOutline, renderRefresh, renderTrace, renderStale, renderWorkspace, renderWorkspaceImpact } from "./render.ts";
 
@@ -40,9 +41,19 @@ export { RESULT_META };
 /** Opens the line of a fault's text that carries its fields beyond kind, detail and entries. */
 const FAULT_FIELDS_LABEL = "fault fields: ";
 
-function boundRefusal({ bound, mode, status, narrow }: Extract<BoundedText, { kind: "refused" }>, meta: Record<string, unknown> = {}): CallToolResult {
+/** A bound that does not hold the status and the counts of an answer: the arguments that make it smaller, and nothing else. */
+interface BoundRefusal { bound: number; mode: ResponseMode; status: string; narrow: readonly string[] }
+function boundRefusal({ bound, mode, status, narrow }: BoundRefusal, meta: Record<string, unknown> = {}): CallToolResult {
   const explanation = `answer-over-bound: ${bound} bytes; requested ${mode}; status ${status}; narrow: ${narrow.join(", ")}`;
   return { isError: true, content: Buffer.byteLength(explanation) <= bound ? [{ type: "text", text: explanation }] : [], _meta: { ...meta, kind: "answer-over-bound", bound, mode, status, narrow } };
+}
+
+/** The text of a reply between the lines that frame it, within `bound` bytes when one is set; undefined when the bound holds no answer. */
+function replyText({ presentation, guidance }: ReplyParts, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined): string | undefined {
+  const body = bound === undefined
+    ? write(presentation, mode, { guidance })
+    : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: "" })), { guidance });
+  return body === undefined ? undefined : envelopeText({ ...frame, body: body.text });
 }
 
 /** The read query families plus presentation. The one writer is `answerFiles`, which writes ye-ast's own answer files only and reaches no query family (ADR-0110). */
@@ -479,12 +490,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
       ...(refresh === undefined ? [] : renderRefresh(refresh)),
     ];
     const roots = unnamedRootLines(repositoryRoots, declared, source.query);
-    const emit = (text: string, fields: Record<string, unknown>, summary: () => string, siblings: Record<string, unknown> = meta): CallToolResult => {
+    const emit = (text: string | undefined, fields: Record<string, unknown>, siblings: Record<string, unknown> = meta): CallToolResult => {
+      if (text === undefined || (answerBytes !== undefined && Buffer.byteLength(text) > answerBytes)) return boundRefusal({ bound: answerBytes!, mode, status: fact.status, narrow: NARROWING[tool] }, siblings);
       OUTPUTS[tool].parse({ text, ...fields });
-      if (answerBytes === undefined) return delivered(text, fields, siblings);
-      const bounded = boundedText((_fact, candidate) => candidate === mode ? text : summary(), fact, mode, renderContext, { bytes: answerBytes });
-      if (bounded.kind === "refused") return boundRefusal(bounded, siblings);
-      return delivered(bounded.text, fields, siblings);
+      return delivered(text, fields, siblings);
     };
     if (controls?.select !== undefined && controls.page !== undefined && recovery !== undefined && sourceFor !== undefined) {
       if (recovery.status === "unavailable" && recovery.reason === "deadline") return selectionFailure({ code: "replay-unavailable", reason: recovery.reason });
@@ -531,7 +540,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
         roots,
         closing: withheld(WITHHELD.selectedProjection).line,
       });
-      return emit(selectedText, fields, () => selectedText);
+      return emit(selectedText, fields);
     }
     const buildFull = () => {
       const location = "full result: the result JSON";
@@ -568,9 +577,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     };
     const kept = await keepFiles();
     const siblings = kept.folder === undefined ? meta : { ...meta, [ANSWER_FILES_META]: kept.folder };
-    const closed = (detail: ResponseMode): string => `${plainText(detail)}\n${kept.line}`;
     return emit(
-      closed(mode),
+      replyText(render.parts(fact, mode, renderContext), mode, { lead: sidecar, roots, closing: kept.line }, answerBytes),
       {
         mode,
         status: fact.status,
@@ -578,7 +586,6 @@ export function createMcpServer(deps: McpDeps): McpServer {
         ...(recovery === undefined ? {} : { recovery }),
         ...(fact.status === "unknown" ? { reason: fact.reason } : {}),
       },
-      () => closed("summary"),
       siblings,
     );
   }
@@ -642,10 +649,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
       output.parse(fields);
       const kept = await keepComposition(result.value);
       const siblings = kept.folder === undefined ? {} : { [ANSWER_FILES_META]: kept.folder };
-      const closed = (mode: ResponseMode): string => `${renderComposition(result.value, mode)}\n${kept.line}`;
-      if (deps.answerBytes === undefined) return delivered(closed(input.mode), fields, siblings);
-      const bounded = boundedProjection(closed, input.mode, "per-source", ["queries", "scope", "focus"], { bytes: deps.answerBytes });
-      return bounded.kind === "refused" ? boundRefusal(bounded, siblings) : delivered(bounded.text, fields, siblings);
+      const text = replyText(compositionParts(result.value), input.mode, { lead: [], roots: [], closing: kept.line }, deps.answerBytes);
+      return text === undefined ? boundRefusal({ bound: deps.answerBytes!, mode: input.mode, status: "per-source", narrow: NARROWING.compose }, siblings) : delivered(text, fields, siblings);
     } catch (error) {
       return failure({ kind: "internal-fault", detail: redaction.redactError(error) });
     }

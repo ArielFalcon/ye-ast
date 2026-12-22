@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Cut } from "../../core/domain/shared/fact.ts";
 import type { Place, Presentation, Row, Section } from "./model.ts";
 import { cutSection } from "./rows.ts";
-import { write } from "./writer.ts";
+import { write, writeWithin, type Written } from "./writer.ts";
 
 const sha = "6b000b5d23a36c45e01472471b84a44fa2464044";
 const base = (sections: readonly Section[]): Presentation => ({ status: ["status: complete"], snapshots: [{ repo: "app", kind: "sha", sha }], sections });
@@ -239,4 +239,105 @@ test("annotations on a row's own place remain evidence and are not duplicated", 
   assert.equal(render([place]), implicit);
   assert.match(write(base([answer([row("call", place)])]), "summary").text, /1 place/);
   assert.match(write(base([answer([row("unplaced", undefined, { evidence: [place] })])]), "summary").text, /1 place/);
+});
+
+/** Two tiers of answer rows, a second answer section, cuts with their places and a context section. */
+function layered(): Presentation {
+  const rows = (prefix: string, count: number, extra: Partial<Row> = {}) => Array.from({ length: count }, (_, index) => row(`${prefix}${index}`, undefined, { label: `${prefix}${index} a row that weighs`, ...extra }));
+  const cuts = Array.from({ length: 5 }, (_, index) => ({ kind: "unresolved-link", at: [`cut-place-${index}.ts:1`], reason: index < 3 ? "callee-unknown" : "no-target", reach: { kind: "anything" } }) as unknown as Cut);
+  return base([
+    { ...answer([...rows("deep", 4, { tier: 1 }), ...rows("direct", 4)], "list"), primary: true },
+    { ...answer(rows("other", 4), "list"), id: "others", title: "others" },
+    cutSection(cuts),
+    { ...answer(rows("ctx", 4), "list"), id: "ctx", title: "context", role: "context" },
+  ]);
+}
+const cursor = (next: number, shown: number) => ({ limit: shown, cursor: `c${next}` });
+const bytesOf = (text: string) => Buffer.byteLength(text);
+/** The text at each bound, from the smallest one that holds an answer to the one that holds it whole. */
+function atEveryBound(presentation: Presentation, mode: "summary" | "details", options: Parameters<typeof writeWithin>[3] = {}) {
+  const whole = bytesOf(write(presentation, mode, options).text);
+  const texts: (Written | undefined)[] = Array.from({ length: whole + 1 }, (_, bound) => writeWithin(presentation, mode, bound, options));
+  const first = texts.findIndex((written) => written !== undefined);
+  return { whole, first, held: texts.slice(first).map((written) => written!) };
+}
+
+test("a bound is filled in role order: direct answer rows, upper tiers, cut places, then context", () => {
+  const presentation = layered();
+  const { held, first, whole } = atEveryBound(presentation, "details", { continuation: cursor });
+  const keys = presentation.sections.flatMap((section) => section.rows.map(({ key }) => key));
+  const count = (written: { printed: readonly { key: string }[] }, prefix: string) => keys.filter((key) => key.startsWith(prefix) && written.printed.some((item) => item.key === key)).length;
+  const reached = (prefix: string, total: number) => held.findIndex((written) => count(written, prefix) >= total);
+  const order = [reached("direct", 4), reached("other", 4), reached("deep", 4), reached("cut", 5), reached("ctx", 4)];
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.equal(new Set(order).size, 5);
+  held.forEach((written, index) => {
+    assert.ok(bytesOf(written.text) <= first + index);
+    const elided = new Map(written.elided.map(({ section, rows }) => [section, rows]));
+    assert.equal(count(written, "direct") + count(written, "deep") + (elided.get("symbols") ?? 0), 8);
+    assert.equal(count(written, "cut") + (elided.get("cuts") ?? 0), 5);
+    for (const [section, rows] of elided) assert.match(written.text, new RegExp(`\\+${rows} more[^\\n]*: answer\\.json ${section}(?:;|$)`, "m"));
+  });
+  assert.equal(held.at(-1)!.text, write(presentation, "details").text);
+  assert.equal(held.length, whole - first + 1);
+});
+
+test("a bound that does not hold the status, the counted causes and one count per section holds no answer", () => {
+  const presentation = layered();
+  for (const mode of ["summary", "details"] as const) {
+    const { first, held } = atEveryBound(presentation, mode);
+    assert.equal(writeWithin(presentation, mode, first - 1), undefined);
+    const { text } = held[0]!;
+    assert.equal(bytesOf(text), first);
+    assert.match(text, /^status: complete\nsnapshot: /);
+    for (const part of ["+8 more (tier 0: 4, tier 1: 4): answer.json symbols", "+4 more: answer.json others", "+4 more: answer.json ctx", "3 unresolved-link callee-unknown", "2 unresolved-link no-target"]) assert.ok(text.includes(part), part);
+  }
+});
+
+test("a cut primary list names the cursor and the limit that continue it, and gives the cursor up for a first row it leaves no room for", () => {
+  const long = (next: number, shown: number) => ({ limit: shown, cursor: `cursor-${next}-${"x".repeat(40)}` });
+  const { held } = atEveryBound(layered(), "summary", { continuation: long });
+  const shown = held.map(({ printed }) => printed.filter(({ section }) => section === "symbols").length);
+  held.forEach(({ text }, index) => {
+    if (text.includes("page.cursor")) assert.ok(text.includes(`: answer.json symbols; page.limit ${shown[index]}, page.cursor cursor-${shown[index]}-`));
+  });
+  const without = held.findIndex(({ text }, index) => shown[index]! > 0 && text.includes("more (") && !text.includes("page.cursor"));
+  const withCursor = held.findIndex(({ text }) => text.includes("page.cursor"));
+  assert.ok(without >= 0 && without < withCursor);
+  assert.equal(held.some(({ text }) => /answer\.json (?:others|ctx|cuts);/.test(text)), false);
+});
+
+test("a bound cuts a tree between its entries, never between an entry and its parts", () => {
+  const call = (key: string, children: readonly Row[] = []): Row => row(key, undefined, { entry: true, childrenAreAnswer: true, children: [row(`${key}-part`), ...children] });
+  const tree = base([{ ...answer([call("root", [call("one", [call("two")]), call("three")])], "tree"), primary: true }]);
+  const { held } = atEveryBound(tree, "summary");
+  const printed = new Set(held.map((written) => written.printed.map(({ key }) => key).join(" ")));
+  assert.deepEqual([...printed], ["", "root root-part", "root root-part one one-part", "root root-part one one-part two two-part", "root root-part one one-part two two-part three three-part"]);
+  assert.match(held.find(({ printed: rows }) => rows.length === 2)!.text, /\n {2}label-root\n {4}label-root-part\n {2}\+3 more: answer\.json symbols$/);
+});
+
+test("the guidance a family says after its sections is printed only with the whole answer", () => {
+  const guidance = ["guide one", "guide two"];
+  const options = { listedItems: 3, continuation: cursor };
+  const { held } = atEveryBound(layered(), "summary", { ...options, guidance });
+  const unguided = write(layered(), "summary", options).text;
+  for (const { text } of held) assert.ok(!text.includes("guide") || text === `${unguided}\nguide one\nguide two`);
+  assert.ok(held.some(({ text }) => text === unguided));
+});
+
+test("over generated presentations every bound holds the text, counts what it leaves out and gives the same bytes twice", () => {
+  for (let seed = 1; seed <= 6; seed++) for (const mode of ["summary", "details"] as const) {
+    const presentation = generated(seed);
+    const whole = bytesOf(write(presentation, mode).text);
+    for (let bound = 200; bound < whole; bound += 311) {
+      const written = writeWithin(presentation, mode, bound, { continuation: cursor });
+      if (written === undefined) continue;
+      assert.ok(bytesOf(written.text) <= bound);
+      assert.equal(writeWithin(structuredClone(presentation), mode, bound, { continuation: cursor })!.text, written.text);
+      for (const section of presentation.sections) {
+        const printed: ReadonlySet<string> = new Set(written.printed.filter((item) => item.section === section.id).map(({ key }) => key));
+        assert.equal(section.rows.filter(({ key }) => printed.has(key)).length + (written.elided.find((item) => item.section === section.id)?.rows ?? 0), section.rows.length, `seed ${seed} ${mode} ${bound} ${section.id}`);
+      }
+    }
+  }
 });
