@@ -37,7 +37,9 @@ construction sites a compiler binds were listed, and 44 of 58 answers were `comp
    runs, through any number of such classes.
 5. The constants of an enum are the callers of its constructor (JLS 8.9), and lead nowhere.
 6. A construction in a file's top-level statements is the file's (ADR-0082).
-7. ADR-0017 stands for the class: entered because it declares a constructor, it still follows only its whole-type rows. A
+7. An edge the index synthesizes and the policy ignores constructs nothing. Every family reads a store's edges through
+   one reader that applies the policy (`graph-edges.ts`); a test holds it.
+8. ADR-0017 stands for the class: entered because it declares a constructor, it still follows only its whole-type rows. A
    method of the class reaches no construction, unless a constructor calls it.
 
 ## Consequences

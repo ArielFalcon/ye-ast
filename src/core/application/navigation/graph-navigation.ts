@@ -3,6 +3,7 @@ import type { FieldOrigin, LocalOrigin } from "../../domain/relations/field-orig
 import type { SymbolRef } from "../../domain/relations/relation.ts";
 import { joinsFact } from "../../domain/shared/code-node.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
+import { edgesInto, edgesOutOf } from "./graph-edges.ts";
 
 export const SUPERTYPE_EDGES = ["extends", "implements"];
 
@@ -77,7 +78,7 @@ export function createGraphNavigation(reader: CodeGraphReader, isTestFile: (path
     if (!(EDGE_POLICY.memberKinds as readonly string[]).includes(node.kind)) return [];
     let owners = ownersCache.get(node.id);
     if (owners === undefined) {
-      const edges = reader.incomingEdges([node.id], ["contains"]);
+      const edges = edgesInto(reader, [node.id], ["contains"]);
       load(edges.map((edge) => edge.source));
       owners = edges.map((edge) => symbolOf(edge.source)).filter((symbol): symbol is GraphSymbol => symbol !== undefined && isOwner(symbol));
       ownersCache.set(node.id, owners);
@@ -92,7 +93,7 @@ export function createGraphNavigation(reader: CodeGraphReader, isTestFile: (path
     while (frontier.length > 0) {
       const next: typeof frontier = [];
       for (const current of frontier) {
-        const edges = direction === "up" ? reader.outgoingEdges([current.type.id], SUPERTYPE_EDGES) : reader.incomingEdges([current.type.id], SUPERTYPE_EDGES);
+        const edges = direction === "up" ? edgesOutOf(reader, [current.type.id], SUPERTYPE_EDGES) : edgesInto(reader, [current.type.id], SUPERTYPE_EDGES);
         load(edges.map((edge) => (direction === "up" ? edge.target : edge.source)));
         for (const edge of edges) {
           const other = symbolOf(direction === "up" ? edge.target : edge.source);
@@ -112,7 +113,7 @@ export function createGraphNavigation(reader: CodeGraphReader, isTestFile: (path
   function membersOf(type: GraphSymbol): readonly GraphSymbol[] {
     let members = membersCache.get(type.id);
     if (members === undefined) {
-      const edges = reader.outgoingEdges([type.id], ["contains"]);
+      const edges = edgesOutOf(reader, [type.id], ["contains"]);
       load(edges.map((edge) => edge.target));
       members = edges.flatMap((edge) => symbolOf(edge.target) ?? []);
       membersCache.set(type.id, members);
@@ -125,7 +126,7 @@ export function createGraphNavigation(reader: CodeGraphReader, isTestFile: (path
   function supertypeEdgesOf(type: GraphSymbol): readonly GraphEdge[] {
     let edges = supertypesCache.get(type.id);
     if (edges === undefined) {
-      edges = reader.outgoingEdges([type.id], SUPERTYPE_EDGES);
+      edges = edgesOutOf(reader, [type.id], SUPERTYPE_EDGES);
       load(edges.map((edge) => edge.target));
       supertypesCache.set(type.id, edges);
     }

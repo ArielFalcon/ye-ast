@@ -25,6 +25,10 @@ const FILES: Record<string, string> = Object.fromEntries([
   ["src/sub.ts", "import { Log } from './log';\nexport class PlainLog extends Log {}\nexport class DeepLog extends PlainLog {}\nexport class FileLog extends Log {\n  constructor(path: string) {\n    super(path);\n  }\n}\n"],
   ["src/use.ts", "import { Log } from './log';\nimport { DeepLog } from './sub';\nexport function make() {\n  return new Log('a');\n}\nexport function deep() {\n  return new DeepLog('c');\n}\n"],
   ["src/top.ts", "import { Log } from './log';\nnew Log('top');\nexport function other() {\n  return 1;\n}\n"],
+  ["src/app/child.component.ts", "import { Component } from '@angular/core';\n@Component({ selector: 'app-child', template: '<p></p>' })\nexport class ChildComponent {\n  constructor() {}\n}\n"],
+  ["src/app/parent.component.ts", "import { Component } from '@angular/core';\n@Component({ selector: 'app-parent', templateUrl: './parent.component.html' })\nexport class ParentComponent {}\n"],
+  ["src/app/parent.component.html", "<div>\n  <!-- <app-child></app-child> -->\n</div>\n"],
+  ["package.json", '{ "dependencies": { "@angular/core": "17.0.0" } }\n'],
   ["tsconfig.json", '{ "compilerOptions": { "strict": true, "module": "ESNext", "moduleResolution": "bundler" }, "include": ["src"] }\n'],
 ]);
 
@@ -102,6 +106,13 @@ test("a TypeScript constructor is run by its constructions, by super(...) and by
   const fact = await ask({ file: "src/log.ts", symbol: "Log.constructor" });
 
   assert.deepEqual(runs(fact), ["sub.ts:constructor L6", "use.ts:make L4", "use.ts:deep L7"]);
+});
+
+test("a component a template names only in a comment is not constructed there: the index's guess is no edge", async () => {
+  const fact = await ask({ file: "src/app/child.component.ts", symbol: "ChildComponent.constructor" });
+  assert.ok(fact.status !== "unknown");
+
+  assert.deepEqual(fact.value.symbols.filter(({ depth }) => depth > 0), []);
 });
 
 test("a construction in a file's top-level statements is the file's, not its declarations'", async () => {

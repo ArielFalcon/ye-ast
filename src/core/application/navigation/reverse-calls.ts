@@ -14,6 +14,7 @@ import type { BodyCalls, ReconciledCalls } from "./reconciled-calls.ts";
 import type { ModelDeclaration } from "./declaration-model.ts";
 import { ANYTHING, type Cut } from "../../domain/shared/fact.ts";
 import { placeAt, referenceKey } from "../../domain/impact/impact-cuts.ts";
+import { edgesInto } from "./graph-edges.ts";
 
 export interface DeclarationCaller {
   from: GraphSymbol;
@@ -208,7 +209,7 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
     /** The local names other files bind the declaration to, by the resolution the binder reads: an import whose edge reaches the declaration or its file. */
     const aliases = async (target: GraphSymbol): Promise<void> => {
       const reached = [target.id, ...store.symbolsInFiles([target.file]).filter((symbol) => symbol.kind === "file").map((symbol) => symbol.id)];
-      const importing = store.symbolsByIds([...new Set(store.incomingEdges(reached, ["imports"]).map((edge) => edge.source))]);
+      const importing = store.symbolsByIds([...new Set(edgesInto(store, reached, ["imports"]).map((edge) => edge.source))]);
       for (const file of new Set(importing.map((symbol) => symbol.file))) {
         for (const [local, declaration] of await importedDeclarations(file)) if (declaration.id === target.id && local !== target.name) keys.push({ name: local, files: new Set([file]) });
       }
@@ -222,7 +223,7 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
       }
       const chaining = profileOf(type.file)?.chaining;
       if (chaining !== undefined) {
-        const subclasses = store.symbolsByIds(store.incomingEdges([type.id], ["extends"]).map((edge) => edge.source));
+        const subclasses = store.symbolsByIds(edgesInto(store, [type.id], ["extends"]).map((edge) => edge.source));
         keys.push({ name: chaining.inherited, files: new Set(subclasses.map((subclass) => subclass.file)) }, { name: chaining.own, files: new Set([type.file]) });
       }
     } else {

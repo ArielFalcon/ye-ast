@@ -12,6 +12,7 @@ import type { CallBinder, CallPlace, ReceiverProof } from "./call-binder.ts";
 import { ownMembersOf, placedBetween, type GraphNavigation } from "./graph-navigation.ts";
 import { indexedDeclaration, type DeclarationModel, type ModelDeclaration } from "./declaration-model.ts";
 import type { SymbolRef } from "../../domain/relations/relation.ts";
+import { edgesOutOf } from "./graph-edges.ts";
 
 /** A call the index left without a target: its body, and the reference the index or the syntax states for it. */
 export interface UnboundCall {
@@ -225,7 +226,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     const symbol = indexedDeclaration(body);
     return symbol === undefined ? [] : navigation.ownersOf(symbol).filter((owner) => isConstructedKind(owner.kind));
   };
-  const superclassesOf = (types: readonly GraphSymbol[]): readonly GraphSymbol[] => store.symbolsByIds(store.outgoingEdges(types.map((type) => type.id), ["extends"]).map((edge) => edge.target)).filter((type) => isClassKind(type.kind));
+  const superclassesOf = (types: readonly GraphSymbol[]): readonly GraphSymbol[] => store.symbolsByIds(edgesOutOf(store, types.map((type) => type.id), ["extends"]).map((edge) => edge.target)).filter((type) => isClassKind(type.kind));
   const chainedConstructors = (body: GraphSymbol | ModelDeclaration, keyword: string): readonly GraphSymbol[] => {
     const own = classesOf(body);
     if (own.length === 0) return keyword === "this" && body.kind === "function" ? navigation.symbolsInFile(body.file).filter((symbol) => symbol.kind === "function" && symbol.name === body.name && symbol.id !== body.id && navigation.ownersOf(symbol).length === 0) : [];

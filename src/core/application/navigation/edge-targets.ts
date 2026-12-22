@@ -15,6 +15,7 @@ import { provenKey, typedDeclaration } from "./proven-calls.ts";
 import { CALLABLE_KINDS, createCallBindings, syntaxMemberOf, type CallBindings, type OutsideDispatch, type UnboundCall } from "./call-binding.ts";
 import { bindingKey, createCallBinder, receiverBindingsByPlace, type CallBinder, type ReceiverProofs, type ReceiverSyntax } from "./call-binder.ts";
 import type { DeclarationModel, ModelDeclaration } from "./declaration-model.ts";
+import { edgesInto, edgesOutOf } from "./graph-edges.ts";
 
 export { SYNTAX_ONLY, type ReceiverProofs } from "./call-binder.ts";
 
@@ -480,7 +481,7 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
     },
     async syntaxMemberInto(members, signal) {
       const homonyms = store.declarationsNamed([...new Set(members.map(({ name }) => name))]);
-      const placed = store.incomingEdges(homonyms.map(({ id }) => id), CALL_EDGE_KINDS).filter(({ line, column }) => line !== null && column !== null);
+      const placed = edgesInto(store, homonyms.map(({ id }) => id), CALL_EDGE_KINDS).filter(({ line, column }) => line !== null && column !== null);
       const symbols = new Map(store.symbolsByIds([...new Set(placed.flatMap(({ source, target }) => [source, target]))]).map((symbol) => [symbol.id, symbol]));
       const found = placed.flatMap((edge): FollowedEdge[] => {
         const source = symbols.get(edge.source);
@@ -554,13 +555,13 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
         if (source !== undefined && target !== undefined && named(target)) candidates.set(edgeKey(edge), { edge, source, target });
       }
     };
-    const importing = store.symbolsByIds([...new Set(store.incomingEdges([node.id], [IMPORT]).map((edge) => edge.source))]);
+    const importing = store.symbolsByIds([...new Set(edgesInto(store, [node.id], [IMPORT]).map((edge) => edge.source))]);
     for (const file of new Set(importing.map((symbol) => symbol.file))) {
       const locals = new Set([...(await bindingsOf(file))].filter(([, declaration]) => declaration.id === node.id).map(([local]) => local));
-      if (locals.size > 0) collect(store.outgoingEdges(store.symbolsInFiles([file]).map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS), (target) => locals.has(target.name));
+      if (locals.size > 0) collect(edgesOutOf(store, store.symbolsInFiles([file]).map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS), (target) => locals.has(target.name));
     }
     const homonyms = store.declarationsNamed([node.name]).filter((symbol) => symbol.id !== node.id);
-    collect(store.incomingEdges(homonyms.map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS), () => true);
+    collect(edgesInto(store, homonyms.map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS), () => true);
     return [...candidates.values()];
   }
 }

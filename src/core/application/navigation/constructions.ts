@@ -9,6 +9,7 @@ import type { EdgeTargets, FollowedEdge } from "./edge-targets.ts";
 import { placedBetween, type GraphNavigation } from "./graph-navigation.ts";
 import type { ReconciledCalls } from "./reconciled-calls.ts";
 import type { ReverseCalls } from "./reverse-calls.ts";
+import { edgesInto } from "./graph-edges.ts";
 
 /** A place that runs a constructor. `proven`: ye-ast bound it there itself; otherwise it stands as the edge the index holds into the class. */
 export interface Construction extends FollowedEdge {
@@ -102,7 +103,7 @@ export function createConstructions({ store, navigation, targets, bindings, reve
     if (read === undefined) {
       const proven = (edges: readonly FollowedEdge[]): Construction[] => edges.filter(({ edge, source }) => CALL_EDGE_KINDS.includes(edge.kind) && !isTest(source.file)).map((followed) => ({ ...followed, proven: true }));
       read = type.kind === "enum" ? constantsOf(type, signal) : (async () => [
-        ...(await kept(store.incomingEdges([type.id], CALL_EDGE_KINDS), type, signal)),
+        ...(await kept(edgesInto(store, [type.id], CALL_EDGE_KINDS), type, signal)),
         ...proven(await targets.redirectedInto([type], signal)),
         ...proven((await reverse.into([type], signal)).edges),
       ])();
@@ -113,14 +114,14 @@ export function createConstructions({ store, navigation, targets, bindings, reve
 
   /** The constants of an enum, each a construction of it: one with a class body is the type the hierarchy places below the enum. */
   async function constantsOf(type: GraphSymbol, signal?: AbortSignal): Promise<readonly Construction[]> {
-    const bodied = await kept(store.incomingEdges([type.id], ["extends"]), type, signal);
+    const bodied = await kept(edgesInto(store, [type.id], ["extends"]), type, signal);
     const constants = [...navigation.membersOf(type).filter(({ kind }) => (EDGE_POLICY.bodiedMemberKinds as readonly string[]).includes(kind)), ...bodied.map(({ source }) => source)];
     return constants.map((constant) => callFrom(constant, type, constant.startLine, constant.startColumn, "instantiates"));
   }
 
   async function subclassesOf(type: GraphSymbol, signal?: AbortSignal): Promise<readonly GraphSymbol[]> {
     if (type.kind === "enum") return [];
-    const edges = await kept(store.incomingEdges([type.id], ["extends"]), type, signal);
+    const edges = await kept(edgesInto(store, [type.id], ["extends"]), type, signal);
     return [...new Map(edges.map(({ source }) => [source.id, source])).values()].filter((source) => isClassKind(source.kind) && !isAnonymous(source));
   }
 

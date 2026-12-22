@@ -8,6 +8,7 @@ import type { CodeGraphReader, GraphNodeId, GraphSymbol } from "../../ports/code
 import type { DeclaredMemberNames } from "../../ports/declared-member-names.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ImportOrigins, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
+import { edgesInto } from "./graph-edges.ts";
 
 /**
  * A place a source writes a name bound to `node`, held by `from`: the declaration the edge policy lets depend on `node`
@@ -103,7 +104,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
   async function filesOf(node: GraphSymbol): Promise<Map<string, { locals: ReadonlySet<string>; own: boolean }>> {
     const files = new Map<string, { locals: ReadonlySet<string>; own: boolean }>();
     if (topLevelOf(declarationsIn(node.file).filter(isSeedable)).some(({ id }) => id === node.id)) files.set(node.file, { locals: new Set([node.name]), own: true });
-    const importing = store.symbolsByIds([...new Set(store.incomingEdges([node.id], ["imports"]).map((edge) => edge.source))]);
+    const importing = store.symbolsByIds([...new Set(edgesInto(store, [node.id], ["imports"]).map((edge) => edge.source))]);
     for (const file of new Set(importing.filter(({ kind }) => kind === "file").map((symbol) => symbol.file))) {
       if (file === node.file || !readsWrittenUses(file)) continue;
       const locals = new Set([...(await importedDeclarations(file))].filter(([, declaration]) => declaration.id === node.id).map(([local]) => local));
@@ -209,7 +210,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
    * place to the declaration around it that may: the type that declares the property.
    */
   function indexedLines(node: GraphSymbol, file: string): ReadonlySet<number> {
-    const edges = store.incomingEdges([node.id], FOLLOWED_EDGE_KINDS).filter((edge) => edge.line !== null);
+    const edges = edgesInto(store, [node.id], FOLLOWED_EDGE_KINDS).filter((edge) => edge.line !== null);
     const sources = new Map(store.symbolsByIds([...new Set(edges.map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
     return new Set(edges.flatMap((edge) => {
       const source = sources.get(edge.source);
