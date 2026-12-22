@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createJavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { createJavaNameBindings } from "./java-name-bindings.adapter.ts";
 import { withJavaSources } from "./java-project.ts";
-import { provesBinding } from "./java-receiver-methods.ts";
+import { createResolver, provesBinding } from "./java-receiver-methods.ts";
 import { createJavaProject } from "./java-symbols.ts";
 import { jdkTypes, librariesOf, member } from "./java-library.testing.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
@@ -1046,4 +1046,19 @@ test("a field argument selects the most specific reachable overload", async () =
   const sink = java("Sink.java", ["package app;", "class Sink {", "  void put(Object x) {}", "  void put(String x) {}", "}"]);
   const call = use("sink.put(name)", ["  private String name;"], "Sink sink");
   assert.deepEqual(await methodAt([sink, call], "put"), method(sink, 4));
+});
+
+test("the member each link of a call chain settles is read once, whatever the length of the chain", async () => {
+  const parser = await createJavaParser();
+  const read = (links: number): number => withJavaSources(parser, (parse) => {
+    const { files } = parse([java("Use.java", ["package app;", "class Use {", "  Use next() { return this; }", `  void run(Use use) { use${".next()".repeat(links)}; }`, "}"])]);
+    const project = createJavaProject(files);
+    let selections = 0;
+    const resolver = createResolver({ ...project, classChain: (type) => (selections++, project.classChain(type)) });
+    const outermost = files[0]!.root.descendantsOfType("method_invocation")[0]!;
+    assert.ok("method" in resolver.methodOf(outermost, files[0]!)!);
+    return selections;
+  });
+  const [ten, twenty, thirty] = [read(10), read(20), read(30)];
+  assert.equal(thirty - twenty, twenty - ten);
 });

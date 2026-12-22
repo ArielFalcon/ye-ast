@@ -88,7 +88,7 @@ export const JAVA_TYPE_CAUSES = [
   "signatures-absent",  // a library type whose declared signatures are not held
   "inference-needed",   // a type only the compiler's inference gives (a method's own type variable, a diamond)
   "union-type",         // a multi-catch parameter, or conditional arms neither of which is below the other
-  "recursive",          // an initializer that reads the variable it initializes
+  "recursive",          // a variable its own initializer reads, or a type variable its own bound names
 ] as const;
 export type JavaTypeCause = (typeof JAVA_TYPE_CAUSES)[number];
 
@@ -246,7 +246,8 @@ wrapper that a call returns or a nested conditional has, since a generic method 
 
 `writtenType` rules: a primitive keyword is that primitive; `array_type` is `array` of its element, once per
 dimension; a name that is a type variable in scope (`typeVariableAround`) with exactly one bound is the bound's type
-with `bound: true` and `atMost: true`, otherwise `type-variable`. A type written where the value is read (V1, V3, V4, V6
+with `bound: true` and `atMost: true`, otherwise `type-variable`; inside the bound of a type parameter that its own bound
+comes back to, it is `recursive`. A type written where the value is read (V1, V3, V4, V6
 to V9, T8, T10) drops `atMost`: its variables are in scope there, and a variable is below exactly what its bound is below
 (JLS 4.10.2). A class nothing extends (a `final` class, a record, an enum, `String`, a wrapper) never takes `atMost`. `var` is `declaration-untyped`; a name `resolve(node, file, project,
 enclosingType, node, true)` answers `repository` for is that repository type; one it answers `platform` or `library`
@@ -281,7 +282,7 @@ Variable rules (`variableType`), by the declaration node `variableInScope` answe
 | # | Declaration | Type | Else |
 |---|---|---|---|
 | V1 | `variable_declarator` of a `local_variable_declaration` with a written type | `writtenType`, wrapped in `array` once per `dimensions` pair on the declarator | - |
-| V2 | the same with `var` and an initializer | `typeOf(initializer)` without `exact`; an initializer already on the trail of the current reading is `recursive` | `declaration-untyped` without an initializer or when the initializer is a `type-name` |
+| V2 | the same with `var` and an initializer | `typeOf(initializer)` without `exact`; a variable whose initializer reads it is `recursive` | `declaration-untyped` without an initializer or when the initializer is a `type-name` |
 | V3 | `formal_parameter` of a method or a constructor, or of a lambda that writes its type | `writtenType` | - |
 | V4 | `spread_parameter` | `array` of `writtenType` | - |
 | V5 | an `identifier` that is a lambda parameter without a type (`inferred_parameters`, or the lambda's single `parameters` identifier) | rule L1 | per L1 |
@@ -504,6 +505,8 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | T1 to T3 | The declaration is the one the language's scoping gives; a name is a type only when no variable or field can be it | A field an outside supertype declares under the name of an imported type: ADR-0064's stated assumption, scoped to names a single-type import binds or the declared JDK holds; a lowercase name only an outside supertype could declare is `name-unbound` |
 | T8 | A construction without a body creates an instance of exactly the class it names | `new T() { ... }` creates a subclass: rule T9 answers `form-not-read` |
 | T12 | The conditional's type is the least upper bound; when one arm's type is above the other's it is that type. Over primitives and wrappers it is the type of JLS 15.25.1 and 15.25.2 | Arms whose least upper bound is a third type: `union-type`. An `int` constant the reading does not evaluate, which the language may narrow: `union-type` |
+| Kept types | A typing reads each expression, written type and variable once and keeps the answer, and it reads what an expression is typed from before the expression, so no nesting takes stack and no repeated use takes a second reading. The answer is the same whichever is asked first: the scope of a local begins at its own declaration (JLS 6.3), so the only variable an initializer can reach again is the one it initializes, and that one is `recursive` for the inner read and for every reader after it, so an expression between the two meets one value | A read in progress that answered something the finished read does not: excluded by fixing the variable as `recursive` when the inner read finds it, not when the outer one ends |
+| Type variables | A variable's bound is read with its type arguments; one that names a variable whose bound comes back to it (`T extends Comparable<T>`) is `recursive`, by the declarations alone and not by the path the reading took | An argument typed one level deeper from one side of `<A extends Pair<B>, B extends Pair<A>>` than from the other: neither is read |
 | V2 | A `var` local has its initializer's type (JLS 14.4.1) | A capture or an anonymous class as initializer: `exact` is dropped, and T9 is unknown |
 | M4, L1 | The return and parameter types are the declared signatures' own, substituted only by arguments the sources write | A member the build's release has and the declared JDK's release lacks, or the reverse: ADR-0063 decision 3's stated residual; an inferred method type variable: `inference-needed` |
 | M6 | The selected member's declared return type bounds every override's (JLS 8.4.5) | A repository receiver whose hierarchy is open: `selected` answers nothing unless ADR-0086 selects, and `declared` requires `ancestors` |
@@ -766,8 +769,8 @@ need a case that is not a row of this RFC's tables.
      variableInScope(identifier.text, identifier, { stopAtType: true })`; `{ declaration }` gives
      `variableType(declaration, file)`; `{ unsettled }` gives `{ kind: "unknown", cause: "name-unbound" }`; `undefined`
      continues with the field lookup and the type-name reading as today.
-  3. Implement `variableType` by table V1 to V9. For V2, V6 and V7 pass a trail (a `Set` of declaration node ids) down
-     `typeOf`; a declaration already on the trail answers `recursive`. V5 answers
+  3. Implement `variableType` by table V1 to V9, each variable read once per typing and marked while its initializer is:
+     a declaration read while marked is `recursive` for good (see "Soundness", row "Kept types"). V5 answers
      `{ kind: "unknown", cause: "inference-needed" }` until U10.
   4. Delete `declarationsOf`, `localScope`, `written` and the constant `PATTERNS`.
 - **RED test** (`java-expression-types.test.ts`, "a local's type is its declaration's, and a var local's its

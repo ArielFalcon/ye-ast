@@ -6,6 +6,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import { ancestorsOf, readHierarchy } from "./java-dispatch-targets.ts";
 import { createExpressionTyping, EXPRESSION_KINDS, type JavaExpressionType, type JavaType } from "./java-expression-types.ts";
+import { selectOverload } from "./java-overloads.ts";
 import { jdkTypes, librariesOf, member } from "./java-library.testing.ts";
 import { parseTypeText } from "./java-library-type-text.ts";
 import { withJavaSources } from "./java-project.ts";
@@ -327,6 +328,90 @@ test("a local's type is its declaration's, and a var local's its initializer's",
   for (const name of ["kept", "each", "typed"]) assert.deepEqual(await typeAt([ORDER, U2_USE], name), { kind: "repository", type: "app.Order" });
   assert.deepEqual(await typeAt([ORDER, U2_USE], "failed"), { kind: "unknown", cause: "union-type" });
   assert.deepEqual(await typeAt([ORDER, U2_USE], "self"), { kind: "unknown", cause: "recursive" });
+});
+
+function framesNow(): number {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = Infinity;
+  const frames = new Error().stack!.split("\n").length;
+  Error.stackTraceLimit = limit;
+  return frames;
+}
+
+/** Reads `lines` as a method body of a `Use` whose calls the overload selection settles, with the members asked and the frames on the stack at each; `outermost` types the first argument of every call of the name. */
+async function selecting<T>(lines: readonly string[], use: (read: { typeOf(text: string, last?: boolean): unknown; outermost(call: string): unknown[]; asked: readonly string[]; stacks: readonly number[] }) => T, members: readonly string[] = []): Promise<T> {
+  const parser = await createJavaParser();
+  return withJavaSources(parser, (parse) => {
+    const { files } = parse([ORDER, java("Use.java", ["package app;", "class Use {", " Use f(int x) { return this; }", " String f(String x) { return x; }", " Use h(Use x, Use y, Use z) { return x; }", " Use h(Use x, Use y, String z) { return x; }", ...members, " void run(Use svc) {", ...lines, " }", "}"])]);
+    const project = createJavaProject(files);
+    const asked: string[] = [];
+    const stacks: number[] = [];
+    const typing: ReturnType<typeof createExpressionTyping> = createExpressionTyping({
+      project,
+      above: (type) => [type],
+      ancestors: (type) => [type],
+      selected: (invocation, file) => {
+        asked.push(invocation.text);
+        stacks.push(framesNow());
+        const name = invocation.childForFieldName("name")?.text;
+        const selection = selectOverload(project.types.flatMap((type) => type.methods).filter((method) => method.name === name), invocation, file, typing);
+        return selection.kind === "selected" ? { method: selection.methods[0]! } : undefined;
+      },
+    });
+    const file = files.find(({ path }) => path.endsWith("/Use.java"))!;
+    const outermost = (call: string) => file.root.descendantsOfType("method_invocation").filter((node) => node?.childForFieldName("name")?.text === call).map((node) => plain(typing.typeOf(node!.childForFieldName("arguments")!.namedChildren[0]!, file)));
+    return use({ asked, stacks, outermost, typeOf: (text, last = false) => plain(typing.typeOf(file.root.descendantsOfType(EXPRESSION_KINDS).filter((node) => node !== null && node.text === text && isUse(node)).at(last ? -1 : 0)!, file)) });
+  });
+}
+
+test("a var whose initializer reads it is recursive whichever expression is asked first, and leaves the variables beside it typed", async () => {
+  const lines = ["  var self = svc.f(self);", "  var next = svc.f(1);", "  use(self, next);"];
+  const recursive = { kind: "unknown", cause: "recursive" };
+  const unsettled = { kind: "unknown", cause: "member-unsettled" };
+  for (const order of [["self", "svc.f(self)", "last"], ["last", "svc.f(self)", "self"], ["svc.f(self)", "self", "last"]]) {
+    await selecting(lines, ({ typeOf }) => {
+      const answers = new Map(order.map((asked) => [asked, asked === "last" ? typeOf("self", true) : typeOf(asked)]));
+      assert.deepEqual([answers.get("self"), answers.get("last"), answers.get("svc.f(self)")], [recursive, recursive, unsettled], `asked first: ${order[0]}`);
+      assert.deepEqual(typeOf("next", true), { kind: "repository", type: "app.Use" });
+    });
+  }
+});
+
+test("a chain of var links that each use the one before twice types every link once", async () => {
+  const links = Array.from({ length: 30 }, (_, index) => index + 1);
+  await selecting(["  var v0 = svc;", "  var other = unread();", ...links.map((link) => `  var v${link} = svc.h(v${link - 1}, v${link - 1}, other);`), "  use(v30);"], ({ typeOf, asked }) => {
+    assert.deepEqual(typeOf("v30", true), { kind: "repository", type: "app.Use" });
+    assert.equal(asked.length, links.length + 1);
+  });
+  await selecting(["  var v0 = 1;", ...links.map((link) => `  var v${link} = svc.w(v${link - 1}) + svc.w(v${link - 1});`), "  use(v30);"], ({ typeOf, asked }) => {
+    assert.deepEqual(typeOf("v30", true), { kind: "primitive", name: "int" });
+    assert.equal(asked.length, 2 * links.length);
+  }, [" int w(int x) { return x; }"]);
+});
+
+test("operands, receivers, arguments and variables that nest deeper are read at no deeper a stack", async () => {
+  const shapes: Record<string, (depth: number) => string[]> = {
+    operands: (depth) => [`  use(svc.w(1)${" + 1".repeat(depth)});`],
+    receivers: (depth) => [`  use(svc${".f(1)".repeat(depth)});`],
+    arguments: (depth) => [`  use(${"svc.g(".repeat(depth)}svc${")".repeat(depth)});`],
+    variables: (depth) => ["  var s0 = svc.f(1);", ...Array.from({ length: depth }, (_, index) => `  var s${index + 1} = s${index};`), `  use(s${depth});`],
+  };
+  for (const [shape, lines] of Object.entries(shapes)) {
+    const deepest = (depth: number) => selecting(lines(depth), ({ outermost, stacks }) => {
+      assert.notEqual((outermost("use")[0] as { kind: string }).kind, "unknown");
+      return Math.max(...stacks);
+    }, [" Use g(Use x) { return x; }", " int w(int x) { return x; }"]);
+    assert.equal(await deepest(40), await deepest(4), shape);
+  }
+});
+
+test("a type variable whose bound names it again is its bound, with that argument recursive", async () => {
+  const use = java("Use.java", ["package app;", "class Pair<A, B> { A a; B b; }", "class Use {", " <T extends Comparable<T>, K extends Order, A extends Pair<B, K>, B extends Pair<A, K>, X extends Y, Y extends X> void run(T one, A a, B b, X x) {", "  use(one, a, b, a.b, a.a, x);", " }", "}"]);
+  const recursive = { kind: "unknown", cause: "recursive" };
+  const order = { kind: "repository", type: "app.Order", bound: true };
+  const pair = { kind: "repository", type: "app.Pair", args: [recursive, order], bound: true };
+  assert.deepEqual(await typeAt([ORDER, use], "one"), { kind: "library", fqn: "java.lang.Comparable", basis: "named", args: [recursive], bound: true });
+  await overSources([ORDER, use], undefined, ({ typeOf }) => assert.deepEqual(["b", "a", "a.b", "a.a", "x"].map((text) => plain(typeOf(text))), [pair, pair, order, recursive, recursive]));
 });
 
 test("each expression form has one rule", async () => {

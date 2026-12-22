@@ -895,11 +895,11 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const searched = searchedType(invocation, file, object === null);
       return searched === "unproven" || searched === undefined ? searched : "outside" in searched ? undefined : { type: searched.type, bound: false, typeName: searched.typeName };
     }
+    const answer = typing.typeOf(object, file);
     if (object.type === "method_invocation") {
       const called = settledMember(object, file);
       if (called !== undefined && "generated" in called && called.generated.kind === "builder") return generatedResult(called.generated);
     }
-    const answer = typing.typeOf(object, file);
     const type = answer.kind === "type-name" ? answer.names : answer;
     if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface" && !isPlainEnum(type.type))) return undefined;
     return { type: type.type, ...(type.args === undefined ? {} : { args: type.args }), bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
@@ -974,10 +974,14 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return held.typeName && !offered.method.modifiers.includes("static") ? undefined : { method: offered.method, bound: held.exact === true ? false : held.bound, ...(held.exact === true && offered.method.hasBody ? { exact: true } : {}) };
   };
 
-  /** The one member a call names, or none: a reader of it alone does not ask what the types below the receiver may run. */
+  const settledMembers = new Map<number, { method: MethodDecl; bound: boolean; exact?: true } | { generated: GeneratedMember } | undefined>();
+  /** The one member a call names, or none, read once per call: a reader of it alone does not ask what the types below the receiver may run. */
   const settledMember = (invocation: Node, file: JavaFile) => {
-    const named = methodNamed(invocation, file, false);
-    return named !== undefined && !("candidates" in named) ? named : undefined;
+    if (!settledMembers.has(invocation.id)) {
+      const named = methodNamed(invocation, file, false);
+      settledMembers.set(invocation.id, named !== undefined && !("candidates" in named) ? named : undefined);
+    }
+    return settledMembers.get(invocation.id);
   };
 
   /**
