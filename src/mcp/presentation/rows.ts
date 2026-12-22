@@ -9,6 +9,7 @@ import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
 import { nameTail } from "../../core/domain/shared/call-place.ts";
 import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
+import type { ExternalCalls } from "../../core/domain/trace/trace-fact.ts";
 import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
 import type { Gateway } from "../../core/domain/topology/link-match.ts";
 import { linkIdentity, type Link, type UnlinkedCallSite } from "../../core/domain/topology/link.ts";
@@ -248,6 +249,15 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
 }
 
 const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
+
+/**
+ * The external calls of a body: one row per module or library they are named in, and one counted row per call no
+ * declaration in scope names, which only source text describes.
+ */
+export function externalRows(group: ExternalCalls, key: string): Row[] {
+  if (group.kind === "unnamed") return group.names.map((name, index) => ({ key: [key, index].join("\0"), label: name, counted: { as: "unnamed external call" } }));
+  return [{ key, label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` }];
+}
 
 /** What an unknown entrypoint is counted as where a known one of its file is a row: that one already leads there. */
 export const BESIDE_KNOWN = "unknown entrypoint beside a known one of its file";

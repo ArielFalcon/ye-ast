@@ -9,7 +9,7 @@ import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unr
 import { SESSION_SCOPE } from "../../presentation-context.ts";
 import { plainText } from "../file-names.ts";
 import type { Place, Presentation, Row, Section, Words } from "../model.ts";
-import { BESIDE_KNOWN, confidenceQualifiers, cutSection, holderCount, listed, qualifiedEvidence, words } from "../rows.ts";
+import { BESIDE_KNOWN, confidenceQualifiers, cutSection, externalRows, holderCount, listed, qualifiedEvidence, words } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
@@ -397,7 +397,7 @@ class CompositionPresentation {
         const children: Row[] = [
           ...folded("leaves", part.leaves, (part.leaves ?? []).map(leaf => words`${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
           ...folded("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
-          ...(part.external ?? []).map(group => ({ key: this.key([key, "external", group]), label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` })),
+          ...(part.external ?? []).flatMap(group => externalRows(group, this.key([key, "external", group]))),
           ...(part.effects ?? []).map(effect => {
             const shared = context ? undefined : this.sharedPlace(effect.place, part.id);
             const place = effect.place === undefined ? { ...this.file(this.anchors.get(part.anchor)!.file), line: effect.line, ...(effect.column === undefined ? {} : { column: effect.column }) } : this.evidencePlace(effect.place);

@@ -560,6 +560,7 @@ W6's, so it names the member of `answer.json` that holds the rows). The same tes
 | A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
 | An inherited gap, in `summary` only | The status counts the calls it leaves undecided. A call site without a link of its own stays a row in both modes |
+| An external call no declaration in scope names | It is source text, which the span of its step opens. A call a module, a library or the language names is a row |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |
 | The clone of a repository a composition read | A host path |

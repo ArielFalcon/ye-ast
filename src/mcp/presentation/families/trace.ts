@@ -1,13 +1,13 @@
 import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
-import type { ExternalCalls, TraceEffect, TraceLeaf, TraceLinked, TraceStep, TraceValue } from "../../../core/domain/trace/trace-fact.ts";
+import type { TraceEffect, TraceLeaf, TraceLinked, TraceStep, TraceValue } from "../../../core/domain/trace/trace-fact.ts";
 import type { UnresolvedCallSite } from "../../../core/domain/topology/call-site.ts";
 import type { Link, UnlinkedCallSite } from "../../../core/domain/topology/link.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { effectText } from "../../presentation.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, linkRow, listed, namedLabel } from "../rows.ts";
+import { callSiteRow, cutSection, externalRows, linkRow, listed, namedLabel } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const STEPS_SECTION = "value.steps";
@@ -29,10 +29,6 @@ const placeOf = (file: string, line: number, endLine?: number): Place => ({ path
 
 function leafRow(parent: string, leaf: TraceLeaf): Row {
   return { key: childKey(parent, "leaf", leaf), place: placeOf(leaf.file, leaf.start, leaf.end), label: `leaf ${leaf.symbol}`, ...(leaf.deferred === true ? { qualifiers: [{ name: "deferred" }] } : {}) };
-}
-
-function externalRow(parent: string, group: ExternalCalls): Row {
-  return { key: childKey(parent, "external", group), label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` };
 }
 
 function effectRow(parent: string, step: TraceStep, effect: TraceEffect): Row {
@@ -80,7 +76,7 @@ function stepRows(steps: readonly TraceStep[]): Row[] {
     const owner = keys.get(step.id)!;
     return stepRow(step, owner, [
       ...(step.leaves ?? []).map((leaf) => leafRow(owner, leaf)),
-      ...(step.external ?? []).map((group) => externalRow(owner, group)),
+      ...(step.external ?? []).flatMap((group) => externalRows(group, childKey(owner, "external", group))),
       ...(step.alternatives ?? []).map((alternative) => alternativeRow(owner, alternative)),
       ...(nested.get(step.id) ?? []).map((call) => ({ ...build(call), entry: true as const })),
     ]);

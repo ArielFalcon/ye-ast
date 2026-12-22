@@ -559,14 +559,16 @@ test("details states a trace step's effects with their targets and lines", () =>
   assert.match(text, /36 message kafka orders\.found/);
 });
 
-test("a trace with only unplaced requests states destinations without an empty effects section", () => {
+test("a trace step states its unplaced requests without an empty effects section, and counts the calls nothing names", () => {
   const site: UnresolvedCallSite = { path: "src/api.ts", line: 12, symbol: "get", transport: "http", reason: "unresolved", evidence: [{ path: "src/api.ts", line: 12, column: 3 }], stated: { method: "GET", path: "/orders" }, deferred: true };
-  const value = { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, unresolvedEffects: [site] }], readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } };
+  const value = { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, unresolvedEffects: [site], external: [{ kind: "global" as const, names: ["fetch"] }, { kind: "unnamed" as const, names: ["rows.at", "rows.flat"] }] }], readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } };
   const result = resultOf([sourceFixture("trace", { value })]);
   for (const mode of ["summary", "details"] as const) {
     const text = renderComposition(result, mode);
     assert.match(text, /src\/api\.ts\n(?: {4,}.*\n)* +12 unresolved request GET \/orders deferred/);
-    assert.doesNotMatch(text, /effects \(0\)/);
+    assert.match(text, /^ {2}\+2 unnamed external call: answer\.json graph\.entities$/m);
+    assert.match(text, /external global: fetch/);
+    assert.doesNotMatch(text, /effects \(0\)|rows\./);
   }
 });
 

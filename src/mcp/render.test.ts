@@ -161,7 +161,7 @@ function traceFact(cuts: readonly unknown[] = []): Fact<TraceValue> {
     roots: [{ target: "src/order.ts:1-30", steps: [0] }],
     steps: [
       { id: 0, depth: 0, file: "src/order.ts", symbol: "Order", kind: "class", line: 1, endLine: 30 },
-      { id: 1, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 5 }, via: "own-member", leaves: [{ symbol: "round", file: "src/math.ts", start: 1, end: 3 }, { symbol: "log", file: "src/log.ts", start: 2, end: 4, deferred: true }], external: [{ kind: "import", module: "lodash", names: ["sum", "map"] }] },
+      { id: 1, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 5 }, via: "own-member", leaves: [{ symbol: "round", file: "src/math.ts", start: 1, end: 3 }, { symbol: "log", file: "src/log.ts", start: 2, end: 4, deferred: true }], external: [{ kind: "import", module: "lodash", names: ["sum", "map"] }, { kind: "unnamed", names: ["lines.at", "lines.flat"] }] },
       { id: 2, parent: 1, depth: 2, file: "src/tax.ts", symbol: "tax", kind: "function", line: 4, endLine: 9, at: { line: 14 }, deferred: true, alternatives: [{ symbol: "tax", file: "src/flat-tax.ts", start: 3, end: 6 }] },
       { id: 3, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 7 }, seen: 1 },
     ],
@@ -186,8 +186,10 @@ test("a trace in details keeps every place of a cut, without an omission line", 
   assert.equal(text.includes("places omitted"), false);
 });
 
-test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, external calls and dispatch alternatives", () => {
+test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, named external calls and dispatch alternatives, and counts the calls nothing names", () => {
   const text = renderTrace(traceFact(), "details");
+  assert.ok(text.includes("\n  +2 unnamed external call: answer.json value.steps"), text);
+  assert.doesNotMatch(text, /lines\./);
   assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
   assert.ok(text.includes("      src/tax.ts:4-9 #2 tax (at 14, deferred)\n        src/flat-tax.ts:3-6 dispatch tax"), text);
