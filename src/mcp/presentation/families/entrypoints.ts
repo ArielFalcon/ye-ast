@@ -38,7 +38,7 @@ function basePaths(findings: readonly Finding<Entrypoint>[]): { section: Section
   const groups = [...Map.groupBy(bases, canonicalJson)];
   const positions = new Map(groups.map(([key], position) => [key, position] as const));
   return {
-    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", rows: numberedRows(groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length))) },
+    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", unit: "base paths", rows: numberedRows(groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length))) },
     positions,
   };
 }

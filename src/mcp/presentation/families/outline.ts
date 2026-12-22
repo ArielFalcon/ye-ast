@@ -63,7 +63,7 @@ function filesSection(value: Extract<OutlineValue, { files: readonly OutlineFile
       : file.declarations.map((declaration) => declarationTree(file.file, declaration))),
     ...file.imports.map((item) => importRow(file.file, item)),
   ]);
-  return { id: FILES_SECTION, title: "files", role: "answer", layout: "by-file", primary: true, signatures: true, rows };
+  return { id: FILES_SECTION, title: "files", role: "answer", layout: "by-file", primary: true, unit: "declarations and imports", signatures: true, rows };
 }
 
 const lineSelector = (selector: string): number | undefined => (/^\d+$/.test(selector) ? Number(selector) : undefined);
@@ -132,7 +132,7 @@ function ancestorsSection(matches: readonly OutlineFocus[]): Section {
 function focusSections(value: Extract<OutlineValue, { focus: readonly OutlineFocus[] }>, cuts: readonly Cut[]): Section[] {
   const attributed = value.focus.length > 1;
   return [
-    { id: FOCUS_SECTION, title: "focus", role: "answer", layout: "list", primary: true, signatures: true, rows: value.focus.map(focusRow) },
+    { id: FOCUS_SECTION, title: "focus", role: "answer", layout: "list", primary: true, unit: "declarations", signatures: true, rows: value.focus.map(focusRow) },
     { id: USES_SECTION, title: "uses", role: "answer", layout: "list", rows: value.focus.flatMap((match) => usesRows(match, cuts, attributed)) },
     ancestorsSection(value.focus),
   ];

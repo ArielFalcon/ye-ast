@@ -77,15 +77,15 @@ test("unlinked sites keep methods, outcomes, competing repositories and routes",
 test("unresolved and inherited gaps retain cause, libraries, requests, causal evidence and undecided count", () => {
   const section = original.sections["web"]!;
   if (section.status === "unknown") throw Error("fixture section is unknown");
-  const callers = [{ path: "src/a.ts", line: 1, symbol: "a", through: [{ path: "src/through.ts", line: 2 }] }, { path: "src/b.ts", line: 3, symbol: "b", stated: { method: "GET" as const, path: "/users" } }];
+  const callers = [{ path: "src/o.ts", line: 5, symbol: "Orders.find" }, { path: "src/a.ts", line: 1, symbol: "Orders.save", through: [{ path: "src/through.ts", line: 2 }] }, { path: "src/b.ts", line: 3, symbol: "b", stated: { method: "GET" as const, path: "/users" } }];
   const value = { sections: { web: { ...section, value: { ...section.value, inherited: [{ causePlace: { path: "src/cause.ts", line: 10 }, reason: "unresolved" as const, transport: "http" as const, diagnostic: { cause: "source-not-read" as const }, via: "Client", callers }] } } } };
   const details = renderWorkspace(fact(value), "details");
-  assert.match(details, /status: complete \(3 undecided\)/);
+  assert.match(details, /status: complete \(4 undecided\)/);
   for (const token of ["source-not-read", "destination-undecidable", "Client", "GET /users", "1 place", "https://api.example"]) assert.ok(details.includes(token), token);
   assert.equal(details.split("cause.ts").length - 1, 1);
   const summary = renderWorkspace(fact(value), "summary");
-  assert.match(summary, /status: complete \(3 undecided\)/);
-  assert.match(summary, /^inherited gaps in web: \+1 unresolved\/source-not-read: answer\.json value\.sections\.web\.value\.inherited$/m);
+  assert.match(summary, /status: complete \(4 undecided\)/);
+  assert.match(summary, /^inherited gaps in web:\n {2}\S*src\/cause\.ts\n {4}10 unresolved\/source-not-read \(http, through Client\)\n {6}\+2 call of Orders, \+1 call of b: answer\.json value\.sections\.web\.value\.inherited$/m);
   assert.match(summary, /9 send \(http\) POST \/unknown/, "a call site without a link stays a row");
 });
 

@@ -111,7 +111,7 @@ export interface Row {
   children?: readonly Row[];
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
   entry?: true;
-  /** The row states a fact beside the question: its section counts it under `as`, in both modes or in the one named. */
+  /** The reply still says what the row states, or the row is background: it is counted as `as`, in both modes or in the one named. */
   counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
@@ -124,6 +124,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** What a row is, in the plural, where it is no item of the list `id` names. */
+  unit?: string;
   /** The rows are the declarations asked for, so both modes print their signatures. */
   signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
@@ -155,8 +157,8 @@ Rules of the model:
    what each mode prints (§3.5). A mapper that branches on the mode is a defect.
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
    row. `context`: what helps read the answer and was not asked (outward names behind a link, a base path). What the
-   request said, or another section states, is not a section: a seed that is a row of the symbols, the target that
-   selected the steps of a trace, the reading plan, and a changed path that heads rows stay in `answer.json` alone.
+   request said is not a section: the target that selected the steps of a trace, and the reading plan over them, stay in
+   `answer.json` alone. A row another section states keeps its section, which counts it (§3.11).
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
 6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
    declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
@@ -228,7 +230,7 @@ arguments.
 | W3 Common prefix (not built, by decision: it saves 2.0 % of the bytes where W10 saves 14.2 %, and both ask the reader to join a path) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
 | W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with names as short as they end up; O(rows × qualifiers) |
-| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
+| W6 One form of elision | No row leaves a reply without a count, in the sum of its section's title and in a count line. Rows left out are stated as `+N more (<breakdown>): answer.json <section id>`, with what they are where a row is no item of that list (`+46 more related files`: `Section.unit`), and a counted row (§3.11) as `+N <what it is>`. A count stands under what its rows belong to when the reply prints that: the row they are parts of (a step, a subject) or the header of their file; on the section's line otherwise. The first count of a section names its list, and the others do not repeat it. On a page, the counted rows of a file go with its first entry, and the page's last line counts the ones after it, so each is stated once over the pages. When a cursor exists the last line adds `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; the place of a counted row is the position of the first entry of its file; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
@@ -546,7 +548,6 @@ found, on the real answers of one repository and on the fixtures:
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
 | The column of an issuing call | The line is printed |
-| How a seed was picked, the disposition of a walked path, the `modified` of a module origin | The seed is a row of the symbols and the file heads rows; any other disposition or change is a row |
 | The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
@@ -555,17 +556,21 @@ A module both sides of a change reach is one row of `impact`: what the two sides
 one states carries its side (`base depth 1, head depth 2`). A cut names a qualified symbol without the package the
 folders of its file already spell (`PetDetails.java:43 PetDetailsBuilder.visits`).
 
-A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
-W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
+A row is counted by what it is (`Row.counted`, W6) and not printed only when the reply still says what it states, or when
+it is background to a row that is printed. An unknown is never covered by a neighbour that says something else, and a call
+whose effect is unplaced is a row. The status of every family that asserts items states how many are unknown, cut or not:
+`complete (3 undecided)`, `partial (cuts: 1 depth; 3 undecided)`. The same test holds one reason per kind:
 
-| Counted, in both modes | Why |
+| Counted, in both modes unless said | Why |
 |---|---|
 | An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
-| An unknown entrypoint in a file where another row is a known one | That one already leads to the file; the status says how many are undecided. One with no known neighbour stays a row |
-| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
+| An unknown entrypoint whose handler has a known one of the kind it may be, or whose causes the row of the type that holds it states | Those rows say what it says; the status says how many are undecided. Any other unknown is a row, whatever else its file holds |
+| A seed that is an impacted symbol of depth 0, and a modified module origin that is a changed path | Those rows state them. A changed path is always a row, since a file may head rows as a dependent alone |
+| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
-| An inherited gap, in `summary` only | The status counts the calls it leaves undecided. A call site without a link of its own stays a row in both modes |
+| The calls an inherited gap leaves undecided, in `summary` only | The gap is a row at the declaration that causes it, and the count says which types call it (`+9 call of ArticlesService`). A call site without a link of its own stays a row in both modes |
+| A class a provider may inject instead of the one a call was proven on, in `summary` only | It qualifies a dependence that is printed |
 | An external call no declaration in scope names | It is source text, which the span of its step opens. A call a module, a library or the language names is a row |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |

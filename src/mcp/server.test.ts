@@ -1884,7 +1884,7 @@ test("impact text names each changed contract operation with the side of the exc
   await session.close();
 });
 
-test("a seed the impacted symbols state is not repeated, and one they do not keeps its row with how it was picked", async () => {
+test("a seed the impacted symbols state is counted, and one they do not keeps its row with how it was picked", async () => {
   const seeds = [
     { file: "src/a.ts", symbol: "a", line: 3, basis: "lines" as const },
     { file: "src/a.ts", symbol: "b", line: 9, basis: "top-level" as const },
@@ -1894,7 +1894,7 @@ test("a seed the impacted symbols state is not repeated, and one they do not kee
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   for (const mode of ["summary", "details"]) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
-    assert.match(text, /^seeds \(1\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)$/m);
+    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 impacted symbol of depth 0: answer\.json value\.seeds$/m);
   }
   await session.close();
 });
@@ -1954,7 +1954,7 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
-  assert.doesNotMatch(text, /^seeds/m);
+  assert.match(text, /^seeds \(1\): \+1 impacted symbol of depth 0: answer\.json value\.seeds$/m);
   assert.match(text, /origins A\.seed/);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
   await session.close();

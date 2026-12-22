@@ -188,7 +188,7 @@ test("a trace in details keeps every place of a cut, without an omission line", 
 
 test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, named external calls and dispatch alternatives, and counts the calls nothing names", () => {
   const text = renderTrace(traceFact(), "details");
-  assert.ok(text.includes("\n  +2 unnamed external call: answer.json value.steps"), text);
+  assert.ok(text.includes("+2 unnamed external call: answer.json value.steps"), text);
   assert.doesNotMatch(text, /lines\./);
   assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
@@ -385,7 +385,7 @@ test("a compatible difference is counted and one that breaks is a row, in both m
     const differences = renderContractConsequences(consequences([]), mode).split(/^differences:$/m)[1]!.split(/^\S/m)[0]!;
     assert.match(differences, /12 breaking response-property-became-nullable/);
     assert.doesNotMatch(differences, /\d compatible [\w]+-/);
-    assert.match(differences, /^ {2}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
+    assert.match(differences, /^ {4}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
   }
 });
 

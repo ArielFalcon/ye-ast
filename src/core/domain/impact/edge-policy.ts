@@ -14,7 +14,7 @@ const REFERENCED_KINDS = ["function", "method", "constant", "variable", "class",
 /** Class fields: their initializer is code that runs, so it calls and instantiates; what a field references is its type. */
 export const FIELD_KINDS = ["property", "field"] as const;
 /** Declarations that are types: they own members and extend or implement other types. */
-const TYPE_KINDS = ["class", "component", "interface", "enum"] as const;
+export const TYPE_KINDS = ["class", "component", "interface", "enum"] as const;
 /** Declarations that are classes: a class, or a component an Angular decorator declares. */
 const CLASS_KINDS = ["class", "component"] as const;
 /** Declarations that hold a value, which a call may find any object in. */

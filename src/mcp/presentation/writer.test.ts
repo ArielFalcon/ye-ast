@@ -223,20 +223,38 @@ test("a counted line is never longer than the rows it replaces, over generated p
   assert.ok(counted > 20);
 });
 
-test("a row beside the question is counted by what it is in the modes it names, under the rows a reply prints or in the title's line when it prints none", () => {
+test("a counted row is counted by what it is in the modes it names, on the section's line, or in the title's when the section prints none", () => {
   const beside = (key: string, as: string, extra: { in?: "summary" } = {}) => row(key, undefined, { counted: { as, ...extra } });
   const rows = [row("a"), beside("b", "dependency"), beside("c", "gap", { in: "summary" }), beside("d", "dependency")];
-  const parts = row("e", undefined, { childrenAreAnswer: true, children: [beside("f", "unnamed call"), row("g")] });
-  const text = (section: Section, mode: "summary" | "details", options = {}) => { const { text: whole, elided } = write(base([section]), mode, options); return { text: whole.split("\n").slice(2), elided }; };
+  const text = (section: Section, mode: "summary" | "details") => { const { text: whole, elided } = write(base([section]), mode); return { text: whole.split("\n").slice(2), elided }; };
   const list = answer(rows, "list");
   assert.deepEqual(text(list, "summary"), { text: ["symbols:", "  label-a", "  +2 dependency, +1 gap: answer.json symbols"], elided: [{ section: "symbols", rows: 3 }] });
   assert.deepEqual(text(list, "details"), { text: ["symbols:", "  label-a", "  label-c", "  +2 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 2 }] });
   assert.deepEqual(text(answer(rows.slice(1, 2), "list"), "details"), { text: ["symbols: +1 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 1 }] });
-  assert.deepEqual(text(answer([parts], "tree"), "summary"), { text: ["symbols:", "  label-e", "    label-g", "  +1 unnamed call: answer.json symbols"], elided: [] });
-  const paged = { ...answer([row("x"), ...rows, parts], "list"), primary: true as const };
-  assert.equal(primaryCount(base([paged])), 4 - 1);
-  assert.deepEqual(text(paged, "details", { page: { offset: 0, limit: 1 } }).text.at(-1), "  +3 more, +2 dependency: answer.json symbols");
-  assert.deepEqual(text(paged, "details", { page: { offset: 3, limit: 1 } }).text.slice(-2), ["    label-g", "  +1 unnamed call: answer.json symbols"]);
+});
+
+test("a count stands under the row or the file it belongs to when the reply prints it, on the section's line otherwise, and the first one names the list", () => {
+  const held = (key: string, path: string, extra: Partial<Row> = {}) => row(key, { path, line: 9 }, { counted: { as: "holder" }, ...extra });
+  const parts = row("p", { path: "a.ts", line: 1 }, { childrenAreAnswer: true, children: [row("q", undefined, { counted: { as: "call" } }), row("r"), row("s", undefined, { counted: { as: "call" } })] });
+  const section = answer([held("x", "b.ts"), parts, held("y", "a.ts"), row("b", { path: "b.ts", line: 2 }, { tier: 1, label: "a dependent the summary leaves out, its label long enough to count" }), held("z", "c.ts")]);
+  const text = (options: { listedItems?: number }) => write(base([section]), "summary", options).text.split("\n").slice(2);
+  const first = ["symbols:", "  a.ts", "    1 label-p", "      +2 call: answer.json symbols", "      label-r", "    +1 holder"];
+  assert.deepEqual(text({}), [...first, "  b.ts", "    2 a dependent the summary leaves out, its label long enough to count", "    +1 holder", "  +1 holder"]);
+  assert.deepEqual(text({ listedItems: 1 }), [...first, "  +1 more (tier 1: 1), +2 holder"]);
+});
+
+test("the pages of a list count each file's rows with its first entry, and each page the ones after it", () => {
+  const held = (path: string) => row(`held-${path}`, { path, line: 9 }, { counted: { as: "holder" } });
+  const entry = (key: string, path: string) => row(key, { path, line: 1 });
+  const section: Section = { ...answer([entry("1", "a.ts"), entry("2", "a.ts"), held("a.ts"), entry("3", "b.ts"), held("b.ts"), held("c.ts")]), primary: true };
+  assert.equal(primaryCount(base([section])), 3);
+  const page = (offset: number) => write(base([section]), "details", { page: { offset, limit: 1 } }).text.split("\n").filter((line) => line.includes("+"));
+  assert.deepEqual([0, 1, 2].map(page), [["    +1 holder: answer.json symbols", "  +2 more, +2 holder"], ["  +1 more, +1 holder: answer.json symbols"], ["    +1 holder: answer.json symbols"]]);
+});
+
+test("a section whose rows are no items of its list says what it counts", () => {
+  const rows = Array.from({ length: 9 }, (_, index) => row(`r${index}`, undefined, { label: "a related file with a long name", tier: 1 }));
+  assert.match(write(base([{ ...answer(rows, "list"), unit: "related files" }]), "summary", { listedItems: 2 }).text, /\+9 more related files \(tier 1: 9\): answer\.json symbols$/);
 });
 
 test("the places that prove a context row are counted in both modes", () => {
@@ -312,6 +330,9 @@ test("a qualifier is shared only when the counted rows and the nested entries st
   const nested = (name: string): Row[] => direct.map((parent) => ({ ...parent, childrenAreAnswer: true, children: [qualified(`${parent.key}-call`, name, { entry: true })] }));
   assert.equal(occurrences(write(base([answer(nested("other"), "tree")]), "summary").text, "each"), 0);
   assert.equal(occurrences(write(base([answer(nested("confirmed"), "tree")]), "summary").text, "confirmed"), 1);
+  const inFile = (held: string) => write(base([answer([...[...direct, qualified("held", held, { counted: { as: "holder" } })].map((item) => ({ ...item, place: { path: "a.ts", line: 1 } })), row("other", { path: "b.ts", line: 1 })])]), "summary").text;
+  assert.equal(occurrences(inFile("confirmed"), "each confirmed"), 1);
+  assert.equal(occurrences(inFile("a-name-match"), "each"), 0);
 });
 
 test("a summary that cannot list a context section whole lists its first rows, whole files first", () => {

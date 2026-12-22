@@ -126,16 +126,34 @@ test("a module both sides of the change reach is one row, with what only one sid
   ]);
 });
 
-test("a type reached only because it contains a dependent is counted, and its dependent, a function that holds one and a type reached otherwise are rows", () => {
+test("a type reached only because it contains a dependent is counted under its file, and a function that holds one and a type reached otherwise are rows", () => {
   const symbol = (name: string, kind: string, line: number, basis: "contains" | "call") => ({ file: "src/a.ts", symbol: name, kind, line, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.used", basis } });
   const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [symbol("A", "class", 1, "contains"), symbol("A.used", "method", 2, "call"), symbol("outer", "function", 9, "contains"), symbol("B", "class", 20, "call")] };
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value }, mode);
     assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
-    assert.match(text, /^ {2}\+1 class that only contains a dependent: answer\.json value\.symbols$/m);
+    assert.match(text, /^ {4}\+1 class that only contains a dependent: answer\.json value\.symbols$/m);
   }
-  const seeded = renderImpact({ ...fact, value: { ...value, seeds: [{ file: "src/a.ts", symbol: "A", line: 1, basis: "requested" }] } }, "summary");
-  assert.match(seeded, /^seeds \(1\):\n {2}src\/a\.ts\n {4}1 A \(requested\)$/m, "a seed that is only counted keeps its row");
+});
+
+test("a member keeps the counted type that declares it where its file has two members of that name", () => {
+  const symbol = (name: string, kind: string, line: number, endLine: number, basis: "contains" | "call", file = "src/a.ts") => ({ file, symbol: name, kind, line, endLine, depth: 1, confidence: 1, fanIn: 0, via: { file, symbol: "used", basis } });
+  const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [
+    symbol("Outer", "class", 1, 90, "contains"), symbol("Inner", "class", 10, 40, "contains"), symbol("save", "method", 11, 12, "call"), symbol("save", "method", 50, 52, "call"), symbol("load", "method", 60, 61, "call"), symbol("save", "function", 95, 96, "call"),
+    symbol("Other", "class", 1, 9, "contains", "src/b.ts"), symbol("save", "method", 2, 3, "call", "src/b.ts"),
+  ] };
+  assert.deepEqual([...renderImpact({ ...fact, value }).matchAll(/^ {4}(\d+)-\d+ (\S+) \[/gm)].map(([, line, name]) => `${line} ${name}`), ["11 Inner.save", "50 Outer.save", "60 load", "95 save", "2 save"]);
+});
+
+test("the status of callers and impact says how many reached entrypoints are undecided, whether the walk was cut or not", () => {
+  const unknown = { kind: "unknown", handler: { path: "a.ts", line: 3, symbol: "a" }, depth: 1, confidence: 1, seeds: [], observations: [{ status: "unknown", reason: "no-extractor", evidence: [{ path: "a.ts", line: 3 }] }] } as const;
+  const value: ImpactValue = { ...impact, entrypoints: [...impact.entrypoints, unknown, { ...unknown, handler: { path: "b.ts", line: 4, symbol: "b" } }] };
+  const cuts = [{ kind: "depth" as const, reason: "depth" as const, at: ["a.ts::a"], limit: 1, reach: { kind: "anything" as const } }] as const;
+  assert.match(renderImpact({ ...fact, value }), /^status: complete \(2 undecided\)$/m);
+  assert.match(renderImpact({ ...base, status: "partial", cuts: [...cuts], value }), /^status: partial \(cuts: 1 depth; 2 undecided\)$/m);
+  const section = { ...base, status: "complete" as const, value: { impact: value, callSites: [], unmatched: [], external: [], unresolved: [{ path: "c.ts", line: 1, symbol: "c", transport: "http" as const, reason: "unresolved" as const, evidence: [] }], reads: [] } };
+  const joined = { workspace: { repos: ["a"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections: { a: section }, links: [] } as unknown as WorkspaceImpactValue;
+  assert.match(renderWorkspaceImpact({ ...base, status: "complete", value: joined }), /^status: complete \(3 undecided\)$/m);
 });
 
 test("rows name the seeds they start from and the full guide joins them to the recorded lists", () => {
@@ -294,15 +312,17 @@ test("a summary says when no dependent is recorded, with or without containment 
   assert.doesNotMatch(renderImpact({ ...fact, value: { ...impact, entrypoints: [], symbols: [dependent(0, 1)] } as ImpactValue }), /no dependent recorded/);
 });
 
-test("a changed path that heads rows is not repeated, and one that heads none or was not simply walked is a row", () => {
+test("every changed path is a row, and a seed, a modified origin and a changed path are in the sum of their title whichever way they are stated", () => {
   const holder = { file: "src/holder.ts", symbol: "Holder", kind: "class", line: 1, depth: 0, confidence: 1, fanIn: 0, via: { file: "src/holder.ts", symbol: "Holder.find", lines: [], basis: "contains" as const } };
-  const symbols = [dependent(0, 1), dependent(1, 1), dependent(2, 1), dependent(3, 1), holder];
-  const changedPaths: ImpactValue["changedPaths"] = [
-    { path: "src/dep-0.ts", disposition: "walked" }, { path: "src/dep-1.ts", disposition: "walked", deleted: true }, { path: "src/dep-2.ts", disposition: "walked", removed: ["Gone"] },
-    { path: "src/dep-3.ts", disposition: "settled" }, { path: "src/holder.ts", disposition: "walked" }, { path: "src/quiet.ts", disposition: "walked" },
-  ];
+  const seed = (file: string, symbol: string, line: number, basis: "lines" | "top-level" = "lines") => ({ file, symbol, line, basis });
+  const changedPaths: ImpactValue["changedPaths"] = [{ path: "src/dep-0.ts", disposition: "walked" }, { path: "src/dep-1.ts", disposition: "walked", deleted: true }, { path: "src/quiet.ts", disposition: "settled" }];
+  const origins = [{ file: "src/dep-0.ts", change: "modified" as const }, { file: "src/dep-1.ts", change: "deleted" as const }, { file: "src/unlisted.ts", change: "modified" as const }];
+  const value = { ...impact, entrypoints: [], symbols: [dependent(0, 0), dependent(1, 1), holder], seeds: [seed("src/dep-0.ts", "dep0", 1), seed("src/dep-1.ts", "dep1", 2, "top-level"), seed("src/holder.ts", "Holder", 1)], changedPaths, modules: { modules: [], origins } } as unknown as ImpactValue;
   for (const mode of ["summary", "details"] as const) {
-    const text: string = renderImpact({ ...fact, value: { ...impact, seeds: [], entrypoints: [], symbols, changedPaths } as ImpactValue }, mode);
-    assert.deepEqual(/^changed paths \((\d+)\):\n((?: {2}.*\n?)+)/m.exec(text)!.slice(1), ["5", "  src/dep-1.ts walked, deleted\n  src/dep-2.ts walked; removed Gone\n  src/dep-3.ts settled\n  src/holder.ts walked\n  src/quiet.ts walked"], text);
+    const text: string = renderImpact({ ...fact, value }, mode);
+    const section = (title: string) => new RegExp(`^${title} \\((\\d+)\\):\\n((?: {2}.*\\n?)+)`, "m").exec(text)!.slice(1).map((part) => part.trimEnd());
+    assert.deepEqual(section("changed paths"), ["3", "  src/dep-0.ts walked\n  src/dep-1.ts walked, deleted\n  src/quiet.ts settled"]);
+    assert.deepEqual(section("module origins"), ["3", "  src/dep-1.ts deleted\n  src/unlisted.ts modified\n  +1 modified file of the changed paths: answer.json value.modules.origins"]);
+    assert.deepEqual(section("seeds"), ["3", "  src/dep-1.ts\n    2 dep1 (top-level)\n  src/holder.ts\n    1 Holder (lines)\n  +1 impacted symbol of depth 0: answer.json value.seeds"]);
   }
 });

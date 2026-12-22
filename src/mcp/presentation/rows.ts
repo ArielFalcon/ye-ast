@@ -1,4 +1,5 @@
 import type { ChangedContract } from "../../core/domain/impact/changed-contracts.ts";
+import { TYPE_KINDS } from "../../core/domain/impact/edge-policy.ts";
 import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
 import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
@@ -21,7 +22,7 @@ import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
 import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
 
-const HOLDER_KINDS: ReadonlySet<string> = new Set(["class", "component", "interface", "enum"]);
+const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
 /** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
 export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that only contains a dependent` } } : {};
@@ -71,8 +72,21 @@ export function namedLabel(symbol: string, signature: string | undefined, labelO
   return signature === undefined ? { label } : { label, signature: { text: signature, names: symbol, label: labelOf(ownedSignature(symbol, signature)) } };
 }
 
-/** The row of a declaration; its key is the repository, file, line and symbol, so overloads and moves stay distinct. */
-export function declarationRow(file: string, declaration: DeclarationSource, repo?: string): Row {
+/** The names dependents print: a member whose type is only counted keeps that type where its file has two dependents of its name. */
+export function memberNames(symbols: readonly ImpactedSymbol[]): string[] {
+  const lastLine = ({ line, endLine = line }: ImpactedSymbol) => endLine;
+  const isHolder = ({ kind, via }: ImpactedSymbol) => holderCount(kind, via?.basis).counted !== undefined;
+  const namesakes = Map.groupBy(symbols, ({ file, symbol }) => `${file}\0${symbol}`);
+  const holders = Map.groupBy(symbols.filter(isHolder), ({ file }) => file);
+  return symbols.map((member) => {
+    if (isHolder(member) || namesakes.get(`${member.file}\0${member.symbol}`)!.length < 2) return member.symbol;
+    const [holder] = (holders.get(member.file) ?? []).filter((type) => type.line <= member.line && lastLine(member) <= lastLine(type)).toSorted((a, b) => b.line - a.line);
+    return holder === undefined || member.symbol.startsWith(`${holder.symbol}.`) ? member.symbol : `${holder.symbol}.${member.symbol}`;
+  });
+}
+
+/** The row of a declaration, which it calls `shown`; its key is the repository, file, line and symbol, so overloads and moves stay distinct. */
+export function declarationRow(file: string, declaration: DeclarationSource, repo?: string, shown?: string): Row {
   const name = "symbol" in declaration ? declaration.symbol : declaration.name;
   const place: Place = { ...(repo === undefined ? {} : { repo }), path: file, line: declaration.line, ...(declaration.endLine === undefined ? {} : { endLine: declaration.endLine }) };
   const qualifiers = qualifiersOf(declaration);
@@ -80,7 +94,7 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
   return {
     key: [repo ?? "", file, String(declaration.line), name].join("\0"),
     place,
-    ...namedLabel(name, declaration.signature, (named) => "kind" in declaration ? `${named} [${declaration.kind}]` : named),
+    ...namedLabel(shown ?? name, declaration.signature, (named) => "kind" in declaration ? `${named} [${declaration.kind}]` : named),
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(children === undefined || children.length === 0 ? {} : { children: children.map((child) => declarationRow(file, child, repo)) }),
   };
@@ -258,16 +272,73 @@ export function externalRows(group: ExternalCalls, key: string): Row[] {
   return [{ key, label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` }];
 }
 
-/** What an unknown entrypoint is counted as where a known one of its file is a row: that one already leads there. */
-export const BESIDE_KNOWN = "unknown entrypoint beside a known one of its file";
+/** What an unknown entrypoint is counted as where another row of its file states what it says. */
+export const STATED_BY_KNOWN = "unknown entrypoint whose handler has a known one of that kind";
+export const STATED_BY_HOLDER = "unknown entrypoint whose cause the row of its type states";
+
+/** An entrypoint of a list as far as another one may state it. */
+export interface StatedEntrypoint {
+  /** The identity of the file its handler is in. */
+  file: string;
+  line: number;
+  endLine?: number;
+  symbol?: string;
+  /** The kind of a known one; the causes that leave an unknown one undecided, each with the kind it may be. */
+  is: { kind: string } | { causes: readonly { id: string; kind?: string }[] };
+}
+
+const spans = (outer: StatedEntrypoint, inner: { line: number; endLine?: number }): boolean => outer.line <= inner.line && (inner.endLine ?? inner.line) <= (outer.endLine ?? outer.line);
+
+/**
+ * What each unknown entrypoint of a list is counted as: only when, for every cause it has, the list holds a known one of
+ * the same handler and of the kind it may be, or prints the unknown one of the type that holds it with the same cause.
+ */
+export function statedUnknowns(items: readonly StatedEntrypoint[]): readonly (string | undefined)[] {
+  const ofFile = Map.groupBy(items, ({ file }) => file);
+  const position = new Map(items.map((item, index) => [item, index]));
+  const decided = new Map<StatedEntrypoint, string | undefined>();
+  const isHandler = (known: StatedEntrypoint, item: StatedEntrypoint) => known.line === item.line || (known.symbol !== undefined && known.symbol === item.symbol && spans(known, item));
+  const holds = (outer: StatedEntrypoint, item: StatedEntrypoint) => spans(outer, item) && (!spans(item, outer) || position.get(outer)! < position.get(item)!);
+  const countedAs = (item: StatedEntrypoint): string | undefined => {
+    if ("kind" in item.is) return undefined;
+    if (decided.has(item)) return decided.get(item);
+    const beside = ofFile.get(item.file)!;
+    const byKnown = ({ kind }: { kind?: string }) => kind !== undefined && beside.some((known) => "kind" in known.is && known.is.kind === kind && isHandler(known, item));
+    const byHolder = ({ id }: { id: string }) => beside.some((outer) => outer !== item && "causes" in outer.is && outer.is.causes.some((cause) => cause.id === id) && holds(outer, item) && countedAs(outer) === undefined);
+    const { causes } = item.is;
+    const as = causes.every(byKnown) ? STATED_BY_KNOWN : causes.every((cause) => byKnown(cause) || byHolder(cause)) ? STATED_BY_HOLDER : undefined;
+    decided.set(item, as);
+    return as;
+  };
+  return items.map(countedAs);
+}
+
+const causeOf = ({ reason, evidence, subject }: Extract<Finding<Entrypoint>, { status: "unknown" }>) => ({ id: canonicalJson([reason, evidence, subject ?? null]), ...(subject?.candidate === undefined ? {} : { kind: subject.candidate }) });
+
+function statedEntrypoint(source: Finding<Entrypoint> | ReachedEntrypoint): StatedEntrypoint | undefined {
+  const at = ({ path, line, endLine, symbol }: { path: string; line: number; endLine?: number; symbol?: string }) => ({ file: path, line, ...(endLine === undefined ? {} : { endLine }), ...(symbol === undefined ? {} : { symbol }) });
+  if ("depth" in source) return { ...at(source.handler), is: source.kind === "unknown" ? { causes: source.observations.map(causeOf) } : { kind: source.kind } };
+  if (source.status === "unknown") {
+    const [place] = source.evidence;
+    const symbol = source.subject?.symbol;
+    return place === undefined ? undefined : { ...at({ ...place, ...(symbol === undefined ? {} : { symbol }) }), is: { causes: [causeOf(source)] } };
+  }
+  const handler = entrypointHandler(source.value);
+  return handler === undefined ? undefined : { ...at(handler), is: { kind: source.value.kind } };
+}
 
 /** The rows of a list of entrypoints. */
 export function entrypointRows(sources: readonly (Finding<Entrypoint> | ReachedEntrypoint)[], repo?: string, options: ReachedOptions = {}): Row[] {
-  const isUnknown = (source: Finding<Entrypoint> | ReachedEntrypoint) => ("depth" in source ? source.kind : source.status) === "unknown";
-  const rows = sources.map((source) => entrypointRow(source, repo, options));
-  const known = new Set(rows.flatMap(({ place }, index) => place === undefined || isUnknown(sources[index]!) ? [] : [place.path]));
-  return rows.map((row, index) => isUnknown(sources[index]!) && row.place !== undefined && known.has(row.place.path) ? { ...row, counted: { as: BESIDE_KNOWN } } : row);
+  const placed = sources.flatMap((source, index) => { const item = statedEntrypoint(source); return item === undefined ? [] : [{ index, item }]; });
+  const counted = new Map(statedUnknowns(placed.map(({ item }) => item)).map((as, at) => [placed[at]!.index, as] as const));
+  return sources.map((source, index) => {
+    const as = counted.get(index);
+    return { ...entrypointRow(source, repo, options), ...(as === undefined ? {} : { counted: { as } }) };
+  });
 }
+
+/** How many entrypoints a walk reached without deciding what they are. */
+export const undecidedEntrypoints = (reached: readonly ReachedEntrypoint[]): number => reached.filter(({ kind }) => kind === "unknown").length;
 
 function repositoryRow(row: Row, repo: string): Row {
   return {
@@ -358,14 +429,14 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
   };
 }
 
-/** A gap whose cause lies in a declaration its callers inherit it from; a summary counts it, as the status counts the calls. */
+/** A gap whose cause lies in a declaration its callers inherit it from; a summary counts the calls by the type that makes them, so it says between which services the gap lies. */
 export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
+  const callerType = (symbol: string) => symbol.includes(".") ? symbol.slice(0, symbol.lastIndexOf(".")) : symbol;
   return {
-    counted: { as: `${gap.reason}/${gap.diagnostic.cause}`, in: "summary" },
     key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]),
     place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
     qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
-    childrenAreAnswer: true, children: gap.callers.map(caller => callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo)),
+    childrenAreAnswer: true, children: gap.callers.map(caller => ({ ...callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo), counted: { as: `call of ${callerType(caller.symbol)}`, in: "summary" as const } })),
   };
 }
 
