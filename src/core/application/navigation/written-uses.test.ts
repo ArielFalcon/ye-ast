@@ -70,3 +70,24 @@ test("a module re-exporting from a source whose statements are not read, also on
 
   assert.deepEqual(unsettled.map(({ file, line, name }) => `${file}:${line} ${name}`), ["src/r.ts:4 Alias", "src/r.ts:4 Y"]);
 });
+
+test("a require takes a module whole: it may read any export of it or of what it re-exports, and none of another", async () => {
+  const store = fakeCodeGraph([fakeNode("x", "constant", "src/a.ts", 1, 1, "X")], []);
+  const files = ["src/direct.ts", "src/barrel.ts", "src/other.ts"];
+  const sources: readonly SourceFile[] = [SOURCES[0]!, SOURCES[1]!, ...files.map((path) => ({ path, content: "" }))];
+  const statement = (file: string, target: string, stated: Partial<ModuleDependencies["dependencies"][number]>) => ({ file, line: 3, endLine: 3, specifier: `./${target}`, kind: "import" as const, typeOnly: false, target: { kind: "repository" as const, file: `src/${target}.ts` }, bindings: [], ...stated });
+  const modules: Pick<ModuleDependencies, "dependencies" | "unread"> = {
+    dependencies: [
+      statement("src/b.ts", "a", { kind: "reexport", bindings: [{ imported: "*", line: 1, column: 1, typeOnly: false }] }),
+      statement("src/direct.ts", "a", { form: "require" }),
+      statement("src/barrel.ts", "b", { form: "require" }),
+      statement("src/other.ts", "direct", { form: "require" }),
+    ],
+    unread: [],
+  };
+  const written = createWrittenUses({ store, sources, tokensOf, origins: { rootBindings: async (sites) => sites.map(() => ({ kind: "unknown" as const })) }, importedDeclarations: async () => new Map(), modules: async () => modules });
+
+  const { unsettled } = await written.into(store.symbolsInFiles(["src/a.ts"]));
+
+  assert.deepEqual(unsettled.map(({ file, line, name }) => `${file}:${line} ${name}`), ["src/direct.ts:3 ./a", "src/barrel.ts:3 ./b"]);
+});
