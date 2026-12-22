@@ -73,7 +73,6 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^\w+ that only contains a dependent$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
   [/^call of \S+$/, "a call an inherited gap leaves undecided, only in summary: the row of the gap says where it lies and the count which type calls it"],
   [/^compatible difference$/, "a difference that breaks no consumer has no consequence to follow"],
-  [/^unnamed external call$/, "it is source text, which the line of the step opens; a call a module or library names is a row"],
   [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
 ];
 

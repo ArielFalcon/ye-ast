@@ -410,7 +410,7 @@ class CompositionPresentation {
         const children: Row[] = [
           ...folded("leaves", part.leaves, (part.leaves ?? []).map(leaf => words`${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
           ...folded("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
-          ...(part.external ?? []).flatMap(group => externalRows(group, this.key([key, "external", group]))),
+          ...externalRows(part.external ?? [], group => this.key([key, "external", group])),
           ...(part.effects ?? []).map(effect => {
             const shared = context ? undefined : this.sharedPlace(effect.place, part.id);
             const place = effect.place === undefined ? { ...this.file(this.anchors.get(part.anchor)!.file), line: effect.line, ...(effect.column === undefined ? {} : { column: effect.column }) } : this.evidencePlace(effect.place);

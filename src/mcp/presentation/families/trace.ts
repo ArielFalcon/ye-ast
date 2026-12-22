@@ -76,7 +76,7 @@ function stepRows(steps: readonly TraceStep[]): Row[] {
     const owner = keys.get(step.id)!;
     return stepRow(step, owner, [
       ...(step.leaves ?? []).map((leaf) => leafRow(owner, leaf)),
-      ...(step.external ?? []).flatMap((group) => externalRows(group, childKey(owner, "external", group))),
+      ...externalRows(step.external ?? [], (group) => childKey(owner, "external", group)),
       ...(step.alternatives ?? []).map((alternative) => alternativeRow(owner, alternative)),
       ...(nested.get(step.id) ?? []).map((call) => ({ ...build(call), entry: true as const })),
     ]);

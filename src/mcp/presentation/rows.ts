@@ -20,6 +20,7 @@ import { WORKSPACE_MANIFEST_FILE } from "../../core/ports/workspace-defaults.por
 import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
 import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
+import { chainsOf } from "./call-chains.ts";
 import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
 
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
@@ -263,14 +264,9 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
 
 const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
 
-/**
- * The external calls of a body: one row per module or library they are named in, and one counted row per call no
- * declaration in scope names, which only source text describes.
- */
-export function externalRows(group: ExternalCalls, key: string): Row[] {
-  if (group.kind === "unnamed") return group.names.map((name, index) => ({ key: [key, index].join("\0"), label: name, counted: { as: "unnamed external call" } }));
-  return [{ key, label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` }];
-}
+/** The external calls of a body, one row per module or library they are named in and one for the calls no declaration in scope names. */
+export const externalRows = (groups: readonly ExternalCalls[], keyOf: (group: ExternalCalls) => string): Row[] =>
+  chainsOf(groups).map(({ group, names }) => ({ key: keyOf(group), label: `external ${group.kind === "import" ? group.module : group.kind}: ${names.join(", ")}` }));
 
 /** What an unknown entrypoint is counted as where another row of its file states what it says. */
 export const STATED_BY_KNOWN = "unknown entrypoint whose handler has a known one of that kind";

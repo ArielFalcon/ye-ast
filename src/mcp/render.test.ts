@@ -186,10 +186,9 @@ test("a trace in details keeps every place of a cut, without an omission line", 
   assert.equal(text.includes("places omitted"), false);
 });
 
-test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, named external calls and dispatch alternatives, and counts the calls nothing names", () => {
+test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, external calls whether or not a declaration names them, and dispatch alternatives", () => {
   const text = renderTrace(traceFact(), "details");
-  assert.ok(text.includes("+2 unnamed external call: answer.json value.steps"), text);
-  assert.doesNotMatch(text, /lines\./);
+  assert.match(text, /^ +external unnamed: lines\.at, lines\.flat$/m);
   assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
   assert.ok(text.includes("      src/tax.ts:4-9 #2 tax (at 14, deferred)\n        src/flat-tax.ts:3-6 dispatch tax"), text);

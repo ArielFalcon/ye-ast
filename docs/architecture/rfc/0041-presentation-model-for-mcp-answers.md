@@ -546,6 +546,7 @@ found, on the real answers of one repository and on the fixtures:
 | `via.derivation` of a dependence that is `proven` or `resolved` | The row marks the two that lower its value, `typed` and `name match` |
 | The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
+| The external call that starts a longer one of the same chain, and the arguments that hold no string with a URL or a path | The engine records every call of `a.build().get().uri()` under its own name. A step states each chain once, whole, with the strings that say where a request goes: `client.build().get().uri("http://customers/owners/{id}").retrieve`. A call whose group names its module stays beside an unnamed chain it starts, since only it says the module (`call-chains.ts`) |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
 | The column of an issuing call | The line is printed |
 | The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
@@ -571,7 +572,6 @@ whose effect is unplaced is a row. The status of every family that asserts items
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
 | The calls an inherited gap leaves undecided, in `summary` only | The gap is a row at the declaration that causes it, and the count says which types call it (`+9 call of ArticlesService`). A call site without a link of its own stays a row in both modes |
 | A class a provider may inject instead of the one a call was proven on, in `summary` only | It qualifies a dependence that is printed |
-| An external call no declaration in scope names | It is source text, which the span of its step opens. A call a module, a library or the language names is a row |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |
 | The clone of a repository a composition read | A host path |
