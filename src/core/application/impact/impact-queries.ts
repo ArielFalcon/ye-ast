@@ -64,6 +64,8 @@ import { walkImpact, type Walk } from "./walk.ts";
 import type { ImplementedDeclarations, ImportOrigins, ImportOriginsReader, ReceiverFitSite } from "../../ports/import-origins.port.ts";
 import type { DeclaredMemberNamesReader } from "../../ports/declared-member-names.port.ts";
 import type { ReceiverSettlement } from "../../domain/impact/edge-policy.ts";
+import { createConstructions, statedConstructors, type Construction, type ConstructionChoice, type Constructions } from "../navigation/constructions.ts";
+import { createGraphNavigation } from "../navigation/graph-navigation.ts";
 import { edgeKey, followsUnproven, type EdgeTargets, type FollowedEdge, type UnprovenCallInto } from "../navigation/edge-targets.ts";
 import type { AttributedCall, ReverseCalls, SettledReference } from "../navigation/reverse-calls.ts";
 import { createWrittenUses, type HeldUse, type WrittenUses } from "../navigation/written-uses.ts";
@@ -719,7 +721,10 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
   if (reverse !== undefined) await readCallersOf(syntax, reverse, read, targets, input.signal);
   const origins = input.reading.origins();
   const written = targets === undefined || origins === undefined ? undefined : createWrittenUses({ store, sources: headTree.sources, tokensOf: (file) => input.reading.tokensOf(file), syntaxOf: input.reading.syntaxOf, origins, importedDeclarations: targets.importedDeclarations, modules: input.modules });
-  const { inbound, walk, attributed, unsettled, references, unproven, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, targets === undefined ? undefined : input.reading.reverseCalls(targets), originCalls, contradictions, syntax, written, origins?.receiverFits);
+  const { syntaxOf } = input.reading;
+  const constructions = targets?.bindings === undefined || reverse === undefined || reconciled === undefined || origins === undefined || syntaxOf === undefined ? undefined
+    : createConstructions({ store, navigation: createGraphNavigation(store, () => false), targets, bindings: targets.bindings, reverse, origins, constructs: statedConstructors(syntaxOf), ownedIn: reconciled.ownedIn });
+  const { inbound, walk, attributed, unsettled, references, unproven, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, reverse, originCalls, contradictions, syntax, written, origins?.receiverFits, constructions);
 
   const walked = walk.reached.flatMap(({ symbol }) => indexedDeclaration(symbol) ?? []).filter(({ kind }) => !isFileDependent(kind));
   const reachedIds = new Set(walked.map((symbol) => symbol.id));
@@ -759,7 +764,6 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     ...(targets?.bindings?.causeCuts() ?? []),
   ], reassignedPlaces(reassignedUses ?? []));
   const signatureOf = await signaturesOf(input.reading.declarations, [...seeds, ...selection.syntaxSeeds, ...walk.reached].map(({ symbol }) => symbol).filter(({ kind }) => !isFileDependent(kind)));
-  const { syntaxOf } = input.reading;
   const entrypoints = reachedEntrypoints(
     headTree.findings,
     walk.reached.filter(({ symbol }) => !isFileDependent(symbol.kind)).map(({ symbol, depth, confidence, seeds: reaching }) => ({ file: symbol.file, name: symbol.name, startLine: symbol.startLine, endLine: symbol.endLine, depth, confidence, seeds: reaching })),
@@ -864,16 +868,19 @@ async function readCallersOf(syntax: SyntaxReading, reverse: ReverseCalls, membe
  * Walks from the seeds with the edges as `EdgeTargets` judges them: the edges each walk read, the edges an import
  * proves reach a symbol it reached, the `typed` edges the checker made of unresolved calls, the member calls through a
  * field's or an `inject()` local's origin the base binds into a symbol it reached (`originCalls`), and the written calls the
- * index does not record that the base binds into a symbol it reached (`ReverseCalls`). When a verdict changes what a
+ * index does not record that the base binds into a symbol it reached (`ReverseCalls`), and the places that run a
+ * constructor it reached (`Constructions`). When a verdict changes what a
  * symbol depends on, the walk runs again, because a bound it frees, or an edge it moves, can read edges no earlier walk
  * read. `attributed` holds the unbound written calls attributed to a symbol it reached.
  */
-async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"]): Promise<WalkedInside> {
+async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"], constructions?: Constructions): Promise<WalkedInside> {
   const attributed: AttributedCall[] = [];
   const unproven: UnprovenCallInto[] = [];
   const unsettled: Omit<HeldUse, "from">[] = [];
   const writtenRead = new Map<GraphNodeId, ReadonlySet<string>>();
   const writtenHeld = new Map<GraphNodeId, HeldUse[]>();
+  const constructed = new Map<GraphNodeId, Construction[]>();
+  const choices = new Map<string, ConstructionChoice>();
   const references: SettledReference[] = [];
   const contradictedByEdge = new Map<string, ContradictedCall>();
   const contradicted: ContradictedCall[] = [];
@@ -942,14 +949,22 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
     }
     return grew;
   };
+  /** A construction a file's top-level statements write is the file's, as any use of theirs (ADR-0082). */
+  const holdConstruction = (place: Construction): void => {
+    const { source, target, edge } = place;
+    if (!isFileDependent(source.kind)) return void constructed.set(target.id, [...(constructed.get(target.id) ?? []), place]);
+    writtenRead.set(target.id, new Set([...(writtenRead.get(target.id) ?? []), source.file]));
+    writtenHeld.set(target.id, [...(writtenHeld.get(target.id) ?? []), { node: target, from: source, file: source.file, line: edge.line ?? source.startLine, name: target.name }]);
+  };
   const seedIds = new Set(seeds.map(({ id }) => id));
   const done = (inbound: InboundEdges, walk: Walk): WalkedInside => {
     const reachedIds = new Set([...seedIds, ...walk.reached.map(({ symbol }) => symbol.id)]);
     const listed = ({ followed, kept }: UnprovenCallInto): boolean => kept && reachedIds.has(followed.source.id);
-    return { inbound, walk, attributed, unsettled, references, unproven: unproven.filter((call) => reachedIds.has(call.node.id) && !listed(call)), cuts: contradictedCallCuts(contradicted) };
+    const undecided = [...choices.values()].flatMap(({ construction: { edge, source }, among }) => among.filter(({ id }) => reachedIds.has(id)).slice(0, 1).map((node) => ({ node, file: source.file, line: edge.line ?? source.startLine, name: node.name })));
+    return { inbound, walk, attributed, unsettled: [...unsettled, ...undecided], references, unproven: unproven.filter((call) => reachedIds.has(call.node.id) && !listed(call)), cuts: contradictedCallCuts(contradicted) };
   };
   for (;;) {
-    const inbound = build({ dropped, into: new Map([...into].map(([id, edges]) => [id, [...edges.values()]])), settled, written: { read: writtenRead, held: writtenHeld }, disjoint });
+    const inbound = build({ dropped, into: new Map([...into].map(([id, edges]) => [id, [...edges.values()]])), settled, written: { read: writtenRead, held: writtenHeld }, constructions: constructed, disjoint });
     const walk = walkImpact(seeds, inbound, budget, syntax);
     if (targets === undefined || signal?.aborted) return done(inbound, walk);
     const fitted = receiverFits === undefined ? false : await readFits(receiverFits, walk, inbound);
@@ -1007,6 +1022,17 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
       for (const followed of recovered.edges) if (moveTo(followed.target, followed)) changed = true;
       attributed.push(...recovered.attributed);
       references.push(...recovered.settled);
+    }
+    if (constructions !== undefined && reached.length > 0) {
+      const runs = await constructions.into(reached, signal);
+      for (const choice of runs.choices) choices.set(edgeKey(choice.construction.edge), choice);
+      /** A construction depends on what the walk reached once each constructor it may run is there, whichever it runs. */
+      const decided = [...choices].filter(([, { among }]) => among.every(({ id }) => probed.has(id)));
+      for (const [key] of decided) choices.delete(key);
+      const places = [...runs.edges, ...decided.map(([, { construction, among }]): Construction => ({ ...construction, target: among[0]! }))];
+      for (const place of places) holdConstruction(place);
+      unsettled.push(...runs.unsettled);
+      if (places.length > 0) changed = true;
     }
     if (written !== undefined && reached.length > 0) {
       const uses = await written.into(reached, signal);

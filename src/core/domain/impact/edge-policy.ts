@@ -16,7 +16,9 @@ export const FIELD_KINDS = ["property", "field"] as const;
 /** Declarations that are types: they own members and extend or implement other types. */
 const TYPE_KINDS = ["class", "component", "interface", "enum"] as const;
 /** Declarations that are classes: a class, or a component an Angular decorator declares. */
-const CLASS_KINDS = ["class", "component"] as const;
+export const CLASS_KINDS = ["class", "component"] as const;
+/** Declarations a constructor belongs to. */
+const CONSTRUCTED_KINDS = [...CLASS_KINDS, "enum"] as const;
 /** Declarations that hold a value, which a call may find any object in. */
 const VALUE_KINDS = ["constant", "variable"] as const;
 
@@ -26,6 +28,8 @@ const TEMPLATE_RELATIONS = ["uses-component", "uses-directive", "uses-pipe"] as 
 export const EDGE_POLICY = {
   rules: [
     { edges: ["calls", "instantiates"], from: [...CODE_KINDS, ...FIELD_KINDS], to: "any" },
+    /** An enum's constants are the only code that constructs it from outside its constructors (JLS 8.9). */
+    { edges: ["instantiates"], from: ["enum_member"], to: ["method"] },
     { edges: ["references"], from: REFERRER_KINDS, to: REFERENCED_KINDS },
     { edges: ["extends", "implements"], from: TYPE_KINDS, to: TYPE_KINDS },
   ],
@@ -142,6 +146,10 @@ export const LOCAL_OWNER_KINDS: readonly string[] = [...EDGE_POLICY.relations.fr
 
 export function isClassKind(kind: string): boolean {
   return (CLASS_KINDS as readonly string[]).includes(kind);
+}
+
+export function isConstructedKind(kind: string): boolean {
+  return (CONSTRUCTED_KINDS as readonly string[]).includes(kind);
 }
 
 /** Declarations that can own a member a value receiver stands for: a class, a component, an enum, or an interface (JLS 9.2). */
