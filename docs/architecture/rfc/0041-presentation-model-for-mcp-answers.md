@@ -266,7 +266,10 @@ thresholds" and the standing rule against default limits without measurements bo
 ### 3.7 `page` alone pages the primary list
 
 - `page: { limit, cursor? }` without `select` pages the entries of the presentation's `primary` section, in reading
-  order (§3.5), whatever their tier. Other sections print as in the requested mode. The section title states
+  order (§3.5), whatever their tier. On the first page (no `cursor`) the other sections print as in the requested
+  mode. A page a cursor continues is only the continuation: the header, the rows of the page, and one W6 line for each
+  other section, since the cursor asserts the result whose first reply gave them; what a byte bound left out of that
+  first reply stays in `answer.json`. The section title states
   `rows <from>-<to> of <total>`, counted from one (`rows 0 of 0` for an empty list), and the W6 line the next cursor.
   The numbers of a numbered section stay its zero-based positions, and an entry whose container is on an earlier page
   keeps its indentation. A container and its entries count one by one, so the steps of a trace with one root page.

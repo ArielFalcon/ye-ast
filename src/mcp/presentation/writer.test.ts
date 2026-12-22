@@ -377,7 +377,7 @@ test("the pages of the primary section print each entry once, tier by tier and f
       const to = Math.min(7, (index + 1) * limit);
       assert.match(text, new RegExp(`^symbols, rows ${index * limit + 1}-${to} of 7`, "m"));
       assert.equal(text.includes(`+${7 - to} more`), to < 7);
-      assert.equal(printed.filter(({ section }) => section === "ctx").length, 1);
+      assert.equal(printed.filter(({ section }) => section === "ctx").length, index === 0 ? 1 : 0);
     });
   }
 });
