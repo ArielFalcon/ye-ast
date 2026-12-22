@@ -7,13 +7,13 @@ import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { integerLiteralValue } from "./java-literals.ts";
-import { isAtMost, selectOverload, typeStatedFor, unboxedOf } from "./java-overloads.ts";
+import { arrayOf, isAtMost, selectOverload, typeStatedFor, unboxedOf } from "./java-overloads.ts";
 import { JAVA_BOXES, JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { enclosingType, thisType } from "./java-project.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
-import { modifierWords, OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { dimensionsOf, modifierWords, OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
 export { JAVA_PRIMITIVES, JAVA_TYPE_CAUSES } from "./java-expression-types.types.ts";
 export type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, JavaTypeCause, LibraryJavaType, RepositoryJavaType, Subtyping, TypeArgument } from "./java-expression-types.types.ts";
@@ -277,7 +277,13 @@ function inScope(type: JavaType): JavaType {
  */
 function statedTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType): JavaType | undefined {
   const stated = typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
-  if (stated !== undefined || written.type !== "generic_type") return stated;
+  if (stated !== undefined) return stated;
+  if (written.type === "array_type") {
+    const element = written.childForFieldName("element");
+    const type = element === null ? undefined : statedTypeOf(sources, element, owner, receiver);
+    return type === undefined ? undefined : arrayOf(type, dimensionsOf(written));
+  }
+  if (written.type !== "generic_type") return undefined;
   const declared = writtenTypeOf(sources, written, owner.file);
   if ((declared.kind !== "repository" && declared.kind !== "library") || declared.args === undefined) return undefined;
   const nodes = written.namedChildren.find((child) => child?.type === "type_arguments")?.namedChildren ?? [];

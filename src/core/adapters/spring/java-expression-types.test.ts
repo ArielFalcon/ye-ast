@@ -337,14 +337,15 @@ test("a type variable a member writes among its type arguments is what the recei
   const sources = [
     java("Animal.java", ["package app;", "class Animal {}"]),
     java("Dog.java", ["package app;", "class Dog extends Animal {}"]),
-    java("Page.java", ["package app;", "import java.util.*;", "class Page<K, T extends Animal> { List<Optional<T>> items; Page<T, Dog> next() { return null; } <T> List<T> as(Object x) { return null; } }"]),
+    java("Page.java", ["package app;", "import java.util.*;", "class Page<K, T extends Animal> { List<Optional<T>> items; List<Optional<T>>[] rows; Page<T, Dog> next() { return null; } <T> List<T> as(Object x) { return null; } }"]),
     java("DogPage.java", ["package app;", "class DogPage<L> extends Page<L, Dog> {}"]),
-    java("Use.java", ["package app;", "class Use {", " void run(Page<String, Dog> own, DogPage<String> dogs, Page raw, Page<String, ?> open) {", "  use(own.items, own.next(), own.as(dogs), dogs.items, raw.items, open.items);", " }", "}"]),
+    java("Use.java", ["package app;", "class Use {", " void run(Page<String, Dog> own, DogPage<String> dogs, Page raw, Page<String, ?> open) {", "  use(own.items, own.rows, own.next(), own.as(dogs), dogs.items, raw.items, open.items);", " }", "}"]),
   ];
   const dog = { kind: "repository", type: "app.Dog" };
   const items = (argument: unknown) => ({ kind: "library", fqn: "java.util.List", basis: "declared-jdk", args: [{ kind: "library", fqn: "java.util.Optional", basis: "declared-jdk", args: [argument] }] });
   const read = (text: string) => typeAt(sources, text, librariesOf());
   assert.deepEqual(await read("own.items"), items(dog));
+  assert.deepEqual(await read("own.rows"), { kind: "array", element: items(dog) });
   assert.deepEqual(await read("dogs.items"), items(dog));
   assert.deepEqual(await read("own.next()"), { kind: "repository", type: "app.Page", args: [dog, dog] });
   const declared = { kind: "repository", type: "app.Animal", bound: true, atMost: true };
