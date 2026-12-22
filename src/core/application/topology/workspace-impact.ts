@@ -87,7 +87,7 @@ function workspaceImpactQueries(deps: WorkspaceImpactDeps, captured?: CapturedWa
    */
   async function compose(request: WorkspaceImpactBase, triggerRevision: string, walk: (revision: string) => Promise<Result<Fact<ImpactValue>, ImpactFault>>, readsChange: boolean): Promise<Result<FactRead<WorkspaceImpactValue>, Faults>> {
     const read = await deps.workspace.outwardNames({
-      repo: { path: request.repo.path, ...(request.repo.id === undefined ? {} : { id: request.repo.id }), ...(request.repo.remote === undefined ? {} : { remote: request.repo.remote }), revision: triggerRevision },
+      repo: { path: request.repo.path, ...(request.repo.id === undefined ? {} : { id: request.repo.id }), ...(request.repo.remote === undefined ? {} : { remote: request.repo.remote }), ...(request.repo.revision === undefined ? {} : { revision: request.repo.revision }) },
       ...(request.repos === undefined ? {} : { repos: request.repos }),
       ...(request.gateways === undefined ? {} : { gateways: request.gateways }),
       ...(request.replay === undefined ? {} : { replay: request.replay }),

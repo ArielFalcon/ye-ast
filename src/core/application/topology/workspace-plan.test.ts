@@ -12,6 +12,7 @@ function setup() {
   let trustReads = 0;
   let declarationBytes = "";
   const vcs = {
+    canonicalRoot: async (path: string) => ({ ok: true, value: path }),
     remotes: async () => ({ ok: true, value: [] }),
     headBranch: async () => ({ ok: true, value: "main" }),
     resolveCommit: async () => ({ ok: true, value: sha }),
@@ -98,7 +99,7 @@ test("duplicate-repository names the colliding repos entries", async () => {
   const b = { path: "/b", id: "b" };
   for (const [repo, repos, entries, fromLaunch] of [
     [request.repo, [a, a], [0, 1], false],
-    [a, [b, a, { path: "/a2", id: "other" }], [1], true],
+    [a, [b, { path: "/a2", id: "a" }, { path: "/a2", id: "other" }], [1], true],
   ] as const) {
     const result = await plan(setup().deps, { repo, repos });
     assert.equal(result.ok, false);
@@ -122,4 +123,53 @@ test("a gateway naming a repository outside the workspace is refused with the ga
   persisted.deps.defaults.of = async () => ({ ok: true, value: { repos: [{ path: "/lib", id: "lib" }], gateways: [{ prefix: "x", repo: "ghost" }] } });
   const stale = await plan(persisted.deps, { repo: request.repo, offline: true });
   assert.equal(stale.ok === false && stale.fault.kind, "unknown-gateway-repository");
+});
+
+test("launch declaration in repos selects one snapshot while collisions remain faults", async () => {
+  const s = setup();
+  const launch = { path: "/app", id: "app" };
+  const selected = await plan(s.deps, { repo: launch, repos: [{ ...launch, revision: "release" }], gateways: [{ prefix: "api", repo: "app" }], offline: true });
+  assert.ok(selected.ok);
+  assert.deepEqual(selected.value.ids, ["app"]);
+  assert.deepEqual(selected.value.plans, [{ kind: "read", at: { source: "/app", declared: "/app", repoId: "app", revision: "release" } }]);
+  for (const repos of [[{ path: "/other", id: "app" }], [launch, launch]]) {
+    const collision = await plan(s.deps, { repo: launch, repos, offline: true });
+    assert.equal(collision.ok === false && collision.fault.kind, "duplicate-repository");
+  }
+  s.deps.vcs.resolveCommit = async (_repo, revision) => ({ ok: true, value: revision === "main" ? sha : "b".repeat(40) });
+  const conflict = await plan(s.deps, { repo: { ...launch, revision: "main" }, repos: [{ ...launch, revision: "release" }], offline: true });
+  assert.equal(conflict.ok, false);
+});
+
+
+test("canonical aliases merge and preserve live capture and replay", async () => {
+  const s = setup();
+  s.deps.vcs.canonicalRoot = async () => ({ ok: true, value: "/canonical" });
+  const selection = { repo: { path: "/app", id: "app" }, repos: [{ path: "/alias", id: "app", live: true }], offline: true };
+  const first = await plan(s.deps, selection);
+  assert.ok(first.ok);
+  assert.deepEqual(first.value.plans, [{ kind: "live", repoId: "app", declared: "/app" }]);
+  const replay = { version: 1, declaration: first.value.declaration, snapshots: [{ repo: "app", kind: "live", head: sha, stateId: "state" }] };
+  const again = await plan(s.deps, { ...selection, replay });
+  assert.ok(again.ok);
+  assert.deepEqual(again.value.plans, [{ kind: "live", repoId: "app", declared: "/app", expected: replay.snapshots[0] }]);
+});
+
+test("equivalent revisions retain the pinned launch commit and distinct commits collide", async () => {
+  const s = setup();
+  const other = "b".repeat(40);
+  const resolved: string[] = [];
+  s.deps.vcs.resolveCommit = async (_repo, revision) => {
+    resolved.push(revision);
+    return { ok: true, value: revision === "other" ? other : sha };
+  };
+  const repo = { path: "/app", id: "app", revision: sha };
+  const same = await plan(s.deps, { repo, repos: [{ path: "/app", id: "app", revision: "main" }], offline: true });
+  assert.ok(same.ok);
+  assert.deepEqual(same.value.plans, [{ kind: "read", at: { source: "/app", declared: "/app", repoId: "app", revision: sha } }]);
+  assert.deepEqual(resolved, [sha, "main"]);
+  const different = await plan(s.deps, { repo, repos: [{ path: "/app", id: "app", revision: "other" }], offline: true });
+  assert.equal(different.ok === false && different.fault.kind, "duplicate-repository");
+  const live = await plan(s.deps, { repo, repos: [{ path: "/app", id: "app", live: true }], offline: true });
+  assert.equal(live.ok === false && live.fault.kind, "duplicate-repository");
 });

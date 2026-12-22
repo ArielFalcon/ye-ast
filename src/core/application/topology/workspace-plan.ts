@@ -167,12 +167,46 @@ export async function planWorkspace(deps: WorkspacePlanDeps, request: WorkspaceP
   const inForce = await workspaceInForce(request, deps.defaults, trust);
   if (request.signal?.aborted) return ABORTED;
   if (!inForce.ok) return request.replay === undefined ? inForce : { ok: false, fault: { kind: "workspace-replay-mismatch", detail: "workspace replay context does not match the current declaration" } };
-  const asked: WorkspacePlanningMember[] = [request.repo, ...inForce.value.repos as WorkspacePlanningMember[]];
+  const members = inForce.value.repos as readonly WorkspacePlanningMember[];
+  if (!members.every(validMember)) return { ok: false, fault: { kind: "git-failed", detail: "invalid workspace selection" } };
+  const launchId = request.repo.id ?? directoryNameOf(request.repo.path);
+  const matches = members.filter((member) => (member.id ?? directoryNameOf(member.path)) === launchId);
+  let launch = request.repo;
+  let remaining = members;
+  if (matches.length === 1) {
+    const member = matches[0]!;
+    let sameRoot = member.path === launch.path;
+    if (!sameRoot) {
+      const first = await vcs.canonicalRoot(launch.path, request.signal);
+      if (request.signal?.aborted) return ABORTED;
+      if (!first.ok) return first;
+      const second = await vcs.canonicalRoot(member.path, request.signal);
+      if (request.signal?.aborted) return ABORTED;
+      if (!second.ok) return second;
+      sameRoot = first.value === second.value;
+    }
+    let conflict = (launch.live === true && member.revision !== undefined) || (member.live === true && launch.revision !== undefined);
+    if (sameRoot && launch.revision !== undefined && member.revision !== undefined && launch.revision !== member.revision) {
+      const first = await vcs.resolveCommit(launch.path, launch.revision, request.signal);
+      if (request.signal?.aborted) return ABORTED;
+      if (!first.ok) return first;
+      const second = await vcs.resolveCommit(launch.path, member.revision, request.signal);
+      if (request.signal?.aborted) return ABORTED;
+      if (!second.ok) return second;
+      conflict = first.value !== second.value;
+    }
+    if (sameRoot && !conflict) {
+      const { revision: _revision, live: _live, ...identity } = launch;
+      launch = member.live === true || launch.live === true ? { ...identity, live: true } : { ...identity, ...((launch.revision ?? member.revision) === undefined ? {} : { revision: launch.revision ?? member.revision }) };
+      remaining = members.filter((candidate) => candidate !== member);
+    }
+  }
+  const asked: WorkspacePlanningMember[] = [launch, ...remaining];
   if (!asked.every(validMember)) return { ok: false, fault: { kind: "git-failed", detail: "invalid workspace selection" } };
   const ids = asked.map((repository) => repository.id ?? directoryNameOf(repository.path));
   const duplicate = ids.find((id, index) => ids.indexOf(id) !== index);
   if (duplicate !== undefined) {
-    const entries = inForce.value.source === "request" ? ids.flatMap((id, index) => id === duplicate && index > 0 ? [index - 1] : []) : [];
+    const entries = inForce.value.source === "request" ? members.flatMap((member, index) => (member.id ?? directoryNameOf(member.path)) === duplicate ? [index] : []) : [];
     const fromLaunch = ids[0] === duplicate;
     const names = [...(fromLaunch ? ["the launch repository"] : []), ...entries.map((index) => `repos[${index}]`)];
     const detail = entries.length === 0
@@ -198,7 +232,7 @@ export async function planWorkspace(deps: WorkspacePlanDeps, request: WorkspaceP
   const declaration = authority.ok ? `ws-r1:${deps.digest.of(canonicalJson({
     source: inForce.value.source,
     trigger: ids[0],
-    ...(request.repo.live === true ? { triggerLive: true } : {}),
+    ...(launch.live === true ? { triggerLive: true } : {}),
     members: refreshable.map((repository) => ({
       repo: repository.id ?? directoryNameOf(repository.path),
       ...(repository.live === true ? { live: true } : { revision: repository.revision ?? DEFAULT_REVISION }),
@@ -220,7 +254,7 @@ export async function planWorkspace(deps: WorkspacePlanDeps, request: WorkspaceP
     if (request.signal?.aborted) return ABORTED;
     if (!checked.ok) return checked;
   }
-  const refreshed = await refreshRemotes(refreshable.filter((member) => member.live !== true), request.repo, request.offline === true, request.signal, replay);
+  const refreshed = await refreshRemotes(refreshable.filter((member) => member.live !== true), launch, request.offline === true, request.signal, replay);
   if (request.signal?.aborted) return ABORTED;
   if (!refreshed.ok) return refreshed;
 
@@ -231,7 +265,7 @@ export async function planWorkspace(deps: WorkspacePlanDeps, request: WorkspaceP
     const selected = expected?.kind === "sha" ? { ...member, revision: expected.sha } : member;
     return planOf(selected, repoId, index === 0 ? undefined : refreshed.value.pins.get(repoId));
   });
-  return { ok: true, value: { asked, ids, membership: inForce.value, declaration, plans, refresh: refreshed.value.refresh } };
+  return { ok: true, value: { asked, ids, membership: { ...inForce.value, repos: remaining }, declaration, plans, refresh: refreshed.value.refresh } };
 }
 
 function validMember(value: unknown): value is WorkspacePlanningMember {
