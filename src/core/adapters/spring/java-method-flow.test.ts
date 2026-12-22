@@ -192,9 +192,10 @@ class Util { void each(List<String> items) { items.removeIf(x -> true); } }`;
   assert.deepEqual(await staged(source, "send", { ...NO_PROOF, libraries: librariesOf() }), [["Sender.send(String)", true]]);
 });
 
-test("a construction its one written constructor cannot take selects none only where a constructor no source writes may take it", async () => {
+test("a construction selects the written constructors its arguments may take, and none only where a constructor no source writes may take it", async () => {
   const selected = async (declaration: string) => (await staged(`${declaration}
 class Caller { void run() { new Size(7); } }`, "Size")).map(([name]) => name);
   assert.deepEqual(await selected("record Size(int value) { Size(int[] parts) { this(parts.length); } }"), []);
   assert.deepEqual(await selected("class Size { Size(int value) {} }"), ["Size.Size(int)"]);
+  assert.deepEqual(await selected("class Size { Size(int value) {} Size(int[] parts) {} }"), ["Size.Size(int)"]);
 });
