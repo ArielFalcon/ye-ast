@@ -13,6 +13,7 @@ import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
+import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
 import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
@@ -788,12 +789,9 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const first = closure?.[0];
     let safe = first !== undefined && fqn !== ROOT_CLASS && (first.kind === "class" || first.kind === "enum" || first.kind === "record");
     if (first !== undefined && (first.kind === "interface" || first.kind === "annotation") && name !== undefined) {
-      const methods = closure!.flatMap((type) => type.members.filter((member) => !member.static && !PUBLIC_OBJECT_SIGNATURES.has(`${member.name}(${member.parameters.join(",")}):${member.returns}`)));
-      const abstract = new Set(methods.filter((member) => member.abstract).map((member) => `${member.name}/${member.parameters.length}`));
-      const namedAbstract = methods.some((member) => member.abstract && member.name === name && (arity === undefined || member.parameters.length === arity || (member.varargs && arity >= member.parameters.length - 1)));
-      const distinct = new Set([...abstract].map((item) => item.split("/")[0]));
-      const conflict = methods.some((member) => !member.abstract && abstract.has(`${member.name}/${member.parameters.length}`));
-      safe = !namedAbstract || (distinct.size > 1 && !conflict);
+      const abstract = closure!.flatMap((type) => type.members.filter((member) => member.abstract && !PUBLIC_OBJECT_SIGNATURES.has(`${member.name}(${member.parameters.join(",")}):${member.returns}`)));
+      const namedAbstract = abstract.some((member) => member.name === name && (arity === undefined || member.parameters.length === arity || (member.varargs && arity >= member.parameters.length - 1)));
+      safe = !namedAbstract || functionalMember(fqn, libraries!.of(file.path)!) === "not-functional";
     }
     return { type: fqn, module: packageOf(fqn), ...(safe ? { noFunctionValue: true as const } : {}) };
   };

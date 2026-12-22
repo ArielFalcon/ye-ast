@@ -6,7 +6,11 @@ function objectMember(member: LibraryMember): boolean {
     ((member.name === "hashCode" || member.name === "toString") && member.parameters.length === 0);
 }
 
-/** The interface's uniquely proven abstract member, or an explicit absence or uncertainty. */
+/**
+ * The interface's uniquely proven abstract member, or an explicit absence or uncertainty. An abstract method no
+ * declaration with a body of its name and arity stands beside is a member no `default` implements, so two of different
+ * names leave the interface no function type (JLS 9.8).
+ */
 export function functionalMember(fqn: string, signatures: LibrarySignatures): LibraryMember | "not-functional" | "signatures-absent" | undefined {
   const declarations: { owner: string; key: string; member: LibraryMember }[] = [];
   const seen = new Set<string>();
@@ -21,7 +25,9 @@ export function functionalMember(fqn: string, signatures: LibrarySignatures): Li
   }
   if (declarations.some(({ member }) => member.abstract && member.name === "equals" && member.parameters.length === 1 && !member.parameters[0]!.includes("."))) return undefined;
   const abstract = new Set(declarations.filter(({ member }) => member.abstract && !objectMember(member)).map(({ key }) => key));
-  if (abstract.size === 0 || (abstract.size > 1 && declarations.every(({ key, member }) => !abstract.has(key) || member.abstract))) return "not-functional";
+  const implemented = new Set(declarations.filter(({ member }) => !member.abstract).map(({ key }) => key));
+  const unimplemented = [...abstract].filter((key) => !implemented.has(key));
+  if (abstract.size === 0 || (abstract.size > 1 && unimplemented.length === abstract.size) || new Set(unimplemented.map((key) => key.split("/")[0])).size > 1) return "not-functional";
   const [key] = abstract;
   if (abstract.size !== 1 || key === undefined) return undefined;
   const named = declarations.filter((declaration) => declaration.key === key);

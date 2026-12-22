@@ -1047,6 +1047,20 @@ test("library value receivers prove absence of function values only with a compl
   assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util", noFunctionValue: true });
 });
 
+test("a library interface no default leaves with one abstract name is called through no function value, whatever overload a default stands beside", async () => {
+  const abstract = (name: string, parameters: readonly string[] = []) => member(name, parameters, "void", { abstract: true });
+  const callOver = (task: readonly ReturnType<typeof member>[], wide: readonly ReturnType<typeof member>[] = []) => {
+    const types = jdkTypes();
+    types["java.util.Wide"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: [], members: wide };
+    types["java.util.Task"] = { kind: "interface", abstract: true, typeParameters: [], supertypes: ["java.util.Wide"], members: task };
+    return methodWith(librariesOf(types), [use("task.run()", [], "java.util.Task task")], "run");
+  };
+  const outside = { kind: "outside", type: "java.util.Task", module: "java.util" };
+  assert.deepEqual(await callOver([abstract("run"), abstract("fill", ["T[]"]), member("fill", ["java.util.function.Supplier<T>"], "void")], [abstract("stop")]), { ...outside, noFunctionValue: true });
+  assert.deepEqual(await callOver([member("stop", [], "void")], [abstract("run"), abstract("stop")]), outside);
+  assert.deepEqual(await callOver([abstract("run"), abstract("run", ["int"]), member("run", ["long"], "void")]), outside);
+});
+
 test("library method references are exact only when every named member in the held closure is static", async () => {
   const statik = use("java.util.function.Function<Object,Object> f = java.util.Objects::requireNonNull", [], "");
   assert.deepEqual(await methodWith(librariesOf(), [statik], "requireNonNull", "java.util.Objects::"), { kind: "outside", type: "java.util.Objects", module: "java.util", exact: true });
