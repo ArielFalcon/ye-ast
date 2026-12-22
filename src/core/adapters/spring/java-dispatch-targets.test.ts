@@ -193,13 +193,16 @@ test("a type name nothing in the repository binds is one type only for files tha
   assert.deepEqual(await targetsOf([arrays], port), { kind: "unknown", reason: "dispatch not proven" });
 });
 
-test("a type variable in the method's signature, or a name the strict reading leaves unsettled, is not certainly the type an implementation states, so the bodies are unknown", async () => {
+test("a type variable in the method's signature is the type the class states for it, and a variable or a name the strict reading leaves unsettled is no certain one, so the bodies are unknown", async () => {
   const generic = java("Port.java", ["package app;", "", "public interface Port<T> {", "  void send(T value);", "}"]);
   const sender = java("Sender.java", ["package app;", "", "public class Sender implements Port<Text> {", "  public void send(Text value) {}", "}"]);
   const port = java("Port.java", ["package app;", "", "public interface Port {", "  void send(Text text);", "}"]);
   const listed = java("Listed.java", ["package app;", "", "public class Listed extends java.util.ArrayList<String> implements Port {", "  public void send(Text text) {}", "}"]);
 
-  assert.deepEqual(await targetsOf([sender], generic), { kind: "unknown", reason: "dispatch not proven" });
+  assert.deepEqual(await targetsOf([sender], generic), { kind: "bodies", bodies: [body(sender, 4)] });
+  const inherited = java("Base.java", ["package app;", "", "public class Base {", "  public void send(Text value) {}", "}"]);
+  const late = java("Sender.java", ["package app;", "", "public class Sender extends Base implements Port<Text> {}"]);
+  assert.deepEqual(await targetsOf([inherited, late], generic), { kind: "bodies", bodies: [body(inherited, 4)] }, "the class that states the argument is below the one that declares the body");
   const relay = java("Sender.java", ["package app;", "", "public class Sender<U> implements Port<String> {", "  public void send(U value) {}", "}"]);
   assert.deepEqual(await targetsOf([relay], generic), { kind: "unknown", reason: "dispatch not proven" });
   assert.deepEqual(await targetsOf([listed], port), { kind: "unknown", reason: "dispatch not proven" });
