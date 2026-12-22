@@ -165,13 +165,13 @@ test("an interface a declared generator emits and the sources do not hold leaves
   assert.deepEqual(await select({ ...typed, content: typed.content.replace("implements Api", "implements org.springframework.context.ApplicationListener<Object>") }, "save"), { kind: "unproven" });
 });
 
-test("a call at an unsupported arity, an uncertain varargs call, inaccessible private members and Object methods remain unproven", async () => {
+test("a call no other declaration can take binds a variable-arity member, while an unsupported arity, an inaccessible private member and an Object method remain unproven", async () => {
   const varargs = java("Store.java", ["package app;", "", "public interface Store {", "  void save(String... value);", "  Store find();", "}"]);
   const hidden = java("Plain.java", ["package app;", "", "class Plain {", "  private void save(String value) {}", "}"]);
   const named = java("Plain.java", ["package app;", "", "class Plain {", "  public String toString() { return \"\"; }", "}"]);
 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(\"x\", \"y\")")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), { kind: "unproven", candidates: [place(varargs, 4)] });
+  assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), method(varargs, 4));
   assert.deepEqual(await methodAt([hidden, use("plain.save(\"x\")", [], "Plain plain")]), { kind: "unproven" });
   assert.deepEqual(await methodAt([named, use("plain.toString()", [], "Plain plain")], "toString"), { kind: "unproven" });
 });
@@ -391,43 +391,6 @@ test("given derived facts, a second reader over the same sources answers the sam
   assert.equal(parsed, afterFirst);
 });
 
-test("given derived facts, an edit of one file derives the receiver bindings of that file only, and the answers equal a read without facts", async () => {
-  const kept = new Map<string, string>();
-  const derivedFiles: string[] = [];
-  const facts: DerivedFacts = {
-    ofFile(slot, file, derive) {
-      const key = JSON.stringify([slot, file.path, file.content]);
-      if (!kept.has(key)) {
-        derivedFiles.push(file.path);
-        kept.set(key, JSON.stringify(derive()));
-      }
-      return JSON.parse(kept.get(key)!);
-    },
-    async ofInputs(_slot, _inputs, derive) {
-      return JSON.parse(JSON.stringify(await derive()));
-    },
-    ofReads: (_slot, _subject, _answerNow, derive) => derive(() => undefined),
-    fingerprint: (inputs) => JSON.stringify(inputs),
-    drain: () => ({ hits: 0, misses: 0, diskHits: 0, admitted: 0, admittedBytes: 0, evicted: 0, skipped: 0, factBytes: 0, retainedBytes: 0 }),
-  };
-  const caller = (path: string, body: string) => java(path, ["package app;", "", `class ${path.replace(".java", "")} {`, `  void run(Store store) { store.save("x"); ${body} }`, "}"]);
-  const siteIn = (source: SourceFile) => ({ file: source.path, line: 4, column: source.content.split("\n")[3]!.indexOf("store.save") + 1, member: "save" });
-  const first = caller("First.java", "");
-  const second = caller("Second.java", "");
-  const edited = caller("Second.java", "int kept = 1;");
-
-  const answersOf = (sources: readonly SourceFile[], held?: DerivedFacts) => createJavaNameBindings(createJavaParser, sources, undefined, held).receiverMethods([siteIn(sources[2]!), siteIn(sources[3]!)]);
-  const warm = await answersOf([STORE, JDBC, first, second], facts);
-  assert.deepEqual(derivedFiles.toSorted(), [first.path, second.path]);
-
-  derivedFiles.length = 0;
-  const again = await answersOf([STORE, JDBC, first, edited], facts);
-
-  assert.deepEqual(derivedFiles, [edited.path]);
-  assert.deepEqual(warm, [method(STORE, 4), method(STORE, 4)]);
-  assert.deepEqual(again, await answersOf([STORE, JDBC, first, edited]));
-});
-
 const OVERLOADED_PORT = java("Port.java", ["package app;", "public interface Port {", "  void save(String value);", "  void save(String value, int times);", "}"]);
 const OVERLOADING_IMPL = java("Impl.java", ["package app;", "public class Impl implements Port {", "  public void save(String value) {}", "  public void save(String value, int times) {}", "}"]);
 const GENERIC_BOX = java("Box.java", ["package app;", "public interface Box<T> {", "  void put(T value);", "}"]);
@@ -572,7 +535,7 @@ test("a call on a repository interface whose every outside parent is the Spring 
   assert.deepEqual(await repositoryCall("orders.save(order)", sources, "save"), { kind: "generated" });
   assert.deepEqual(await repositoryCall("orders.findByCode(text).get()", sources, "findByCode"), { kind: "generated" });
   const wildcard = orders(["import org.springframework.data.jpa.repository.*;"], "extends JpaRepository<Order, Long>", derived);
-  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "unproven", candidates: [place(wildcard[1]!, 4)], open: true });
+  assert.deepEqual(await repositoryCall("orders.findByCode(text)", wildcard, "findByCode"), { kind: "generated" });
 });
 
 test("a default method of a repository interface is a child, not a generated member", async () => {
@@ -640,6 +603,17 @@ test("the class body of an enum constant extends its enum, settled by its own fi
 
   assert.deepEqual(await createJavaNameBindings(createJavaParser, [unit]).declaredSupertypes!(sites), [placed, { kind: "unknown" }]);
   assert.deepEqual(await createJavaNameBindings(createJavaParser, [unit], KOTLIN([unit])).declaredSupertypes!(sites), [placed, { kind: "unknown" }]);
+});
+
+test("a supertype named by on-demand imports is qualified only by a platform package that offers it in every release, or by the one package that may", async () => {
+  const outsideNamed = async (imports: string) => {
+    const row = java("Row.java", ["package app;", imports, "interface Row extends Comparable<Row>, SequencedCollection<String> {}"]);
+    const [read] = await createJavaNameBindings(createJavaParser, [row]).declaredSupertypes!([{ file: row.path, line: 3, name: "Row" }]);
+    return read?.kind === "supertypes" ? read.supertypes.map((supertype) => (supertype.kind === "outside" ? supertype.qualifiedName ?? "outside" : supertype.kind)) : read?.kind;
+  };
+
+  assert.deepEqual(await outsideNamed("import java.util.*; import vendor.*;"), ["java.lang.Comparable", "outside"]);
+  assert.deepEqual(await outsideNamed("import java.util.*;"), ["java.lang.Comparable", "java.util.SequencedCollection"]);
 });
 
 /** `Repo` writes statements before `super(...)`, so its constructor body is unread; that body calls `task.run()`, and declares a local and an anonymous `Task`. */
@@ -885,9 +859,11 @@ test("a call on a concrete class of a closed hierarchy names the one concrete me
   const twice = plain("class Plain implements Mapper<String, Integer>", ["  public Integer convert(Integer source) { return 2; }"]);
   const defaulted = plain("class Plain implements Mapper<String, Integer>, Shaped");
   const abstracted = plain("abstract class Plain implements Mapper<String, Integer>");
+  const raw = plain("abstract class Plain implements Mapper");
 
   assert.deepEqual(await methodAt([mapper, concrete, call], "convert"), method(concrete, 4));
-  assert.deepEqual(await methodAt([mapper, abstracted, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(abstracted, 4)] });
+  assert.deepEqual(await methodAt([mapper, abstracted, call], "convert"), method(abstracted, 4));
+  assert.deepEqual(await methodAt([mapper, raw, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(raw, 4)] });
   assert.deepEqual(await methodAt([mapper, shaped, defaulted, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(defaulted, 4), place(shaped, 4)] });
   assert.deepEqual(await methodAt([mapper, twice, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(twice, 4), place(twice, 5)] });
 });

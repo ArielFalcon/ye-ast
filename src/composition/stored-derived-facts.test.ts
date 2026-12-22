@@ -5,7 +5,8 @@ import { javaDeclarationIndex } from "../core/adapters/spring/java-declaration-i
 import { createJavaDataEffects } from "../core/adapters/spring/data-effects.adapter.ts";
 import { createJavaImportsReader } from "../core/adapters/spring/java-imports.adapter.ts";
 import { createJavaNameBindings } from "../core/adapters/spring/java-name-bindings.adapter.ts";
-import { createJavaReceiverMethods } from "../core/adapters/spring/java-receiver-methods.ts";
+import { withJavaSources } from "../core/adapters/spring/java-project.ts";
+import { createJavaReceiverMethods, receiverBindingsOf } from "../core/adapters/spring/java-receiver-methods.ts";
 import { createJavaRelations } from "../core/adapters/spring/java-relations.adapter.ts";
 import { createSpringRoutesExtractor } from "../core/adapters/spring/spring-routes.adapter.ts";
 import { createJavaMemberNames } from "../core/adapters/tree-sitter/java-member-names.adapter.ts";
@@ -93,15 +94,15 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-relations": [1, "44a95dcd724d82e01cf726296313a3daebdeb01f5dda377fb39806c7dd0b85c7"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
-  "java-receiver-sites": [11, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
+  "java-receiver-sites": [12, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
   "java-argument-counts": [1, "470a1bdbb5025f531531f3b6c7e47a35c2060b9f9e79b42e8c51156198208b84"],
   "java-import-statements": [1, "fe7cb1f88d1be1da7a34da4ce94417c360d8c286d8c4ae1a0b09b70e33907a7d"],
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],
   "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
-  "java-implemented-declarations": [2, "607b9daa5a8ed051ae4675e6d7f3cfde2ca8fe2ee5e09f396c9e9cba4e826288"],
+  "java-implemented-declarations": [3, "607b9daa5a8ed051ae4675e6d7f3cfde2ca8fe2ee5e09f396c9e9cba4e826288"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
-  "java-declared-supertypes": [1, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
+  "java-declared-supertypes": [2, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],
   "java-root-bindings": [1, "2c10462e845e2c3348bccdf8c552f52edd4625b9c6f3410dd699f93952d90813"],
   "java-declared-types": [1, "ca83ebbb6ddfc18a3e70166b58a6fb5dee2b93f159d2289c6d7b48af2deb8142"],
@@ -144,7 +145,7 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   await origins.rootOrigins([{ file: PARAMETER.path, line: 2, column: 3, kind: "calls", name: "redact" }, { file: DYNAMIC.path, line: 3, column: 3, kind: "calls", name: "helper" }]);
   await origins.replacedRoots();
   await createModuleDependenciesReader().extract([IMPORTER, LATER], { facts });
-  await createJavaReceiverMethods(createJavaParser, [JAVA_FILE], [JAVA_FILE.path], facts)([{ file: JAVA_FILE.path, line: 2, column: 36, member: "go" }]);
+  withJavaSources(await createJavaParser(), (parse) => receiverBindingsOf(parse([JAVA_FILE]).files[0]!, JAVA_FILE, facts));
   javaDeclarationIndex(facts, await createJavaParser(), [JAVA_FILE, JAVA_SPACED], { generatesInterfaces: false, unreadJvm: false });
   await createJavaDataEffects(await createJavaParser()).placed([JAVA_FIELDS], { facts });
   const holds = createJavaTreeHolds();

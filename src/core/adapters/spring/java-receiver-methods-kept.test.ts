@@ -206,13 +206,3 @@ test("a read of sites in a file the sources do not hold answers unknown and keep
   assert.deepEqual(answers.map(({ kind }) => kind), ["unproven", "unknown"]);
   assert.deepEqual(turn(facts), { hits: 0, misses: 1 });
 });
-
-test("one derivation reads the receiver bindings of a file once, however many expressions of it are typed", async () => {
-  const chain = java("Chain", ["package app;", "", "class Chain {", "  Chain next() { return this; }", "  void run(Chain chain) { chain.next().next().next().next(); }", "}"]);
-  const remembering = rememberingFacts();
-  const reads: string[] = [];
-  const facts: ReturnType<typeof rememberingFacts> = { ...remembering, ofFile: (slot, file, derive) => (reads.push(`${slot} ${file.path}`), remembering.ofFile(slot, file, derive)) };
-  const [answer] = await readKept(facts, [chain], [PLACE(chain, "next")]);
-  assert.equal(answer?.kind, "method");
-  assert.deepEqual(reads.filter((read) => read.startsWith("java-receiver-bindings ")), [`java-receiver-bindings ${chain.path}`]);
-});

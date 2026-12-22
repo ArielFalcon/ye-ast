@@ -154,8 +154,8 @@ import type { JavaFile, JavaProject, MethodDecl } from "./java-symbols.ts";
 
 export type OverloadPhase = 1 | 2 | 3;
 export type OverloadSelection =
-  /** Every declaration of the one signature the arguments select, in the order given. */
-  | { kind: "selected"; methods: readonly MethodDecl[]; phase: OverloadPhase }
+  /** Every declaration of the one signature the arguments select, in the order given; `phase` is absent for the only signature given, whose applicability the arguments do not prove. */
+  | { kind: "selected"; methods: readonly MethodDecl[]; phase?: OverloadPhase }
   /** The declarations not proven inapplicable, in the order given; never empty. */
   | { kind: "candidates"; methods: readonly MethodDecl[] }
   /** Every declaration is proven inapplicable in every phase. */
@@ -238,7 +238,8 @@ with `bound: true`, otherwise `type-variable`; `var` is `declaration-untyped`; a
 enclosingType, node, true)` answers `repository` for is that repository type; one it answers `platform` or `library`
 for is a library type, `declared-jdk` when the file's signatures hold it and `named` otherwise; a name the strict
 reading leaves unresolved is read through `importedTypeSources` under ADR-0064 as `libraryClassOf` and
-`singleImportedType` read it today (`java-library-calls.ts:69`, `:215`); anything else is `type-unresolved`. Type
+`singleImportedType` read it today (`java-library-calls.ts:69`, `:215`); a simple name none of these settles is the
+platform type `JavaProject.typeIdentity` answers for it (below); anything else is `type-unresolved`. Type
 arguments: one argument per declared type parameter, each a `writtenType`; a `? super X` or a bare `?` is
 `undefined`; a count that differs from the declaration's type parameters gives no `args`. A wildcard `? extends X`
 reads as `X` only when the type parameter it instantiates declares no bound: for a repository type, its
@@ -246,6 +247,20 @@ reads as `X` only when the type parameter it instantiates declares no bound: for
 `LibraryType.typeParameters` at that position is only its name (`typeParameterName`,
 `src/core/adapters/spring/java-library-type-text.ts:24`). Otherwise it is `undefined`: the capture of the wildcard is
 then below the declared bound too (JLS 5.1.10), a type the sources do not write.
+
+A simple name the declared signatures do not settle. `java.lang` is one of the compilation unit's on-demand imports
+(JLS 7.3), and a name two on-demand imports offer does not compile where it is used (JLS 6.4.1, 7.5.2). So a name that no
+type variable, member type, single import, compilation-unit type, package type or repository on-demand import binds, and
+that `java.lang` or a listed platform package the file imports offers, is that package's, whatever unread packages the
+file also imports (ADR-0070 decisions 1 and 2). The names are `PLATFORM_TYPE_NAMES` (`java-platform-type-names.ts`: Java
+SE 8, 11, 17, 21 and 25). What stays `type-unresolved`:
+
+| Case | Why |
+|---|---|
+| A name some release from 8 to 25 does not declare (`Record`, `Module`, `SequencedMap`), beside an unread on-demand import | On a release without it, the unread package offers it |
+| A name two imported packages of the declared JDK hold (`java.awt.List`, `java.util.List`) | The use does not compile against that JDK, so neither is chosen |
+| A name below a supertype outside the repository, in a file without declared signatures | The supertype may declare a member type of the name; ADR-0064 assumes it does not only for a name the declared JDK holds or a single-type import binds |
+| A name beside a static on-demand import of a type the repository does not declare | ADR-0070 decision 2 keeps the identity open |
 
 Variable rules (`variableType`), by the declaration node `variableInScope` answers:
 
@@ -437,6 +452,8 @@ if exactly one group g is identical -> return selected(g, 1)      // see "Soundn
 
 for phase in 1, 2, 3:
   yes = groups applicable yes;  maybe = groups applicable undecided
+  if maybe is not empty and there is one group, which no unwritten constructor may stand beside
+                        -> return selected(that group)            // see "Soundness", row "Overloads, one signature"
   if maybe is not empty -> return candidates(groups not "no" in every phase)
   if yes is empty       -> continue
   if yes has one group  -> return selected(that group, phase)
@@ -479,6 +496,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | Overloads | A member is selected only in the first phase where one is certainly applicable and no other is possibly applicable, and only when certainly most specific | An argument whose type is not proven, a generic parameter, an open hierarchy: all `undecided`, which keeps the candidates |
 | Overloads, substituted parameter | The members of a parameterized type take its arguments (JLS 4.5.2), which the clauses or the receiver write | A type variable of the call's scope as the argument, typed by its bound: marked `bound` and undecided |
 | Overloads, identity | A group whose parameter types are the arguments' own types is applicable in phase 1. Any other group applicable in phase 1 takes each argument by subtyping or primitive widening from that same type, so the identical group's parameters are below its parameters at every position and it is the most specific (JLS 15.12.2.5); two groups cannot both be identical, since they would state one signature | An argument whose static type is below the type the owner answers: only a wildcard capture under a declared bound, which `writtenType` answers `undefined` for. A type variable's bound (`bound: true`) is safe: the variable's supertypes are its bound's |
+| Overloads, one signature | Nothing is chosen between: the call compiles, so it names a declaration, and the candidates hold one signature (ADR-0134 decision 8: a call selected before the phases is selected the same way). It is no elimination: with two signatures an undecided one keeps both | A declaration the candidates leave out. A written constructor of a record may stand beside its canonical one, and that of a class with a constructor-generating annotation (`mayGenerateConstructors`) beside a generated one, so such a call keeps its candidates; the data-effect reading, whose interface inherits operations it does not list, takes the answer only for a name the vocabulary does not hold |
 
 ### Kept reads (ADR-0116 to ADR-0120)
 

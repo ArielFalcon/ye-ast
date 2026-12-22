@@ -344,7 +344,7 @@ class Service { void run(Orders orders, Order order) { orders.save(order); order
   assert.deepEqual(await placedEffects("src/Elsewhere.java", body("import org.springframework.data.repository.query.*;")), []);
 });
 
-test("repository effects require a proven overload and preserve uncertainty from open or wildcard imports", async () => {
+test("repository effects require a proven overload, which an open hierarchy or an unproven argument withholds and an unread on-demand import does not", async () => {
   const body = (members: string, call: string, imports = "") => `package shop;
 ${imports}
 class Order { String code() { return null; } }
@@ -359,7 +359,8 @@ class Service { void run(Orders orders, Order order, String text, java.lang.Stri
   const overloads = `${single}\n java.util.Optional<Order> findByCode(Long code);`;
   assert.deepEqual(await placedEffects("src/Typed.java", body(overloads, "orders.findByCode(order.code())")), [["findByCode", "read", ORDER_TARGET]]);
   assert.deepEqual(await placedEffects("src/Unsettled.java", body(overloads, "orders.findByCode(unknown())")), []);
-  assert.deepEqual(await placedEffects("src/Wildcard.java", body(overloads, "orders.findByCode(text)", "import org.springframework.data.domain.*;")), []);
+  assert.deepEqual(await placedEffects("src/Redeclared.java", body(" Order save(Order order);", "orders.save(unknown())")), []);
+  assert.deepEqual(await placedEffects("src/Wildcard.java", body(overloads, "orders.findByCode(text)", "import org.springframework.data.domain.*;")), [["findByCode", "read", ORDER_TARGET]]);
   assert.deepEqual(await placedEffects("src/Qualified.java", body(overloads.replace("findByCode(String", "findByCode(java.lang.String"), "orders.findByCode(qualified)", "import org.springframework.data.domain.*;")), [["findByCode", "read", ORDER_TARGET]]);
   assert.deepEqual(await placedEffects("src/Hidden.java", body(overloads, "orders.findByCode(qualified)", "import org.springframework.data.domain.*;\nclass String {}")), []);
 });

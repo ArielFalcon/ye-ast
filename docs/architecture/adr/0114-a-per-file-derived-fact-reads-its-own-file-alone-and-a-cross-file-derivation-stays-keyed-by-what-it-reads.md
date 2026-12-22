@@ -61,8 +61,8 @@ change an answer the key calls unchanged; no audit of every reader of the projec
    takes that file's syntax tree and no other input. A derivation that reads the project, the listing or another file is
    kept by every input it reads, as before.
 2. The receiver bindings of a Java file (`receiverBindingsOf`, slot `java-receiver-bindings`) are such a fact. The
-   `receiver-methods` and `receiverFits` readers read them through it; `call-site-owner` reads the same helper without
-   facts, so the derivation has one owner.
+   `receiverFits` reader reads them through it, so the derivation has one owner. `receiver-methods` and
+   `call-site-owner` read none: the typed expression reading types their receivers (ADR-0132).
 3. `provesBinding` answers once per project and inputs: a second call over the same project, the same files, the same
    unread sources and the same `unreadJvm` returns the first answer without reading a tree; any other input is read
    again.
