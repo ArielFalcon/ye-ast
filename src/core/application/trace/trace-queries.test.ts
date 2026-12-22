@@ -1194,33 +1194,22 @@ test("a call on a structural parameter the type checker binds proves the depende
   assert.deepEqual(valueOf(fact).steps.map((step) => step.symbol), ["run"]);
 });
 
-test("a cut call runs what the type checker proves its receiver can bring: library code when it is no declaration, the one body when it is one, and it stays a cut when it may be several", async () => {
+test("a cut call runs the library code the type checker proves, and stays a cut whatever declarations of the repository it may run", async () => {
   const cut = resolvedOnParameter({ kind: "annotated", type: "Repo", line: 8, column: 20 });
   const save = { file: B, line: 3, name: "save" };
   const runs = async (target: TypeTarget) => factOf({ ...cut, typed: typedAt("save", target) });
 
   const library = await runs({ kind: "external", module: "kit", name: "save", runs: { candidates: [], outside: { module: "kit" } } });
   const implemented = await runs({ kind: "external", module: "kit", name: "save", runs: { candidates: [save] } });
-  const one = await runs({ ...REPO_SAVE_TYPE, runs: { candidates: [save], step: save } });
+  const one = await runs({ ...REPO_SAVE_TYPE, runs: { candidates: [save] } });
   const several = await runs({ ...REPO_SAVE_TYPE, runs: { candidates: [save, { file: A, line: 24, name: "save" }] } });
   const unresolved: Options = { ...cut, edges: cut.edges!.slice(0, -1), unresolved: [...cut.unresolved!, { from: "run", name: "store.save", kind: "calls", file: A, line: 9, column: 4 }] };
   const unresolvedImplemented = await factOf({ ...unresolved, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { candidates: [save] } }) });
   const replaced = await factOf({ ...unresolved, replaced: { ...written(), packages: new Set(["kit"]) }, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { candidates: [], outside: { module: "kit" } } }) });
 
   assert.deepEqual([cutsOf(library), valueOf(library).steps.map(({ symbol, external }) => [symbol, external])], [[], [["run", [{ kind: "import", module: "kit", names: ["save"] }]]]]);
-  assert.deepEqual([cutsOf(one), valueOf(one).steps.map(({ symbol, file, at }) => [symbol, file, at])], [[], [["run", A, undefined], ["save", B, { line: 9, column: 5 }]]]);
-  for (const fact of [implemented, unresolvedImplemented, several]) assert.equal(cutsOf(fact).length, 1);
+  for (const fact of [implemented, unresolvedImplemented, one, several]) assert.equal(cutsOf(fact).length, 1);
   assert.equal(cutsOf(replaced).length, 1);
-});
-
-test("the one body the type checker proves a call runs owes no dispatch, though a type below its owner overrides it", async () => {
-  const cut = resolvedOnParameter({ kind: "annotated", type: "Repo", line: 8, column: 20 });
-  const edges: FakeEdge[] = [...cut.edges!, { from: "Twin", to: "Repo", kind: "extends" }];
-  const callables = { [B]: [{ name: "save", start: 3, nameLine: 3, body: true, overridable: true }] };
-  const fact = await factOf({ ...cut, edges, callables, sources: [{ path: A, content: "" }, { path: B, content: "" }], typed: typedAt("save", { ...REPO_SAVE_TYPE, runs: { candidates: [], step: { file: B, line: 3, name: "save" } } }) });
-
-  assert.deepEqual(cutsOf(fact), []);
-  assert.deepEqual(valueOf(fact).steps.map((step) => step.symbol), ["run", "save"]);
 });
 
 test("a call of a property that holds a library's value is a step at the property stating the library code it runs, and one the checker does not bound stays unknown", async () => {

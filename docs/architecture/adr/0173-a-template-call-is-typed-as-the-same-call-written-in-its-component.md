@@ -33,8 +33,7 @@ the reader gave the spelling of the callee, and a spelling does not say whether 
    A callee whose own text does not parse back to the one expression it states is left untyped alone.
    Angular's type-check block is not rebuilt: a `template-local` call stays unknown.
 3. The bindings stand at the call's place in the template, and the page plan is settled by `runs` (ADR-0172 decision 8):
-   the one declaration is a step `via: "template"`, library code an external call of the page, listed once per spelling.
-   Anything else is a `page-unplanned` cut, with the sub-reason `template-local` where that is the cause.
+   library code is an external call of the page, listed once per spelling. Anything else is a `page-unplanned` cut, with the sub-reason `template-local` where that is the cause.
 4. A call of an own method is the member's step, as before. A call of a field asks for the value the field holds, and is a
    cut when nothing proves it. A field that holds a library's value made of a function of the repository is a step where
    that function runs (ADR-0171 decision 5).

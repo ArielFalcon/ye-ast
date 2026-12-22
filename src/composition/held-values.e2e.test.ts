@@ -10,13 +10,14 @@ const KIT = `export declare const BRAND: unique symbol;
 export interface Cell<T> { (): T; readonly [BRAND]: T }
 export declare function cell<T>(value: T): Cell<T>;
 export declare function derived<T>(read: () => T): Cell<T>;
+export declare class Token<T> { constructor(name: string); private held: T }
 export declare function debounce(run: () => void): () => void;
 export interface Request<T> { value(): T; reload(): void; readonly [BRAND]: T }
 export declare function request<T>(read: () => T): Request<T>;
 export declare class Control { constructor(value: string, rules?: ((value: string) => boolean)[]); reset(): void }
 export declare const required: (value: string) => boolean;
 export declare class Client { get(path: string): string }
-export declare function inject<T>(token: new () => T): T;
+export declare function inject<T>(token: (new () => T) | Token<T>): T;
 `;
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", dependencies: { kit: "1.0.0" } }),
@@ -100,6 +101,45 @@ const FILES: Record<string, string> = {
     "export function note(target: any): void { target.last = one; }",
     "export function count(): number { const count = Number(one()); return count; }",
     "export function recount(): number { return count(); }",
+    "",
+  ].join("\n"),
+  "src/stands.ts": [
+    "import { cell, derived, inject, Token, type Cell } from 'kit';",
+    "import { one, two } from './lib';",
+    "export class Quiet {",
+    "  warn(): void { one(); }",
+    "}",
+    "export const LOG = new Token<Quiet>('log');",
+    "export function logWarn(): void { inject(LOG).warn(); }",
+    "export class Task {",
+    "  private brand = 1;",
+    "  run(): void { one(); }",
+    "}",
+    "export function Loud<B extends new (...args: any[]) => object>(Above: B) {",
+    "  return class extends Above {",
+    "    run(): void { two(); }",
+    "  };",
+    "}",
+    "export const LoudTask = Loud(Task);",
+    "export function start(task: Task): void { task.run(); }",
+    ...(["List", "Given", "Fixed", "Made"] as const).flatMap((name) => [
+      `export class ${name} {`,
+      `  readonly total${name}: Cell<number> = ${name === "Made" ? "derived(() => one())" : "cell(1)"};`,
+      `  read${name}(): number { return this.total${name}(); }`,
+      "}",
+    ]),
+    "export class BelowList extends List {",
+    "  override readonly totalList = derived(() => two());",
+    "}",
+    "export class BelowGiven extends Given {",
+    "  constructor(override readonly totalGiven: Cell<number>) { super(); }",
+    "}",
+    "export class BelowFixed extends Fixed {",
+    "  override get totalFixed(): Cell<number> { return cell(two()); }",
+    "}",
+    "export class BelowMade extends Made {",
+    "  override readonly totalMade = derived(() => two());",
+    "}",
     "",
   ].join("\n"),
   "shelf/Shelf.java": [
@@ -247,6 +287,11 @@ test("a read of an accessor runs its body, whatever its reader does with the val
 
 test("a function is not the constant of its name that it holds", async () => {
   assert.deepEqual(await traced("src/getters.ts", "recount", askPlain), ["count", "count > one"]);
+});
+
+test("the type checker states no step: a call whose receiver a token, a mixin or a parameter may give is a cut", async () => {
+  assert.deepEqual(await traced("src/stands.ts", "logWarn"), ["CUT receiver-unproven src/stands.ts:7 inject().warn"]);
+  assert.deepEqual((await traced("src/stands.ts", "start")).map((line) => line.split(" ").slice(0, 2).join(" ")), ["CUT receiver-unproven"]);
 });
 
 test("a call of a member also runs what its factory or its expression returned, which the declaration does not show", async () => {

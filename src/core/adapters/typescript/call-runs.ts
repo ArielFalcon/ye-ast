@@ -43,12 +43,10 @@ export interface SuppliedMembers {
   readUntyped(place: MemberPlace): void;
 }
 
-/** What running a call runs, where a proof states it, and what else it may run. */
+/** The library code running a call runs, where a proof states it, and what else it may run. */
 export interface CallRuns {
-  /** The declarations of the repository a value of the receiver's type can bring, as far as the sources show them: what an open call may run, never a proof. */
+  /** The declarations of the repository a value of the receiver's type can bring, as far as the sources show them: what an open call may run. */
   candidates: readonly MemberPlace[];
-  /** The declaration with a body that the receiver's own type states, when nothing else supplies or writes the member. */
-  step?: MemberPlace;
   /** The library declaration that runs, when the library itself holds the code and the repository supplies none. */
   outside?: ts.Declaration;
   /** The declarations of the repository a value a call runs is read through, the one the call names first, the one that has the library make it last. */
@@ -210,17 +208,13 @@ export interface CallRunsProgram {
 }
 
 /**
- * Reads, in one program, what each call runs. A step and a library's code are each stated on what proves them, never on
- * the absence of another candidate:
+ * Reads, in one program, the library code each call runs, stated on what proves it, never on the absence of another
+ * candidate: the member is declared as code (`isCode`), only that library can make a value of the type (`isBranded`), or
+ * the value called is one the library makes (`madeOutside`), while the repository supplies none.
  *
- * - a step at the one declaration with a body that the receiver's own type (a class or a literal of the repository) states
- *   for the member, when no other value can have that type (`isOnlyMadeBy`) and nothing the sources show supplies that
- *   member to one or writes it;
- * - a library's code when the member is declared as code (`isCode`), when only that library can make a value of the type
- *   (`isBranded`), or when the value called is one the library makes (`madeOutside`), while the repository supplies none.
- *
- * Everything else is open, with the declarations it may run as candidates. A supplier is left out of them only where its
- * type lacks a member the receiver's requires, which no mode of the language assigns.
+ * Everything else is open, with the declarations it may run as candidates: a type states what a value has, never which
+ * declaration of the repository it runs. A supplier is left out of them only where its type lacks a member the receiver's
+ * requires, which no mode of the language assigns.
  */
 export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallRunsProgram, supplied: SuppliedMembers): (call: ts.CallExpression) => CallRuns | undefined {
   const outside = (declaration: ts.Declaration): boolean => isOutside(declaration.getSourceFile());
@@ -243,9 +237,9 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     return value.symbol === symbol || [...value.getConstructSignatures().map((signature) => signature.getReturnType()), ...(prototype === undefined ? [] : [checker.getTypeOfSymbol(prototype)])].some((made) => made.symbol === symbol);
   };
   /** The members of a type that only what declares them can give a value: private ones of a class, and those under a symbol a package declares. */
-  const brandsOf = (type: ts.Type, declared: (declaration: ts.Declaration) => boolean): readonly string[] =>
+  const brandsOf = (type: ts.Type): readonly string[] =>
     checker.getPropertiesOfType(type).filter((property) => (property.flags & ts.SymbolFlags.Optional) === 0 && (property.declarations ?? []).some((declaration) => {
-      if (!declared(declaration)) return false;
+      if (!outside(declaration)) return false;
       const name = ts.getNameOfDeclaration(declaration);
       if ((ts.getCombinedModifierFlags(declaration) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) !== 0 || (name !== undefined && ts.isPrivateIdentifier(name))) return true;
       if (name === undefined || !ts.isComputedPropertyName(name)) return false;
@@ -253,7 +247,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
       return (key.flags & ts.TypeFlags.UniqueESSymbol) !== 0 && key.symbol.declarations?.every((declared) => outside(declared) && !isLanguage(declared.getSourceFile())) === true;
     })).map(memberKey);
   const isBuilt = (type: ts.Type): boolean => constituentsOf(type).every(({ symbol }) => symbol?.declarations?.every(outside) === true && isConstructed(symbol));
-  const isBranded = (type: ts.Type): boolean => constituentsOf(type).every((each) => brandsOf(each, outside).length > 0);
+  const isBranded = (type: ts.Type): boolean => constituentsOf(type).every((each) => brandsOf(each).length > 0);
   /** Whether a library states a type of its own at `node`; a bare type parameter is what it was given, which it hands back. */
   const isOwnType = (node: ts.TypeNode | undefined): boolean => {
     if (node === undefined) return false;
@@ -378,27 +372,6 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     return given !== undefined && isOwnType(given.type);
   };
 
-  /** Whether a type is the one that declares `holder`'s members: the class or literal itself, one below it, or one a library joins it with. */
-  const declares = (type: ts.Type, holder: ts.Node, seen: ReadonlySet<ts.Type> = new Set()): boolean =>
-    !seen.has(type) && (type.isUnion() ? type.types.every((each) => declares(each, holder, seen)) : type.isIntersection() ? type.types.some((each) => declares(each, holder, seen))
-      : type.symbol?.declarations?.includes(holder as ts.Declaration) === true || (type.isClassOrInterface() || ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0 ? checker.getBaseTypes((type as ts.TypeReference).target ?? type) : []).some((above) => declares(above, holder, new Set([...seen, type]))));
-
-  /**
-   * Whether no value but one of its own class or literal can be at `expression`, though a type admits any value of its
-   * shape: the type has a private member, the expression is `this`, or it reads what constructs the value or writes it out.
-   */
-  const isOnlyMadeBy = (expression: ts.Expression, type: ts.Type, seen: ReadonlySet<ts.Node> = new Set()): boolean => {
-    const value = unwrapped(expression);
-    if (value.kind === ts.SyntaxKind.ThisKeyword || ts.isObjectLiteralExpression(value) || ts.isNewExpression(value) || constituentsOf(type).every((each) => brandsOf(each, () => true).length > 0)) return true;
-    /** A library's call hands back, joined with its own members or not, what it was given. */
-    if (ts.isCallExpression(value)) return checker.getResolvedSignature(value)?.declaration !== undefined && outside(checker.getResolvedSignature(value)!.declaration!) && value.arguments.some((given) => isOnlyMadeBy(given, checker.getTypeAtLocation(given), seen));
-    const [declaration, ...others] = symbolAt(ts.isPropertyAccessExpression(value) ? value.name : value)?.declarations ?? [];
-    if (declaration === undefined || others.length > 0 || seen.has(declaration)) return false;
-    const isFixed = ts.isVariableDeclaration(declaration) ? (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 : (ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration)) && !isWritten(checker.getTypeAtLocation(declaration.parent), (declaration.name as ts.Identifier).text);
-    const initializer = isFixed ? (declaration as ts.VariableDeclaration | ts.PropertyDeclaration | ts.PropertyAssignment).initializer : undefined;
-    return initializer !== undefined && isOnlyMadeBy(initializer, checker.getTypeAtLocation(initializer), new Set([...seen, declaration]));
-  };
-
   const read = (call: ts.CallExpression): CallRuns | undefined => {
     const callee = unwrapped(call.expression);
     const signature = checker.getResolvedSignature(call)?.declaration;
@@ -409,7 +382,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (callsOutside && !unbounded(value) && !ts.isCallExpression(callee)) {
       const shape = shapeOf(checker, value);
       const isUnique = isBranded(value);
-      const filled = isUnique && constituentsOf(value).flatMap((each) => brandsOf(each, outside)).some((brand) => supplied.named(brand).some((supplier) => shape === undefined || fits(supplier.shape, shape)));
+      const filled = isUnique && constituentsOf(value).flatMap((each) => brandsOf(each)).some((brand) => supplied.named(brand).some((supplier) => shape === undefined || fits(supplier.shape, shape)));
       const through = filled ? undefined : madeOutside(callee);
       /** A type any function fits is the library's where a declaration of the repository is read to the call that makes it. */
       if (through !== undefined && (isUnique || through.length > 0)) return { candidates: [], outside: chosen, ...(through.length === 0 ? {} : { through }) };
@@ -424,7 +397,6 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const isOwn = (place: MemberPlace): boolean => named.some((declaration) => placeKey(placeOfDeclaration(declaration, fileOf)) === placeKey(place));
     const suppliers = (held.flags & PRIMITIVE) !== 0 ? [] : supplied.named(callee.name.text).filter((supplier) => supplier.data !== true && (supplier.written === true ? supplier.shape === undefined || mayBeOne(supplier.shape, shape) : isOwn(supplier.place) || fits(supplier.shape, shape)));
     const candidates = [...new Map(suppliers.map(({ place }) => [placeKey(place)!, place])).values()];
-    const isRewritten = supplied.rewritten(shape) || suppliers.some(({ written }) => written === true);
     const made = (held.flags & PRIMITIVE) !== 0 || candidates.length > 0 ? undefined : madeOutside(callee.expression);
     const handed = made?.some(({ hands }) => hands === true) === true ? { through: made, ofReceiver: true as const } : {};
     if (named.every(outside)) {
@@ -432,10 +404,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
       return isProven ? { candidates, outside: named[0]!, ...handed } : { candidates };
     }
     if (callsOutside && candidates.length === 0 && named.every((declaration) => isData(checker, checker.getTypeAtLocation(declaration)))) return isBranded(receiver) || made !== undefined ? { candidates, outside: chosen, ...handed } : { candidates };
-    const [body, ...others] = named.filter((declaration) => ts.isPropertyAssignment(declaration) || ts.isShorthandPropertyAssignment(declaration) || holdsValue(declaration));
-    const place = body === undefined || others.length > 0 || named.some((declaration) => declaration.parent !== body.parent) ? undefined : placeOfDeclaration(body, fileOf);
-    const isOnly = place !== undefined && !isRewritten && candidates.every((candidate) => placeKey(candidate) === placeKey(place)) && (isBranded(receiver) || (declares(receiver, body!.parent) && isOnlyMadeBy(callee.expression, receiver)));
-    return isOnly ? { candidates, step: place } : { candidates };
+    return { candidates };
   };
   return (call) => {
     const runs = read(call);
