@@ -41,6 +41,12 @@ export const EDGE_POLICY = {
    */
   constantReferences: { from: [...CODE_KINDS, ...FIELD_KINDS], to: ["constant"] },
   /**
+   * A place that names a type of a nominal language as the qualifier of a member (`X.m()`, `X.VALUE.name()`): from the
+   * innermost declaration that writes it, code, a field's initializer or a type, to the type. It joins a type that is a
+   * seed or is reached whole; one entered through a member keeps `ownerThroughMember` (ADR-0170).
+   */
+  qualifiedUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: TYPE_KINDS },
+  /**
    * Relations ye-ast reads from Angular sources (RFC-0007 rows A2 and A4): a class injects another, or uses it in its
    * template or as a host directive. The source depends on the target, as with a reference. They are read, not guessed,
    * so each is as certain as a resolved edge.

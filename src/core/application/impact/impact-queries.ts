@@ -68,6 +68,7 @@ import { createConstructions, statedConstructors, type Construction, type Constr
 import { createGraphNavigation } from "../navigation/graph-navigation.ts";
 import { edgeKey, followsUnproven, type EdgeTargets, type FollowedEdge, type UnprovenCallInto } from "../navigation/edge-targets.ts";
 import type { AttributedCall, ReverseCalls, SettledReference } from "../navigation/reverse-calls.ts";
+import { createQualifiedUses, namesByQualifier, type QualifiedUses } from "../navigation/qualified-uses.ts";
 import { createWrittenUses, type HeldUse, type WrittenUses } from "../navigation/written-uses.ts";
 import { compactSpelling } from "../../domain/shared/call-place.ts";
 import type { ContractRoutes } from "../../ports/contract-routes.port.ts";
@@ -721,10 +722,11 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
   if (reverse !== undefined) await readCallersOf(syntax, reverse, read, targets, input.signal);
   const origins = input.reading.origins();
   const written = targets === undefined || origins === undefined ? undefined : createWrittenUses({ store, sources: headTree.sources, tokensOf: (file) => input.reading.tokensOf(file), syntaxOf: input.reading.syntaxOf, origins, importedDeclarations: targets.importedDeclarations, modules: input.modules });
+  const qualified = origins === undefined ? undefined : createQualifiedUses({ store, declarations: input.reading.declarations, sources: headTree.sources, origins });
   const { syntaxOf } = input.reading;
   const constructions = targets?.bindings === undefined || reverse === undefined || reconciled === undefined || origins === undefined || syntaxOf === undefined ? undefined
     : createConstructions({ store, navigation: createGraphNavigation(store, () => false), targets, bindings: targets.bindings, reverse, origins, constructs: statedConstructors(syntaxOf), ownedIn: reconciled.ownedIn });
-  const { inbound, walk, attributed, unsettled, references, unproven, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, reverse, originCalls, contradictions, syntax, written, origins?.receiverFits, constructions);
+  const { inbound, walk, attributed, unsettled, references, unproven, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, reverse, originCalls, contradictions, syntax, written, origins?.receiverFits, constructions, qualified);
 
   const walked = walk.reached.flatMap(({ symbol }) => indexedDeclaration(symbol) ?? []).filter(({ kind }) => !isFileDependent(kind));
   const reachedIds = new Set(walked.map((symbol) => symbol.id));
@@ -873,7 +875,7 @@ async function readCallersOf(syntax: SyntaxReading, reverse: ReverseCalls, membe
  * symbol depends on, the walk runs again, because a bound it frees, or an edge it moves, can read edges no earlier walk
  * read. `attributed` holds the unbound written calls attributed to a symbol it reached.
  */
-async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"], constructions?: Constructions): Promise<WalkedInside> {
+async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"], constructions?: Constructions, qualified?: QualifiedUses): Promise<WalkedInside> {
   const attributed: AttributedCall[] = [];
   const unproven: UnprovenCallInto[] = [];
   const unsettled: Omit<HeldUse, "from">[] = [];
@@ -890,6 +892,8 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
   const into = new Map<GraphNodeId, Map<string, FollowedEdge>>();
   const checked = new Set<string>();
   const probed = new Set<GraphNodeId>();
+  /** The types whose qualified uses were read: those reached whole, never one only a member entered (ADR-0170). */
+  const named = new Set<GraphNodeId>();
   const disjoint = new Set<string>();
   const fitAsked = new Set<string>();
   /** The record an edge would be when the source of its place proves it writes no call (ADR-0041 U6). */
@@ -974,7 +978,8 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
     const moved = placed || members.length > 0;
     const fresh = inbound.followed().filter(({ edge }) => !checked.has(edgeKey(edge)));
     const reached = [...seeds, ...walk.reached.flatMap(({ symbol }) => indexedDeclaration(symbol) ?? [])].filter((symbol) => !probed.has(symbol.id));
-    if (fresh.length === 0 && reached.length === 0 && !moved && !fitted) return done(inbound, walk);
+    const whole = qualified === undefined ? [] : [...seeds, ...walk.reached.flatMap(({ symbol }) => indexedDeclaration(symbol) ?? [])].filter((symbol) => namesByQualifier(symbol) && !named.has(symbol.id) && walk.wholeDeclarations.has(symbol.id));
+    if (fresh.length === 0 && reached.length === 0 && whole.length === 0 && !moved && !fitted) return done(inbound, walk);
     for (const { edge } of fresh) checked.add(edgeKey(edge));
     for (const symbol of reached) probed.add(symbol.id);
     let changed = moved || fitted;
@@ -1022,6 +1027,13 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
       for (const followed of recovered.edges) if (moveTo(followed.target, followed)) changed = true;
       attributed.push(...recovered.attributed);
       references.push(...recovered.settled);
+    }
+    if (qualified !== undefined && whole.length > 0) {
+      for (const { id } of whole) named.add(id);
+      const uses = await qualified.into(whole, signal);
+      for (const use of uses.held) writtenHeld.set(use.node.id, [...(writtenHeld.get(use.node.id) ?? []), use]);
+      unsettled.push(...uses.unsettled);
+      if (uses.held.length > 0) changed = true;
     }
     if (constructions !== undefined && reached.length > 0) {
       const runs = await constructions.into(reached, signal);

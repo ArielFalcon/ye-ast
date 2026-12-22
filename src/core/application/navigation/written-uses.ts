@@ -389,11 +389,12 @@ function before(a: { line: number; column: number }, b: { line: number; column: 
 }
 
 /** Whether `symbol`'s span, in the index's 0-based columns with an exclusive end, holds the place. */
-function contains(symbol: GraphSymbol, at: { line: number; column: number }): boolean {
+export function contains(symbol: GraphSymbol, at: { line: number; column: number }): boolean {
   return before({ line: symbol.startLine, column: symbol.startColumn }, at) && !before({ line: symbol.endLine, column: symbol.endColumn }, at);
 }
 
-function innermost(symbols: readonly GraphSymbol[], at: { line: number; column: number }): GraphSymbol | undefined {
+/** The innermost of `symbols` that holds the place. */
+export function innermost(symbols: readonly GraphSymbol[], at: { line: number; column: number }): GraphSymbol | undefined {
   return symbols.filter((symbol) => contains(symbol, at)).sort(bySpan)[0];
 }
 

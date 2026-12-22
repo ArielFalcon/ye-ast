@@ -179,6 +179,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0166](adr/0166-a-java-override-is-proven-through-the-type-arguments-its-hierarchy-states.md) | A Java override is proven through the type arguments the `extends` and `implements` clauses state: one module substitutes them, and the call-site flow, the implemented declarations, dispatch and overload selection ask it; a raw supertype, a wildcard or an unsettled name stays undecided. Amends ADR-0134 decision 2 for class type variables | Accepted |
 | [0167](adr/0167-a-spring-stereotype-on-an-interface-implements-nothing-unless-a-scan-the-sources-configure-reads-it.md) | A Spring stereotype on an interface is no dispatch veto, so a trace follows its implementation; the veto stays where a mapper scan or a scanner the sources configure may implement the interface, or an XML configuration is unread. Amends RFC-0013 R7 | Accepted |
 | [0169](adr/0169-a-constructor-is-depended-on-by-whoever-runs-it.md) | From a reached constructor the walk follows whoever runs it: a construction its number of arguments selects, a subclass constructor that chains to it, a construction of a subclass that writes none, an enum constant; an undecided construction is a cut. Amends 0017 | Accepted |
+| [0170](adr/0170-a-qualified-name-is-a-use-of-the-type-it-names.md) | `X.m()`, `X.VALUE.name()` and `X::m` are uses of the type `X` in a nominal language, read from the sources and bound by the language's scoping; a type entered through a member follows none. Amends 0083 decision 5 | Accepted |
 
 ## Designs (RFC)
 
