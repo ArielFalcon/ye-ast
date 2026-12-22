@@ -12,7 +12,7 @@ export interface Debounced { (): void; cancel(): void }
 export declare class Client { private token; get(key: string): string; reader: Reader }
 export declare class Bus { next(value: string): void }
 export declare function cell<T>(value: T): Cell<T>;
-export declare function derived<T>(read: () => T): Cell<T>;
+export declare function derived<T>(read: () => T, name?: string): Cell<T>;
 export declare function debounce(run: () => void): Debounced;
 export declare function reader(): Reader;
 export declare function same<T>(value: T): T;
@@ -33,7 +33,7 @@ async function runsOf(name: string, use: string, files: Readonly<Record<string, 
   const sources: SourceFile[] = Object.entries({ "src/tsconfig.json": config(), "src/use.ts": IMPORTS + use, ...files }).map(([path, content]) => ({ path, content }));
   const answer = await createTypeBindings({ trees: TREES, digest: { of: (text) => text } }).of(sources, [{ kind: "node-modules", at: "", path: "/host/node_modules" }]);
   assert.equal(answer.status, "bound");
-  const place = ({ file, line, hands }: { file: string; line: number; hands?: true }): string => `${file === "src/use.ts" ? "" : file}:${line}${hands ? " hands" : ""}`;
+  const place = ({ file, line, hands }: { file: string; line: number; hands?: "shown" | "hidden" }): string => `${file === "src/use.ts" ? "" : file}:${line}${hands === undefined ? "" : ` ${hands}`}`;
   return answer.status !== "bound" ? [] : answer.bindings.filter((binding) => binding.file === "src/use.ts" && binding.name === name).map(({ target: { runs } }) => {
     if (runs === undefined) return "unbound";
     if (runs.outside !== undefined) return ["code", "module" in runs.outside ? runs.outside.module : runs.outside.global, ...(runs.through ?? []).map(place)].join(" ");
@@ -63,9 +63,9 @@ test("a member something writes states no library code for every value the write
     "a descriptor": "Object.defineProperty(this, 'run', { value: more.run });",
   };
   for (const [form, constructor] of Object.entries(writes)) assert.match((await runsOf("run", task(constructor)))[0]!, /^open/, form);
-  assert.deepEqual(await runsOf("run", task("")), ["code kit :5 hands"]);
-  assert.deepEqual(await runsOf("run", task("Object.assign(this, { id: 2 });")), ["code kit :5 hands"]);
-  assert.deepEqual(await runsOf("run", task("", "class Other { title = ''; constructor(key: string) { (this as any)[key] = more.run; } }\n")), ["code kit :5 hands"]);
+  assert.deepEqual(await runsOf("run", task("")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("run", task("Object.assign(this, { id: 2 });")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("run", task("", "class Other { title = ''; constructor(key: string) { (this as any)[key] = more.run; } }\n")), ["code kit :5 shown"]);
   assert.deepEqual(await runsOf("run", "class Task { private id = 1;\n  @Input() run = debounce(() => {});\n}\nexport const use = (task: Task) => task.run();\n"), ["open :3"]);
 });
 
@@ -108,10 +108,12 @@ test("a call of a value only a library makes runs its code, read through the dec
   assert.deepEqual(await runsOf("value", panel("cell(1)")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("cell(Client)")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("cell({ title: '', tags: [store.count()] })")), ["code kit :5"]);
-  assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 hands"]);
-  assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 hands"]);
-  assert.deepEqual(await runsOf("value", panel("derived(one)", "function one() { return 1; }\n")), ["code kit :6 hands"]);
+  assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 shown"]);
+  assert.deepEqual(await runsOf("value", panel("derived(one)", "function one() { return 1; }\n")), ["code kit :6 shown"]);
   assert.deepEqual(await runsOf("value", panel("made()", "const made = () => cell(2);\n")), ["code kit :6"]);
+  assert.deepEqual(await runsOf("value", panel("derived(reader(), String(flag()))", "const reader = () => () => 1;\nconst flag = () => true;\n")), ["code kit :7 hidden"]);
+  assert.deepEqual(await runsOf("value", panel("derived(() => reader()(), String(flag()))", "const reader = () => () => 1;\nconst flag = () => true;\n")), ["code kit :7 shown"]);
   assert.deepEqual(await runsOf("value", "export const use = (value: Cell<number>) => value();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("value", "class Panel {\n  constructor(private value: Cell<number>) {}\n  run() { this.value(); }\n}\n"), ["open :3"]);
   assert.deepEqual(await runsOf("value", panel("cell(1)", "export const write = (panel: Panel, value: Cell<number>) => { panel.value = value; };\n")), ["open :6 :4"]);
@@ -122,7 +124,7 @@ test("a call of a value only a library makes runs its code, read through the dec
 
 test("a value under a type any function fits is the library's where it is read to the call that makes it, and nobody's where a function of the repository is it", async () => {
   const use = (value: string) => `class Panel {\n  save = ${value};\n  run() { this.save(); }\n}\n`;
-  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["code kit :3 hands"]);
+  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["code kit :3 shown"]);
   assert.deepEqual(await runsOf("run", "export const use = (run: Debounced) => run();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("save", use("() => {}")), ["open :3"]);
 });
@@ -130,7 +132,7 @@ test("a value under a type any function fits is the library's where it is read t
 test("a member the repository states as data and a call finds callable is the library's that assembled the object, unless something of the repository supplies a function", async () => {
   const use = (model: string, held = "tree(model)", type = "") => `interface Pet { name: string; run?: () => void }\nconst model${type} = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
   assert.deepEqual(await runsOf("name", use("{ name: '' }")), ["code kit"]);
-  assert.deepEqual(await runsOf("name", use("{ name: '' }", "tree(model)", ": Pet")), ["code kit :4 hands"]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' }", "tree(model)", ": Pet")), ["code kit :4 shown"]);
   assert.deepEqual(await runsOf("name", use("{ name: { first: '' } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: {} as { [key: string]: string } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: () => '' }")), ["open :3"]);

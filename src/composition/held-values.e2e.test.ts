@@ -13,7 +13,7 @@ export declare function derived<T>(read: () => T): Cell<T>;
 export declare class Token<T> { constructor(name: string); private held: T }
 export declare function debounce(run: () => void): () => void;
 export interface Request<T> { value(): T; reload(): void; readonly [BRAND]: T }
-export declare function request<T>(read: () => T): Request<T>;
+export declare function request<T>(read: () => T, options?: unknown): Request<T>;
 export declare class Control { constructor(value: string, rules?: ((value: string) => boolean)[]); reset(): void }
 export declare const required: (value: string) => boolean;
 export declare class Client { get(path: string): string }
@@ -142,6 +142,25 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/built.ts": [
+    "import { derived, request } from 'kit';",
+    "import { one, two } from './lib';",
+    "function reader(): () => number { void fetch('/api/reader'); return () => one(); }",
+    "function flag(): boolean { void fetch('/api/flag'); return true; }",
+    "export class Built {",
+    "  readonly made = derived(reader());",
+    "  readonly rows = request(flag() ? () => one() : () => two());",
+    "  readonly live = request(() => one(), fetch('/api/live'));",
+    "  readonly pick = flag() ? () => { one(); } : () => { two(); };",
+    "  constructor() {}",
+    "  readMade(): number { return this.made(); }",
+    "  readRows(): number { return this.rows.value(); }",
+    "  readLive(): number { return this.live.value(); }",
+    "  choose(): void { this.pick(); }",
+    "}",
+    "export function buildAndChoose(): void { const built = new Built(); built.choose(); }",
+    "",
+  ].join("\n"),
   "shelf/Shelf.java": [
     "package shelf;",
     "public class Shelf {",
@@ -267,8 +286,9 @@ test("a call of a member of a value a library made shows what the library was ha
   for (const symbol of ["Form.load", "Form.clear"]) assert.deepEqual(await traced("src/requests.ts", symbol), [], symbol);
 });
 
-test("a function of the repository a library was handed inside what a call or a getter returns is shown where the value is called", async () => {
-  for (const symbol of ["Reader.readCount", "Reader.readFresh"]) assert.ok(shows(await traced("src/requests.ts", symbol), "one"), symbol);
+test("a function of the repository a library was handed where a function returns the value is a cut at the declaration that holds the value, and one handed in a getter is the getter's", async () => {
+  assert.deepEqual(await traced("src/requests.ts", "Reader.readCount"), ["count", "CUT function-value src/requests.ts:10 count"]);
+  assert.deepEqual(await traced("src/requests.ts", "Reader.readFresh"), ["fresh", "fresh > one later"]);
 });
 
 test("a value read from another object is a step at each declaration it is read through, down to the one that has the library make it", async () => {
@@ -301,6 +321,15 @@ test("a value a class below declares again is a cut naming both, never the code 
     assert.deepEqual(result.value.cuts.map(({ reason, at }) => [reason, at[0]!.replace(/^.* /, ""), at.slice(1)]), [["function-value", `total${name}`, [`src/stands.ts::Below${name}.total${name}`]]], name);
     assert.deepEqual(result.value.value.steps.flatMap(({ external = [] }) => external.flatMap(({ names }) => names)).filter((called) => called.includes("total")), [], name);
   }
+});
+
+test("a call of a value runs nothing of what built it: what the initializer calls outside the functions it hands over belongs to the construction", async () => {
+  assert.deepEqual(await traced("src/built.ts", "Built.readMade"), ["made", "CUT function-value src/built.ts:6 made"]);
+  assert.deepEqual(await traced("src/built.ts", "Built.readRows"), ["rows", "rows > one later", "rows > two later"]);
+  assert.deepEqual(await traced("src/built.ts", "Built.readLive"), ["live", "live > one later"]);
+  for (const queries of [ask, askPlain]) assert.deepEqual(await traced("src/built.ts", "Built.choose", queries), ["pick", "pick > one", "pick > two"]);
+  const both = await traced("src/built.ts", "buildAndChoose", askPlain);
+  assert.deepEqual(both.filter((line) => line.includes("/api/") || line.startsWith("choose")), ["constructor > made > reader > /api/reader", "constructor > rows > flag > /api/flag", "constructor > live > /api/live", "choose", "choose > pick", "choose > pick > one", "choose > pick > two"]);
 });
 
 test("a call of a member also runs what its factory or its expression returned, which the declaration does not show", async () => {

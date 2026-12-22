@@ -46,8 +46,12 @@ every function value, and the walk already said it of the calls beside the reque
 
    An accessor holds no value: reading it runs its body, and what is done with the value it returned is its reader's.
 6. Building the object that holds the declaration runs its initializer and nothing of the function it holds: a member that
-   is a function is no step of a construction, and the functions a library's call is handed there run later. A trace that
-   builds a member and calls it states both runs, each with its marks, and an effect stands at the run that makes it.
+   is a function is no step of a construction, and the functions a library's call is handed there run later. A call of a
+   library's value, or of a member of it, runs nothing of what built the value: the calls and requests its initializer
+   writes outside every function value belong to the construction and are not shown under the call (`buildsValue`). A
+   function what built it may have returned (`make()` in `debounce(make())`) is no longer shown, so the step has a
+   `function-value` cut. A trace that builds a member and calls it states both runs, each with its marks, and an effect
+   stands at the run that makes it.
 7. An async function called where it is written runs as its body does; a generator runs when something reads it.
 8. A client that needs only what executes filters on the mark, as ADR-0056 says.
 

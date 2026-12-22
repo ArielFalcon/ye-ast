@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { isFunctionValueNode } from "./function-value-calls.ts";
 import { writesIn } from "./member-writes.ts";
 import { basesResolved, unbounded } from "./receiver-types.ts";
 import { isStatic, unwrapped } from "./syntax.ts";
@@ -57,9 +58,9 @@ export interface CallRuns {
   ofReceiver?: true;
 }
 
-/** A declaration that holds a library's value; `hands` when a function of the repository may be in what the value is made of. */
+/** A declaration that holds a library's value; `hands` when a function of the repository may be in what the value is made of, `hidden` when it may be in what a call of the repository returned there. */
 export interface HolderPlace extends MemberPlace {
-  hands?: true;
+  hands?: "shown" | "hidden";
 }
 
 const PROVIDED_CLASS: readonly string[] = ["useClass", "useExisting"];
@@ -194,6 +195,8 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
   };
 }
 
+const isMade = (node: ts.Node): node is ts.CallExpression | ts.NewExpression => ts.isCallExpression(node) || ts.isNewExpression(node);
+
 /** Whether a member of a class or an object is declared with what it holds. */
 function holdsValue(declaration: ts.Declaration): declaration is ts.MethodDeclaration | ts.AccessorDeclaration | ts.PropertyDeclaration {
   return ((ts.isMethodDeclaration(declaration) || ts.isAccessor(declaration)) && declaration.body !== undefined) || (ts.isPropertyDeclaration(declaration) && declaration.initializer !== undefined);
@@ -284,7 +287,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
   /** Whether a function of the repository may be in what a call or construction makes a library's value of: an argument, the value whose method it calls, or what the function of the repository it calls returns. */
   const isHanded = (expression: ts.Expression, seen: ReadonlySet<ts.Node>): boolean => {
     const maker = unwrapped(expression);
-    if (!ts.isCallExpression(maker) && !ts.isNewExpression(maker)) return false;
+    if (!isMade(maker)) return false;
     if (!(maker.arguments ?? []).every((given) => holdsNone(given, seen))) return true;
     const declaration = checker.getResolvedSignature(maker)?.declaration;
     if (declaration !== undefined && !ts.isJSDocSignature(declaration) && !outside(declaration)) {
@@ -292,7 +295,13 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
       return returned !== undefined && !holdsNone(returned, new Set([...seen, declaration]));
     }
     const callee = unwrapped(maker.expression);
-    return ts.isPropertyAccessExpression(callee) && (isHanded(callee.expression, seen) || madeOutside(callee.expression, seen)?.some(({ hands }) => hands === true) === true);
+    return ts.isPropertyAccessExpression(callee) && (isHanded(callee.expression, seen) || madeOutside(callee.expression, seen)?.some(({ hands }) => hands !== undefined) === true);
+  };
+  /** Whether a call of the repository written in an expression, outside every function value, may have returned a function. */
+  const readsReturned = (node: ts.Node, seen: ReadonlySet<ts.Node>): boolean => {
+    if (isFunctionValueNode(node)) return false;
+    const declaration = ts.isExpression(node) && isMade(node) ? checker.getResolvedSignature(node)?.declaration : undefined;
+    return (declaration !== undefined && !outside(declaration) && !holdsNone(node as ts.Expression, seen)) || ts.forEachChild(node, (child) => readsReturned(child, seen) || undefined) === true;
   };
 
   /**
@@ -303,7 +312,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
    */
   const madeOutside = (expression: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): readonly HolderPlace[] | undefined => {
     const value = unwrapped(expression);
-    if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
+    if (isMade(value)) {
       const declaration = checker.getResolvedSignature(value)?.declaration;
       if (declaration === undefined || ts.isJSDocSignature(declaration)) return undefined;
       if (!outside(declaration)) return seen.has(declaration) || !("body" in declaration) || ts.isConstructorDeclaration(declaration) ? undefined : throughReturn(declaration, new Set([...seen, declaration]));
@@ -334,14 +343,14 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (declaration === undefined || seen.has(declaration)) return undefined;
     const next = new Set([...seen, declaration]);
     /** Whether a library makes the object the member is read of. */
-    const isMade = (): boolean => holder !== undefined && (isBranded(checker.getApparentType(checker.getTypeAtLocation(holder))) || (ts.isObjectBindingPattern(holder) || ts.isArrayBindingPattern(holder) ? madeByPattern(holder, next) : madeOutside(holder, next)) !== undefined);
-    if (declarations.every(outside)) return declarations.every((each) => "type" in each && isOwnType(each.type as ts.TypeNode | undefined)) && (holder === undefined || declarations.every(isCode) || isMade()) ? [] : undefined;
+    const isMadeOutside = (): boolean => holder !== undefined && (isBranded(checker.getApparentType(checker.getTypeAtLocation(holder))) || (ts.isObjectBindingPattern(holder) || ts.isArrayBindingPattern(holder) ? madeByPattern(holder, next) : madeOutside(holder, next)) !== undefined);
+    if (declarations.every(outside)) return declarations.every((each) => "type" in each && isOwnType(each.type as ts.TypeNode | undefined)) && (holder === undefined || declarations.every(isCode) || isMadeOutside()) ? [] : undefined;
     if (others.length > 0) return undefined;
     if (ts.isBindingElement(declaration)) return throughElement(declaration, next);
     if (ts.isParameter(declaration)) return givenOutside(declaration) ? [] : undefined;
     if (ts.isAccessor(declaration) || (!ts.isVariableDeclaration(declaration) && !ts.isClassElement(declaration) && !ts.isTypeElement(declaration) && !ts.isObjectLiteralElement(declaration))) return undefined;
     /** A member the repository states as plain data and the program calls is one the library that made the object put there. */
-    if (!ts.isVariableDeclaration(declaration) && isData(checker, checker.getTypeAtLocation(declaration)) && !isData(checker, seenAs)) return isMade() ? [] : undefined;
+    if (!ts.isVariableDeclaration(declaration) && isData(checker, checker.getTypeAtLocation(declaration)) && !isData(checker, seenAs)) return isMadeOutside() ? [] : undefined;
     const name = ts.getNameOfDeclaration(declaration);
     const place = name === undefined ? undefined : placeAt(name, symbol!.name, fileOf);
     if (place === undefined || (!ts.isVariableDeclaration(declaration) && (isStoodInFor(place) || isWritten(checker.getTypeAtLocation(declaration.parent), symbol!.name)))) return undefined;
@@ -349,7 +358,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
       : (ts.isPropertyDeclaration(declaration) && ts.getDecorators(declaration) === undefined) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
     const rest = ts.isShorthandPropertyAssignment(declaration) ? throughSymbol(checker.getShorthandAssignmentValueSymbol(declaration), seenAs, undefined, next) : initializer === undefined ? undefined : madeOutside(initializer, next);
     if (rest === undefined) return undefined;
-    return [{ ...place, ...(initializer !== undefined && isHanded(initializer, next) ? { hands: true as const } : {}) }, ...rest];
+    return [{ ...place, ...(initializer !== undefined && isHanded(initializer, next) ? { hands: readsReturned(initializer, next) ? "hidden" as const : "shown" as const } : {}) }, ...rest];
   };
   const throughElement = (element: ts.BindingElement, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const name = element.propertyName ?? element.name;
@@ -403,7 +412,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const suppliers = (held.flags & PRIMITIVE) !== 0 ? [] : supplied.named(callee.name.text).filter((supplier) => supplier.data !== true && (supplier.written === true ? supplier.shape === undefined || mayBeOne(supplier.shape, shape) : isOwn(supplier.place) || fits(supplier.shape, shape)));
     const candidates = [...new Map(suppliers.map(({ place }) => [placeKey(place)!, place])).values()];
     const made = (held.flags & PRIMITIVE) !== 0 || candidates.length > 0 ? undefined : madeOutside(callee.expression);
-    const handed = made?.some(({ hands }) => hands === true) === true ? { through: made, ofReceiver: true as const } : {};
+    const handed = made?.some(({ hands }) => hands !== undefined) === true ? { through: made, ofReceiver: true as const } : {};
     if (named.every(outside)) {
       const isProven = candidates.length === 0 && !supplied.rewritten(shape) && ((held.flags & PRIMITIVE) !== 0 || named.every(isCode) || isBuilt(receiver) || isBranded(receiver) || made !== undefined);
       return isProven ? { candidates, outside: named[0]!, ...handed } : { candidates };

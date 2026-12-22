@@ -51,16 +51,18 @@ index, never for the calls the index left without a target.
    the members `Object.assign` and `Object.defineProperty` take, and a decorated field, which whoever reads the decorator
    writes. One that names no member reaches every member of what it writes.
 5. A supplier no type check admits where it is used can run under any type: a class above it the checker cannot read or
-   a type parameter stands for (a mixin), a class or literal a dependency-injection provider supplies, a literal merged by `Object.assign`, and every member of a
-   source no configuration owns. Suppliers and writes are read over every program of the snapshot: a class of an
-   application runs inside the library project that receives it, whose program does not hold it.
+   a type parameter stands for (a mixin), a class or literal a dependency-injection provider supplies, a literal merged by
+   `Object.assign`, and every member of a source no configuration owns. Suppliers and writes are read over every program
+   of the snapshot: a class of an application runs inside the library project that receives it, whose program does not
+   hold it.
 6. **A call of a value** runs the library's code when the value is read, as in decision 2, to where the library makes it,
    whether its type is one only the library can make (a signal) or one any function fits (what a debounce returns). A
    value of unknown origin, as a parameter, is a cut whatever its type. A member the repository states as data and a call
    finds callable is the library's that made the object (a form's field from its model).
 7. **What the library was handed** is stated with the value. Each declaration the value is read through says whether a
    function of the repository may be in what it is made of: in an argument, in the value whose method makes it, or in what
-   a function of the repository returns. Data and what a library declares hold none.
+   a function of the repository returns, which the declaration does not show (`hidden`) and the step cuts. Data and what a
+   library declares hold none.
 8. The answer is `runs` on the typed binding (`TypedRuns`). A trace asks it last, for a call its body leaves as a cut:
    - library code is an external call under its package or global, unless the repository replaces it. A call of a value is
      a step at each declaration the value is read through, down to the one that has the library make it. A call of a member
