@@ -398,13 +398,15 @@ Impact text locates both the call site and destination handler of each cross-rep
 references identify the recorded links crossed from the change, nearest first; they do not invent a path inside a
 repository. A shared `via` heading applies to the declarations indented beneath it and retains their dependency
 locations. Workspace cuts are grouped by their owning repository so identical relative paths in different clones
-remain distinct. Impact/callers text names the declaration place of a reached UI route (`at <routes file>:<line>`). Impact/callers detailed text shows one verified origin association per entrypoint, without ranking
-it or claiming a complete call chain. Its symbol evidence covers the nearest recorded consequence depth and the
-reached handlers; other symbols are counted, with a literal listing when shorter. Change origins supplying that
-evidence remain localizable. Cut details keep anchors and limits while counting repeated reference places.
-Unserved names can be counted in either text level. Use `answer.json` for exhaustive symbols, seeds, associations,
-reference places and names. Counted omissions concern presentation, while `partial` and cuts describe missing
-analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original impact fact.
+remain distinct. Impact/callers text names the declaration place of a reached UI route (`at <routes file>:<line>`).
+Impact/callers detailed text shows one verified origin association per entrypoint, without ranking it or claiming a
+complete call chain. Its symbol evidence covers the nearest recorded consequence depth and the reached handlers; other
+symbols are counted, with a literal listing when shorter. An origin names the changed symbol, whose row has its place.
+Cut details keep anchors and limits while counting repeated reference places. Unserved names, library dependencies and
+types reached only because they contain a dependent are counted in both modes. Use `answer.json` for exhaustive symbols,
+seeds, associations, reference places and names. Counted omissions concern presentation, while `partial` and cuts
+describe missing analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original
+impact fact.
 
 A reply carries no instructions: how to call a tool is in its description and in the server instructions. A `next:` line
 appears only for a cut or gap of that answer and names the argument, flag or tool that lifts it. The guide in

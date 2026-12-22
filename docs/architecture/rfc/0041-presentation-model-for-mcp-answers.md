@@ -1,7 +1,7 @@
 # RFC-0041: A presentation model for every MCP answer, so a reply is the facts asked and little else
 
 - Status: Accepted, 2026-12-22; program approved by the owner on 2026-11-24 (S1 to S5 of `odd/tasks/answer-quality.md`)
-- Built: every unit of §4 but U11 (the common prefix, W3), which stays conditional on the evaluation (§6)
+- Built: every unit of §4 but U11 (the common prefix, W3), which is not built, by decision (open question 2)
 - Related: [ADR-0160](../adr/0160-an-mcp-answer-is-written-by-one-writer-from-a-presentation-model-each-family-maps-its-fact-to.md),
   [ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md),
   [ADR-0162](../adr/0162-details-is-a-superset-of-summary-a-bound-is-filled-in-role-order-and-page-alone-pages-the-primary-list.md),
@@ -29,6 +29,11 @@ Owner, 2026-11-24 (S1, S3, S5; original wording):
 
 > "Parte del proceso este es tambien reducir al maximo que se pueda el tamaño de las respuestas sin sacrificar calidad.
 > buscar ese equilibrio."
+
+Owner, 2026-12-22, on the recommendation to measure that share with completed oracles: "Acepto todas tus
+recomendaciones" (I accept all your recommendations). The target is therefore: **at least 90 % of the text of a reply
+states facts the question asks for, measured with completed oracles.** An oracle that leaves out facts the question
+asks for counts them as waste, so the share is read only against one that lists them all.
 
 - "Useful" is measured by metric v2 (task T1, built outside this repository): identities matched as tuples, a byte
   ledger with four accounts (needed, supporting, overhead, unneeded), and a recall floor.
@@ -185,8 +190,8 @@ base is data: the `Presentation` type. A new family, or a new section of an old 
 rows.
 
 **No family writes text.** After migration a family file imports no string-joining helper and returns no string. An
-arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `rows.ts` and core types, never
-`writer.ts`.
+arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `rows.ts`, `file-names.ts` (to compare two
+texts, whose files stay places) and core types, never `writer.ts`.
 
 `compose` maps its canonical normalized graph directly to rows, using the shared row builders where applicable. Its
 connections and attestations become rows whose evidence is shared, which rule W4 below states once. Owner decision,
@@ -220,9 +225,9 @@ arguments.
 |---|---|---|
 | W1 Section order | Status and snapshot lines, then `answer` sections, then `completeness`, then `context`, each group in mapper order | Stable partition, O(sections) |
 | W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and with its file otherwise (W10); a place without a line always names its file. A file a label or a qualifier names counts as named. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
-| W3 Common prefix (not built: U11, only if §6 allows it) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
+| W3 Common prefix (not built, by decision: it saves 2.0 % of the bytes where W10 saves 14.2 %, and both ask the reader to join a path) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
-| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
+| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with names as short as they end up; O(rows × qualifiers) |
 | W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
@@ -236,8 +241,8 @@ Determinism: identical presentation, mode, bound and page give identical bytes. 
 environment and no map iteration order other than insertion.
 
 **Risk the evaluation must check.** W2 is the layout `callers`, `outline` and `importers` already use
-(`render.ts:564-584`), and agents cite from it correctly. W3 asks the reader to join a prefix and a relative path. It
-ships in its own unit, last, and stays only if citation validity holds (§6, question 2).
+(`render.ts:564-584`), and agents cite from it correctly. W10 asks the reader to join a short name with the full path
+above it: it stays only if citation validity holds (§6).
 
 ### 3.5 Modes: `details` is a superset of `summary`
 
@@ -591,7 +596,7 @@ are re-measured by the evaluation.
 | U8 | T4 | Tiers, `LISTED_ITEMS` and W6 applied uniformly; the superset test over every family; W5 shared qualifiers | no | pointers to the other mode gone (about 3 % of `summary`); qualifier bytes down |
 | U9 | T4 | Role-ordered fill of `answerBytes` (§3.6) replacing the wholesale fallback | no | a bounded reply keeps its answer rows; fewer `answer-over-bound` refusals |
 | U10 | T4 | `page` alone pages the primary section, on the nine tools (§3.7) | no | 14 of 28 invalid calls gone |
-| U11 | T4 | W3 common prefix, gated by citation validity | no | first-occurrence path bytes (12 %) down by an estimated third |
+| U11 | T4 | W3 common prefix. Not built, by decision of 2026-12-22 (open question 2) | no | measured by simulation: 2.0 % of the bytes |
 | U12 | T5 | Guidance out of replies (§3.9 table), `next:` rule, numbered rows, descriptions and instructions rewritten | no | guidance 6.9 % to about 1 % |
 | U13 | T5 | Schema diet: opaque fields, keyword pruning, `answerBytes` wording | no | tools/list 35.4 KB to under 24 KB |
 | U14 | T5 | The launch repository named again in `repos` is the launch member | **yes, gate (expect none)** | 8 of 28 invalid calls gone |
@@ -600,7 +605,7 @@ are re-measured by the evaluation.
 | U17 | T6 | `signature` on `ModelDeclaration` and the five value types, `signaturesOf`, printed per §3.10 | **yes, gate (expect outline, callers, impact, entrypoints, trace ±)** | overloads told apart; reads after a trace answer expected to fall |
 
 Order: U1, U2, then U3 to U7 in any order (disjoint families; U3 before U4 for the shared rows), then U8 to U10, U12
-to U14 in any order, U15 to U17, and U11 last. T7 evaluates after U7, after U14 and at the end.
+to U14 in any order, and U15 to U17. T7 evaluates after U7, after U14 and at the end.
 
 During U3 to U7 a family is either wholly on the model or wholly legacy; the public renderer signature
 (`ResponseRenderer`, `presentation.ts:18`) does not change, so `server.ts` does not know which.
@@ -631,8 +636,8 @@ Same workload and oracles as the baseline run, technical track and agent track, 
 | U10, U14 | Invalid calls from 28 to under 8 | Invalid calls move to another shape |
 | U13 | tools/list under 24 KB; invalid calls on opaque fields not above today's | A client rejects the published schema, or opaque fields are written wrong more often |
 | U17 | Source reads after a trace answer from 15 to 17 toward under 6; tokens per session below the arm without the MCP | Reads do not fall: the cause is distrust of `partial`, and the lever is the cuts, not content. The signature then stays only for overloads |
-| U11 | First-occurrence path bytes down; citation validity unchanged | Any drop in citation validity: W3 is removed |
-| End | Useful share at least 90 % (S1) with recall not below the floor; median reply smaller than today in both modes (S5) | — |
+| W10 | Repeated path bytes down; citation validity unchanged | Any drop in citation validity: a file is named in full again |
+| End | Useful share at least 90 % (§1), measured with completed oracles, with recall not below the floor; median reply smaller than today in both modes (S5) | — |
 
 ## 7. Decisions
 
@@ -649,7 +654,7 @@ Same workload and oracles as the baseline run, technical track and agent track, 
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Is the closing pointer relative to a cache root named in the instructions, or the absolute `answer.json` path? | Relative. It removes the host path from every reply (and from agent answers) and saves about 100 bytes. Fall back to the absolute path alone, without inventory, if the evaluation after U2 shows fewer sessions opening the folder. |
-| 2 | Does W3 (a common prefix stated once) ship? | Yes, last and gated: it stays only if citation validity does not move. W2 alone already removes most repeated paths. |
+| 2 | Does W3 (a common prefix stated once) ship? | No (decided 2026-12-22). Simulated on the 115 scored replies of an evaluation it saves 2.0 % of the bytes; the short names of W10 save 14.2 %, and both ask the reader to join a path. |
 | 3 | Is the text of a cited line added on request? | No, not in this program. The row already gives the exact line; the cost is about 1.3 KB on a typical trace. Reopen only if U17's evaluation shows reads after the answer did not fall. |
 | 4 | Do annotations and decorators of a declaration become a fact too (the outline oracle lists them)? | Not now. Their arguments are free-form literals, which the signature deliberately leaves out; decide with evidence of a need after U17, under ADR-0013. |
 | 5 | Should `mode` disappear from `importers` and `outline`, where both modes are equal? | Keep it in the schema. One parameter with one meaning across ten tools costs 66 bytes per tool and removes a special case. |

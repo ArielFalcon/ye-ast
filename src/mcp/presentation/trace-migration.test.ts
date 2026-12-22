@@ -8,7 +8,7 @@ import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } fr
 import type { Row } from "./model.ts";
 import { write } from "./writer.ts";
 import { CUTS_SECTION, EFFECTS_SECTION, LINKS_SECTION, REQUESTS_SECTION, ROOTS_SECTION, SETTLED_SECTION, STEPS_SECTION, UNLINKED_SECTION, present } from "./families/trace.ts";
-import { ENTRYPOINT_ROOT_FIXTURE, TRACE_FIXTURES } from "./families/trace.fixtures.testing.ts";
+import { TRACE_FIXTURES } from "./families/trace.fixtures.testing.ts";
 import { TRACE_LEGACY } from "./families/trace.legacy.testing.ts";
 
 const jsonOf = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;

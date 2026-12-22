@@ -4,7 +4,6 @@ import { SCHEMA, type Cut, type Fact, type FactBase, type WalkBounds } from "../
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { RepoImpact, WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import { renderImpact, renderImporters, renderWorkspaceImpact } from "./render.ts";
-import { LISTED_ITEMS } from "./render-budget.ts";
 import type { ImportersValue } from "../core/domain/impact/importers-fact.ts";
 
 const base: FactBase = { schema: SCHEMA, snapshot: { repo: "a", kind: "sha", sha: "abc" }, producer: { name: "test", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "c", declaredConfig: {}, engines: {} }, evidence: [] };

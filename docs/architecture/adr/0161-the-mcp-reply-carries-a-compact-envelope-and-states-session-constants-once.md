@@ -6,6 +6,9 @@
   the answers as much as possible without sacrificing quality; find that balance). And, 2026-11-16 (ADR-0109): "Una
   respuesta no debe contener informacion que no es util para la funcion que realiza" (an answer must not contain
   information that is not useful for the function it performs).
+- Amended: 2026-12-22, decisions 2 (the closing line prints 12 digits of the key) and 5 (no reply prints a host path).
+  Owner, on the diagnosis that found 65% of the text outside the question: "Acepto todas tus recomendaciones" (I accept
+  all your recommendations)
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.8;
   amends [ADR-0110](0110-every-mcp-answer-is-also-written-as-a-folder-of-files-an-agent-can-query.md) decision 7,
   [ADR-0113](0113-the-mcp-offers-no-full-mode-the-full-answer-is-the-answer-file.md) decision 3,
