@@ -224,7 +224,7 @@ test("explicitly versioned code filenames remain navigable in deep paths", () =>
 });
 
 test("a source file name with digits inside its stem stays whole, and an encoded segment of the same position is still redacted", () => {
-  for (const name of ["ProductFacadeV2Impl.java", "Sha256DigestVerificationServiceImpl.java"]) {
+  for (const name of ["ProductFacadeV2Impl.java", "Sha256DigestVerificationServiceImpl.java", "S3StaticContentAssetsManagerImpl.java", "ClinicServiceH2JdbcTests.java", "PriceByDistance2.drl", "20150805124838_added_entity_BankAccount.xml"]) {
     const input = JSON.stringify({ file: `sm-shop/src/main/java/com/salesmanager/shop/store/facade/product/${name}` });
     const result = sanitizeText(input);
     assert.equal(result.text, input);
@@ -310,14 +310,14 @@ test("still redacts a base64 run whose slashes split it into segments, when a lo
   assert.match(out, /\[REDACTED\]/);
 });
 
-/* Twin of platform/telemetry/sanitizer.test.ts — keep in lockstep. isPathLikeRun's no-slash
-   escape is a real identifier (camelCase/PascalCase with a case transition), capped at 64 chars. */
-test("a camelCase identifier (45 chars, no digits) still survives — escape stays intact", () => {
-  const identifier = "populateCoursesDescriptionMultilingualUseCase";
-  assert.equal(identifier.length, 45);
-  const { text: out } = sanitizeText(`- \`${identifier}\``);
-  assert.match(out, /populateCoursesDescriptionMultilingualUseCase/);
-  assert.doesNotMatch(out, /\[REDACTED\]/);
+test("a run made of words is an identifier whatever its length, its digits and its lone capitals, and one that is not is redacted", () => {
+  for (const identifier of [
+    "populateCoursesDescriptionMultilingualUseCase",
+    "findAllByActivatedIsFalseAndActivationKeyIsNotNullAndCreatedDateBefore",
+    "ReactiveResilience4JCircuitBreakerFactoryBean",
+    "storeLocalTimeWithZoneIdConfigShouldBeStoredOnConfiguredTimeZoneAccordingToHis1stJan1970Value",
+  ]) assert.equal(sanitizeText(`- \`${identifier}\``).text, `- \`${identifier}\``);
+  for (const key of ["kX9vQmZt4LpRw7YcNb2HsJd8FgTa5UeKoIi3VxMq", "wordsBeforeTheKey9xQ2mZt4LpRw7YcNb2HsJd8Fg"]) assert.equal(sanitizeText(`- \`${key}\``).text, "- `[REDACTED]`");
 });
 
 test("a 45-char ALL-LOWERCASE alpha run (no case transition) IS redacted, not code-shaped", () => {
@@ -328,7 +328,7 @@ test("a 45-char ALL-LOWERCASE alpha run (no case transition) IS redacted, not co
   assert.match(out, /\[REDACTED\]/);
 });
 
-test("a 70-char camelCase-shaped run (>64 chars) IS redacted — length cap wins over shape", () => {
+test("a 70-char run of alternating cases IS redacted: it holds no word", () => {
   const blob = "aB".repeat(35); /* 70 chars, alternating case, no digits */
   assert.equal(blob.length, 70);
   const { text: out } = sanitizeText(`value=${blob}`);
@@ -336,7 +336,7 @@ test("a 70-char camelCase-shaped run (>64 chars) IS redacted — length cap wins
   assert.match(out, /\[REDACTED\]/);
 });
 
-test("a PERFECT 2-char case-alternation blob (the deterministic adversarial shape) IS redacted — the identifier escape requires at least one word-segment >= 3 chars", () => {
+test("a PERFECT 2-char case-alternation blob (the deterministic adversarial shape) IS redacted: it holds no word of two lowercase letters", () => {
   const alternating = "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIjKlMnOp"; /* 42 chars, every segment exactly 2 */
   const { text: out } = sanitizeText(alternating);
   assert.doesNotMatch(out, /AbCdEfGhIjKl/);

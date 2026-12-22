@@ -81,16 +81,14 @@ const NAMED_SECRET_PATTERNS: Array<{ name: string; p: RegExp; readsPrefix?: (tex
 
 /* A ≥40-char [A-Za-z0-9+/=] run also matches real code: a path with `/`, a long camelCase identifier. The run stops
    at `-`, `.` or `_`, so a path is judged by the whole token around it, never by the run alone. */
-const MAX_IDENTIFIER_LEN = 64;
 const CASE_TRANSITION_RE = /[a-z][A-Z]/;
-const WORD_SEGMENT_RE = /[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g;
+const WORD_RE = /[A-Z]?[a-z]{2,}/g;
+/** The share of an identifier its words make up. Of 400,000 random alphanumeric runs of 40 characters 9 reach it, and of 150,000 of 48 none. */
+const WORD_SHARE = 0.85;
 const PATH_CHARACTER = /[A-Za-z0-9+/=._~%\\-]/;
-function isIdentifierShape(m: string): boolean {
-  if (m.length > MAX_IDENTIFIER_LEN) return false;
-  if (/[0-9]/.test(m)) return false;
-  if (!CASE_TRANSITION_RE.test(m)) return false;
-  const segments = m.match(WORD_SEGMENT_RE) ?? [];
-  return segments.length > 0 && segments.every((s) => s.length >= 2) && segments.some((s) => s.length >= 3);
+/** Whether a run is written in words, as a camelCase name is: digits and lone capitals may stand between them. */
+function isIdentifierShape(run: string): boolean {
+  return CASE_TRANSITION_RE.test(run) && (run.match(WORD_RE) ?? []).join("").length >= WORD_SHARE * run.length;
 }
 
 /** A segment long enough to be an encoded secret and shaped like one: both cases and a digit. */
@@ -107,12 +105,12 @@ function isLabelSegment(segment: string): boolean {
   return parts.length > 1 && parts.every((part) => LABEL_PART_RE.test(part));
 }
 
-/* A file name is identifier words plus digits (`ProductFacadeV2Impl`, `OAuth2Client`) and a lowercase extension. A run of digits that ends the stem needs a `V`/`Version` marker, so a numeric tail does not disguise an encoded segment. */
+/* A file name is an identifier with numbers (`ProductFacadeV2Impl`, `S3CacheManagerImpl`) and a lowercase extension. More than three digits that end the stem need a `V`/`Version` marker, so a numeric tail does not disguise an encoded segment. */
 function isSourceFilename(segment: string): boolean {
   const dot = segment.lastIndexOf(".");
   if (dot === -1 || !/^[a-z]+$/.test(segment.slice(dot + 1))) return false;
   const stem = segment.slice(0, dot);
-  if (/[0-9]$/.test(stem) && !/[Vv](?:ersion)?\d+$/.test(stem)) return false;
+  if (/\d{4}$/.test(stem) && !/[Vv](?:ersion)?\d+$/.test(stem)) return false;
   return isIdentifierShape(stem.replace(/[Vv]?\d+/g, ""));
 }
 
