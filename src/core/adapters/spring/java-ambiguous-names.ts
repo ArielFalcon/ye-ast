@@ -3,6 +3,7 @@ import { declaresInScope, declaresLocal, typeVariableAround, type DeclaredVariab
 import { localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import type { JavaAmbiguousName, JavaSimpleName } from "../tree-sitter/java-relations.adapter.ts";
+import { addedMethods, mayAddMethod } from "./java-generated-members.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { thisType } from "./java-project.ts";
 import { externalNames, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, qualifiedTypeName, supertypeClauses, typeNodeName, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
@@ -63,12 +64,14 @@ export interface StaticImports {
   single: ReadonlyMap<string, readonly (readonly TypeDecl[])[]>;
   onDemand: readonly (readonly TypeDecl[])[];
   members: Map<string, Obscuring>;
+  /** Whether a `lombok.config` may rename the methods an annotation adds. */
+  configured: boolean;
 }
 
 /** The file's static imports, or nothing when none of them names a type the repository declares. */
-export function staticImportsOf(file: JavaFile, typesDeclaring: (qualifiedName: string) => readonly TypeDecl[]): StaticImports | undefined {
+export function staticImportsOf(file: JavaFile, typesDeclaring: (qualifiedName: string) => readonly TypeDecl[], configured: boolean): StaticImports | undefined {
   const single = Map.groupBy(file.staticImports, ({ member }) => member);
-  const imports: StaticImports = { file, single: new Map([...single].map(([member, entries]) => [member, entries.map(({ className }) => typesDeclaring(className))])), onDemand: file.staticOnDemandImports.map((className) => typesDeclaring(className)), members: new Map() };
+  const imports: StaticImports = { file, single: new Map([...single].map(([member, entries]) => [member, entries.map(({ className }) => typesDeclaring(className))])), onDemand: file.staticOnDemandImports.map((className) => typesDeclaring(className)), members: new Map(), configured };
   return [...imports.single.values(), imports.onDemand].some((entries) => entries.some((types) => types.length > 0)) ? imports : undefined;
 }
 
@@ -88,7 +91,7 @@ type Offer = { type: TypeDecl | undefined; has: "yes" | "maybe" };
 export function typesOfStaticImport(name: JavaSimpleName, imports: StaticImports, owner: TypeDecl | undefined, project: JavaProject, locals: DeclaredVariables): ImportedMemberOwners | undefined {
   const { node, kind } = name;
   const head = node.text;
-  const wanted: Wanted = { member: kind === "method" ? "method" : "field", onlyStatic: true, enumConstants: kind !== "case" };
+  const wanted: Wanted = { member: kind === "method" ? "method" : "field", onlyStatic: true, enumConstants: kind !== "case", configured: imports.configured };
   const offers = (entries: readonly (readonly TypeDecl[])[]): Offer[] => entries.flatMap((types): Offer[] => (types.length === 0 ? [{ type: undefined, has: "maybe" }] : types.flatMap((type): Offer[] => {
     const has = importedMember(type, head, wanted, imports, project);
     return has === undefined ? [] : [{ type, has: has === "variable" ? "yes" : "maybe" }];
@@ -126,12 +129,12 @@ function importedMember(type: TypeDecl, head: string, wanted: Wanted, imports: S
 
 function memberImportedFrom(type: TypeDecl, head: string, wanted: Wanted, file: JavaFile, project: JavaProject): Obscuring {
   const from = type.file.packageName === file.packageName ? "package" : "outside";
-  return membersOf(type.node, head, from, wanted) ?? inheritedMember(type, head, new Set([type]), project, wanted);
+  return membersOf(type.node, head, from, wanted) ?? strongest([addedMember(type.node, head, type.file, wanted), inheritedMember(type, head, new Set([type]), project, wanted)]);
 }
 
-/** Whether a static import of the type brings a method of the name into the file: a static one it declares or inherits; `maybe` when a supertype the sources do not hold may declare it. */
-export function importedStaticMethod(type: TypeDecl, name: string, file: JavaFile, project: JavaProject): "yes" | "maybe" | "no" {
-  const has = memberImportedFrom(type, name, { member: "method", onlyStatic: true, enumConstants: false }, file, project);
+/** Whether a static import of the type brings a method of the name into the file: a static one it declares or inherits; `maybe` when a processor or a supertype the sources do not hold may add it. */
+export function importedStaticMethod(type: TypeDecl, name: string, file: JavaFile, project: JavaProject, configured: boolean): "yes" | "maybe" | "no" {
+  const has = memberImportedFrom(type, name, { member: "method", onlyStatic: true, enumConstants: false, configured }, file, project);
   return has === undefined ? "no" : has === "variable" ? "yes" : "maybe";
 }
 
@@ -144,11 +147,11 @@ function enclosingScopes(node: Node, file: JavaFile, owner: TypeDecl | undefined
   const readings: Obscuring[] = [];
   for (let around = node.parent; around !== null; around = around.parent) {
     const declared = isTypeDeclaration(around) ? project.typesOf(file).find((type) => type.node.id === around.id) : undefined;
-    if (declared !== undefined) readings.push(membersOf(declared.node, head, "own", wanted) ?? inheritedMember(declared, head, new Set([declared]), project, wanted));
+    if (declared !== undefined) readings.push(membersOf(declared.node, head, "own", wanted) ?? strongest([addedMember(declared.node, head, file, wanted), inheritedMember(declared, head, new Set([declared]), project, wanted)]));
     else if (isTypeDeclaration(around) || (around.type === "class_body" && around.parent?.type === "object_creation_expression")) {
       const supertypes = around.type === "class_body" ? [around.parent!.childForFieldName("type")] : [around.childForFieldName("superclass")?.namedChildren[0] ?? null, ...(around.childForFieldName("interfaces")?.namedChildren.find((child) => child?.type === "type_list")?.namedChildren ?? [])];
       const body = around.type === "class_body" ? around.parent! : around;
-      readings.push(membersOf(body, head, "own", wanted) ?? strongest(supertypes.filter((written) => written !== null).map((written) => throughSupertype(typeNodeName(written!), { file, type: owner }, head, file.packageName, new Set(), project, wanted))));
+      readings.push(membersOf(body, head, "own", wanted) ?? strongest([addedMember(body, head, file, wanted), ...supertypes.filter((written) => written !== null).map((written) => throughSupertype(typeNodeName(written!), { file, type: owner }, head, file.packageName, new Set(), project, wanted))]));
     }
   }
   return readings;
@@ -164,7 +167,12 @@ function throughSupertype(written: string, scope: { file: JavaFile; type: TypeDe
   if (found === "ambiguous") return "maybe";
   if (visited.has(found) || (found.kind === "interface" && wanted.member === "method" && wanted.onlyStatic)) return undefined;
   visited.add(found);
-  return membersOf(found.node, head, found.file.packageName === from ? "package" : "outside", wanted) ?? inheritedMember(found, head, visited, project, wanted);
+  return membersOf(found.node, head, found.file.packageName === from ? "package" : "outside", wanted) ?? strongest([addedMember(found.node, head, found.file, wanted), inheritedMember(found, head, visited, project, wanted)]);
+}
+
+/** Whether a processor may add a method of the name to a type body, which no source writes. */
+function addedMember(declaration: Node, head: string, file: JavaFile, wanted: Wanted): Obscuring {
+  return wanted.member === "method" && mayAddMethod(addedMethods(declaration, file, wanted.configured), head) ? "maybe" : undefined;
 }
 
 /** The member kind a name is looked up as: a field or a method, only a static one, and whether an enum constant counts. */
@@ -173,9 +181,11 @@ interface Wanted {
   /** Set for a static import; a class inherits no static method of an interface (JLS 8.4.8). */
   onlyStatic: boolean;
   enumConstants: boolean;
+  /** `StaticImports.configured`; read for methods only. */
+  configured: boolean;
 }
 
-const VARIABLE: Wanted = { member: "field", onlyStatic: false, enumConstants: true };
+const VARIABLE: Wanted = { member: "field", onlyStatic: false, enumConstants: true, configured: false };
 
 /**
  * Whether a type body declares a member of the name that is in scope from where it is read: its own body sees every

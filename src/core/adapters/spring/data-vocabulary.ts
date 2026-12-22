@@ -14,7 +14,26 @@ export const QUERY_ANNOTATION = "org.springframework.data.jpa.repository.Query";
 export const MODIFYING_ANNOTATION = "org.springframework.data.jpa.repository.Modifying";
 /** Every Spring Data type the engine reads by name: the repository interfaces and the query annotations. */
 export const SPRING_DATA_TYPES: ReadonlySet<string> = new Set([...REPOSITORY_TYPES, ...REPOSITORY_FRAGMENTS, QUERY_ANNOTATION, MODIFYING_ANNOTATION]);
-/** The Lombok types the engine reads by name: the annotations that generate members and the access levels they take. */
+/** The Lombok annotations that add a method to the class they stand on or in. */
+const LOMBOK_GENERATORS: readonly string[] = [
+  "lombok.Getter", "lombok.Setter", "lombok.Data", "lombok.Value", "lombok.With", "lombok.experimental.Wither", "lombok.experimental.WithBy",
+  "lombok.Builder", "lombok.Builder.Default", "lombok.experimental.SuperBuilder", "lombok.ToString", "lombok.EqualsAndHashCode",
+  "lombok.NoArgsConstructor", "lombok.RequiredArgsConstructor", "lombok.AllArgsConstructor", "lombok.Delegate", "lombok.experimental.Delegate",
+];
+/** The Lombok annotations that add no method to it: they add a field, a constructor or a type, change a modifier or a body, or steer another annotation. */
+export const LOMBOK_METHODLESS: ReadonlySet<string> = new Set([
+  "lombok.Builder.ObtainVia", "lombok.Cleanup", "lombok.CustomLog", "lombok.EqualsAndHashCode.Exclude", "lombok.EqualsAndHashCode.Include", "lombok.Generated",
+  "lombok.Locked", "lombok.Locked.Read", "lombok.Locked.Write", "lombok.NonNull", "lombok.Singular", "lombok.SneakyThrows", "lombok.Synchronized",
+  "lombok.ToString.Exclude", "lombok.ToString.Include", "lombok.experimental.Accessors", "lombok.experimental.ExtensionMethod", "lombok.experimental.FieldDefaults",
+  "lombok.experimental.FieldNameConstants", "lombok.experimental.FieldNameConstants.Exclude", "lombok.experimental.FieldNameConstants.Include",
+  "lombok.experimental.Helper", "lombok.experimental.NonFinal", "lombok.experimental.PackagePrivate", "lombok.experimental.StandardException",
+  "lombok.experimental.Tolerate", "lombok.experimental.UtilityClass", "lombok.extern.apachecommons.CommonsLog", "lombok.extern.flogger.Flogger",
+  "lombok.extern.jackson.Jacksonized", "lombok.extern.java.Log", "lombok.extern.jbosslog.JBossLog", "lombok.extern.log4j.Log4j", "lombok.extern.log4j.Log4j2",
+  "lombok.extern.slf4j.Slf4j", "lombok.extern.slf4j.XSlf4j",
+]);
+/** Every annotation Lombok declares. */
+export const LOMBOK_ANNOTATIONS: ReadonlySet<string> = new Set([...LOMBOK_GENERATORS, ...LOMBOK_METHODLESS]);
+/** The Lombok types a simple name is read from beside an on-demand import: the annotations that generate members and the access levels they take. */
 export const LOMBOK_TYPES: ReadonlySet<string> = new Set([
   "lombok.Getter", "lombok.Setter", "lombok.Data", "lombok.Value", "lombok.Builder", "lombok.AccessLevel", "lombok.Singular",
   "lombok.experimental.SuperBuilder", "lombok.experimental.Accessors", "lombok.experimental.FieldNameConstants",
