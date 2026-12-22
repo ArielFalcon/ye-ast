@@ -24,8 +24,9 @@ nobody.
 
 1. **What a request may name is wider than what a change seeds.** A name selects the declarations a change could seed and,
    where it names none, the members that hold a value. A method and a field of one name answer for the method; a line range
-   that lies in the field's own lines answers for the field. A range is judged as it was asked, whatever runs its blank
-   lines leave: one that holds more than the field answers for the declarations a change would seed.
+   that lies in the field's own lines answers for the field. An accessor a generator adds is held at the field's own words,
+   so it never stands for the field: a line or a name they share answers for both. A range is judged as it was asked,
+   whatever runs its blank lines leave: one that holds more than the field answers for the declarations a change would seed.
 2. **One reader per language owns the uses of a member** (`ImportOrigins.memberUses`), asked only for the members a request
    names. For such a member nothing else is a dependence: not the index's edges, not its importers, not its type. The
    candidates come from the text, never from the forms a reader knows: every word of the sources and of the templates that

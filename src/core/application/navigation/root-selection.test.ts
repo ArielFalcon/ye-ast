@@ -81,6 +81,18 @@ test("a member only a question may name answers for a range that is its own, nev
   assert.deepEqual([await seedsOf(2, 4), await seedsOf(1, 6)], [["A"], ["A", "one"]]);
 });
 
+test("a member answers beside the methods derived from its own words, by its line and by a name they share, and never for a method written elsewhere", async () => {
+  const content = ["class A {", "  boolean isLive;", "  int size;", "  int size() { return size; }", "}"].join("\n");
+  const nodes = [fakeNode("A", "class", FILE, 1, 5), fakeNode("A.live", "field", FILE, 2, 2, "isLive"), fakeNode("A.isLive", "method", FILE, 2, 2, "isLive"), fakeNode("A.setLive", "method", FILE, 2, 2, "setLive"), fakeNode("A.size", "field", FILE, 3, 3, "size"), fakeNode("A.size()", "method", FILE, 4, 4, "size")];
+  const { store, read } = await ranges(2, 2, FILE, content, {}, nodes);
+  const model = createDeclarationModel({ store, declarationsIn: async () => [] });
+  const seedsOf = async (changes: Parameters<typeof selectModelRoots>[1], symbols: readonly string[]) =>
+    (await selectModelRoots(model, changes, symbols.map((symbol) => ({ file: FILE, symbol })), new Map(), [], undefined, [], new Map(), ({ kind }) => kind !== "file")).seeds.map(({ symbol }) => symbol.id).sort();
+  assert.deepEqual(await seedsOf(read.changes, []), ["A.isLive", "A.live", "A.setLive"]);
+  assert.deepEqual(await seedsOf([], ["isLive"]), ["A.isLive", "A.live"]);
+  assert.deepEqual(await seedsOf([], ["size"]), ["A.size()"]);
+});
+
 test("a range over trivia outside every declaration answers successfully", async () => {
   const { read, store } = await ranges(2, 3, FILE, SOURCE, { [FILE]: [2, 3, 6] });
   assert.deepEqual(read.settled, [{ file: FILE, start: 2, end: 3, candidates: ["A", "one", "two"] }]);
