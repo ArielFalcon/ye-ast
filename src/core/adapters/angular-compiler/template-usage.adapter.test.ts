@@ -163,6 +163,12 @@ test("a member a template names is written as its class would read it, on the va
   for (const [text, written] of shapes) assert.deepEqual(read(text), [written], text);
 });
 
+test("a host binding's names stand where its expression has them, and every word of one that does not parse may be a name", () => {
+  const names = (text: string) => createTemplateUsageReader().hostProperties("a.ts", [{ name: "(click)", text, line: 7, column: 20 }]).map(({ name, line, column, own }) => `${name}@${line}:${column}${own ? "" : "?"}`);
+  assert.deepEqual(names("pick(rank)"), ["pick@7:20", "rank@7:25"]);
+  assert.deepEqual(names("pick(rank"), ["pick@7:20?", "rank@7:25?"]);
+});
+
 test("every word an expression writes is a name no walk placed, unless it is a text, a key, a pipe, a parameter or a word of the syntax", () => {
   const text = "text {{ a.b | pipe:c }} word\n<p [x]=\"{ key: 'str', 'quoted-key': !d, ...e }\" title=\"static\" (y)=\"rows.map((row) => typeof row === `${f} tail`)\"></p>\n@for (g of h; track g) {} @switch (i) { @case (true) {} } @let j = this.k;";
   const { nodes } = parsedTemplate(text, "a.html");

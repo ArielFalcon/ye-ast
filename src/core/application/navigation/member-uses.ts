@@ -102,7 +102,8 @@ export function createMemberUses({ store, navigation, binder, origins, places, t
         const isRead = ({ called, component }: MemberUse): boolean => holdsValue || component !== undefined || called !== true;
         const open = await Promise.all(answer.open.filter((use) => isRead(use) && (holdsValue || use.component !== undefined || use.writes !== true)).map(async (use) => ({ use, verdict: await settledThrough(node, holderOf(use), use.through) })));
         const own = holdsValue ? [] : classesOf(node);
-        const uses = [...answer.uses.filter(isRead), ...open.filter(({ verdict }) => verdict === "ours").map(({ use }) => use)].flatMap((use): HeldMemberUse[] => {
+        const bound = [...answer.uses.filter(isRead), ...open.filter(({ verdict }) => verdict === "ours").map(({ use }) => use)];
+        const uses = bound.flatMap((use): HeldMemberUse[] => {
           const from = holderOf(use);
           if (from === undefined) return [];
           const calls = use.called === true && !holdsValue;
@@ -112,7 +113,9 @@ export function createMemberUses({ store, navigation, binder, origins, places, t
         });
         if (holdsValue) held.set(node.id, uses);
         else beside.push(...uses);
-        unsettled.push(...open.filter(({ verdict }) => verdict === "open").map(({ use: { file, line } }) => ({ node, file, line, name: node.name })), ...unreadTemplatesOf(node));
+        /** A use the index holds no declaration for is a place all the same. */
+        const unplaced = [...open.filter(({ verdict }) => verdict === "open").map(({ use }) => use), ...bound.filter((use) => holderOf(use) === undefined)];
+        unsettled.push(...unplaced.map(({ file, line }) => ({ node, file, line, name: node.name })), ...unreadTemplatesOf(node));
       }
       return { held, beside, unsettled };
     },

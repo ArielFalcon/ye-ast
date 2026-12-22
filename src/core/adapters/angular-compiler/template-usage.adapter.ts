@@ -43,7 +43,7 @@ import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import type { Evidence, Finding, UnknownReason } from "../../domain/shared/fact.ts";
 import type { ScopeMember, TemplateEffects, TemplateBindingUse, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateOrigin, TemplatePropertyUse, TemplateSupply, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
 import { bindTemplate, parsedTemplate, TemplateVisitor } from "./template-binding.ts";
-import { unreadNames } from "./template-names.ts";
+import { unreadNames, WORD } from "./template-names.ts";
 
 /**
  * Templates parsed with ye-ast's own `@angular/compiler` (never the analysed repository's copy, which would run its
@@ -55,9 +55,11 @@ export function createTemplateUsageReader(): TemplateUsageReader {
 }
 
 function hostProperties(path: string, bindings: readonly HostBinding[]): TemplatePropertyUse[] {
-  return bindings.flatMap(({ name, text, line, column }) => {
+  return bindings.flatMap(({ name, text, line, column }): TemplatePropertyUse[] => {
     const opened = `<i ${name}="`;
-    const { properties = [] } = effects({ path, text: `${opened}${text.replaceAll('"', "'")}"></i>`, firstLine: 1 });
+    const { properties = [], unreadable } = effects({ path, text: `${opened}${text.replaceAll('"', "'")}"></i>`, firstLine: 1 });
+    /** Every word of an expression that does not parse may name a member. */
+    if (unreadable === true) return [...text.matchAll(WORD)].map(({ 0: word, index }) => ({ line, column: column + index, name: word, own: false }));
     return properties.map((use) => ({ ...use, line: line + use.line - 1, column: use.line === 1 ? use.column - opened.length + column - 1 : use.column }));
   });
 }

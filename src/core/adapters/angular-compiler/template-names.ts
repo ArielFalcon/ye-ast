@@ -2,7 +2,8 @@ import { ArrowFunction, AST, ASTWithSource, BindingPipe, Interpolation, LiteralM
 
 /** The words of Angular's expression syntax. */
 const KEYWORDS: ReadonlySet<string> = new Set(["true", "false", "null", "undefined", "this", "typeof", "void", "in", "instanceof"]);
-const WORD = /(?!\$\{)[\p{ID_Start}$_#][\p{ID_Continue}$]*/gu;
+/** A word that may be a name. */
+export const WORD = /(?!\$\{)[\p{ID_Start}$_#][\p{ID_Continue}$]*/gu;
 
 /**
  * The words the expressions of a template write that `read`, the offsets of the names its walk placed, does not hold and
