@@ -69,13 +69,24 @@ export function methodDeclared(cls: ts.ClassLikeDeclaration, name: string): Name
   return fn === undefined ? undefined : namedFunction(fn);
 }
 
+/** A function that is a method of a declared class: one it declares, or a property of it initialized with the function. */
+export interface ClassMethod {
+  owner: ts.ClassDeclaration;
+  name: string;
+  /** Its declaration has no body, so it runs nothing itself. */
+  abstract: boolean;
+}
+
+/** The method of a class a function is; undefined for a function no class declares, which no class can declare again. */
+export function classMethodOf({ node, name }: NamedFunction): ClassMethod | undefined {
+  const member = ts.isMethodDeclaration(node) ? node : node.parent;
+  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return undefined;
+  return { owner: member.parent, name, abstract: ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword) };
+}
+
 /** Whether a class of the snapshot below the one that declares a method declares its name again, so an instance may run another. */
-export function isOverridden(program: Program, method: ts.Node): boolean {
-  const member = ts.isMethodDeclaration(method) ? method : method.parent;
-  const owner = member.parent;
-  if (!ts.isClassDeclaration(owner) || !ts.isClassElement(member) || member.name === undefined) return false;
-  const name = propertyNameText(member.name);
-  return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
+export function isOverridden(program: Program, { owner, name }: ClassMethod): boolean {
+  return familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
 }
 
 const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
@@ -99,19 +110,15 @@ function familiesOf(program: Program): ReadonlyMap<ts.ClassDeclaration, readonly
  * The functions a call of a method on an instance can run: the declaration the call names, unless it is abstract, and
  * each one a class below declares under its name. An abstract declaration no class of the snapshot implements stands alone.
  */
-export function implementationsOf(program: Program, file: string, method: NamedFunction): { file: string; named: NamedFunction }[] {
-  const member = ts.isMethodDeclaration(method.node) ? method.node : method.node.parent;
-  const own = { file, named: method };
-  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return [own];
-  const owner = member.parent;
-  const below = familyOf(program, owner).flatMap(({ unit, cls }) => {
-    const named = cls === owner ? undefined : methodDeclared(cls, method.name);
-    return named === undefined || isAbstract(named) ? [] : [{ file: unit.file, named }];
+export function implementationsOf(program: Program, file: string, named: NamedFunction): { file: string; named: NamedFunction }[] {
+  const method = classMethodOf(named);
+  if (method === undefined) return [{ file, named }];
+  const below = familyOf(program, method.owner).flatMap(({ unit, cls }) => {
+    const redeclared = cls === method.owner ? undefined : methodDeclared(cls, method.name);
+    return redeclared === undefined || classMethodOf(redeclared)?.abstract === true ? [] : [{ file: unit.file, named: redeclared }];
   });
-  return isAbstract(method) && below.length > 0 ? below : [own, ...below];
+  return method.abstract && below.length > 0 ? below : [{ file, named }, ...below];
 }
-
-const isAbstract = ({ node }: NamedFunction): boolean => ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword);
 
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {

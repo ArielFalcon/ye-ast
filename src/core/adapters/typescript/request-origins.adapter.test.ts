@@ -292,6 +292,11 @@ test("a value a repository function builds is what its one return writes, with t
   assert.deepEqual(show(await body([...from("  convert(vet) { return { id: null } }"), "class Other extends Page { convert(vet) { return vet } }"], 4, "id")), ["frontier call-result@4"]);
 });
 
+test("a body a function declared by the module builds is read, since no class can declare it again", async () => {
+  const lines = ["function vetOf(name: string) { return { name, kind: 'vet' } }", ...PAGE("this.http.post('/vets', vetOf('x'))")];
+  assert.deepEqual(show(await body(lines, POST_AT + 1, "kind")), ['"vet"@1']);
+});
+
 test("a use of the value before the request, or in code after it, is told apart", async () => {
   const later = ["class Page {", "  constructor(private http: HttpClient) {}", "  add(vet: Vet) {", "    const sent = this.http.post('/v', vet)", "    normalize(vet)", "    return sent", "  }", "}"];
   assert.deepEqual(show(await body(later, 4, "id", "Page.add")), ["frontier mutated@4"]);
