@@ -76,6 +76,12 @@ export type ReceiverProof =
   | { link: "syntax"; holds: ReceiverBinding["holds"]; type?: GraphSymbol; declaration?: ModelDeclaration; replaceable?: true; unspelled?: true }
   | { link: "none"; replaceable?: true };
 
+/** What an origin proves a field or an `inject()` local holds, with the repository type it names. */
+export interface HeldType {
+  holds: FieldOrigin["holds"];
+  type?: GraphSymbol;
+}
+
 /** A member call's place, which a nominal language reads its arguments from. */
 export interface CallPlace {
   file: string;
@@ -93,6 +99,8 @@ export interface CallBinder {
   /** A syntax holder's unique direct child, or the existing structural binding of an indexed holder. */
   memberOfDeclaration(holder: ModelDeclaration, member: string, place: CallPlace): Promise<ModelDeclaration | undefined>;
   receiverOf(site: MemberCallSite): Promise<ReceiverProof>;
+  /** What the field `this.<field>` holds in the code of `body`, by what it is injected with or constructs; none where no one origin says. */
+  fieldOf(body: GraphSymbol, field: string): Promise<HeldType | undefined>;
   /**
    * The member a call of `member` written at `place` binds to on a value whose type is `type` (ADR-0041 decision 4): the one
    * declaration the language's signature rule places, or the overload set's one implementation. `undefined` when the type
@@ -184,12 +192,21 @@ export function createCallBinder({ store, navigation, syntaxIn, proofs, imported
     return undefined;
   }
 
+  async function originOf(link: "field" | "local", body: GraphSymbol, name: string): Promise<HeldType | undefined> {
+    const { held } = await proven();
+    const found = link === "field" ? navigation.fieldOriginAt(body, name, held.fields) : navigation.localOriginAt(body, name, held.locals);
+    if (typeof found !== "object") return undefined;
+    const { holds } = found.origin;
+    const type = "class" in holds ? navigation.declarationAt(holds.class, TYPE_KINDS) : undefined;
+    return { holds, ...(type === undefined ? {} : { type }) };
+  }
+
   /**
    * A receiver further down a chain (`this.f.g.m`) is bound by nothing here: a field or local origin and a syntax binding
    * prove only an immediate receiver (`this.f.m`, `v.m`), as the call written at the place spells it.
    */
   async function receiverOf({ body, line, column, member, receiver, spelling }: MemberCallSite): Promise<ReceiverProof> {
-    const { held, calls } = await proven();
+    const { calls } = await proven();
     const proof = spelling === undefined ? calls.byMember.get(provenKey(body.file, line, column, member)) : calls.bySpelling.get(spelledKey(body.file, line, column, spelling));
     if (proof?.kind === "member") {
       const method = placedMember(proof.member, proof.receiver);
@@ -201,11 +218,8 @@ export function createCallBinder({ store, navigation, syntaxIn, proofs, imported
     const callees = syntax.callees.get(`${line}:${column}`) ?? [];
     const link = receiver === "" ? undefined : callees.includes(`this.${receiver}.${member}`) ? "field" : callees.includes(`${receiver}.${member}`) ? "local" : undefined;
     const indexed = indexedDeclaration(body);
-    const found = link === undefined || indexed === undefined ? undefined : link === "field" ? navigation.fieldOriginAt(indexed, receiver, held.fields) : navigation.localOriginAt(indexed, receiver, held.locals);
-    if (link !== undefined && typeof found === "object") {
-      const type = "class" in found.origin.holds ? navigation.declarationAt(found.origin.holds.class, TYPE_KINDS) : undefined;
-      return { link, holds: found.origin.holds, ...(type === undefined ? {} : { type }), ...replaceable };
-    }
+    const origin = link === undefined || indexed === undefined ? undefined : await originOf(link, indexed, receiver);
+    if (link !== undefined && origin !== undefined) return { link, ...origin, ...replaceable };
     const holds = holdsAt(syntax.receiverBindings, line, column, member, receiver);
     if (holds === undefined) return { link: "none", ...replaceable };
     const type = await typeOf(body.file, holds);
@@ -223,6 +237,7 @@ export function createCallBinder({ store, navigation, syntaxIn, proofs, imported
 
   const binder: CallBinder = {
     receiverOf,
+    fieldOf: (body, field) => originOf("field", body, field),
     async memberOfDeclaration(holder, member, place) {
       if (holder.symbol !== undefined && isClassKind(holder.kind)) {
         const target = await binder.memberOf(holder.symbol, member, place);
