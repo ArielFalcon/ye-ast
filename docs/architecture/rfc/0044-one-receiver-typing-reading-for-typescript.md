@@ -442,6 +442,8 @@ identifier `require` the file does not bind is the module system's loader in eve
 serves, unless the repository replaces the global. The rule therefore fails closed: it is off for the whole
 extraction when any source's text matches `LOADER_WRITTEN` (unit U7), a pattern that covers every way to write the
 name (`require =`, `require:`, `{ require }`, a `function require` that is not `declare`d, a quoted `"require"`).
+[ADR-0169](../adr/0169-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) decision 13
+narrows it: the pattern only selects the sources whose syntax is asked whether they write the global.
 
 ## Delivery units
 

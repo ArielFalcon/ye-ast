@@ -39,7 +39,7 @@ export interface ModuleDependency {
   target: ModuleTarget;
   /** Set on an unresolved target when no path of the snapshot could be its target. */
   namesNoFile?: true;
-  /** Set on an unresolved relative target the resolver read by its text alone: every file it could name has this stem (`couldBeNamedBy`). */
+  /** Set on an unresolved target whose text or mapping leads to one place: every file it could name has this stem (`couldBeNamedBy`). */
   stem?: string;
   /** What the statement binds, in source order; empty for a side-effect import or a runtime reference. */
   bindings: readonly ModuleBinding[];
@@ -83,6 +83,9 @@ export interface UntraversedReference {
   endLine?: number;
   specifier?: string;
   target?: ModuleTarget;
+  /** On an unresolved target, what bounds the file its literal specifier may name, as on a `ModuleDependency`; neither where the loader reads it from another place. */
+  namesNoFile?: true;
+  stem?: string;
 }
 
 export interface ModuleOrigin {

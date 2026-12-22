@@ -98,3 +98,12 @@ test("a type name the sources leave between declarations makes a namer of the fi
 
   assert.deepEqual({ users: read?.users, unresolvedNamers: read?.unresolvedNamers, places: read?.places }, { users: ["src/menu.ts"], unresolvedNamers: ["src/open.ts"], places: [{ file: "src/menu.ts", line: 5 }, { file: "src/menu.ts", line: 6 }, { file: "src/open.ts", line: 6 }] });
 });
+
+test("a literal reference no proof says loads a module makes a namer of the file it leads to, never an importer", async () => {
+  const store = fakeCodeGraph([fakeNode("t", "file", "src/target.ts", 1, 1)], []);
+  const untraversed = [{ file: "src/loose.ts", line: 4, offset: 0, form: "require" as const, specifier: "./target", target: { kind: "repository" as const, file: "src/target.ts" } }, { file: "src/computed.ts", line: 5, offset: 0, form: "require" as const }];
+
+  const [read] = (await readImporters(store, ["src/target.ts"], [], { modules: { files: [], unread: [], dependencies: [], untraversed } })).files;
+
+  assert.deepEqual({ users: read?.users, unresolvedNamers: read?.unresolvedNamers, places: read?.places }, { users: [], unresolvedNamers: ["src/loose.ts"], places: [{ file: "src/loose.ts", line: 4 }] });
+});

@@ -7,7 +7,8 @@
 - Related: [ADR-0014](0014-angular-and-spring-from-own-extractors.md) decision 1,
   [ADR-0036](0036-dependence-is-the-compile-time-binding.md), [ADR-0041](0041-one-call-reconciliation-for-every-family.md) U5,
   [RFC-0010](../rfc/0010-impact-queries.md).
-- Amends RFC-0010: "the policy table does not apply" to `users`.
+- Amends RFC-0010 ("the policy table does not apply" to `users`), RFC-0020 (an unsupported reference with a literal
+  specifier) and RFC-0044 rule Q (`LOADER_WRITTEN`).
 
 ## Context
 
@@ -18,6 +19,11 @@ repositories, 18 of 320 answers listed a false user: an interface as a user of i
 element stands in an HTML comment. 25 omitted a Java file that uses the asked one, nearly all because it writes the type
 without an import (its own package, a class literal in an annotation, a type-parameter bound) or because the index holds
 no node of the type (a record). A lazy page imported through a barrel had no importer: 4 answers of one repository.
+
+One reference module traversal did not follow marked every TypeScript answer of three repositories `partial`, though its
+specifier was a literal: `import("i18n/en.json")`, whose bound dropped `.json` and so held the directory `i18n/en/`;
+`require("../services/x.json")`, unfollowed because another file writes the ambient `declare const require: any` of the
+Angular CLI; `require("pkg")` of a configuration file.
 
 ## Decision
 
@@ -48,10 +54,21 @@ no node of the type (a record). A lazy page imported through a barrel had no imp
 10. **A module handed on whole proves no use behind it.** Where the code passes the module on or reads a computed member, it
     makes an unresolved namer of every file the module re-exports, and still an importer of the module it names. A module
     only loaded takes nothing.
+11. **A literal specifier reaches only what it names.** A reference that is not followed is cut for the one file its literal
+    may name (`stem`), and for none where no listed path can be it or it names a package; only a computed specifier reaches
+    every file. In `importers`, one that leads to a file is an unresolved namer of it. A mapping of a complete configuration
+    bounds a specifier as its text does when it leads to one place; one that leads to several keeps every file in reach.
+12. **A `.json` specifier names that file.** Its extension is part of the name: no resolution adds one or replaces it.
+13. **Only a source that writes the global replaces the loader.** An assignment of `require` or of a member of that name, a
+    property or a string of that name and a top-level declaration of a script do; an ambient declaration, a type member, a
+    parameter and a declaration in a module's scope do not. `createRequire(import.meta.url)`, or over `__filename`, is the
+    loader of its file. Over another place it is not, and what its literals name stays unknown.
 
 ## Consequences
 
 - A test that only requests a route of a controller by its URL is a namer of the controller's file, not a user.
 - `callers` and `impact` read the same relations, so decision 5 also proves dependents they cut before.
+- A file that binds a `require` of its own is cut for what its literals name from that file, though the function may read
+  them from another place; the engine does not see that case unless the file calls `createRequire`.
 - `outline` lists the statements of decision 8 among a file's imports.
 - `callers`, `impact` and `importers` agree on what an edge is; a correction of the policy reaches the three.

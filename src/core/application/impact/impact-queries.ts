@@ -300,7 +300,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
             ...unreadRelationCuts(unreadNames, new Set(unreadNames.map(({ path }) => path)), new Map()),
             ...unplacedSupertypeCuts(reading.unplacedSupertypes(reading.store.symbolsInFiles(covered))),
             ...(modules?.unread.map(({ file }) => fileCut("no-extractor", file, "module-unread")) ?? []),
-            ...unresolvedSpecifierCuts(modules?.dependencies.filter((edge) => edge.target.kind === "unresolved") ?? []),
+            ...unresolvedSpecifierCuts([...modules?.dependencies ?? [], ...modules?.untraversed ?? []].flatMap((edge) => (edge.target?.kind === "unresolved" && edge.specifier !== undefined ? [{ ...edge, specifier: edge.specifier }] : []))),
           ];
           return { ok: true, value: impactFact(withOutputs(head.base(content, true), typed.outputs), { files: read.files }, cuts, { kind: "dependents", files }) };
         } finally {

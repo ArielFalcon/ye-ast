@@ -40,6 +40,20 @@ test("conditional module evidence survives traversal and exact unsupported refer
   assert.ok(read.cuts.every((cut) => cut.at.some((place) => place.includes("offset 90"))));
 });
 
+test("an unfollowed reference with a literal specifier is cut for the file it may name alone, and one that names a package is no cut", () => {
+  const reference = (line: number, specifier: string, extra: object) => ({ file: "load.ts", line, offset: line, form: "require" as const, specifier, ...extra });
+  const untraversed = [
+    reference(1, "./item", { target: { kind: "repository" as const, file: "item.ts" } }),
+    reference(2, "./gone", { target: { kind: "unresolved" as const, reason: "x" }, stem: "gone", namesNoFile: true as const }),
+    reference(3, "pkg", { target: { kind: "external" as const, module: "pkg" } }),
+  ];
+  const base = { ...snapshot([source("root.ts", ["old"]), source("load.ts")]), untraversed };
+
+  const { cuts } = moduleImpact([change("root.ts")], base, { ...base, files: [source("root.ts", ["new"]), source("load.ts")] });
+
+  assert.deepEqual(cuts.map(({ reason, reach }) => ({ reason, reach })), [{ reason: "specifier", reach: { kind: "module", importer: "load.ts", specifiers: [{ specifier: "./gone", namesNoFile: true, stem: "gone" }, { specifier: "./item", stem: "item.ts" }] } }]);
+});
+
 test("a file's module walk gaps are one cut per reason, with the places of base and head merged and none listed twice", () => {
   const loaded = (file: string, line: number, offset: number) => ({ file, line, offset, form: "require" as const });
   const specifier = (file: string, name: string, extra: Partial<ModuleDependency> = {}) => edge(file, "", { specifier: name, target: { kind: "unresolved", reason: "x" }, ...extra });

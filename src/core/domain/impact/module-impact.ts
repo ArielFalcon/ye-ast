@@ -18,6 +18,11 @@ export function moduleResources(read: ModuleDependencies, sources: readonly { pa
   return resources.length === 0 ? read : { ...read, files: [...read.files, ...resources.map(({ path, content }) => ({ file: path, statements: [content], moduleOnly: true, resource: true as const }))] };
 }
 
+/** A literal specifier no edge follows reaches the file it may name alone; one whose bound is not known reaches any. */
+function specifierCut(snapshot: Snapshot, { file, line, specifier, namesNoFile, stem }: Pick<ModuleDependency, "file" | "line" | "specifier" | "namesNoFile" | "stem">): Cut {
+  return { kind: "unresolved-link", at: [`module:${snapshot}:${file}`, `${file}:${line} ${specifier}`], reason: "specifier", reach: { kind: "module", importer: file, specifiers: [{ specifier, ...(namesNoFile === true ? { namesNoFile: true } : {}), ...(stem === undefined ? {} : { stem }) }] } };
+}
+
 export function moduleImpact(changes: readonly FileChange[], base: ModuleDependencies, head: ModuleDependencies, budget: ImpactBudget = {}): { value: ModuleImpactValue; cuts: readonly Cut[]; covered: ReadonlySet<string> } {
   const baseFiles = new Map(base.files.map((file) => [file.file, file]));
   const headFiles = new Map(head.files.map((file) => [file.file, file]));
@@ -40,13 +45,15 @@ export function moduleImpact(changes: readonly FileChange[], base: ModuleDepende
   let expansionsUsed = 0;
   for (const [name, snapshot] of [["base", base], ["head", head]] as const) {
     for (const reference of snapshot.untraversed ?? []) {
-      if (isTypeScriptSource(reference.file)) cuts.push({ kind: "unresolved-link", at: [`module:${name}:${reference.file}`, `${reference.file}:${reference.line} ${reference.form} outside module traversal (offset ${reference.offset})`], reason: "dynamic-load", reach: fileReach(reference.file) });
+      if (!isTypeScriptSource(reference.file) || reference.target?.kind === "external") continue;
+      if (reference.specifier !== undefined) cuts.push(specifierCut(name, { ...reference, specifier: reference.specifier, ...(reference.target?.kind === "repository" ? { stem: reference.target.file } : {}) }));
+      else cuts.push({ kind: "unresolved-link", at: [`module:${name}:${reference.file}`, `${reference.file}:${reference.line} ${reference.form} outside module traversal (offset ${reference.offset})`], reason: "dynamic-load", reach: fileReach(reference.file) });
     }
     const adjacency = new Map<string, ModuleDependency[]>();
     for (const dependency of snapshot.dependencies) {
       if (!isTypeScriptSource(dependency.file)) continue;
       if (dependency.target.kind === "unresolved") {
-        cuts.push({ kind: "unresolved-link", at: [`module:${name}:${dependency.file}`, `${dependency.file}:${dependency.line} ${dependency.specifier}`], reason: "specifier", reach: { kind: "module", importer: dependency.file, specifiers: [{ specifier: dependency.specifier, ...(dependency.namesNoFile === true ? { namesNoFile: true } : {}), ...(dependency.stem === undefined ? {} : { stem: dependency.stem }) }] } });
+        cuts.push(specifierCut(name, dependency));
       } else if (dependency.target.kind === "repository") {
         const entries = adjacency.get(dependency.target.file) ?? [];
         entries.push(dependency);

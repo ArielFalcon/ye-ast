@@ -381,7 +381,8 @@ identities and binding chain.
 
 `impact.importers` is `complete` unless a cut applies: a requested file outside the declared scope or that the index
 holds no node of (`no-extractor`, with no entry for it), a file that loads modules by a computed name outside the tests
-(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a staged file
+(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a literal
+specifier no resolution settles that may name the file ([ADR-0169](../adr/0169-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) decision 11), a staged file
 the index did not hold (`no-extractor`), an export cut, or, while a Java source does not parse, a source that writes the
 name of a type of the asked file and is no user of it (`relation-unread`). `unresolvedNamers` are reported in
 the value, not cut. Not yet read by `users`: references from files outside the declared scope. An Angular impact whose relations

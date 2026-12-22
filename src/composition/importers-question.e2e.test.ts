@@ -157,3 +157,20 @@ test("a non-literal dynamic import in the asked file's runtime keeps its importe
   assert.equal(fact.status, "partial");
   assert.deepEqual(reasons(fact), ["src/loader.ts dynamic-load"]);
 });
+
+test("a literal specifier no file answers cuts only the importers of what it names, whatever else the repository holds", async () => {
+  commit({
+    "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "*": ["./src/*"] } } }),
+    "src/a.ts": "export const a = 1;\n",
+    "src/data.json": "{}\n",
+    "src/i18n/en/menu.json": "{}\n",
+    "src/i18n/index.ts": `export const load = () => import("i18n/en.json");\n`,
+    "src/test.ts": "declare const require: any;\nexport const data = require('./data.json');\n",
+    "src/own.ts": "export const run = (require: (name: string) => unknown) => require('./a');\n",
+  });
+
+  const json = await importers("src/data.json") as unknown as { status: string; value: { files: { importers: string[] }[] } };
+
+  assert.deepEqual([json.status, json.value.files[0]?.importers], ["complete", ["src/test.ts"]]);
+  assert.deepEqual(reasons(await importers("src/a.ts")), ["src/own.ts specifier"]);
+});

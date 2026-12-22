@@ -5,7 +5,7 @@ import { compareText } from "../../domain/shared/code-node.ts";
 import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge, isOwnerKind } from "../../domain/impact/edge-policy.ts";
 import type { UnreadRelation, UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
-import type { ModuleDependencies, ModuleDependency } from "../../domain/impact/module-dependency.ts";
+import type { ModuleDependencies } from "../../domain/impact/module-dependency.ts";
 import type { Relation } from "../../domain/relations/relation.ts";
 import type { Finding } from "../../domain/shared/fact.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -54,7 +54,7 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
   const unheld: string[] = [];
   const parsed = new Set(modules?.files.map(({ file }) => file));
   const resources = new Set(modules?.files.filter((entry) => entry.resource === true).map(({ file }) => file));
-  const consumers = consumersByFile(modules?.dependencies ?? []);
+  const consumers = consumersByFile(modules);
   const related = relatedInto(relations?.relations ?? []);
   const unreadRelations = new Set((relations?.relations ?? []).flatMap((finding) => (finding.status === "unknown" ? finding.evidence.map(({ path }) => path) : [])));
   for (const file of sortedUnique(requested)) {
@@ -114,7 +114,7 @@ interface Consumers {
   dynamic: Set<string>;
   types: Set<string>;
   places: ImportPlace[];
-  /** The references that hand on whole a module that re-exports the file, so what they reach of it is not proven. */
+  /** The references that may reach the file unproven: one that hands on whole a module that re-exports it, and a literal one no proof says loads a module. */
   handed: ImportPlace[];
 }
 
@@ -125,7 +125,8 @@ const noConsumers = (): Consumers => ({ imports: new Set(), reexports: new Set()
  * re-exports; a runtime or type reference reaches the files it takes a declaration from (`ModuleDependency.takes`) by the
  * same rule, besides the module it names.
  */
-function consumersByFile(dependencies: readonly ModuleDependency[]): ReadonlyMap<string, Consumers> {
+function consumersByFile(modules: ModuleDependencies | undefined): ReadonlyMap<string, Consumers> {
+  const dependencies = modules?.dependencies ?? [];
   const byFile = new Map<string, Consumers>();
   const of = (file: string): Consumers => byFile.get(file) ?? byFile.set(file, noConsumers()).get(file)!;
   const reexported = Map.groupBy(dependencies.filter(({ kind }) => kind === "reexport"), ({ file }) => file);
@@ -146,6 +147,7 @@ function consumersByFile(dependencies: readonly ModuleDependency[]): ReadonlyMap
     }
     if (conditional && takes === undefined) for (const reached of behind(target.file)) of(reached).handed.push(place);
   }
+  for (const { file, line, target } of modules?.untraversed ?? []) if (target?.kind === "repository") of(target.file).handed.push({ file, line });
   return byFile;
 }
 
