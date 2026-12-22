@@ -910,7 +910,7 @@ class CompositionPresentation {
     ];
     const { coverage, verification } = this.result;
     const unmarked = [...this.primaryOrigins].filter(([repo]) => (this.originsByRepo.get(repo)?.size ?? 0) > 1).map(([repo, origin]) => `${repo} ${origin}`);
-    return { status: [`reads: ${coverage.reads.complete} complete, ${coverage.reads.partial} partial, ${coverage.reads.unknown} unknown`, ...(unmarked.length === 0 ? [] : [`unmarked: ${unmarked.join(", ")}`]), ...(verification.status === "unavailable" ? [`verification unavailable (${verification.reason})`] : []), ...(this.graph.parts.some(part => part.kind === "decision") ? ["recommendations are not user decisions, trust grants or approvals"] : [])], snapshots: [], sections };
+    return { status: [`reads: ${coverage.reads.complete} complete, ${coverage.reads.partial} partial, ${coverage.reads.unknown} unknown`, ...(unmarked.length === 0 ? [] : [`unmarked: ${unmarked.join(", ")}`]), ...(verification.status === "unavailable" ? [`verification unavailable (${verification.reason})`] : [])], snapshots: [], sections };
   }
 }
 

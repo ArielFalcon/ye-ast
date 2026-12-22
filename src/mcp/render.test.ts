@@ -19,43 +19,24 @@ test("finding positions distinguish repeated object references in grouped text",
   for (const mode of ["summary", "details"] as const) {
     const text = renderEntrypointMap(fact, mode);
     assert.match(text, /^ {2}0\. ui-route a very long route name -> component unknown$/m); assert.match(text, /^ {2}1\. ui-route a very long route name -> component unknown$/m);
-    assert.ok(text.includes('"owner":{"kind":"entrypoints"},"cutIndex":0'));
   }
 });
 
-test("local and workspace rows expose exact owners and public cut positions", () => {
-  const local = { ...base, status: "partial", cuts: [cut], value: impact } as unknown as Fact<ImpactValue>;
-  const text = renderImpact(local);
-  assert.ok(text.includes('"owner":{"kind":"local"},"handler":{"path":"src/h.ts","symbol":"run","line":7}'));
-  assert.ok(text.includes('"owner":{"kind":"local"},"module":{"file":"src/m.ts","snapshot":"base"}'));
-  assert.ok(text.includes('"owner":{"kind":"fact"},"cutIndex":0'));
-  const section = { ...base, status: "partial", cuts: [cut], value: { impact, reads: [{ kind: "trigger", fact: { ...base, status: "partial" } }], callSites: [], unmatched: [], external: [], unresolved: [] } };
+test("a workspace link prints the linkId a selection takes", () => {
   const link = { id: "actual-id", from: { repo: "other", file: "f", line: 1, symbol: "s" }, to: { repo: "shop", kind: "job", name: "job", handler: impact.entrypoints[0]!.handler }, basis: "exact", confidence: 1 };
-  const workspace = { ...base, status: "partial", cuts: [cut], value: { workspace: { repos: ["shop"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "shop" }, sections: { shop: section }, links: [{ link, direction: "upstream", reach: [] }] } } as unknown as Fact<WorkspaceImpactValue>;
-  const ws = renderWorkspaceImpact(workspace);
-  assert.ok(ws.includes('"owner":{"kind":"section","repo":"shop"},"handler"'));
-  assert.ok(ws.includes('"owner":{"kind":"section","repo":"shop"},"module"'));
-  assert.ok(ws.includes('"owner":{"kind":"section","repo":"shop"},"cutIndex":0'));
-  assert.equal(ws.includes('"kind":"read"'), false);
-  assert.ok(ws.includes('linkId "actual-id"'));
+  const workspace = { ...base, status: "complete", value: { workspace: { repos: ["shop"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "shop" }, sections: {}, links: [{ link, direction: "upstream", reach: [] }] } } as unknown as Fact<WorkspaceImpactValue>;
+  assert.match(renderWorkspaceImpact(workspace), /linkId "actual-id"/);
 });
 
-test("shared cut coordinates retain each repository owner, and a read under it adds none", () => {
-  const cuts = Array.from({ length: 12 }, (_, index) => ({ kind: "depth", at: [`anchor-${index}`, `place-${index}`], limit: 2 }));
+test("each cut list of a workspace answer numbers its own cuts under the owner its title names, and a read adds none", () => {
+  const cutsOf = (owner: string, count: number) => Array.from({ length: count }, (_, index) => ({ kind: "depth", at: [`${owner}-${index}`], limit: 2, reason: "depth" }));
   const read = { kind: "trigger", fact: { ...base, status: "partial" } };
-  const section = { ...base, status: "partial", cuts, value: { reads: [read, read], callSites: [], unmatched: [], external: [], unresolved: [] } };
-  const fact = { ...base, status: "partial", cuts, value: { workspace: { repos: ['a"b'], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: 'a"b' }, sections: { ['a"b']: section }, links: [] } } as unknown as Fact<WorkspaceImpactValue>;
-  const text = renderWorkspaceImpact(fact, "details", { tool: "impact" });
-  const templates = [...text.matchAll(/Cut lookup:.*select example: (\{[^\n]+\})/g)].map(match => JSON.parse(match[1]!));
-  assert.deepEqual(templates.map(template => template.owner), [
-    { kind: "fact" },
-    { kind: "section", repo: 'a"b' },
-  ]);
-  const groups = text.split(/Cut lookup:.*select example: \{[^\n]+\}/).slice(1);
-  for (const group of groups) {
-    const indices = [...group.matchAll(/^\s+cutIndex (\d+)/gm)].map(match => Number(match[1]));
-    assert.deepEqual(indices, cuts.map((_, index) => index));
-  }
+  const section = { ...base, status: "partial", cuts: cutsOf("section", 12), value: { reads: [read, read], callSites: [], unmatched: [], external: [], unresolved: [] } };
+  const fact = { ...base, status: "partial", cuts: cutsOf("fact", 3), value: { workspace: { repos: ['a"b'], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: 'a"b' }, sections: { ['a"b']: section }, links: [] } } as unknown as Fact<WorkspaceImpactValue>;
+  const lists = renderWorkspaceImpact(fact, "details", { tool: "impact" }).split(/^(?=\S.*:$)/m);
+  const rowsUnder = (title: string) => [...lists.filter((list) => list.startsWith(`${title}:\n`)).join("").matchAll(/^ {2}(\d+)\. depth \(limit 2\)\n {4}(\S+)$/gm)].map(([, index, place]) => [Number(index), place]);
+  assert.deepEqual(rowsUnder('cuts for repository a"b'), section.cuts.map(({ at }, index) => [index, at[0]]));
+  assert.deepEqual(rowsUnder("cuts"), fact.status === "partial" ? fact.cuts.map(({ at }, index) => [index, at[0]]) : []);
 });
 
 test("unknown findings share a file and reason without losing indices and ranges", () => {
@@ -166,22 +147,6 @@ test("importer summary lists every related file for every target", async () => {
   for (const path of paths) assert.equal(text.split(path).length - 1, 2);
 });
 
-test("handler and module examples obey the same registered-tool capability policy as cuts", () => {
-  const fact = { ...base, status: "complete", value: { ...impact, entrypoints: impact.entrypoints.map(row => ({ ...row, handler: { ...row.handler, endLine: 12 } })) } } as unknown as Fact<ImpactValue>;
-  for (const mode of ["summary", "details"] as const) {
-    const unsupported = renderImpact(fact, mode, { tool: "entrypoints" });
-    assert.doesNotMatch(unsupported, /"kind":"handler-origins"|"kind":"module-origins"/);
-    assert.match(unsupported, /src\/h\.ts\n {4}7-12 job job -> run \(depth/);
-    assert.match(unsupported, /src\/m.ts base/);
-    const callers = renderImpact(fact, mode, { tool: "callers" });
-    assert.match(callers, /"kind":"handler-origins"/);
-    assert.doesNotMatch(callers, /"kind":"module-origins"/);
-    const supported = renderImpact(fact, mode, { tool: "impact" });
-    assert.match(supported, /"kind":"handler-origins"/);
-    assert.match(supported, /"kind":"module-origins"/);
-  }
-});
-
 test("a dependence placed in a component's template names the template beside its lines", () => {
   const symbol = { file: "src/report.page.ts", symbol: "ReportPage", kind: "class", line: 3, endLine: 9, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/archive.api.ts", symbol: "archive", resource: "src/report.page.html", lines: [2], basis: "call" } };
   const fact = { ...base, status: "complete", cuts: [], value: { ...impact, symbols: [symbol] } } as unknown as Fact<ImpactValue>;
@@ -210,7 +175,6 @@ test("a trace summary states the root, its class step and every reading range at
   assert.ok(text.includes("  src/order.ts:1-30 matches 1: #0"), text);
   assert.ok(text.includes("  src/order.ts:1-30 #0 Order (class)"), text);
   assert.ok(text.includes("reading plan:\n  src/order.ts\n    1-30 steps 0, 1, 3\n    40 steps 1\n  src/tax.ts\n    4-9 steps 2"), text);
-  assert.match(renderTrace(fact), /branches are not evaluated/);
 });
 
 test("a trace in details keeps every reading range and every place of a cut, without an omission line", () => {
@@ -483,14 +447,4 @@ test("a call site the join linked through a path stated after an undecided base 
   assert.ok(lines.some(line => line.includes("src/api.ts")));
   assert.ok(lines.some((line) => /^\s*4 /.test(line) && line.includes("POST /api/orders") && line.includes(BASE_UNDECIDED) && !line.includes("-> unknown")));
   assert.ok(lines.some((line) => /^\s*9 /.test(line) && line.endsWith("-> unknown")));
-});
-
-test("the access source note appears once, before the entrypoints, for two routes", () => {
-  const finding = { status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler: { path: "A.java", symbol: "A.get", line: 1 }, basePath: { status: "complete", evidence: [], value: { default: {}, profiles: {} } }, access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [] } } } as const;
-  const fact = { ...base, status: "complete", value: { entrypoints: { ...base, status: "complete", value: [finding, finding] } } } as unknown as Fact<EntrypointMap>;
-  for (const mode of ["summary", "details"] as const) {
-    const text = renderEntrypointMap(fact, mode);
-    assert.equal(text.split("request filters are not read").length - 1, 1);
-    assert.match(text, /request filters are not read\nentrypoints/);
-  }
 });

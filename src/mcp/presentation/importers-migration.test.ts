@@ -94,10 +94,10 @@ test("importers with no recorded place answer summary and details with the same 
 test("importers states a user that imports nothing as an additional user and a name already related as also unresolved", () => {
   const { fact } = IMPORTERS_FIXTURES.find(({ name }) => name.startsWith("memberships"))!;
   const text = write(present(fact), "details").text;
-  assert.ok(text.includes("src/OrderController.java (importers[0], users[0])"), text);
-  assert.ok(text.includes("src/Shared.java (importers[1], users[1], also unresolved name matches[1])"), text);
-  assert.ok(text.includes("src/Billing.java (additional users[2])"), text);
-  assert.ok(text.includes("src/Legacy.java (unresolved name matches[0])"), text);
+  assert.ok(text.includes("src/OrderController.java (importers, users)"), text);
+  assert.ok(text.includes("src/Shared.java (importers, users, also unresolved name matches)"), text);
+  assert.ok(text.includes("src/Billing.java (additional users)"), text);
+  assert.ok(text.includes("src/Legacy.java (unresolved name matches)"), text);
 });
 
 test("importers states each recorded relationship line once, in ascending order", () => {

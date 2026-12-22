@@ -17,8 +17,6 @@ export interface Continuation { limit: number; cursor: string }
 export interface WriteOptions {
   /** The most rows `summary` names one by one in a section; defaults to `LISTED_ITEMS`. */
   listedItems?: number;
-  /** Lines a family states after its sections; they guide the reader of the whole answer, so a bound that cuts it drops them. */
-  guidance?: readonly string[];
   /**
    * The only entries of the primary section to print: `limit` of them, in reading order, after the first `offset`. Past
    * the first page the rest of the presentation is only counted: the reader has it.
@@ -47,7 +45,6 @@ interface Context {
   /** The file the last printed place named; the contexts of one section share it. */
   previous: { file?: string };
   printed: PrintedRow[];
-  numbers: ReadonlyMap<Row, number>;
   /** The qualifiers a title or a file header already states for the entries under it. */
   shared: ReadonlySet<string>;
   nested?: true;
@@ -78,8 +75,7 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 /** The reply text of a presentation in one mode: a pure function of its arguments (RFC-0041 §3.4, §3.5). */
 export function write(presentation: Presentation, mode: ResponseMode, options: WriteOptions = {}): Written {
   const sections = listingsOf(presentation, mode, options).map((listing) => listed(listing, mode, options));
-  const closing = continues(options) ? [] : [nextLines(presentation), options.guidance ?? []];
-  return joined([headerLines(presentation), ...sections.map(({ lines }) => lines), ...closing], sections);
+  return joined([headerLines(presentation), ...sections.map(({ lines }) => lines), continues(options) ? [] : nextLines(presentation)], sections);
 }
 
 /**
@@ -90,7 +86,6 @@ export function write(presentation: Presentation, mode: ResponseMode, options: W
 export function writeWithin(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions = {}): Written | undefined {
   const whole = write(presentation, mode, options);
   if (Buffer.byteLength(whole.text) <= bound) return whole;
-  if (options.guidance !== undefined) return writeWithin(presentation, mode, bound, withoutGuidance(options));
   const filled = fill(presentation, mode, bound, options);
   const primary = presentation.sections.find((section) => section.primary === true);
   const barePrimary = filled !== undefined && primary !== undefined && !filled.printed.some(({ section }) => section === primary.id);
@@ -98,7 +93,6 @@ export function writeWithin(presentation: Presentation, mode: ResponseMode, boun
 }
 
 const continues = ({ page }: WriteOptions): boolean => page !== undefined && page.offset > 0;
-const withoutGuidance = ({ guidance: _guidance, ...options }: WriteOptions): WriteOptions => options;
 
 function fill(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions): Written | undefined {
   const listings = listingsOf(presentation, mode, options);
@@ -190,8 +184,7 @@ function renderListing(listing: Listing, mode: ResponseMode, end: number, contin
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
-  const numbers = new Map(section.numbered === true ? section.rows.map((row, position) => [row, position] as const) : []);
-  const bare: Context = { section, mode, shown, previous: {}, printed: [], numbers, shared: new Set() };
+  const bare: Context = { section, mode, shown, previous: {}, printed: [], shared: new Set() };
   const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
   const context: Context = { ...bare, shared: new Set(onTitle) };
   const position = form !== "paged" ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
@@ -280,8 +273,7 @@ function block(row: Row, level: number, context: Context, group?: string): { hea
 function headLine(row: Row, level: number, context: Context, group: string | undefined): string {
   context.printed.push({ section: context.section.id, key: row.key });
   const place = placeText(row.place, context, group);
-  const number = context.numbers.get(row);
-  return `${indent(level)}${number === undefined ? "" : `${number}. `}${place === "" ? "" : `${place} `}${row.label}${factsText(row, context)}`;
+  return `${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${row.label}${factsText(row, context)}`;
 }
 
 const isPart = (row: Row, context: Context) => context.nested === true && row.entry !== true;

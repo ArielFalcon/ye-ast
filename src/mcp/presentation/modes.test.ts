@@ -37,3 +37,15 @@ test("a page a cursor continues prints the header and its own rows, and counts e
   }
   assert.ok(continued >= 9);
 });
+
+/** The header forms a family may write: a completeness verdict, what narrowed or placed the reads, and a stated absence. */
+const HEADER_LINE = /^(?:(?: *)(?:status|evidence): |scope: |change: |declared scope: |build output: |merge base(?: \S+)?: |repositories declared by: |no dependent recorded$|entrypoints: none$|[\w-]+: unknown \([\w-]+\)$)/;
+
+test("no family writes a line of advice: its header holds verdicts and read context, and every step waits in next", () => {
+  for (const [family, fixtures] of Object.entries(FAMILY_PRESENTATIONS)) for (const { name, presentation } of fixtures) {
+    for (const line of [...presentation.status, ...(presentation.narrowing ?? [])]) assert.match(line, HEADER_LINE, `${family} ${name}`);
+    for (const section of presentation.sections) for (const { label } of section.rows) assert.doesNotMatch(label, /ye_ast_|answer\.json|\bselect\b/, `${family} ${name}`);
+    const causes = (presentation.next ?? []).map(({ cause }) => cause);
+    assert.equal(new Set(causes).size, causes.length, `${family} ${name}`);
+  }
+});

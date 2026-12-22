@@ -101,3 +101,13 @@ test('receipts validate the same in runtime and draft-7 schema for every selecti
     }
   }
 });
+
+test('the description of select names every kind and owner the tool accepts, and its example is an accepted selection', () => {
+  const accepted = { entrypoints: ['entrypoint-evidence', 'fact', 'entrypoints'], callers: ['handler-origins', 'workspace-link-evidence', 'local', 'section', 'fact'], impact: ['handler-origins', 'module-origins', 'workspace-link-evidence', 'local', 'section', 'fact'] };
+  for (const tool of ['entrypoints', 'callers', 'impact'] as const) {
+    const text = recoveryControlShapeFor(tool).select.description!;
+    for (const name of [...accepted[tool], 'cut-places']) assert.match(text, new RegExp(`\\b${name}\\b`), `${tool}: ${name}`);
+    const example: unknown = JSON.parse(/Example: (\{.*\})$/.exec(text)![1]!);
+    assert.equal(validRecoveryControls(tool, { select: example, page: { limit: 1 } }), true, tool);
+  }
+});

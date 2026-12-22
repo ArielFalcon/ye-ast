@@ -15,9 +15,9 @@ test("module importer forms remain distinct without repeating related file paths
   const value: ImportersValue = { files: [{ file: "target.ts", importers: ["static.ts", "shared.ts"], reexporters: ["barrel.ts", "shared.ts"], dynamicImporters: ["dynamic.ts"], typeImporters: ["type.ts"], users: ["static.ts", "shared.ts", "barrel.ts", "dynamic.ts", "type.ts", "other.ts"], unresolvedNamers: ["dynamic.ts", "unknown.ts"] }] };
   const original = structuredClone(value);
   const text = renderImporters({ ...base, status: "complete", value }, "details");
-  assert.match(text, /barrel\.ts \(reexporters\[0\], users\[2\]\)/);
-  assert.match(text, /dynamic\.ts \(dynamic importers\[0\], users\[3\], also unresolved name matches\[0\]\)/);
-  assert.match(text, /type\.ts \(type importers\[0\], users\[4\]\)/);
+  assert.match(text, /barrel\.ts \(reexporters, users\)/);
+  assert.match(text, /dynamic\.ts \(dynamic importers, users, also unresolved name matches\)/);
+  assert.match(text, /type\.ts \(type importers, users\)/);
   for (const file of ["static.ts", "shared.ts", "barrel.ts", "dynamic.ts", "type.ts", "other.ts", "unknown.ts"]) assert.equal(text.split(file).length - 1, 1, text);
   assert.deepEqual(value, original);
 });
@@ -76,8 +76,6 @@ test("workspace cut anchors and distinct limits stay with their owning repositor
       assert.match(a, /8 depth \(limit 1\)/);
       assert.match(b, /8 depth \(limit 5\)/);
       assert.doesNotMatch(a + b, /::use0/);
-      assert.match(output, /"kind":"cut-places","owner":\{"kind":"section","repo":"a"\}/);
-      assert.match(output, /"kind":"cut-places","owner":\{"kind":"section","repo":"b"\}/);
     }
   }
 });
@@ -120,23 +118,16 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
-test("impact guidance explains contextual full lookups and the origin-index join", () => {
+test("rows state their origins by number and the full guide joins them to the recorded lists", () => {
   const value: ImpactValue = { ...impact, symbols: [{ file: "caller.ts", symbol: "use", kind: "function", line: 12, depth: 1, confidence: 1, fanIn: 0, via: { file: "first.ts", symbol: "first", lines: [15], basis: "reference" } }] };
-  for (const detail of ["summary", "details"] as const) {
-    const [body, guide = ""] = renderImpact({ ...fact, value }, detail).split("Investigation guide:");
-    assert.match(body!, /origins 0, 1/);
-    assert.doesNotMatch(guide, /answer\.json/);
-    assert.doesNotMatch(guide, /value\.entrypoints|value\.symbols|value\.seeds/);
-  }
-  {
-    const guide = renderImpact({ ...fact, value }, "full").split("Investigation guide:")[1] ?? "";
-    assert.ok(guide.includes("value.entrypoints"));
-    assert.ok(guide.includes("handler.path") && guide.includes("handler.symbol") && guide.includes("handler.line"));
-    assert.ok(guide.includes("zero-based") && guide.includes("value.seeds"));
-    assert.ok(guide.includes("value.symbols") && guide.includes("via.lines") && guide.includes("symbol's own file"));
-    assert.ok(guide.includes("same snapshot"));
-    assert.doesNotMatch(guide, /value\.links|value\.sections/);
-  }
+  for (const detail of ["summary", "details"] as const) assert.match(renderImpact({ ...fact, value }, detail), /origins 0, 1/);
+  const guide = renderImpact({ ...fact, value }, "full").split("Investigation guide:")[1] ?? "";
+  assert.ok(guide.includes("value.entrypoints"));
+  assert.ok(guide.includes("handler.path") && guide.includes("handler.symbol") && guide.includes("handler.line"));
+  assert.ok(guide.includes("zero-based") && guide.includes("value.seeds"));
+  assert.ok(guide.includes("value.symbols") && guide.includes("via.lines") && guide.includes("symbol's own file"));
+  assert.ok(guide.includes("same snapshot"));
+  assert.doesNotMatch(guide, /value\.links|value\.sections/);
 });
 
 test("workspace guidance qualifies repository payloads and joins reach entries to the link keys the text prints as numbers", () => {
@@ -146,8 +137,6 @@ test("workspace guidance qualifies repository payloads and joins reach entries t
     sections: { a: { ...base, status: "complete", value: { reads: [], impact, callSites: [], unmatched: [], external: [], unresolved: [] } }, b: { ...base, status: "unknown", reason: "index-unavailable" } },
     links: [{ link, direction: "downstream", reach: ["link-a"] }],
   };
-  const text = renderWorkspaceImpact({ ...base, status: "complete", value }, "details").split("Investigation guide:")[1] ?? "";
-  assert.doesNotMatch(text, /value\.sections|value\.links|Destination:/);
   const guide = renderWorkspaceImpact({ ...base, status: "complete", value }, "full").split("Investigation guide:")[1] ?? "";
   assert.ok(guide.includes('value.sections["a"].value.impact'));
   assert.ok(guide.includes("section.status") && guide.includes("value.reads"));
@@ -162,18 +151,13 @@ test("unknown and verified-empty impact guidance distinguishes missing analysis 
   for (const detail of ["summary", "details"] as const) {
     const unknown = renderImpact(unknownFact, detail);
     assert.match(unknown, /status: unknown \(no-extractor\)\n {2}evidence: src\/legacy\.cob:3/);
-    assert.doesNotMatch(unknown, /result JSON|value\.[a-z]|no recorded consequences|budget|narrower/);
-    assert.doesNotMatch(unknown, /mode "details" (locates|shows|lists)|answer\.json (includes|lists|returns)/);
+    assert.doesNotMatch(unknown, /no dependent recorded|^next:/m);
   }
   const unknownFull = renderImpact(unknownFact, "full");
   assert.match(unknownFull, /reason and evidence in the result JSON/);
   assert.doesNotMatch(unknownFull, /value\.[a-z]/);
-  const deadline = renderImpact({ ...base, status: "unknown", reason: "deadline" }, "summary", { tool: "callers" });
-  assert.match(deadline, /narrower scope or fewer targets/);
   const emptyFact = { ...fact, value: { ...impact, seeds: [], symbols: [], entrypoints: [] } };
-  const empty = renderImpact(emptyFact, "details");
-  assert.match(empty, /status: complete/);
-  assert.doesNotMatch(empty, /Investigation guide:|Full JSON navigation|ye_ast_callers/);
+  assert.match(renderImpact(emptyFact, "details"), /^status: complete[\s\S]*no dependent recorded/);
   const full = renderImpact(emptyFact, "full");
   assert.match(full, /no recorded consequences/);
   assert.match(full, /declared scope/);
@@ -208,12 +192,10 @@ test("full guide shares base module revision while retaining each module in the 
 test("local base module guidance reuses the recorded query base without repeating its coordinate", () => {
   const value: ImpactValue = { ...impact, mergeBase: "long-base-revision", modules: { origins: [], modules: [{ file: "base.ts", snapshot: "base", depth: 0, origins: [] }], cost: { expansionsUsed: 0 } } };
   const before = structuredClone(value);
-  for (const mode of ["summary", "details", "full"] as const) {
-    const text: string = renderImpact({ ...fact, value }, mode).split("Investigation guide:")[1]!;
-    assert.equal((text.match(/long-base-revision/g) ?? []).length, 1);
-    assert.match(text, /base recorded below/);
-    assert.deepEqual(value, before);
-  }
+  const text: string = renderImpact({ ...fact, value }, "full").split("Investigation guide:")[1]!;
+  assert.equal((text.match(/long-base-revision/g) ?? []).length, 1);
+  assert.match(text, /base recorded below/);
+  assert.deepEqual(value, before);
   const live = { ...fact, snapshot: { repo: "a", kind: "live" as const, head: "h", stateId: "state" }, value };
   assert.match(renderImpact(live, "full"), /revision "long-base-revision"/);
   assert.match(renderImpact({ ...fact, value }, "full", { tool: "callers" }), /revision "long-base-revision"/);
@@ -226,39 +208,6 @@ test("workspace base guides retain each owner's own merge base", () => {
   assert.match(output, /Base modules: repo "a", revision "base-a"/);
   assert.match(output, /Base modules: repo "b", revision "base-b"/);
   assert.match(output, /Base modules: repo "c", revision unavailable/);
-});
-
-test("text base guides keep the literal coordinate and never point at JSON the answer lacks", () => {
-  const modules = Array.from({ length: 5 }, (_, i) => ({ file: `src/base-${i}.ts`, snapshot: "base" as const, depth: 0, origins: [] }));
-  const local: ImpactValue = { ...impact, mergeBase: "base-a", modules: { origins: [], modules, cost: { expansionsUsed: 0 } } };
-  const section: Fact<RepoImpact> = { ...base, status: "complete", value: { reads: [], callSites: [], unmatched: [], external: [], unresolved: [], impact: local } };
-  const value: WorkspaceImpactValue = { workspace: { repos: ["a", "b"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections: { a: section, b: section }, links: [] };
-  for (const mode of ["summary", "details"] as const) {
-    const localText = renderImpact({ ...fact, value: local }, mode);
-    const workspaceText = renderWorkspaceImpact({ ...base, status: "complete", value }, mode);
-    for (const text of [localText, workspaceText]) {
-      assert.doesNotMatch(text.split("Investigation guide:")[1]!, /value\.(repositorySnapshots|sections|modules)/);
-      for (const module of modules) assert.ok(text.includes(JSON.stringify(module.file)) || text.includes(module.file));
-    }
-    for (const repo of ["a", "b"]) assert.match(workspaceText, new RegExp(`Base modules \\(5\\): repo "${repo}", revision "base-a"`));
-  }
-});
-
-test("text base guides stay bounded as base modules grow and name the answer file recovery", () => {
-  const guideFor = (count: number, mode: "summary" | "details"): string => {
-    const modules = Array.from({ length: count }, (_, i) => ({ file: `src/base-${i}.ts`, snapshot: "base" as const, depth: 0, origins: [] }));
-    const local: ImpactValue = { ...impact, mergeBase: "base-a", modules: { origins: [], modules, cost: { expansionsUsed: 0 } } };
-    return renderImpact({ ...fact, value: local }, mode).split("Investigation guide:")[1]!;
-  };
-  for (const mode of ["summary", "details"] as const) {
-    const small = guideFor(40, mode);
-    const large = guideFor(400, mode);
-    assert.equal(large.split("\n").length, small.split("\n").length);
-    assert.match(large, /Base modules \(400\): repo "a", revision "base-a"/);
-    assert.match(large, /answer\.json lists every one/);
-    assert.doesNotMatch(large, /Base module: /);
-    assert.doesNotMatch(large, /value\.modules/);
-  }
 });
 
 test("full mode keeps its base module guide", () => {
@@ -276,56 +225,24 @@ test("callers guidance does not advertise module selectors even if reused impact
   assert.match(text, /modules\.origins/);
 });
 
-test("unavailable recovery keeps the reason and does not promise executable lookup", () => {
-  const context = { tool: "callers" as const, recovery: { version: 1 as const, status: "unavailable" as const, reason: "unresolved-context" as const } };
-  const text = renderImpact(fact, "details", context);
-  assert.match(text, /recovery unavailable.*unresolved-context/i);
-  assert.doesNotMatch(text, /lookup example:/);
-  assert.match(text, /9 http-route GET \/x -> handler \(depth/);
-});
-
-test("unavailable recovery labels cut coordinates without advertising selection", () => {
-  const partial: Fact<ImpactValue> = { ...fact, status: "partial", cuts: [{ kind: "depth", at: ["src/file.ts"], limit: 1, reason: "depth", reach: { kind: "anything" } }] };
-  const text = renderImpact(partial, "details", { tool: "callers", recovery: { version: 1, status: "unavailable", reason: "deadline" } });
-  assert.match(text, /cutIndex/);
-  assert.doesNotMatch(text, /lookup example:|Selection lookup:/);
-  assert.match(text, /deadline/);
-});
-
 test("callers guidance uses revision without unrelated impact base advice", () => {
-  const text = renderImpact(fact, "details", { tool: "callers" });
+  const text = renderImpact(fact, "full", { tool: "callers" });
   assert.doesNotMatch(text, /instead of impact base\/head|base-side modules/);
   assert.match(text, /revision "abc"/);
 });
 
-test("a handler symbol with whitespace keeps a complete literal selector on every row", () => {
-  const value = { ...impact, entrypoints: Array.from({ length: 8 }, (_, index) => ({ ...impact.entrypoints[0]!, name: `GET /${index}`, handler: { path: `route-${index}.ts`, symbol: index === 7 ? "default export" : "handler", line: 9 } })) };
-  const text = renderImpact({ ...base, status: "complete", value }, "details");
-  assert.doesNotMatch(text, /Handler lookup:/);
-  assert.equal((text.match(/lookup example: \{"kind":"handler-origins"/g) ?? []).length, 8);
-});
-
-test("established walk bounds name their budget field; ambiguous or unrecorded bounds name none", () => {
+test("the full guide names the budget field of an established walk bound, and none for an ambiguous or unrecorded one", () => {
   const cuts: [Cut, ...Cut[]] = [{ kind: "depth", at: ["a.ts::a"], limit: 2, reason: "depth", reach: { kind: "anything" } }, { kind: "hub", at: ["b.ts::b"], limit: 40, reason: "hub", reach: { kind: "anything" } }, { kind: "caller-budget", at: ["c.ts::c"], limit: 9, reason: "caller-budget", reach: { kind: "anything" } }];
   const withWalk = (walk?: WalkBounds): Fact<ImpactValue> => ({ ...base, inputs: { ...base.inputs, declaredConfig: walk === undefined ? {} : { walk } }, status: "partial", cuts, value: { ...impact, entrypoints: [] } });
-  for (const detail of ["summary", "details", "full"] as const) {
-    const established = renderImpact(withWalk({ depth: 2, hubFanIn: 40, expansions: 9 }), detail);
-    assert.match(established, /budget\.depth 2/, detail);
-    assert.match(established, /budget\.hubFanIn 40/, detail);
-    assert.doesNotMatch(established, /budget\.expansions/, detail);
-    assert.doesNotMatch(renderImpact(withWalk(), detail), /budget\./, detail);
-    assert.doesNotMatch(renderImpact(withWalk({ depth: 3, hubFanIn: 41 }), detail), /budget\./, detail);
-  }
-  const workspace: WorkspaceImpactValue = {
-    workspace: { repos: ["a"], gateways: [], unmatchedGateways: [], unserved: [], source: "none" }, repositorySnapshots: [], trigger: { repo: "a" },
-    sections: { a: { ...base, inputs: { ...base.inputs, declaredConfig: { walk: { depth: 2 } } }, status: "partial", cuts, value: { reads: [], impact: { ...impact, entrypoints: [] }, callSites: [], unmatched: [], external: [], unresolved: [] } } }, links: [],
-  };
-  const sectionText = renderWorkspaceImpact({ ...base, status: "partial", cuts: [{ kind: "section", at: ["a"], reason: "section-partial", reach: { kind: "anything" } }], value: workspace }, "summary").split("cuts for repository a:")[1] ?? "";
-  assert.match(sectionText, /depth cuts stopped at the walk bound budget\.depth 2/);
-  assert.doesNotMatch(sectionText, /budget\.(hubFanIn|expansions)/);
+  const established = renderImpact(withWalk({ depth: 2, hubFanIn: 40, expansions: 9 }), "full");
+  assert.match(established, /budget\.depth 2/);
+  assert.match(established, /budget\.hubFanIn 40/);
+  assert.doesNotMatch(established, /budget\.expansions/);
+  assert.doesNotMatch(renderImpact(withWalk(), "full"), /budget\./);
+  assert.doesNotMatch(renderImpact(withWalk({ depth: 3, hubFanIn: 41 }), "full"), /budget\./);
 });
 
-test("workspace follow-up guidance appears only where its condition holds", () => {
+test("the full workspace guide names the recorded owner only where another repository was walked", () => {
   const empty: ImpactValue = { seeds: [], symbols: [], entrypoints: [], cost: { expansionsUsed: 0 } };
   const section = (value: ImpactValue): Fact<RepoImpact> => ({ ...base, status: "complete", value: { reads: [], impact: value, callSites: [], unmatched: [], external: [], unresolved: [] } });
   const workspace = (sections: WorkspaceImpactValue["sections"], links: WorkspaceImpactValue["links"] = []): Fact<WorkspaceImpactValue> => ({
@@ -333,16 +250,6 @@ test("workspace follow-up guidance appears only where its condition holds", () =
     value: { workspace: { repos: Object.keys(sections), gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections, links },
   });
   const link = { id: "link-a", from: { repo: "b", file: "call.ts", symbol: "send", line: 4 }, to: { repo: "a", kind: "http-route" as const, name: "GET /x", handler: { path: "route.ts", line: 9, symbol: "handler" } }, transport: "http" as const, basis: "route-overlap" as const, confidence: 1 };
-  const unavailable = { tool: "impact" as const, recovery: { version: 1 as const, status: "unavailable" as const, reason: "redacted-context" as const } };
-  for (const detail of ["summary", "details"] as const) {
-    assert.doesNotMatch(renderWorkspaceImpact(workspace({ a: section(empty) }), detail), /Investigation guide:/, detail);
-    const bound = renderWorkspaceImpact(workspace({ a: section(impact) }), detail);
-    assert.match(bound, /Investigation guide:/, detail);
-    assert.doesNotMatch(bound, /recorded owner/, detail);
-    const linked = renderWorkspaceImpact(workspace({ a: section(impact), b: section(impact) }, [{ link, direction: "upstream", reach: ["link-a"] }]), detail, unavailable);
-    assert.match(linked, /recorded owner/, detail);
-    assert.equal(linked.split("Recovery unavailable (redacted-context)").length - 1, 1, detail);
-  }
   assert.doesNotMatch(renderWorkspaceImpact(workspace({ a: section(impact) }), "full"), /recorded owner/);
   assert.match(renderWorkspaceImpact(workspace({ a: section(impact), b: section(impact) }), "full"), /recorded owner/);
 });

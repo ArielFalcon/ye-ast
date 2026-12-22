@@ -37,7 +37,7 @@ entry that names the launch repository at its own root is that repository, not a
    in the description of the parameter or tool they concern, once, or in the server instructions.
 2. A reply may carry `next:` lines only for a cut or gap of that answer, each naming the parameter or tool that lifts
    it, once per distinct cause.
-3. A section a selection addresses prints numbered rows in `details`; index markers on rows are removed.
+3. A row a selection addresses by index prints that index as its number in `details`; index markers on rows are removed.
 4. The published input schemas are flattened: `select`, `workspace`, `budget` and the items of compose `queries` are
    published as opaque objects with a one-line shape and example; keywords that carry no information are pruned. The
    server validates with the full schemas and answers a wrong shape with the typed fault it has today. `$ref` is not

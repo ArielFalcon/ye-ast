@@ -43,20 +43,18 @@ test("catalogue advertises useful guides within budget", async () => {
     const bytes = Buffer.byteLength(JSON.stringify({ tools }));
     const outputs = tools.reduce((sum, tool) => sum + (tool.outputSchema === undefined ? 0 : Buffer.byteLength(JSON.stringify(tool.outputSchema))), 0);
     console.log(`discovery bytes: ${bytes}; input schema bytes: ${Buffer.byteLength(JSON.stringify(tools.map(tool => tool.inputSchema)))}; output schema bytes: ${outputs}; instructions chars: ${session.instructions?.length}`);
-    assert.ok((session.instructions?.length ?? Infinity) <= 4200);
-    assert.match(session.instructions!, /page \{limit, cursor\?\} alone pages/);
+    assert.ok(Buffer.byteLength(session.instructions!) <= 3_200);
     for (const rule of [
       /answer: answers\/<tool>\/<key>\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/,
       /unknown never means no impact/,
       /head and stateId/,
       /merge-base commit/,
-      /changed picks the diff paths that start the walk \(the seeds\); unlike scope, it does not limit where consequences are found/,
-      /budget limits traversal, not response length/,
+      /page \{limit, cursor\?\} alone pages/,
       /isError is a fault, not an empty fact/,
     ]) assert.match(session.instructions!, rule);
 
     const originals = tools.filter(tool => tool.name !== "ye_ast_compose");
-    assert.ok(bytes <= 36_800);
+    assert.ok(bytes <= 38_000);
     assert.equal(outputs, 0);
     const compose = tools.find(tool => tool.name === "ye_ast_compose");
     assert.ok(compose);

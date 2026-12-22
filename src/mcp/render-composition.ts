@@ -1,4 +1,4 @@
-import type { RenderDetail, ReplyParts } from "./presentation.ts";
+import type { RenderDetail } from "./presentation.ts";
 import type { ComposeFull, ComposeReceipt, CompositionResult } from "./composition-contract.ts";
 import { present } from "./presentation/families/compose.ts";
 import { write } from "./presentation/writer.ts";
@@ -19,8 +19,6 @@ export function composeFull(result: CompositionResult): ComposeFull {
 export function renderComposition(result: CompositionResult, mode: RenderDetail): string {
   return mode === "full" ? renderFull(result) : write(present(result), mode).text;
 }
-
-export const compositionParts = (result: CompositionResult): ReplyParts => ({ presentation: present(result), guidance: [] });
 
 // Full: navigation only.
 

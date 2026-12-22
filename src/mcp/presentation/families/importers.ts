@@ -2,6 +2,7 @@ import type { ImportedFile, ImportersValue } from "../../../core/domain/impact/i
 import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import type { Place, Presentation, Row, Section } from "../model.ts";
+import { nextSteps } from "../next-steps.ts";
 import { cutSection } from "../rows.ts";
 
 /** The `answer.json` member the related-file rows come from. */
@@ -23,12 +24,10 @@ function membershipsOf(entry: ImportedFile): Membership[] {
   ];
   const modulePaths = new Set(modules.flatMap(([, files]) => files ?? []));
   const labelsByPath = new Map<string, string[]>();
-  const add = (path: string, label: string, index: number): void => {
-    labelsByPath.set(path, [...(labelsByPath.get(path) ?? []), `${label}[${index}]`]);
-  };
-  for (const [label, files] of modules) files?.forEach((path, index) => add(path, label, index));
-  entry.users.forEach((path, index) => add(path, modulePaths.has(path) ? "users" : "additional users", index));
-  entry.unresolvedNamers.forEach((path, index) => add(path, labelsByPath.has(path) ? "also unresolved name matches" : "unresolved name matches", index));
+  const add = (path: string, label: string): void => void labelsByPath.set(path, [...(labelsByPath.get(path) ?? []), label]);
+  for (const [label, files] of modules) for (const path of files ?? []) add(path, label);
+  for (const path of entry.users) add(path, modulePaths.has(path) ? "users" : "additional users");
+  for (const path of entry.unresolvedNamers) add(path, labelsByPath.has(path) ? "also unresolved name matches" : "unresolved name matches");
   return [...labelsByPath].map(([path, labels]) => ({ path, labels }));
 }
 
@@ -70,5 +69,6 @@ export function present(fact: Fact<ImportersValue>): Presentation {
     snapshots: [fact.snapshot],
     narrowing: renderFactNarrowing(fact),
     sections: [...answer, cutSection(fact.status === "partial" ? fact.cuts : [])],
+    next: nextSteps([fact]),
   };
 }

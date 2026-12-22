@@ -21,6 +21,8 @@ export interface Qualifier { name: string; value?: string }
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
   key: string;
+  /** The zero-based position of the fact in its `answer.json` list, printed as `n. ` where a selection or another row addresses it. */
+  number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
   /** What the fact is: `http-route GET /api/x`, `save [method]`. */
@@ -47,8 +49,6 @@ export interface Section {
   rows: readonly Row[];
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
   primary?: true;
-  /** A selection addresses the rows by position, so each top-level row prints its zero-based position in `rows` as `n. `. */
-  numbered?: true;
 }
 
 export interface Presentation {

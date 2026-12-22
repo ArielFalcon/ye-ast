@@ -59,6 +59,14 @@ const SUBJECT_SHAPE: Record<SelectionKind, string> = {
   'workspace-link-evidence': '"linkId"',
 };
 
+const SUBJECT_FIELDS: Record<SelectionKind, string> = {
+  'entrypoint-evidence': 'findingIndex',
+  'handler-origins': 'handler: {path, symbol, line}',
+  'module-origins': 'module: {file, snapshot: base|head}',
+  'cut-places': 'cutIndex',
+  'workspace-link-evidence': 'linkId',
+};
+
 const branchesOf = (tool: Tool): Branch[] => [ELIGIBILITY[tool].local, ...(ELIGIBILITY[tool].workspace ? [ELIGIBILITY[tool].workspace] : [])];
 const kindsOf = (tool: Tool): SelectionKind[] => KIND_ORDER.filter((kind) => branchesOf(tool).some((branch) => branch[kind] !== undefined));
 const ownersOf = (tool: Tool, kind: SelectionKind): OwnerKind[] => [...new Set(branchesOf(tool).flatMap((branch) => branch[kind] ?? []))];
@@ -86,6 +94,17 @@ function ownerRule(tool: Tool, kind: SelectionKind): string {
   return ` (without workspace: ${owners(localBranch)}; with workspace: ${owners(workspaceBranch)})`;
 }
 
+/** The published shape of `select`: each kind with its fields, the owners it accepts and one example that holds without a workspace. */
+function selectDescription(tool: Tool): string {
+  const {local: localBranch, workspace: workspaceBranch} = ELIGIBILITY[tool];
+  const shapes = kindsOf(tool).map((kind) => `${kind} {${[...(ownersOf(tool, kind).length ? [`owner: ${ownersOf(tool, kind).join('|')}`] : []), SUBJECT_FIELDS[kind]].join(', ')}}`);
+  const named = (branch: Branch) => new Set<string>(Object.entries(branch).flatMap(([kind, owners]): readonly string[] => owners.length ? owners : [kind]));
+  const only = (branch: Branch, other: Branch) => [...named(branch)].filter((name) => !named(other).has(name)).join(', ');
+  const branches = workspaceBranch === undefined ? '' : `, plus repo for section. Only with workspace: ${only(workspaceBranch, localBranch)}; only without: ${only(localBranch, workspaceBranch)}`;
+  const example = {kind: 'cut-places', owner: {kind: localBranch['cut-places']![0]!}, cutIndex: 0};
+  return `Evidence of one record; needs page. kind is one of: ${shapes.join('; ')}. owner is {kind}${branches}. An index is the row number in a details reply. Example: ${JSON.stringify(example)}`;
+}
+
 const selectionGuide = (tool: Tool) => `select must be one of ${kindsOf(tool).map((kind) => shapeOf(tool, kind)).join('; ')}.${branchRule(tool)}`;
 
 function selectionFor(tool: Tool, kind: SelectionKind) {
@@ -109,7 +128,7 @@ const SELECTIONS = {entrypoints: selectionsFor('entrypoints'), callers: selectio
 
 export function recoveryControlShapeFor(tool: Tool) {
   const selections = SELECTIONS[tool];
-  return {select: selections.optional().describe('Evidence by public owner/coordinates; requires page; coverage unchanged.'), ...pageShape, expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Assert full source resultIdentity; selection-independent; must agree with cursor.')};
+  return {select: selections.optional().describe(selectDescription(tool)), ...pageShape, expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Assert full source resultIdentity; selection-independent; must agree with cursor.')};
 }
 
 /** The violated control constraint, typed by `constraint` and anchored at the control a caller must change. */

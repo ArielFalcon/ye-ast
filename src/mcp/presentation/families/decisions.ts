@@ -2,6 +2,7 @@ import type { Fact } from "../../../core/domain/shared/fact.ts";
 import type { DecisionValue } from "../../../core/ports/decision-queries.port.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import type { Presentation } from "../model.ts";
+import { nextSteps } from "../next-steps.ts";
 import { cutSection, nameRow, repositorySourceLine } from "../rows.ts";
 
 export function present(fact: Fact<DecisionValue>): Presentation {
@@ -13,5 +14,6 @@ export function present(fact: Fact<DecisionValue>): Presentation {
       { id: "value.undecidedBase", title: "names whose base is undecided", role: "context", layout: "list", rows: (fact.value.undecidedBase ?? []).map(name => nameRow(name)) },
       cutSection(fact.status === "partial" ? fact.cuts : []),
     ],
+    next: nextSteps([fact], fact.status === "unknown" ? {} : { workspace: { source: fact.value.source, argument: "repos" } }),
   };
 }

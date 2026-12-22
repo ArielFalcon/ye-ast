@@ -5,7 +5,8 @@ import type { WorkspaceValue } from "../../../core/ports/workspace-queries.port.
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { dependencyDiagnosticText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
-import { callSiteRow, cutSection, nameRow, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
+import { nextSteps } from "../next-steps.ts";
+import { callSiteRow, cutSection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 function candidateRow(candidate: Value["candidates"][number], value: Value): Row {
@@ -24,8 +25,8 @@ export function present(fact: Fact<Value>): Presentation {
   const undecided = value === undefined ? 0 : Object.values(value.sections).reduce((total, section) => total + (section.status === "unknown" ? 0 : section.value.unresolved.length + inheritedCallerCount(section.value.inherited ?? [])), 0);
   const sections: Section[] = [];
   if (value !== undefined) {
-    sections.push({ id: "value.links", title: "links between the repositories read", role: "answer", layout: "by-file", primary: true, numbered: true, rows: value.links.map(linkRow) },
-      { id: "value.internalLinks", title: "links inside one repository", role: "answer", layout: "by-file", numbered: true, rows: value.internalLinks.map(linkRow) },
+    sections.push({ id: "value.links", title: "links between the repositories read", role: "answer", layout: "by-file", primary: true, rows: numberedRows(value.links.map(linkRow)) },
+      { id: "value.internalLinks", title: "links inside one repository", role: "answer", layout: "by-file", rows: numberedRows(value.internalLinks.map(linkRow)) },
       { id: "value.unlinked", title: "call sites the join reached without a link", role: "answer", layout: "by-file", rows: value.unlinked.map(site => callSiteRow(site)) });
     const available = new Map<string, { repo: string; index: number }>();
     for (const repo of value.workspace.repos) {
@@ -38,7 +39,7 @@ export function present(fact: Fact<Value>): Presentation {
         if (valid && name.evidence.length > 0) available.set(canonicalJson({ ...name, evidence: name.evidence.map(e => ({ ...e, repo })) }), { repo, index });
         return row;
       });
-      sections.push({ id: `value.sections.${repo}.value.names`, title: `outward names in ${repo}`, role: "context", layout: "list", numbered: true, rows });
+      sections.push({ id: `value.sections.${repo}.value.names`, title: `outward names in ${repo}`, role: "context", layout: "list", rows: numberedRows(rows) });
       sections.push({ id: `value.sections.${repo}.value.unresolved`, title: `unresolved call sites in ${repo}`, role: "context", layout: "by-file", rows: [...section.value.unresolved].sort(compareUnresolvedCallSites).map(site => callSiteRow(site, repo)) });
       const inherited = (section.value.inherited ?? []).map(gap => inheritedGapRow(gap, repo));
       sections.push({ id: `value.sections.${repo}.value.inherited`, title: `inherited gaps in ${repo}`, role: "context", layout: "by-file", rows: inherited });
@@ -56,5 +57,5 @@ export function present(fact: Fact<Value>): Presentation {
       { id: "value.undecidedBase", title: "names whose base is undecided", role: "context", layout: "list", rows: (value.undecidedBase ?? []).map(name => nameRow(name)) });
   }
   sections.push(cutSection(fact.status === "partial" ? fact.cuts : []));
-  return { status: [...renderFactStatus(fact, "", { undecided }), ...Object.entries(value?.sections ?? {}).flatMap(([repo, section]) => section.status === "unknown" ? [`${repo}: unknown (${section.reason})`] : [])], snapshots: value === undefined || value.repositorySnapshots.length === 0 ? [fact.snapshot] : value.repositorySnapshots.map(item => item.snapshot), narrowing: [...renderFactNarrowing(fact), ...(value === undefined ? [] : [repositorySourceLine(value.workspace.source)])], sections };
+  return { status: [...renderFactStatus(fact, "", { undecided }), ...Object.entries(value?.sections ?? {}).flatMap(([repo, section]) => section.status === "unknown" ? [`${repo}: unknown (${section.reason})`] : [])], snapshots: value === undefined || value.repositorySnapshots.length === 0 ? [fact.snapshot] : value.repositorySnapshots.map(item => item.snapshot), narrowing: [...renderFactNarrowing(fact), ...(value === undefined ? [] : [repositorySourceLine(value.workspace.source)])], sections, next: nextSteps([fact, ...Object.values(value?.sections ?? {})], value === undefined ? {} : { unserved: value.unserved.length > 0, workspace: { source: value.workspace.source, argument: "repos" } }) };
 }

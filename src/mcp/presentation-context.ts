@@ -76,13 +76,12 @@ export function renderFactStatus(fact: Fact<unknown>, indent = "", { undecided =
   return [`${indent}status: partial (${reason === undefined ? `cuts: ${cutCounts(fact.cuts)}` : `section ${only.at[0]}: unknown (${reason})`})`];
 }
 
-/** The paths the caller narrowed the answer to, when it did: what they select is read, and so is the configuration that
- * interprets it. */
+/** The paths the caller narrowed the answer to, when it did. */
 function scopeLines(fact: Fact<unknown>): string[] {
   const { declaredScope } = contextOf(fact);
   const parts = [["include", declaredScope.include], ["exclude", declaredScope.exclude]] as const;
   const named = parts.filter(([, globs]) => globs.length > 0).map(([label, globs]) => `${label} ${globs.join(", ")}`);
-  const lines = named.length === 0 ? [] : [`scope: ${named.join("; ")} (the content it selects; the configuration that interprets it is read too)`];
+  const lines = named.length === 0 ? [] : [`scope: ${named.join("; ")}`];
   if (fact.scopeSelection !== undefined) lines.push(`scope: include ${fact.scopeSelection.unmatchedIncludes.join(", ")} selected no path (the rest selected ${fact.scopeSelection.selectedFiles} files)`);
   return lines;
 }
@@ -110,7 +109,7 @@ function changedLines(fact: Fact<unknown>): string[] {
   const changed = declaredConfig.changed;
   return changed === undefined || changed.length === 0
     ? []
-    : [`change: only paths matching ${changed.join(", ")} (callers outside the selection remain eligible within scope; recorded cuts limit coverage; the rest of the change is not answered about)`];
+    : [`change: only paths matching ${changed.join(", ")}`];
 }
 
 /** What every answer opens with: its completeness, what that completeness covers, and the snapshot it read. */
@@ -144,7 +143,6 @@ export function renderSourceContext(source: SourceSummary): string[] {
     }
   }
   if (source.limits.length > 0) lines.push(`Source limits: ${JSON.stringify(source.limits)}`);
-  lines.push("Provenance catalogs: source in the result JSON.");
   return lines;
 }
 

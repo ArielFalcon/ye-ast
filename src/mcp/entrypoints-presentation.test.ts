@@ -49,15 +49,16 @@ test("details state each distinct base path once, with the routes that share it,
   assert.match(text, /ui-route \/page -> component unknown \(at src\/page\.ts:1, guards 1\)/);
 });
 
-test("shared cut rows print only their cutIndex, and each completes the one select example", () => {
-  const cuts = Array.from({ length: 12 }, (_, index) => ({ kind: "depth", at: [`src/anchor-${index}.ts`], limit: 2, reason: "depth", reach: { kind: "anything" } }));
-  const section = { ...base, status: "partial", cuts, value: [] };
-  const text = renderEntrypointMap({ ...base, status: "complete", value: { entrypoints: section } } as never, "details", { tool: "entrypoints" });
-  const example = JSON.parse(text.match(/Cut lookup:.*select example: (\{[^\n]+\})/)![1]!);
-  const rows = [...text.matchAll(/^ {2}cutIndex (\d+) \(anchor (".*")\)$/gm)].map(([, cutIndex, anchor]) => ({ cutIndex: Number(cutIndex), anchor: JSON.parse(anchor!) }));
-  assert.deepEqual(rows, cuts.map((cut, cutIndex) => ({ cutIndex, anchor: cut.at[0] })));
-  assert.equal(text.split('"kind":"cut-places"').length - 1, 1);
-  assert.ok(rows.every(({ cutIndex }) => validRecoveryControls("entrypoints", { select: { ...example, cutIndex }, page: { limit: 1 } })));
+test("a cut row's number and its list name the selection that pages its places, for the fact's own cuts and the entrypoints section's", () => {
+  const cut = (at: string) => ({ kind: "depth", at: [at], limit: 2, reason: "depth", reach: { kind: "anything" } });
+  const lists = { fact: Array.from({ length: 3 }, (_, index) => cut(`src/fact-${index}.ts`)), entrypoints: Array.from({ length: 12 }, (_, index) => cut(`src/section-${index}.ts`)) };
+  const text = renderEntrypointMap({ ...base, status: "partial", cuts: lists.fact, value: { entrypoints: { ...base, status: "partial", cuts: lists.entrypoints, value: [] } } } as never, "details", { tool: "entrypoints" });
+  const [fact, entrypoints] = text.split(/^cuts:$/m)[1]!.split(/^entrypoint cuts:$/m);
+  for (const [kind, printed] of [["fact", fact!], ["entrypoints", entrypoints!]] as const) {
+    const rows = [...printed.matchAll(/^ {2}(\d+)\. depth \(limit 2\)\n {4}(\S+)$/gm)].map(([, index, place]) => [Number(index), place]);
+    assert.deepEqual(rows, lists[kind].map((recorded, index) => [index, recorded.at[0]]));
+    for (const [cutIndex] of rows) assert.ok(validRecoveryControls("entrypoints", { select: { kind: "cut-places", owner: { kind }, cutIndex }, page: { limit: 1 } }));
+  }
 });
 
 test("an entrypoints row for a UI route states the place its route entry is declared at in both modes; an HTTP route row states none", () => {

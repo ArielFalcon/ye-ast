@@ -14,7 +14,7 @@ test("seven ordinary tool families retain unknown context in both text modes", (
     assert.ok(text.includes("status: unknown (index-unavailable)"));
     assert.ok(text.includes("declared scope: languages typescript"));
     assert.ok(text.includes("include src/**"));
-    assert.ok(text.includes("callers outside the selection remain eligible within scope"));
+    assert.ok(text.includes("change: only paths matching src/a.ts"));
     assert.ok(text.includes("snapshot: shop @ " + "a".repeat(40)));
   }
 });
