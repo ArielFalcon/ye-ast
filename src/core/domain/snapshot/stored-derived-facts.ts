@@ -32,5 +32,5 @@ export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "java-declared-types": 1,
   "java-opens-platform-types": 1,
   tokens: 1,
-  "ts-module-resolutions": 1,
+  "ts-module-resolutions": 2,
 };

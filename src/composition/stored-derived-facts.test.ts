@@ -80,6 +80,17 @@ const IMPORTER: SourceFile = { path: "src/importer.ts", content: ["import Later 
 const LATER: SourceFile = { path: "src/later.ts", content: "export default class Later {}\n" };
 
 /**
+ * Specifiers of every outcome a resolution has (a file, a package, and one no file answers, relative or through a mapping,
+ * with what bounds the files it could name), and the statements that name a module without an import clause.
+ */
+const MAPPED: readonly SourceFile[] = [
+  { path: "tsconfig.json", content: JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@one/*": ["src/*"], "@two/*": ["src/*", "lib/*"] } } }) },
+  { path: "package.json", content: JSON.stringify({ dependencies: { rxjs: "7.0.0" } }) },
+  { path: "src/mapped.ts", content: ["import '@one/later';", "import 'rxjs';", "import './gone';", "import '@one/gone';", "import '@one/texts/en.json';", "import '@one/view';", "import '@two/gone';", ""].join("\n") },
+  { path: "src/forms.ts", content: ["/// <reference path=\"./later.ts\" />", "declare module './later' {}", "export type Shown = import('./later').Shown;", "export const load = () => import('./later').then(({ Later }) => Later);", "const asked = require('./later');", ""].join("\n") },
+];
+
+/**
  * What a reader of each stored slot derives from a fixed source, as a digest, beside the version the slot has: a reader
  * that changes what it derives changes its digest here, and the slot's version is bumped with it (ADR-0077).
  */
@@ -89,7 +100,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "ts-binding-uses": [1, "8f82a98a0c55b411ab24f9f3420c5162a0625f944447f7c91a5fb160544be31f"],
   "ts-script-globals": [1, "66e1183b6ebfc3a46590953747633de58924ee17f5ddfd3c9a63fd24ca55702e"],
   "ts-written-roots": [1, "d557ab6096c85362657c4fabb463c21becbbc0b6b32aae0f1235b64597373e40"],
-  "ts-module-statements": [3, "91ab9359a95e086f838319423bdedbe521677be9a9aeeeaa9559d89865c9aaa7"],
+  "ts-module-statements": [3, "3d5189454e8362725a4860a2b790a78b43464248fbbe1c3cb6a62a76278fcaa4"],
   "ts-default-declaration": [1, "bb5c1e3feab5ef3908224d5f2c0eabde6442b0d5202265d2d7b2f4aee3b13de8"],
   "java-receiver-bindings": [1, "90990e5ddeb91598c35caee6778aaeb4bcfbeca882230eda67aed1a064c6760d"],
   "java-unproven-receiver-bindings": [1, "13ad509415cf6b92554d5c697c59d7ef9fe9cab8686ab216d5676b911921d0cd"],
@@ -112,7 +123,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-declared-types": [1, "ca83ebbb6ddfc18a3e70166b58a6fb5dee2b93f159d2289c6d7b48af2deb8142"],
   "java-opens-platform-types": [1, "61693a10663b507ea9b8a64be73d0bf9ad1ecf7181ceb9edd763eb65e2b32763"],
   tokens: [1, "abdbd629965c9c2d3afecd0b502ffdea9e0015537dc77bee38e7c21f012cee3c"],
-  "ts-module-resolutions": [1, "06babd9d9388578f4fac7b2d6655e24b5df82a7f5c1aa5b6d5dec0c70e1125c9"],
+  "ts-module-resolutions": [2, "1098ff09a98726e3f4928964a2270059a82fea0913c59105f0fd031e83c2213e"],
 };
 
 /** Facts that derive every value and tell `record` each one with the questions a derivation recorded. */
@@ -149,6 +160,8 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   await origins.rootOrigins([{ file: PARAMETER.path, line: 2, column: 3, kind: "calls", name: "redact" }, { file: DYNAMIC.path, line: 3, column: 3, kind: "calls", name: "helper" }]);
   await origins.replacedRoots();
   await createModuleDependenciesReader().extract([IMPORTER, LATER], { facts });
+  const mappedFacts = recordingFacts((slot, value) => (slot === "ts-module-resolutions" || slot === "ts-module-statements") && record(slot, value));
+  await createModuleDependenciesReader().extract([...MAPPED, LATER], { facts: mappedFacts, listing: [...MAPPED, LATER].map(({ path }) => path).concat("src/view.html") });
   withJavaSources(await createJavaParser(), (parse) => receiverBindingsOf(parse([JAVA_FILE]).files[0]!, JAVA_FILE, facts));
   javaDeclarationIndex(facts, await createJavaParser(), [JAVA_FILE, JAVA_SPACED], { generatesInterfaces: false, unreadJvm: false });
   await createJavaDataEffects(await createJavaParser()).placed([JAVA_FIELDS], { facts });
