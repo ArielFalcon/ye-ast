@@ -219,16 +219,16 @@ export function createConsumerSources(deps: ConsumerSourcesDeps): ConsumerSource
             };
           };
 
-          const texts = new Map<string, Promise<Result<readonly SourceFile[] | undefined, WorkspaceFault>>>();
-          /** Every text of a repository that may call a TypeScript function, read when the first name is looked for; none when a scope, a budget or a skipped entry leaves some out. */
-          const textOf = async (plan: ReadPlan): Promise<Result<readonly SourceFile[] | undefined, WorkspaceFault>> => {
+          const texts = new Map<string, Promise<readonly SourceFile[] | undefined>>();
+          /** Every text of a repository that may call a TypeScript function, read when the first name is looked for; undefined when one could not be read. */
+          const textOf = async (plan: ReadPlan): Promise<readonly SourceFile[] | undefined> => {
             const trust = (await declaredTrustOf(deps.heads, plan.at.declared)) ?? "untrusted";
             const prepared = await prepareCommit({ ...deps.heads, sourceSelection: mayCallTypeScript }, plan.at.source, plan.at.revision, readScope, context.selection, { scope: context.scope, trust }, context.signal);
-            if (!prepared.ok) return prepared;
+            if (!prepared.ok) return undefined;
             const { stopped, skipped } = prepared.value.tree.export;
-            if (stopped !== undefined || skipped.length > 0) return { ok: true, value: undefined };
+            if (stopped !== undefined || skipped.length > 0) return undefined;
             const read = await prepared.value.sources(context.signal);
-            return read.ok ? { ok: true, value: read.value.sources } : read;
+            return read.ok ? read.value.sources : undefined;
           };
           const writtenElsewhere: ConsumerSession["writtenElsewhere"] = async (declaration) => {
             if (deps.writtenNames === undefined || context.scope.include.length + context.scope.exclude.length > 0) return "not-read";
@@ -238,8 +238,8 @@ export function createConsumerSources(deps: ConsumerSourcesDeps): ConsumerSource
               const { repoId } = plan.at;
               if (!texts.has(repoId)) texts.set(repoId, textOf(plan));
               const text = await texts.get(repoId)!;
-              if (!text.ok || text.value === undefined) return "not-read";
-              const places = deps.writtenNames.placesOf(text.value, nameTail(declaration.symbol));
+              if (text === undefined) return "not-read";
+              const places = deps.writtenNames.placesOf(text, nameTail(declaration.symbol));
               const own = repoId === declaration.repo ? places.findIndex(({ path, line }) => path === declaration.file && line === declaration.line) : -1;
               const others = places.filter((_, index) => index !== own);
               found.push(...new Map(others.toReversed().map((place) => [place.path, { ...place, repo: repoId }])).values());

@@ -544,6 +544,10 @@ test("a leading text the repository serves nowhere may be the prefix it is deplo
   assert.equal(mayBe(["https://shop.example.test/gw", UNKNOWN, "/orders"], ["/orders"]), true);
   assert.equal(mayBe([UNKNOWN, "/gw/", VALUE], ["/orders/{id}"]), true);
   assert.equal(mayBe([UNKNOWN, "/gw/invoices/", VALUE], ["/orders/{id}", "/invoices/{id}"]), false, "it is deployed under gw, where invoices is another path");
+  assert.equal(mayBe([UNKNOWN, "/orders/last"], ["/{version}/{kind}/{id}", "/api/orders/last"]), true, "a variable takes the text another route writes at its place");
+  assert.equal(mayBe([UNKNOWN, "/orders/last"], ["/**", "/api/orders/last"]), true);
+  assert.equal(mayBe(["/orders/", VALUE], ["/{tenant}/orders/{id}"]), true, "what precedes it is told by no text");
+  assert.equal(mayBe(["/acme/orders"], ["/{tenant}/{kind}", "/orders"]), true);
   const behind = { prefix: "orders", repo: "orders", basis: "gateway-prefix" as const };
   assert.equal(mayBe(["/orders/", VALUE], ["/lines/{id}", "/orders/{id}"]), false);
   assert.equal(mayBe(["/orders/", VALUE], ["/lines/{id}", "/orders/{id}"], [behind]), true, "a gateway removes a prefix the repository also serves");

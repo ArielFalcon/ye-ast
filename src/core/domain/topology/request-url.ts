@@ -47,24 +47,27 @@ const ESCAPE = /%[0-9a-f]{2}/i;
  */
 export function statedAddress(parts: readonly RequestUrlPart[]): StatedPiece[] {
   const pieces: (string | undefined)[] = [];
-  const add = (piece: string | undefined): void => {
-    const last = pieces.at(-1);
-    if (piece !== undefined && last !== undefined) pieces[pieces.length - 1] = last + piece;
-    else if (piece === undefined ? pieces.length === 0 || last !== undefined : piece !== "") pieces.push(piece);
+  const write = (text: string): void => {
+    if (text === "") return;
+    if (pieces.at(-1) === undefined) pieces.push(text);
+    else pieces.push(`${pieces.pop()!}${text}`);
+  };
+  const gap = (): void => {
+    if (pieces.length === 0 || pieces.at(-1) !== undefined) pieces.push(undefined);
   };
   for (const [index, part] of compactRequestUrl(parts).entries()) {
     if (part.kind !== "text") {
-      add(undefined);
+      gap();
       continue;
     }
     if (DOT_SEGMENT.test(part.text)) return [{ kind: "gap", opensQuery: true }];
     const own = index === 0 ? fromRoot(part.text) : part.text;
-    const text = own.split(/[?#]/)[0]!;
-    for (const [at, run] of text.replaceAll(/;[^/]*/g, "").split(ESCAPE).entries()) {
-      if (at > 0) add(undefined);
-      add(run.replaceAll(/\/+/g, "/"));
+    const [path = ""] = own.split(/[?#]/);
+    for (const [at, run] of path.replaceAll(/;[^/]*/g, "").split(ESCAPE).entries()) {
+      if (at > 0) gap();
+      write(run.replaceAll(/\/+/g, "/"));
     }
-    if (text !== own) break;
+    if (path !== own) break;
   }
   return pieces.map((piece, index) => {
     if (piece !== undefined) return { kind: "text", text: piece };
@@ -100,12 +103,16 @@ function stepsOf(path: readonly TemplateSegment[]): RouteStep[] {
   });
 }
 
-/** What a path writes before each of its segments, a value of any text as a hole, and the step it leaves off at. */
-function leadsOf(path: readonly TemplateSegment[]): { text: string; step: number }[] {
-  return path.map((_, index) => ({ text: textOf(path.slice(0, index)), step: stepsOf(path.slice(0, index)).length }));
+/** The step a path has taken once it wrote `lead`, segment by segment, where a value stands for any text; undefined when it writes another one. */
+function stepAfter(path: readonly TemplateSegment[], lead: readonly TemplateSegment[]): number | undefined {
+  const rest = path.findIndex(({ kind }) => kind === "any-tail");
+  const taken = rest === -1 ? lead.length : Math.min(rest, lead.length);
+  const agrees = taken <= path.length && path.slice(0, taken).every((segment, index) => {
+    const [own, other] = [literalText(segment), literalText(lead[index]!)];
+    return own === undefined || other === undefined || own === other;
+  });
+  return agrees ? stepsOf(path.slice(0, taken)).length : undefined;
 }
-
-const textOf = (path: readonly TemplateSegment[]): string => path.map((segment) => `/${literalText(segment) ?? RUN_TIME_HOLE}`).join("");
 
 /**
  * Whether some values of the gaps make the URL an address writes one that `path` answers. One address reaches a
@@ -116,22 +123,26 @@ const textOf = (path: readonly TemplateSegment[]): string => path.map((segment) 
  */
 export function mayAnswer(pieces: readonly StatedPiece[], path: readonly TemplateSegment[], served: readonly (readonly TemplateSegment[])[], behind: ReadonlySet<string>): boolean {
   const steps = stepsOf(path);
-  const leads = leadsOf(path);
   const written = pieces.flatMap((piece): (string | { opensQuery: boolean })[] => (piece.kind === "gap" ? [piece] : [...piece.text]));
   const base = pieces[0]?.kind === "gap" ? 1 : 0;
   const segments = leadingSegments(pieces);
-  const from = (at: number, allowed: (lead: string) => boolean = () => true): State[] => leads.filter(({ text }) => allowed(text)).map(({ step }): State => [at, step, false]);
+  const anySegment = (at: number): State[] => path.map((_, index): State => [at, stepsOf(path.slice(0, index)).length, false]);
+  /** What the routes write before the segments the address leaves from `cut` on; a value before them is told only by the base that may hold it. */
+  const leadsTo = (cut: number) => served.flatMap((one) => placesOf(one, segments.slice(cut)).map((place) => one.slice(0, place))).filter((lead) => base === 1 || lead.every((segment) => literalText(segment) !== undefined));
 
-  const removed = segments.findIndex((_, cut) => served.some((one) => placesOf(one, segments.slice(cut)).length > 0));
-  if (removed === -1) {
-    const anywhere = base === 0 ? [] : [...steps, undefined].flatMap((_, step): State[] => [[base, step, false], [base, step, true]]);
-    return meets(written, steps, [...anywhere, ...[...written.keys()].flatMap((at) => from(at))]);
+  const prefix = segments.findIndex((_, cut) => leadsTo(cut).length > 0);
+  if (prefix === -1) {
+    const anywhere = base === 0 ? [] : [...steps.keys(), steps.length].flatMap((step): State[] => [[base, step, false], [base, step, true]]);
+    return meets(written, steps, [...anywhere, ...[...written.keys()].flatMap(anySegment)]);
   }
-  const left = segments.slice(removed);
-  const before = new Set(served.flatMap((one) => placesOf(one, left).map((place) => textOf(one.slice(0, place)))).filter((text) => base === 1 || !text.includes(RUN_TIME_HOLE)));
+  const reached = leadsTo(prefix).flatMap((lead): State[] => {
+    const step = stepAfter(path, lead);
+    return step === undefined ? [] : [[base + segments[prefix]!.at, step, false]];
+  });
   const [first, second] = segments;
-  const past = behind.has(first!.text) ? from(base + (second?.at ?? first!.at + first!.text.length + 1)) : [];
-  return meets(written, steps, [...from(base + left[0]!.at, (lead) => before.has(lead)), ...past]);
+  const past = behind.has(first!.text) ? anySegment(base + (second?.at ?? first!.at + first!.text.length + 1)) : [];
+  const asWritten: State[] = base === 0 ? [[0, 0, false]] : [];
+  return meets(written, steps, [...reached, ...past, ...asWritten]);
 }
 
 /** Where a path writes consecutive segments. */
