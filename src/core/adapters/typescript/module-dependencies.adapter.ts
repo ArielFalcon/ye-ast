@@ -1,5 +1,8 @@
 import ts from "typescript";
-import { bindingNames, readsModuleStatements, writtenStrings } from "./syntax.ts";
+import { createExportLookup } from "./declaration-lookup.ts";
+import { moduleShape, type ModuleShape } from "./module-shape.ts";
+import { bindingNames, hasModifier, readsModuleStatements, writtenStrings } from "./syntax.ts";
+import { takenExports } from "./taken-exports.ts";
 import { isTypeScriptFile } from "../../domain/languages/typescript.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { ModuleDependencies, ModuleDependency, ModuleSource, UntraversedReference } from "../../domain/impact/module-dependency.ts";
@@ -12,7 +15,20 @@ import { createModuleResolver, manifestPackages, moduleResolverOf, packageOf } f
 import { sourceTree } from "./source-tree.ts";
 import { declaredNames } from "./syntax-names.ts";
 
-type PendingDependency = Omit<ModuleDependency, "target">;
+/** `taken`: the exports a reference takes by name (`takenExports`), before they are followed to the files that declare them. */
+type PendingDependency = Omit<ModuleDependency, "target" | "takes"> & { taken?: readonly string[] };
+
+/** The module's exports with the types it declares, which `moduleShape` leaves out: an import type may take one. */
+function exportShape(tree: ts.SourceFile): ModuleShape | undefined {
+  const shape = moduleShape(tree);
+  for (const statement of shape === undefined ? [] : tree.statements) {
+    if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue;
+    const { text } = statement.name;
+    shape!.declared.set(text, { line: tree.getLineAndCharacterOfPosition(statement.getStart(tree)).line + 1, endLine: tree.getLineAndCharacterOfPosition(statement.end).line + 1 });
+    if (hasModifier(statement, ts.SyntaxKind.ExportKeyword)) shape!.exports.set(hasModifier(statement, ts.SyntaxKind.DefaultKeyword) ? "default" : text, { local: text });
+  }
+  return shape;
+}
 
 export const LOCAL_REQUIRE = "the file binds its own require, so the call is not proven to load a module";
 
@@ -107,7 +123,8 @@ function readSyntax(source: SourceFile, loaderWritten: boolean): FileSyntax {
       const endLine = tree.getLineAndCharacterOfPosition(node.end - 1).line + 1;
       const relativeRequire = requireCall && !ownRequire && !loaderWritten && specifier !== undefined && (specifier.startsWith("./") || specifier.startsWith("../"));
       if (form !== "require" && specifier !== undefined) {
-        pending.push({ file, line, endLine, offset, specifier, kind: "import", typeOnly: form === "type-query", form, bindings: [] });
+        const taken = takenExports(node as ts.CallExpression | ts.ImportTypeNode, source);
+        pending.push({ file, line, endLine, offset, specifier, kind: "import", typeOnly: form === "type-query", form, bindings: [], ...(taken === undefined ? {} : { taken }) });
         statements.push(JSON.stringify({ reference: form, specifier }));
       } else if (relativeRequire) {
         pending.push({ file, line, endLine, offset, specifier, kind: "import", typeOnly: false, form: "require", bindings: [] });
@@ -184,7 +201,20 @@ export function createModuleDependenciesReader(): ModuleDependenciesReader {
         }
         return defaults.get(file);
       };
-      const dependencies = pending.flatMap((dependency): ModuleDependency[] => {
+      const exportOf = createExportLookup(
+        async (file) => { const source = held.get(file); return source === undefined || !isTypeScriptFile(file) ? undefined : exportShape(sourceTree(source, ts.ScriptTarget.Latest, ts.ScriptKind.TS)); },
+        async (from, specifier) => { const result = await resolver.resolve(from, specifier); return "file" in result ? result.file : undefined; },
+        { anonymousDefault: true },
+      );
+      const takes = new Map(await Promise.all(pending.map(async ({ file, specifier, taken }, index): Promise<[number, readonly string[] | undefined]> => {
+        const target = resolve(file, specifier);
+        if (taken === undefined || target.kind !== "repository") return [index, undefined];
+        const declared = await Promise.all(taken.map((name) => exportOf(target.file, name)));
+        return [index, declared.every((declaration) => typeof declaration === "object") ? [...new Set(declared.map((declaration) => declaration.file))].sort(compareText) : undefined];
+      })));
+      const dependencies = pending.flatMap(({ taken: _taken, ...stated }, index): ModuleDependency[] => {
+        const reached = takes.get(index);
+        const dependency = reached === undefined ? stated : { ...stated, takes: reached };
         const { target, namesNoFile, stem } = resolved(dependency.file, dependency.specifier);
         if (dependency.form === "require" && target.kind !== "repository") {
           untraversed.push({ file: dependency.file, line: dependency.line, offset: dependency.offset ?? 0, form: "require", ...(dependency.endLine === undefined ? {} : { endLine: dependency.endLine }), specifier: dependency.specifier, target });

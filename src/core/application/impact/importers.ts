@@ -5,7 +5,7 @@ import { compareText } from "../../domain/shared/code-node.ts";
 import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge, isOwnerKind } from "../../domain/impact/edge-policy.ts";
 import type { UnreadRelation, UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
-import type { ModuleDependencies } from "../../domain/impact/module-dependency.ts";
+import type { ModuleDependencies, ModuleDependency } from "../../domain/impact/module-dependency.ts";
 import type { Relation } from "../../domain/relations/relation.ts";
 import type { Finding } from "../../domain/shared/fact.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -54,16 +54,7 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
   const unheld: string[] = [];
   const parsed = new Set(modules?.files.map(({ file }) => file));
   const resources = new Set(modules?.files.filter((entry) => entry.resource === true).map(({ file }) => file));
-  const direct = new Map<string, { imports: Set<string>; reexports: Set<string>; dynamic: Set<string>; types: Set<string> }>();
-  for (const edge of modules?.dependencies ?? []) {
-    if (edge.target.kind !== "repository") continue;
-    const held = direct.get(edge.target.file) ?? { imports: new Set<string>(), reexports: new Set<string>(), dynamic: new Set<string>(), types: new Set<string>() };
-    if (edge.kind === "reexport") held.reexports.add(edge.file);
-    else if (edge.form === "dynamic-import") held.dynamic.add(edge.file);
-    else if (edge.form === "type-query") held.types.add(edge.file);
-    else held.imports.add(edge.file);
-    direct.set(edge.target.file, held);
-  }
+  const consumers = consumersByFile(modules?.dependencies ?? []);
   const related = relatedInto(relations?.relations ?? []);
   const unreadRelations = new Set((relations?.relations ?? []).flatMap((finding) => (finding.status === "unknown" ? finding.evidence.map(({ path }) => path) : [])));
   for (const file of sortedUnique(requested)) {
@@ -83,24 +74,21 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
       sortedUnique(edges.filter(accept).flatMap((edge) => sourceFiles.get(edge.source) ?? []).filter((other) => other !== file));
     const declared = new Set(nodes.filter((node) => !NOT_DECLARED_KINDS.includes(node.kind)).map((node) => node.name));
     const qualified = new Set(nodes.map((node) => node.qualifiedName));
-    const consumers = direct.get(file);
-    const imports = consumers?.imports ?? new Set<string>();
-    const reexports = consumers?.reexports ?? new Set<string>();
-    const dynamic = consumers?.dynamic ?? new Set<string>();
-    const types = consumers?.types ?? new Set<string>();
+    const { imports, reexports, dynamic, types, handed, places: stating } = consumers.get(file) ?? noConsumers();
     const bound = into === undefined ? { edges: [], attributed: [] } : await into(nodes, signal);
     const boundUsers = bound.edges.flatMap(({ source, target }) => (target.file === file ? [source.file] : []));
     const stated = related.get(file) ?? [];
     const users = sortedUnique([...from((edge) => !matched.has(edge)), ...boundUsers, ...stated.map(({ user }) => user), ...imports, ...reexports, ...dynamic, ...types].filter((source) => source !== file));
     const open = openNamesOf(relations?.unresolved ?? [], qualified);
-    const matchers = [...from((edge) => matched.has(edge)), ...open.map((use) => use.file), ...bound.attributed.map(({ call }) => call.reference.file)].filter((source) => source !== file && !users.includes(source));
+    const matchers = [...from((edge) => matched.has(edge)), ...open.map((use) => use.file), ...handed.map((place) => place.file), ...bound.attributed.map(({ call }) => call.reference.file)].filter((source) => source !== file && !users.includes(source));
     const candidates: { file: string; line: number | null }[] = [
       ...edges.flatMap((edge) => { const source = sourceFiles.get(edge.source); return source === undefined ? [] : [{ file: source, line: edge.line }]; }),
       ...bound.edges.filter(({ target }) => target.file === file).map(({ source, edge }) => ({ file: source.file, line: edge.line })),
       ...bound.attributed.map(({ call }) => ({ file: call.reference.file, line: call.reference.line })),
       ...stated.map(({ place }) => place),
       ...open.map(({ file, line }) => ({ file, line })),
-      ...(modules?.dependencies ?? []).filter((edge) => edge.target.kind === "repository" && edge.target.file === file).map(({ file, line }) => ({ file, line })),
+      ...stating,
+      ...handed,
       ...unresolvedPlacesOf(file, declared, qualified, references),
     ];
     const unique = new Map<string, ImportPlace>();
@@ -117,6 +105,48 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
     });
   }
   return { files, unheld };
+}
+
+/** Who states a module dependence on one file, by the form of the statement, and where. */
+interface Consumers {
+  imports: Set<string>;
+  reexports: Set<string>;
+  dynamic: Set<string>;
+  types: Set<string>;
+  places: ImportPlace[];
+  /** The references that hand on whole a module that re-exports the file, so what they reach of it is not proven. */
+  handed: ImportPlace[];
+}
+
+const noConsumers = (): Consumers => ({ imports: new Set(), reexports: new Set(), dynamic: new Set(), types: new Set(), places: [], handed: [] });
+
+/**
+ * By file, the statements that lead to it. A static import names its file and the index follows what it binds through
+ * re-exports; a runtime or type reference reaches the files it takes a declaration from (`ModuleDependency.takes`) by the
+ * same rule, besides the module it names.
+ */
+function consumersByFile(dependencies: readonly ModuleDependency[]): ReadonlyMap<string, Consumers> {
+  const byFile = new Map<string, Consumers>();
+  const of = (file: string): Consumers => byFile.get(file) ?? byFile.set(file, noConsumers()).get(file)!;
+  const reexported = Map.groupBy(dependencies.filter(({ kind }) => kind === "reexport"), ({ file }) => file);
+  const behind = (module: string): ReadonlySet<string> => {
+    const files = new Set([module]);
+    for (const file of files) for (const { target } of reexported.get(file) ?? []) if (target.kind === "repository") files.add(target.file);
+    files.delete(module);
+    return files;
+  };
+  for (const { file, line, kind, form, target, takes } of dependencies) {
+    if (target.kind !== "repository") continue;
+    const place = { file, line };
+    const conditional = form === "dynamic-import" || form === "type-query";
+    for (const reached of new Set([target.file, ...(takes ?? [])])) {
+      const held = of(reached);
+      held.places.push(place);
+      (kind === "reexport" ? held.reexports : form === "dynamic-import" ? held.dynamic : form === "type-query" ? held.types : held.imports).add(file);
+    }
+    if (conditional && takes === undefined) for (const reached of behind(target.file)) of(reached).handed.push(place);
+  }
+  return byFile;
 }
 
 /**

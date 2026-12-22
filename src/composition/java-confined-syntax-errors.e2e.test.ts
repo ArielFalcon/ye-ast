@@ -88,7 +88,7 @@ test("a supertype a single-type import names is proven outside while a source's 
 
 test("while a source is unread, the importers of a type are cut only at the sources that write its name and are no user of it", async () => {
   assert.deepEqual(relationUnread(await importers("confined", `${APP}/Client.java`)), [[`${APP}/Registry.java`, `${APP}/Registry.java:3 Client`]]);
-  assert.deepEqual(await importers("confined", `${APP}/NameRepo.java`), []);
+  assert.deepEqual(await importers("confined", `${APP}/Base.java`), []);
 });
 
 test("a supertype written with type arguments is placed at the class the source with an unread body declares, so its caller is listed", async () => {

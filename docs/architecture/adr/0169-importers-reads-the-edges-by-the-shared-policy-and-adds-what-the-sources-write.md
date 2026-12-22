@@ -17,7 +17,7 @@ neither, so it stated as uses the edges the policy discards, and omitted the use
 repositories, 18 of 320 answers listed a false user: an interface as a user of its implementation, or a component whose
 element stands in an HTML comment. 25 omitted a Java file that uses the asked one, nearly all because it writes the type
 without an import (its own package, a class literal in an annotation, a type-parameter bound) or because the index holds
-no node of the type (a record).
+no node of the type (a record). A lazy page imported through a barrel had no importer: 4 answers of one repository.
 
 ## Decision
 
@@ -41,6 +41,13 @@ no node of the type (a record).
    source that is no user, and at none otherwise. A JVM source no pack reads keeps its own cut.
 8. **TypeScript statements without an import clause are module statements.** `/// <reference path>` and the augmentation of a
    module (`declare module "./x"` in a module file) are type-only dependencies on the file they name.
+9. **A runtime or type reference is followed to what it takes, as a static import is.** The module reader states the
+   exports the code takes by name from a dynamic import or an import type (a member of the awaited module, a destructuring,
+   a variable or a `then` parameter that holds it, the type's qualifier) and follows each through re-exports to the file
+   that declares it (`ModuleDependency.takes`). That file lists the reference as it lists one of its own module.
+10. **A module handed on whole proves no use behind it.** Where the code passes the module on or reads a computed member, it
+    makes an unresolved namer of every file the module re-exports, and still an importer of the module it names. A module
+    only loaded takes nothing.
 
 ## Consequences
 

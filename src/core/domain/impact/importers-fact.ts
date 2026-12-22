@@ -11,6 +11,7 @@ export interface ImportedFile {
   /** Direct static imports and indexed imports into the file or its declarations, test files included when exported. */
   importers: readonly string[];
   reexporters?: readonly string[];
+  /** Runtime imports of the file, or of a module that re-exports a declaration of it they take by name; `typeImporters`, the same for import types. */
   dynamicImporters?: readonly string[];
   typeImporters?: readonly string[];
   /**
@@ -21,7 +22,8 @@ export interface ImportedFile {
   users: readonly string[];
   /**
    * Files holding a reference the index could not resolve that names the file or a symbol it declares, or whose only
-   * dependence on it is an edge the index matched by name alone or guessed (ADR-0036, ADR-0169).
+   * dependence on it is an edge the index matched by name alone or guessed, a name the sources leave open, or a module
+   * that re-exports the file and is handed on whole (ADR-0036, ADR-0169).
    */
   unresolvedNamers: readonly string[];
 }

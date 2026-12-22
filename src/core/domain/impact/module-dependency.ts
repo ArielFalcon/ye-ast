@@ -43,6 +43,12 @@ export interface ModuleDependency {
   stem?: string;
   /** What the statement binds, in source order; empty for a side-effect import or a runtime reference. */
   bindings: readonly ModuleBinding[];
+  /**
+   * For a runtime or type reference to a repository file, the files that declare what the code takes from the module by
+   * name, followed through re-exports, sorted; empty when it only loads the module, and absent when it hands the module on
+   * whole or the sources bring a name to no one declaration.
+   */
+  takes?: readonly string[];
 }
 
 export interface ModuleSource {

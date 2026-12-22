@@ -43,6 +43,19 @@ const FILES: Record<string, string> = {
   "src/app/hidden.ts": component("app-hidden", "Hidden", 'templateUrl: "./hidden.html"'),
   "src/app/hidden.html": "<h1></h1>\n<!-- <app-card></app-card> -->\n",
   "src/app/cards.ts": 'export * from "./card";\n',
+  "src/lazy/page.ts": "export class Page {}\nexport interface PageData { id: number }\nexport default Page;\n",
+  "src/lazy/other.ts": "export const other = 1;\n",
+  "src/lazy/inner.ts": 'export * from "./page";\nexport { other } from "./other";\n',
+  "src/lazy/index.ts": 'export { Page as Renamed, type PageData } from "./inner";\nexport { default } from "./page";\nexport * from "./inner";\n',
+  "src/use/then.ts": 'export const load = () => import("../lazy").then((m) => m.Page);\n',
+  "src/use/renamed.ts": 'export const load = () => import("../lazy").then(({ Renamed }) => Renamed);\n',
+  "src/use/awaited.ts": 'export async function load() {\n  const { default: page } = await import("../lazy");\n  return page;\n}\n',
+  "src/use/variable.ts": 'export async function load() {\n  const lazy = await import("../lazy");\n  return new lazy.Page();\n}\n',
+  "src/use/type.ts": 'export type Data = import("../lazy").PageData;\n',
+  "src/use/another.ts": 'export const load = () => import("../lazy").then((m) => m.other);\n',
+  "src/use/whole.ts": 'export const load = () => import("../lazy");\n',
+  "src/use/namespace.ts": 'import * as lazy from "../lazy";\nexport const made = new lazy.Page();\n',
+  "src/use/static.ts": 'import { Renamed } from "../lazy";\nexport const made = new Renamed();\n',
 };
 
 let root: string;
@@ -101,4 +114,16 @@ test("an annotation of a parameter or a package and a thrown type are uses of th
 
 test("a type name a supertype outside the sources may also bind makes a namer of the package's own type", async () => {
   assert.deepEqual((await importersOf(WORD)).entry.unresolvedNamers, [`${J}/Outside.java`]);
+});
+
+test("an import that takes a declaration by name through re-exports uses the file that declares it, static or not; one that takes another name does not, and one that hands the module on is a namer", async () => {
+  const { entry } = await importersOf("src/lazy/page.ts");
+
+  assert.deepEqual(entry.dynamicImporters, ["src/use/awaited.ts", "src/use/renamed.ts", "src/use/then.ts", "src/use/variable.ts"]);
+  assert.deepEqual(entry.typeImporters, ["src/use/type.ts"]);
+  assert.deepEqual(entry.users.filter((file) => file.startsWith("src/use/")), ["src/use/awaited.ts", "src/use/namespace.ts", "src/use/renamed.ts", "src/use/static.ts", "src/use/then.ts", "src/use/type.ts", "src/use/variable.ts"]);
+  assert.deepEqual(entry.unresolvedNamers, ["src/use/whole.ts"]);
+
+  const behindTwo = (await importersOf("src/lazy/other.ts")).entry;
+  assert.deepEqual([behindTwo.dynamicImporters, behindTwo.unresolvedNamers], [["src/use/another.ts"], ["src/use/whole.ts"]]);
 });

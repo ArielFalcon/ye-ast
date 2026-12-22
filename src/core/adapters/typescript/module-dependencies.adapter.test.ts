@@ -206,6 +206,36 @@ test("a triple-slash path and an augmentation of a module name the file they lea
   ]);
 });
 
+test("a runtime or type reference takes the files that declare what it reads of the module by name, and none is stated when it hands the module on", async () => {
+  const PAGE = "src/lazy/page.ts";
+  const OTHER = "src/lazy/other.ts";
+  const barrel = [
+    { path: PAGE, content: "export class Page {}\nexport interface Data { id: number }\nexport default class {}" },
+    { path: OTHER, content: "export const other = 1;" },
+    { path: "src/lazy/index.ts", content: 'export { Page as Renamed, default } from "./page";\nexport * from "./page";\nexport * from "./other";' },
+  ];
+  const takesOf = async (content: string) => (await createModuleDependenciesReader().extract([...barrel, { path: "src/use.ts", content }])).dependencies.find(({ file }) => file === "src/use.ts")?.takes;
+  const load = 'import("./lazy")';
+
+  for (const [content, takes] of [
+    [`${load}.then((m) => m.Page);`, [PAGE]],
+    [`${load}.catch(() => null).then(({ Renamed, other: o }) => [Renamed, o]);`, [OTHER, PAGE]],
+    [`async function f() { return (await ${load})["default"]; }`, [PAGE]],
+    [`async function f() { const { Page } = await ${load}; }`, [PAGE]],
+    [`async function f() { const lazy = (await ${load})!; const { other } = lazy; { const lazy = { Page: 1 }; lazy.Page; } }`, [OTHER]],
+    [`let data: ${load}.Data;`, [PAGE]],
+    [`${load};`, []],
+    [`${load}.then(() => done());`, []],
+    [`const page = () => ${load};`, undefined],
+    [`${load}.then(render);`, undefined],
+    [`${load}.then((m) => render(m));`, undefined],
+    [`${load}.then(({ Page, ...rest }) => rest);`, undefined],
+    [`async function f(key: string) { return (await ${load})[key]; }`, undefined],
+    [`${load}.then((m) => m.missing);`, undefined],
+    [`let lazy: typeof ${load};`, undefined],
+  ] as const) assert.deepEqual(await takesOf(content), takes, content);
+});
+
 test("a require the file binds, a computed require, or one the snapshot writes the loader from stays outside module traversal", async () => {
   const own = ["function require(name: string) { return name; }", "require('./lib/item');"].join("\n");
   const bound = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: own }]);

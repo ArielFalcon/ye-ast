@@ -17,6 +17,8 @@ The owner requested implementation of the bounded cut corrections without new de
 
 `ModuleDependencies.untraversed` is optional for compatibility. Presence, including an empty array, means the adapter has inspected nested module references; its entries are those it did not traverse. An unresolved literal is already represented by its dependency target and produces one cut, not an additional generic dynamic cut. The application never retires a symbol-side cut using this module coverage.
 
+A runtime or type reference states the files it takes a declaration from (`ModuleDependency.takes`), followed through re-exports ([ADR-0169](../adr/0169-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) decisions 9 and 10). The module walk of impact keeps following the module named, whose barrel chain it already traverses.
+
 A selected JSON resource is materialized from the supplied immutable source bytes even if its first import is added, or its last import removed, in the same diff. Missing source bytes remain unread. Resource deletion has base evidence only; no rename identity is guessed. JSON content is not parsed or executed: the relationship and byte changes are what this capability proves.
 
 ## Response and compatibility
