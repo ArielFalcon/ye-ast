@@ -159,7 +159,8 @@ export async function selectRoots(
 
 /**
  * The declarations only a question may name that hold a whole asked range on lines of their own, where no root starts, and
- * the changes without those ranges: a record's header or a constructor's stays the type's or the constructor's.
+ * the changes without those ranges: a record's header or a constructor's stays the type's or the constructor's. A range is
+ * judged as it was asked (`hunks`), whatever runs the lines without a token leave of it (`added`).
  */
 function memberRanges(changes: readonly FileChange[], symbolsByFile: ReadonlyMap<string, readonly ModelDeclaration[]>, isRoot: (symbol: GraphSymbol) => boolean, isAsked: (symbol: GraphSymbol) => boolean): { members: readonly ModelDeclaration[]; rest: readonly FileChange[] } {
   const members = new Map<string, ModelDeclaration>();
@@ -167,11 +168,14 @@ function memberRanges(changes: readonly FileChange[], symbolsByFile: ReadonlyMap
     const symbols = symbolsByFile.get(change.path) ?? [];
     const roots = symbols.filter((declaration) => isModelRoot(declaration, isRoot));
     const asked = symbols.filter((declaration) => !roots.includes(declaration) && isModelRoot(declaration, isAsked));
-    return asked.length === 0 ? change : { ...change, added: change.added.filter(({ start, end }) => {
-      const holding = roots.some(({ startLine }) => start <= startLine && startLine <= end) ? [] : asked.filter(({ startLine, endLine }) => startLine <= start && end <= endLine);
+    if (asked.length === 0) return change;
+    const ranges = change.hunks.flatMap(({ head }) => (head === undefined ? [] : [{ head, runs: change.added.filter(({ start, end }) => head.start <= start && end <= head.end) }]));
+    const left = ranges.filter(({ head, runs }) => {
+      const holding = runs.length === 0 || roots.some(({ startLine }) => head.start <= startLine && startLine <= head.end) ? [] : asked.filter(({ startLine, endLine }) => runs.every(({ start, end }) => startLine <= start && end <= endLine));
       for (const declaration of holding) members.set(declaration.id, declaration);
       return holding.length === 0;
-    }) };
+    });
+    return { ...change, added: change.added.filter((run) => left.some(({ runs }) => runs.includes(run))) };
   });
   return { members: [...members.values()], rest };
 }

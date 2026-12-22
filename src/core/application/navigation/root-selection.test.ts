@@ -69,6 +69,18 @@ test("a range over a token line inside a class selects it, and a range over triv
   assert.deepEqual(selection.settled, trivia.read.settled);
 });
 
+test("a member only a question may name answers for a range that is its own, never for the run the blank lines of a larger one leave of it", async () => {
+  const content = ["class A {", "  int size;", "", "  int name;", "  void one() {}", "}"].join("\n");
+  const nodes = [fakeNode("A", "class", FILE, 1, 6), fakeNode("A.size", "field", FILE, 2, 2, "size"), fakeNode("A.name", "field", FILE, 4, 4, "name"), fakeNode("A.one", "method", FILE, 5, 5, "one")];
+  const seedsOf = async (start: number, end: number) => {
+    const { store, read } = await ranges(start, end, FILE, content, { [FILE]: [3] }, nodes);
+    const model = createDeclarationModel({ store, declarationsIn: async () => [] });
+    return (await selectModelRoots(model, read.changes, [], new Map(), read.uncovered, undefined, read.settled, read.tokens, ({ kind }) => kind !== "file")).seeds.map(({ symbol }) => symbol.name);
+  };
+  assert.deepEqual([await seedsOf(2, 2), await seedsOf(2, 3)], [["size"], ["size"]]);
+  assert.deepEqual([await seedsOf(2, 4), await seedsOf(1, 6)], [["A"], ["A", "one"]]);
+});
+
 test("a range over trivia outside every declaration answers successfully", async () => {
   const { read, store } = await ranges(2, 3, FILE, SOURCE, { [FILE]: [2, 3, 6] });
   assert.deepEqual(read.settled, [{ file: FILE, start: 2, end: 3, candidates: ["A", "one", "two"] }]);
