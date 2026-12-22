@@ -132,7 +132,7 @@ test("a type reached only because it contains a dependent is counted under its f
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value }, mode);
     assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
-    assert.match(text, /^ {4}\+1 class that holds a dependent: answer\.json value\.symbols$/m);
+    assert.match(text, /^ {4}\+1 class holding these: answer\.json value\.symbols$/m);
   }
 });
 

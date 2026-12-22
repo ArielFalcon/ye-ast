@@ -30,7 +30,7 @@ test("an unknown row keeps every evidence place beyond its own, in order, with h
   assert.match(render(items, "summary"), /^ {4}5\. 4 unknown \(unresolved\)$/m);
 });
 
-test("details state each distinct base path once, with the routes that share it, and a route names its base by row number", () => {
+test("details state each distinct base path once, with the routes that share it, and a route names its base by row number when there are several", () => {
   const evidence = [{ path: "src/config/very-long-shared-configuration-source.yaml", line: 12 }];
   const items = Array.from({ length: 20 }, (_, i) => ({ status: "complete", evidence: [{ path: `src/controller-${i}.ts`, line: i + 1 }], value: { kind: "http-route", name: `GET /route-${i}`, method: "GET", path: `/route-${i}`, handler: { path: `src/controller-${i}.ts`, symbol: `route${i}`, line: i + 1 }, basePath: { status: "unknown", reason: i === 10 ? "no-extractor" : "unresolved", evidence } } }));
   items.splice(5, 0, { status: "complete", evidence: [{ path: "src/page.ts", line: 1 }], value: { kind: "ui-route", name: "/page", path: "/page", component: "unknown", guards: [{ name: "guard", path: "src/guard.ts" }] } } as never);
@@ -45,6 +45,7 @@ test("details state each distinct base path once, with the routes that share it,
     assert.equal(bases.get(Number(reference![1]))!.reason, i === 10 ? "no-extractor" : "unresolved");
     assert.match(lines.slice(0, row).reverse().find((line) => /^ {2}\S/.test(line))!, new RegExp(`src/controller-${i}\\.ts`));
   }
+  assert.doesNotMatch(render(items.filter((_, index) => index !== 11), "details"), /^ +base \d+$/m);
   assert.match(text, /guard guard|src\/guard\.ts guard guard/);
   assert.match(text, /ui-route \/page -> component unknown \(at src\/page\.ts:1, guards 1\)/);
 });

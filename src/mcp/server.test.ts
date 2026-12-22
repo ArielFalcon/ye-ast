@@ -98,8 +98,8 @@ test("impact and callers expose reached unknown causes and source evidence in te
   try {
     for (const [tool, args, schema] of [["ye_ast_callers", { targets: [{ file: "src/handler.ts", symbol: "run" }] }, CALLERS_OUTPUT], ["ye_ast_impact", { base: "main" }, IMPACT_OUTPUT]] as const) {
       const summary = textOf(await session.callTool(tool, args));
-      assert.match(summary, /src\/handler\.ts\n {4}2 unknown -> run[^\n]*\n {6}5 unknown \(unresolved\)/);
-      assert.match(summary, /^ {6}7:3 unknown \(no-extractor\)$/m);
+      assert.match(summary, /src\/handler\.ts\n {4}2 unknown -> run[^\n]*\n {6}5 unresolved$/m);
+      assert.match(summary, /^ {6}7:3 no-extractor$/m);
       const full = resultFields(await session.callFull(tool, { ...args }));
       assert.deepEqual(full.value.entrypoints[0].observations, reached.observations);
       const validate = validatorOf(schema["~standard"].jsonSchema.output({ target: "draft-07" }));

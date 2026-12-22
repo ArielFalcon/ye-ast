@@ -278,7 +278,7 @@ Settled in U3 (`entrypoints`) and U12: a row a selection or another row addresse
 position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex` or the
 `cutIndex`. An origin names its seed, or its file for a module, and no number. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
 qualifier on the row, an unguarded route states nothing per row, and a base path is one `context` row per distinct
-value (`routes n`, its evidence) that a route names as the child `base <row number>`. An evidence place may carry `via`
+value (`routes n`, its evidence) that a route names as the child `base <row number>`, where there are several. An evidence place may carry `via`
 and `confidence`, which the writer prints beside it (W4 then keeps a place equal to the row's own that adds them).
 
 ### 3.6 A byte bound is filled in role order
@@ -560,8 +560,8 @@ folders of its file already spell (`PetDetails.java:43 PetDetailsBuilder.visits`
 A row is counted by what it is (`Row.counted`, W6) and not printed only when the reply still says what it states, or when
 it is background to a row that is printed. An unknown is never covered by a neighbour that says something else, and a call
 whose effect or destination is undecided is a row: an external call, a call site without a link, each call an inherited
-gap leaves undecided. A part says only what the row it is under does not: the call of a gap leaves out its cause, and the
-cause of an unknown entrypoint its declaration. The status of every family that asserts items states how many are unknown, cut or not:
+gap leaves undecided. A part says only what the row it is under does not: the call of a gap leaves out its cause, in its
+URL expression too, and the cause of an unknown entrypoint its declaration. The status of every family that asserts items states how many are unknown, cut or not:
 `complete (3 undecided)`, `partial (cuts: 1 depth; 3 undecided)`. The same test holds one reason per kind:
 
 | Counted, in both modes unless said | Why |

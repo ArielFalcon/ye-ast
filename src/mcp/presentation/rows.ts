@@ -26,7 +26,7 @@ import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
 /** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
-export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that holds a dependent` } } : {};
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} holding these` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
@@ -167,7 +167,7 @@ function unknownRow(finding: Extract<Finding<Entrypoint>, { status: "unknown" }>
   return {
     key: entrypointKey(repo, "unknown", `${finding.reason}${subjectText(finding.subject)}`, place),
     ...(place === undefined || isStated ? {} : { place }),
-    label: `unknown (${finding.reason})${subjectText(symbol === undefined || symbol === declaration?.symbol ? cause : finding.subject)}`,
+    label: `${declaration === undefined ? `unknown (${finding.reason})` : finding.reason}${subjectText(symbol === undefined || symbol === declaration?.symbol ? cause : finding.subject)}`,
     ...(rest.length === 0 ? {} : { evidence: rest.map(annotated) }),
   };
 }
@@ -274,8 +274,8 @@ export const externalRows = (groups: readonly ExternalCalls[], keyOf: (group: Ex
   chainsOf(groups).map(({ group, names }) => ({ key: keyOf(group), label: `external ${group.kind === "import" ? group.module : group.kind}: ${names.join(", ")}` }));
 
 /** What an unknown entrypoint is counted as where another row of its file states what it says. */
-export const STATED_BY_KNOWN = "unknown entrypoint of a known handler and kind";
-export const STATED_BY_HOLDER = "unknown entrypoint with the cause of its type";
+export const STATED_BY_KNOWN = "unknown of a known handler and kind";
+export const STATED_BY_HOLDER = "unknown for the cause of its type";
 
 /** An entrypoint of a list as far as another one may state it. */
 export interface StatedEntrypoint {
@@ -438,7 +438,7 @@ export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
     qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
     childrenAreAnswer: true, children: gap.callers.map(caller => ({
       ...callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo),
-      label: `${caller.symbol}${caller.stated === undefined ? "" : ` ${statedRequestText({ ...caller, transport: gap.transport })}`}`,
+      label: `${caller.symbol}${caller.stated === undefined ? "" : ` ${statedRequestText({ ...caller, transport: gap.transport }, gap.diagnostic.cause)}`}`,
       qualifiers: caller.deferred === true ? [{ name: "deferred" }] : [],
     })),
   };
