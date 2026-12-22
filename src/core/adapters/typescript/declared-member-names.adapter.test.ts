@@ -32,7 +32,7 @@ test("declarations retain callable spans and exact containers without changing d
 
 /** Each form: its source, the declared name read, and the signature of every declaration of that name, in source order. */
 const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], name: string, signatures: readonly (string | undefined)[]])[] = [
-  ["a parameter list over several lines holds no comment, decorator or default value", [
+  ["a parameter list over several lines holds no comment, decorator or default value, and a defaulted parameter is optional", [
     "class A {",
     "  @Get('/owners')",
     "  public async list(",
@@ -41,7 +41,7 @@ const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], na
     "    ...ids: string[]",
     "  ): Promise<void> { return run(); }",
     "}",
-  ], "list", ["public async list(page: number, size?: number, ...ids: string[]): Promise<void>"]],
+  ], "list", ["public async list(page?: number, size?: number, ...ids: string[]): Promise<void>"]],
   ["a type is one line whatever its layout, without its comments and with its literals", [
     "class A { static pick<K extends keyof Row>(mode: 'a  b' | \"c\", options: {",
     "  /** documented */",

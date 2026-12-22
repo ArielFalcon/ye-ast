@@ -34,8 +34,10 @@ function isHolder(node: ts.Node): node is Holder {
   return ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node);
 }
 
+/** A parameter with a default is optional to a caller, so it is marked as one and its default left out. */
 function parameterText(parameter: ts.ParameterDeclaration, tree: ts.SourceFile): string {
-  return `${parameter.dotDotDotToken === undefined ? "" : "..."}${nameText(parameter.name, tree)}${parameter.questionToken === undefined ? "" : "?"}${annotation(parameter.type, tree)}`;
+  const optional = parameter.questionToken !== undefined || parameter.initializer !== undefined;
+  return `${parameter.dotDotDotToken === undefined ? "" : "..."}${nameText(parameter.name, tree)}${optional ? "?" : ""}${annotation(parameter.type, tree)}`;
 }
 
 function annotation(type: ts.TypeNode | undefined, tree: ts.SourceFile): string {

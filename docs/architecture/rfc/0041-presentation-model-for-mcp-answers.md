@@ -362,6 +362,8 @@ The form of the parts:
   type an alias stands for is its body, so it is left out.
 - A function value a TypeScript variable or property holds has the header of the function under the holder's name. A
   plain variable or field has none, and neither has a Java field that holds a lambda: its type says what it takes.
+- A TypeScript parameter with a default is written as optional (`size?: number`), which is what it is to a caller; the
+  default is left out.
 - A value inside a header expression is written `...`: `extends Strategy(Base, { secret: "x" })` is
   `extends Strategy(Base, ...)`.
 - A type and a function a class property holds are reported for their signature only: marked `placementOnly`, with no
