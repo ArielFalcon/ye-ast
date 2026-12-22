@@ -16,7 +16,9 @@ export const FIELD_KINDS = ["property", "field"] as const;
 /** Declarations that are types: they own members and extend or implement other types. */
 export const TYPE_KINDS = ["class", "component", "interface", "enum"] as const;
 /** Declarations that are classes: a class, or a component an Angular decorator declares. */
-const CLASS_KINDS = ["class", "component"] as const;
+export const CLASS_KINDS = ["class", "component"] as const;
+/** Declarations a constructor belongs to. */
+const CONSTRUCTED_KINDS = [...CLASS_KINDS, "enum"] as const;
 /** Declarations that hold a value, which a call may find any object in. */
 const VALUE_KINDS = ["constant", "variable"] as const;
 
@@ -26,6 +28,8 @@ const TEMPLATE_RELATIONS = ["uses-component", "uses-directive", "uses-pipe"] as 
 export const EDGE_POLICY = {
   rules: [
     { edges: ["calls", "instantiates"], from: [...CODE_KINDS, ...FIELD_KINDS], to: "any" },
+    /** An enum's constants are the only code that constructs it from outside its constructors (JLS 8.9). */
+    { edges: ["instantiates"], from: ["enum_member"], to: ["method"] },
     { edges: ["references"], from: REFERRER_KINDS, to: REFERENCED_KINDS },
     { edges: ["extends", "implements"], from: TYPE_KINDS, to: TYPE_KINDS },
   ],
@@ -36,6 +40,12 @@ export const EDGE_POLICY = {
    * `ownerThroughMember`.
    */
   constantReferences: { from: [...CODE_KINDS, ...FIELD_KINDS], to: ["constant"] },
+  /**
+   * A place that names a type of a nominal language as the qualifier of a member (`X.m()`, `X.VALUE.name()`): from the
+   * innermost declaration that writes it, code, a field's initializer or a type, to the type. It joins a type that is a
+   * seed or is reached whole; one entered through a member keeps `ownerThroughMember` (ADR-0169).
+   */
+  qualifiedUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: TYPE_KINDS },
   /**
    * Relations ye-ast reads from Angular sources (RFC-0007 rows A2 and A4): a class injects another, or uses it in its
    * template or as a host directive. The source depends on the target, as with a reference. They are read, not guessed,
@@ -144,6 +154,10 @@ export function isClassKind(kind: string): boolean {
   return (CLASS_KINDS as readonly string[]).includes(kind);
 }
 
+export function isConstructedKind(kind: string): boolean {
+  return (CONSTRUCTED_KINDS as readonly string[]).includes(kind);
+}
+
 /** Declarations that can own a member a value receiver stands for: a class, a component, an enum, or an interface (JLS 9.2). */
 export function isOwnerKind(kind: string): boolean {
   return (EDGE_POLICY.ownerKinds as readonly string[]).includes(kind);
@@ -207,6 +221,15 @@ export type RootOrigin = Finding<ImportOrigin> & { bare?: true; pastRoot?: true 
  */
 export function readsPastRoot(kind: string, names: number): boolean {
   return kind === "calls" && names > 2;
+}
+
+/**
+ * A root as the edge at its site reads it: a qualified type name (`a.b.C`) whose scoping places its declaration at `C`
+ * itself names that declaration as a root spelled alone does. A call's chain ends in a member, never in its root.
+ */
+export function rootOfName(root: RootOrigin | undefined, { kind, name }: { kind: string; name: string }): RootOrigin | undefined {
+  if (root?.status !== "complete" || root.bare === true || kind === "calls" || root.value.kind !== "repository") return root;
+  return root.value.declared?.split(".").at(-1) === name ? { ...root, bare: true } : root;
 }
 
 /** What an edge the graph resolved really reaches: its own target, nothing, or another declaration the source proves. */

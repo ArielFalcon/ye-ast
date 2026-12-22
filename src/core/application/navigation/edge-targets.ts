@@ -1,18 +1,18 @@
-import { CALL_EDGE_KINDS, FIELD_KINDS, EDGE_POLICY, edgeVerdict, FOLLOWED_EDGE_KINDS, holdsValue, type EdgeVerdict, type ReceiverSettlement, type RootOrigin } from "../../domain/impact/edge-policy.ts";
+import { CALL_EDGE_KINDS, FIELD_KINDS, EDGE_POLICY, edgeVerdict, FOLLOWED_EDGE_KINDS, holdsValue, rootOfName, type EdgeVerdict, type ReceiverSettlement, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
 import { hasTyping } from "../../domain/languages/profiles.ts";
 import { compactSpelling } from "../../domain/shared/call-place.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { DeclaredMemberNames } from "../../ports/declared-member-names.port.ts";
-import type { ImportOrigins, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
+import type { ImportOrigins, ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import type { ModuleDependencies, ModuleDependency } from "../../domain/impact/module-dependency.ts";
 import type { TypeTarget } from "../../ports/type-bindings.port.ts";
 import { createGraphNavigation, isInside, placedBetween, placedMember } from "./graph-navigation.ts";
 import { declarationAt, importBindings } from "./import-bindings.ts";
 import { provenKey, typedDeclaration } from "./proven-calls.ts";
-import { CALLABLE_KINDS, createCallBindings, syntaxMemberOf, type CallBindings, type OutsideDispatch } from "./call-binding.ts";
+import { CALLABLE_KINDS, createCallBindings, syntaxMemberOf, type CallBindings, type OutsideDispatch, type UnboundCall } from "./call-binding.ts";
 import { bindingKey, createCallBinder, receiverBindingsByPlace, type CallBinder, type ReceiverProofs, type ReceiverSyntax } from "./call-binder.ts";
 import type { DeclarationModel, ModelDeclaration } from "./declaration-model.ts";
 
@@ -45,7 +45,7 @@ export interface EdgeTargets {
    * argument count it accepts (ADR-0084) and, under an outside receiver, its dispatch (ADR-0079 decision 5) is
    * `name-only`, save from a call that spells its callee alone and whose target is in its own file. A kept edge names no
    * node of its target's file and name, which a cut names by the target's own anchor.
-   * `kept` tells whether the edge's own target is among the candidates.
+   * `kept` tells whether the edge's own target is among the candidates, none of which an outside receiver offers.
    */
   unprovenInto(nodes: readonly GraphSymbol[], signal?: AbortSignal): Promise<readonly UnprovenCallInto[]>;
   /**
@@ -128,14 +128,17 @@ export interface OutsideReceiver {
 
 /**
  * A kept call edge of a nominal language whose receiver reading proves no step (ADR-0089): the repository declarations
- * the call can run when the reading offers them (`candidates`), or the outside receiver under which the edge's target
- * may run (`dispatch`); neither when the reading settles nothing. A family that follows edges as dependences does not
- * follow one whose target is not among the candidates.
+ * the call can run when the reading offers them (`candidates`, none for a member generated code supplies), or the outside
+ * receiver under which the edge's target may run (`dispatch`); neither when the reading settles nothing. A family that
+ * follows edges as dependences does not follow one whose target is not among the candidates, nor one under a `dispatch`:
+ * the language binds that call outside the repository, and what may run there is said apart (`UnprovenCallInto`).
  */
 export interface UnprovenCall {
   kind: "unproven";
   candidates?: readonly GraphSymbol[];
   dispatch?: OutsideDispatch;
+  /** Nothing the sources state of the receiver offers the edge's target: the index matched it by its name alone. */
+  matched?: true;
 }
 
 /** A kept call edge whose reading proves no step and may run `node` instead of its target. */
@@ -146,13 +149,21 @@ export interface UnprovenCallInto {
   kept: boolean;
 }
 
+/** Whether an answer names two declarations alike: by their file and name. */
+const sameAnchor = (a: GraphSymbol, b: GraphSymbol): boolean => a.file === b.file && a.name === b.name;
+
 /**
- * Whether a family that follows edges as dependences follows a kept edge: not when the reading's candidates exclude its
- * target and every declaration of the target's own file and name, which an answer names as it names the target.
+ * Whether a family that follows edges as dependences follows a kept edge: not when its receiver's type lies outside the
+ * repository, nor when the reading's candidates exclude its target and every declaration an answer names as it names the
+ * target.
  */
-export function followsUnproven(verdict: Extract<EdgeTarget, { kind: "keep" }>, target: GraphSymbol): boolean {
-  const candidates = verdict.unproven?.candidates;
-  return candidates === undefined || candidates.some((candidate) => candidate.id === target.id || (candidate.file === target.file && candidate.name === target.name));
+export function followsUnproven({ unproven }: Extract<EdgeTarget, { kind: "keep" }>, target: GraphSymbol): boolean {
+  return unproven?.dispatch === undefined && (unproven?.candidates === undefined || unproven.candidates.some((candidate) => sameAnchor(candidate, target)));
+}
+
+/** How a family that follows a kept edge knows it: as it was settled, or by its name alone where nothing else offers its target. */
+export function settlementOf({ derivation, unproven }: Extract<EdgeTarget, { kind: "keep" }>): ReceiverSettlement | undefined {
+  return derivation ?? (unproven?.matched === true ? "name-match" : undefined);
 }
 
 /** A call on a receiver the base binds to a member only the syntax states, under which the edge's target, a graph declaration of the member's name, cannot run (ADR-0093 decision 3). */
@@ -168,11 +179,22 @@ export interface LexicalRoot {
   name: string;
 }
 
+/** The repository types a call's receiver may have, and whether its own is among them. */
+interface StatedTypes {
+  types: readonly GraphSymbol[];
+  whole: boolean;
+}
+/** The receiver of a structural call whose root nothing in its file binds: a member of a value the language or the host supplies. */
+const UNNAMED = Symbol("unnamed receiver");
+const UNSTATED: StatedTypes = { types: [], whole: false };
+
 const KEEP: EdgeTarget = { kind: "keep" };
 const TYPED: EdgeTarget = { kind: "keep", derivation: "typed" };
 const IMPORT = "imports";
 /** The declarations a structural language's member reading may name: a method, or a field or property holding a function. */
 export const MEMBER_KINDS: readonly string[] = [...CALLABLE_KINDS, ...FIELD_KINDS];
+/** The members that hold a value a call may be made on; the index holds a final field a class initializes as a constant. */
+const FIELD_VALUE_KINDS: readonly string[] = [...FIELD_KINDS, "constant", "variable"];
 /** The types whose members a value receiver may stand for. */
 const TYPE_KINDS: readonly string[] = EDGE_POLICY.ownerKinds;
 
@@ -225,7 +247,7 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
     const typedReceivers = typedKept.length === 0 ? [] : await receiversOf(typedKept.map(({ followed }) => followed), signal);
     for (const [index, { followed, verdict }] of typedKept.entries()) {
       const receiver = typedReceivers[index];
-      verdicts.set(edgeKey(followed.edge), receiver === undefined ? verdict : { ...verdict, receiver });
+      verdicts.set(edgeKey(followed.edge), typeof receiver !== "string" ? verdict : { ...verdict, receiver });
     }
     if (fresh.length > 0) {
       const roots = await origins.rootOrigins(fresh.map(({ edge, source, target }) => ({ file: source.file, line: edge.line!, column: edge.column! + 1, kind: edge.kind, name: target.name })), signal);
@@ -233,7 +255,7 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
       const kept: FollowedEdge[] = [];
       for (const [index, followed] of fresh.entries()) {
         const { edge, source, target } = followed;
-        const root = roots[index];
+        const root = rootOfName(roots[index], { kind: edge.kind, name: target.name });
         const shadowed = lexical.get(index);
         if (shadowed !== undefined) {
           verdicts.set(edgeKey(edge), shadowed);
@@ -250,10 +272,10 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
       for (const [index, followed] of kept.entries()) {
         const receiver = receivers[index];
         const method = declared.get(followed);
-        if (receiver === undefined) {
+        if (typeof receiver !== "string") {
           if (method !== undefined && !("id" in method)) verdicts.set(edgeKey(followed.edge), method.kind === "unproven" ? { kind: "keep", unproven: method } : { kind: "drop", root: method });
           else if (method !== undefined && method.id !== followed.target.id) verdicts.set(edgeKey(followed.edge), { kind: "redirect", to: method });
-          else verdicts.set(edgeKey(followed.edge), KEEP);
+          else verdicts.set(edgeKey(followed.edge), method === undefined && receiver === UNNAMED ? { kind: "keep", unproven: { kind: "unproven", matched: true } } : KEEP);
         } else {
           const verdict: EdgeTarget = binder === undefined || bindings === undefined ? { kind: "keep", receiver } : await receiverVerdict(followed, receiver, binder, bindings);
           if (verdict.kind === "keep" && verdict.derivation === "name-match" && method !== undefined && !("id" in method)) {
@@ -307,9 +329,9 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
    * Per kept edge, the receiver it is called on when that receiver is a value (a parameter or a variable, by the binder's
    * scoping), a field read through `this` (`this.f.m`) or no name at all (a call result, `f().m`, empty), rather than a
    * class, a function, an import or `this` itself. The receiver the source's syntax binds at the call decides first,
-   * whatever it holds; the root's binding decides otherwise.
+   * whatever it holds; the root's binding decides otherwise, and `UNNAMED` a root that no declaration or import binds.
    */
-  async function receiversOf(edges: readonly FollowedEdge[], signal?: AbortSignal): Promise<readonly (string | undefined)[]> {
+  async function receiversOf(edges: readonly FollowedEdge[], signal?: AbortSignal): Promise<readonly (string | typeof UNNAMED | undefined)[]> {
     const read = syntaxOf;
     if (read === undefined) return [];
     const asked: (FollowedEdge & { index: number })[] = [];
@@ -325,13 +347,14 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
     const isValue = (file: string, binding: RootBinding | undefined): binding is Extract<RootBinding, { kind: "local" | "declared" }> =>
       binding?.kind === "local" ||
       (binding?.kind === "declared" && !navigation.symbolsInFile(file).some((symbol) => symbol.name === binding.root && !holdsValue(symbol.kind) && binding.lines.some((line) => symbol.startLine <= line && line <= symbol.endLine)));
-    const receivers: (string | undefined)[] = [];
+    const receivers: (string | typeof UNNAMED | undefined)[] = [];
     for (const [k, { edge, source, target, index }] of asked.entries()) {
       const bound = (await syntaxIn(read, source.file)).receiverBindings.get(bindingKey(edge.line!, edge.column! + 1, target.name));
       const binding = bindings[k];
       if (bound !== undefined) receivers[index] = bound === "ambiguous" ? "" : bound.receiver;
       else if (binding?.kind === "this") receivers[index] = binding.member === undefined || binding.member === target.name ? undefined : binding.member;
       else if (isValue(source.file, binding)) receivers[index] = binding.root;
+      else if (binding === undefined || binding.kind === "unknown" || binding.kind === "ambient") receivers[index] = UNNAMED;
     }
     return receivers;
   }
@@ -356,34 +379,162 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
   /**
    * Per call edge of any language, the method the receiver reading names at its place (ADR-0044 decision 1, ADR-0090), the
    * outside receiver whose type the edge's target cannot run under or whose member the call runs without dispatch, or
-   * what an `unproven` reading or an outside receiver the target may run under leaves open (`UnprovenCall`); none where it
-   * settles nothing (`unknown`) or proves nothing anywhere in the repository. A structural language's method is the one
+   * what an `unproven` reading or an outside receiver the target may run under leaves open (`UnprovenCall`); none where the
+   * reading names the target itself, or proves nothing anywhere in the repository. A structural language's method is the one
    * method, field or property of the target's name the graph holds at its lines; `unproven` where it holds none or
    * several, none of which is the edge's own target.
    */
   async function declaredMethodsOf(edges: readonly FollowedEdge[], signal?: AbortSignal): Promise<ReadonlyMap<FollowedEdge, GraphSymbol | OutsideReceiver | UnprovenCall>> {
-    const asked = bindings === undefined ? [] : edges.filter(({ edge }) => edge.kind === "calls");
+    const asked = bindings === undefined ? [] : edges.filter(({ edge, target }) => edge.kind === "calls" || (edge.kind === "instantiates" && CALLABLE_KINDS.includes(target.kind)));
     if (bindings === undefined || asked.length === 0) return new Map();
     const found = await bindings.receiverMethods(asked.map(({ edge, source, target }) => ({ file: source.file, line: edge.line!, column: edge.column! + 1, member: target.name })), signal);
     const methods = new Map<FollowedEdge, GraphSymbol | OutsideReceiver | UnprovenCall>();
+    /** The edges whose target the reading does not single out: what the sources state of the receiver decides whether anything but the name does. */
+    const open: { followed: FollowedEdge; generated?: true; candidates?: readonly GraphSymbol[] }[] = [];
     for (const [index, followed] of asked.entries()) {
       const { edge, source, target } = followed;
       const answer = found[index];
-      const call = { body: source, reference: { from: source.id, file: source.file, line: edge.line!, column: edge.column!, name: target.name, kind: edge.kind, candidates: [] } };
+      const call = callOf(followed);
       const settled = bindings.settleDeclared({ kind: "declared", member: target.name, form: "member", call }, answer);
       if (answer?.kind === "method" && !hasTyping(source.file, "nominal")) {
         const member = placedMember(store, answer, target.name, MEMBER_KINDS, target);
-        if (member === undefined) methods.set(followed, { kind: "unproven" });
-        else if (member.id !== target.id) methods.set(followed, member);
+        methods.set(followed, member ?? { kind: "unproven" });
       } else if (settled.kind === "declaration") methods.set(followed, settled.target);
       else if (settled.kind === "receiver" && settled.dispatch !== undefined) {
         const runs = settled.dispatch.exact !== true && (await bindings.mayRunUnder(settled.dispatch, target, signal));
         methods.set(followed, runs ? { kind: "unproven", dispatch: settled.dispatch } : { kind: "outside-receiver", type: settled.dispatch.type });
-      } else if (answer?.kind === "unproven" && answer.repositoryWide !== true) {
-        methods.set(followed, answer.candidates === undefined ? { kind: "unproven" } : { kind: "unproven", candidates: answer.candidates.flatMap(({ file, start, nameLine }) => placedBetween(store, file, start, nameLine, CALLABLE_KINDS) ?? []) });
-      }
+      } else if (answer?.kind === "generated") open.push({ followed, generated: true });
+      else if (answer?.kind === "unproven" && answer.repositoryWide !== true) {
+        if (answer.candidates === undefined) open.push({ followed });
+        else {
+          const placed = answer.candidates.flatMap(({ file, start, nameLine }) => placedBetween(store, file, start, nameLine, CALLABLE_KINDS) ?? []);
+          const candidates = (await namesOf(followed))?.[0] === "super" ? await runnableThroughSuper(placed) : placed;
+          if (candidates.length === 1 && candidates.length < placed.length) methods.set(followed, candidates[0]!);
+          else if (candidates.every((candidate) => sameAnchor(candidate, target)) || !candidates.some((candidate) => sameAnchor(candidate, target))) methods.set(followed, { kind: "unproven", candidates });
+          else open.push({ followed, candidates });
+        }
+      } else if (edge.kind === "instantiates") open.push({ followed });
+    }
+    /** A record's constructors are callables of their file: a construction that writes another number of arguments runs none the edge names. */
+    const constructions = open.filter(({ followed, generated }) => followed.edge.kind === "instantiates" && generated === undefined);
+    const accepting = constructions.length === 0 ? [] : await bindings.accepting(constructions.map(({ followed }) => ({ call: callOf(followed), among: [followed.target] })), signal);
+    for (const [index, { followed }] of constructions.entries()) if (accepting[index]!.length === 0) methods.set(followed, { kind: "unproven", candidates: [] });
+    const undecided = open.filter(({ followed, generated }) => followed.edge.kind !== "instantiates" || generated === true);
+    const stated = await statedReceiverTypes(undecided.map(({ followed }) => followed), signal);
+    const placedTypes = await placedHierarchies(stated.flatMap(({ types }) => types), signal);
+    for (const [index, { followed, generated, candidates }] of undecided.entries()) {
+      const { target } = followed;
+      const { types, whole: stating } = stated[index]!;
+      const whole = stating && types.every(({ id }) => placedTypes.has(id));
+      const offered = types.some((type) => binder?.declares(type, target) === true);
+      if (generated === true && offered) continue;
+      /** A member none of the receiver's possible types declares comes from outside, so only a type below one of them may run the target. */
+      const elsewhere = candidates === undefined && !offered && (generated === true ? whole || (await hasBody(target)) : whole && !types.some((type) => navigation.ownersOf(target).some((owner) => owner.id === type.id || navigation.typesAround(type, "down").some((below) => below.type.id === owner.id))));
+      methods.set(followed, { kind: "unproven", ...(elsewhere ? { candidates: [] } : { ...(candidates === undefined ? {} : { candidates }), ...(offered ? {} : { matched: true as const }) }) });
     }
     return methods;
+  }
+
+  const callOf = ({ edge, source, target }: FollowedEdge): UnboundCall => ({ body: source, reference: { from: source.id, file: source.file, line: edge.line!, column: edge.column!, name: target.name, kind: edge.kind, candidates: [] } });
+
+  /** The names a call spells before its member, when one call of the member starts at the edge's place. */
+  async function namesOf({ edge, source, target }: FollowedEdge): Promise<readonly string[] | undefined> {
+    const callees = syntaxOf === undefined ? [] : (await syntaxIn(syntaxOf, source.file)).callees.get(`${edge.line}:${edge.column! + 1}`) ?? [];
+    const spelled = callees.filter((callee) => callee === target.name || callee.endsWith(`.${target.name}`));
+    return spelled.length === 1 ? spelled[0]!.split(".").slice(0, -1) : undefined;
+  }
+
+  /** Of the members a superclass offers a call on `super`, those with a body: the call runs one of them, never an abstract one (JLS 15.12.3). */
+  async function runnableThroughSuper(offered: readonly GraphSymbol[]): Promise<readonly GraphSymbol[]> {
+    const bodies = await Promise.all(offered.map(hasBody));
+    return bodies.includes(true) ? offered.filter((_, index) => bodies[index]) : offered;
+  }
+
+  /** The types whose supertypes, and theirs, the sources all place in the repository or outside it. */
+  async function placedHierarchies(types: readonly GraphSymbol[], signal?: AbortSignal): Promise<ReadonlySet<GraphNodeId>> {
+    if (origins.declaredSupertypes === undefined || types.length === 0) return new Set();
+    const lineages = new Map(types.map((type) => [type.id, [type, ...navigation.typesAround(type, "up").map((above) => above.type)]]));
+    const asked = [...new Map([...lineages.values()].flat().map((type) => [type.id, type])).values()];
+    const stated = await origins.declaredSupertypes(asked.map(({ file, startLine, name }) => ({ file, line: startLine, name })), signal);
+    const settled = new Set(asked.filter((_, index) => { const answer = stated[index]; return answer?.kind === "supertypes" && answer.supertypes.every(({ kind }) => kind !== "unknown"); }).map(({ id }) => id));
+    return new Set([...lineages].filter(([, lineage]) => lineage.every(({ id }) => settled.has(id))).map(([id]) => id));
+  }
+
+  /** Whether the syntax states a body for a method; generated code and a proxy never run one the sources write. */
+  async function hasBody({ file, name, startLine }: GraphSymbol): Promise<boolean> {
+    return (await syntaxOf?.(file))?.callables.some((callable) => callable.body && callable.name === name && callable.start <= startLine && startLine <= callable.nameLine) === true;
+  }
+
+  /**
+   * Per call edge of a nominal language, the repository types the sources state its receiver by, placed by the file's own
+   * scoping: the type written where a variable or parameter is declared, the types a field's declaration names, the types
+   * around the call for one on `this`, `super` or nothing, and the type itself for a static call. `whole` when the
+   * receiver's type is one of them; otherwise the sources state none (a call result, an inferred type) or not all.
+   */
+  async function statedReceiverTypes(edges: readonly FollowedEdge[], signal?: AbortSignal): Promise<readonly StatedTypes[]> {
+    if (syntaxOf === undefined || edges.length === 0) return edges.map(() => UNSTATED);
+    const read = syntaxOf;
+    const receivers = await Promise.all(edges.map(async (followed) => {
+      const { edge, source, target } = followed;
+      const binding = (await syntaxIn(read, source.file)).receiverBindings.get(bindingKey(edge.line!, edge.column! + 1, target.name));
+      return { names: await namesOf(followed), written: binding !== undefined && binding !== "ambiguous" && binding.holds.kind === "annotated" ? binding.holds : undefined };
+    }));
+    const roots = await origins.rootBindings(edges.map(({ edge, source, target }): UseSite => ({ file: source.file, line: edge.line!, column: edge.column! + 1, spelled: target.name, owner: { name: source.name, line: source.startLine, endLine: source.endLine } })), signal);
+    /** Where a type is written: at the variable's declaration, or as the first name of a static call. */
+    const written = await typesNamedAt(edges.map(({ edge, source, target }, index): ResolvedNameSite => {
+      const type = receivers[index]!.written;
+      return type === undefined ? { file: source.file, line: edge.line!, column: edge.column! + 1, kind: "calls", name: target.name } : { file: source.file, line: type.line, column: type.column, kind: "references", name: type.type };
+    }), signal);
+    return Promise.all(edges.map(async ({ source }, index): Promise<StatedTypes> => {
+      const { names, written: annotated } = receivers[index]!;
+      const root = roots[index];
+      const type = written[index];
+      const typed: StatedTypes = type === undefined ? UNSTATED : { types: [type.type], whole: type.strict };
+      if (annotated !== undefined) return typed;
+      if (names === undefined) return UNSTATED;
+      const around = navigation.symbolsInFile(source.file).filter((symbol) => TYPE_KINDS.includes(symbol.kind) && (symbol.id === source.id || isInside(source, symbol)));
+      if (names.length === 0 || (names.length === 1 && (names[0] === "this" || names[0] === "super"))) {
+        const imported = names.length === 0 && root?.kind === "located" ? await declarationAt(declarations, root.file, root.path) : undefined;
+        return { types: [...around, ...(imported === undefined ? [] : navigation.ownersOf(imported))], whole: false };
+      }
+      if (names.length === 2 && names[0] === "this") return typesOfField(around, names[1]!, signal);
+      if (names.length !== 1) return UNSTATED;
+      return root?.kind === "this" ? typesOfField(around, names[0]!, signal) : typed;
+    }));
+  }
+
+  /**
+   * The repository type the name at each site is rooted at: `strict` where the file's scoping proves it is no other,
+   * and otherwise the one it binds unless a type the sources do not show shadows it, which offers a member but rules
+   * none out; none where it binds none.
+   */
+  async function typesNamedAt(sites: readonly ResolvedNameSite[], signal?: AbortSignal): Promise<readonly ({ type: GraphSymbol; strict: boolean } | undefined)[]> {
+    const roots = sites.length === 0 ? [] : await origins.rootOrigins(sites, signal);
+    const strict = await Promise.all(sites.map(async (_, index) => {
+      const root = roots[index];
+      return root?.status === "complete" && root.value.kind === "repository" && root.value.declared !== undefined ? declarationAt(declarations, root.value.file, root.value.declared) : undefined;
+    }));
+    const left = sites.flatMap((site, index) => (strict[index] === undefined && roots[index]?.status !== "complete" ? [{ site, index }] : []));
+    const bound = left.length === 0 ? [] : await origins.rootBindings(left.map(({ site: { file, line, column, name } }): UseSite => ({ file, line, column, spelled: name, owner: { name: "", line: 0, endLine: 0 } })), signal);
+    const lenient = new Map(await Promise.all(left.map(async ({ index }, k) => { const binding = bound[k]; return [index, binding?.kind === "located" ? await declarationAt(declarations, binding.file, binding.path) : undefined] as const; })));
+    return sites.map((_, index) => {
+      const type = strict[index] ?? lenient.get(index);
+      return type === undefined ? undefined : { type, strict: strict[index] !== undefined };
+    });
+  }
+
+  /** The repository types the declaration of a field names, of the nearest of `around` or of the types above them that declares it. */
+  async function typesOfField(around: readonly GraphSymbol[], field: string, signal?: AbortSignal): Promise<StatedTypes> {
+    const lineage = around.flatMap((type) => [type, ...navigation.typesAround(type, "up").map((above) => above.type)]);
+    const declared = lineage.map((type) => navigation.membersOf(type).filter((member) => member.name === field && FIELD_VALUE_KINDS.includes(member.kind))).find((fields) => fields.length > 0) ?? [];
+    if (declared.length !== 1) return UNSTATED;
+    const [holder] = declared;
+    const edges = store.outgoingEdges([holder!.id], ["references"]).filter(({ line, column }) => line !== null && column !== null);
+    navigation.load(edges.map(({ target }) => target));
+    const named = edges.flatMap(({ target, line, column }): ResolvedNameSite[] => { const type = navigation.symbolOf(target); return type === undefined ? [] : [{ file: holder!.file, line: line!, column: column! + 1, kind: "references", name: type.name }]; });
+    const types = (await typesNamedAt(named, signal)).filter((type) => type !== undefined);
+    const unplaced = store.unresolvedReferences([holder!.file]).some(({ from, kind }) => from === holder!.id && kind === "references");
+    return { types: types.map(({ type }) => type), whole: types.length > 0 && types.length === named.length && types.every(({ strict }) => strict) && !unplaced };
   }
 
   return {
@@ -448,7 +599,7 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
         if (countedOut.has(entry)) continue;
         if (!CALLABLE_KINDS.includes(node.kind) || !mayRunDeclarationOf(followed.source.file, node.file) || (await namesItsOwnFile(followed))) continue;
         if (unproven.dispatch !== undefined && (bindings === undefined || !(await bindings.mayRunUnder(unproven.dispatch, node, signal)))) continue;
-        into.push({ node, followed, reason: "name-only", kept: true });
+        into.push({ node, followed, reason: "name-only", kept: unproven.dispatch === undefined });
       }
       return into;
     },

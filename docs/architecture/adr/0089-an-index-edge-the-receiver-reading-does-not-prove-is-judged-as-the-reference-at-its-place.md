@@ -1,6 +1,7 @@
 # ADR-0089: An index edge the receiver reading does not prove is judged as the reference at its place
 
-- Status: Accepted, 2026-11-14, owner
+- Status: Accepted, 2026-11-14, owner; the last two rows of decision 1 amended by
+  [ADR-0170](0170-an-index-call-edge-is-resolved-only-where-something-besides-its-name-ties-it-to-its-target.md), 2026-12-22
 - Decision source: Owner's standing instruction of 2026-11-13: "No te detengas más a preguntarme, escoge tú la opción
   recomendada" (stop asking me; pick the recommended option yourself). The design below is the recommended one, adopted
   under it and reported to the owner afterwards.

@@ -1,6 +1,6 @@
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
 import { hasTyping, isChaining } from "../../domain/languages/profiles.ts";
-import { isClassKind } from "../../domain/impact/edge-policy.ts";
+import { isClassKind, isConstructedKind } from "../../domain/impact/edge-policy.ts";
 import { placeAt, repositoryWideCut } from "../../domain/impact/impact-cuts.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
@@ -141,6 +141,12 @@ export interface CallBindings {
    * `unknown`. Each site and each declaration is asked once for the read, the fresh ones of a batch in one reading.
    */
   takesNoCount(pairs: readonly { call: UnboundCall; declaration: GraphSymbol }[], signal?: AbortSignal): Promise<readonly boolean[]>;
+  /**
+   * For each call, those of `among` that may accept the number of arguments it writes (ADR-0084): one stays wherever a
+   * language pack answers its count, or the call's, `unknown`. None of them is told apart by its homonyms, as
+   * `takesNoCount` tells declarations.
+   */
+  accepting(calls: readonly { call: UnboundCall; among: readonly GraphSymbol[] }[], signal?: AbortSignal): Promise<readonly (readonly GraphSymbol[])[]>;
 }
 
 export interface CallBindingsDeps {
@@ -217,7 +223,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
    */
   const classesOf = (body: GraphSymbol | ModelDeclaration): readonly GraphSymbol[] => {
     const symbol = indexedDeclaration(body);
-    return symbol === undefined ? [] : navigation.ownersOf(symbol).filter((owner) => isClassKind(owner.kind));
+    return symbol === undefined ? [] : navigation.ownersOf(symbol).filter((owner) => isConstructedKind(owner.kind));
   };
   const superclassesOf = (types: readonly GraphSymbol[]): readonly GraphSymbol[] => store.symbolsByIds(store.outgoingEdges(types.map((type) => type.id), ["extends"]).map((edge) => edge.target)).filter((type) => isClassKind(type.kind));
   const chainedConstructors = (body: GraphSymbol | ModelDeclaration, keyword: string): readonly GraphSymbol[] => {
@@ -447,22 +453,39 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     const batch = read(fresh.map(([, site]) => site));
     for (const [index, [key]] of fresh.entries()) memo.set(key, batch.then((answers) => answers[index] ?? unknown));
   }
-  async function takesNoCount(pairs: readonly { call: UnboundCall; declaration: GraphSymbol }[], signal?: AbortSignal): Promise<readonly boolean[]> {
+  const rejects = (counts: AcceptedCounts, written: Extract<ArgumentCount, { kind: "count" }>): boolean => counts.kind === "counts" && (counts.upward === true ? written.count < counts.count : written.count !== counts.count);
+  /** Reads what each call writes and what each declaration accepts, each asked once for the read; `undefined` where no language pack counts. */
+  function countsOf(calls: readonly UnboundCall[], declared: readonly GraphSymbol[], signal?: AbortSignal): { written: (call: UnboundCall) => Promise<ArgumentCount>; accepted: (declaration: GraphSymbol) => Promise<AcceptedCounts> } | undefined {
     const { argumentCounts, acceptedCounts } = origins;
-    if (argumentCounts === undefined || acceptedCounts === undefined) return pairs.map(() => false);
-    const sites = pairs.map(({ call: { reference } }): ReceiverCallSite | undefined => {
+    if (argumentCounts === undefined || acceptedCounts === undefined) return undefined;
+    const siteOf = ({ reference }: UnboundCall): ReceiverCallSite | undefined => {
       const callee = calleeOf(reference.name);
       return callee.form === "computed" ? undefined : memberSiteOf(reference, callee.name);
-    });
+    };
     const siteKey = (site: ReceiverCallSite): string => `${site.file}:${site.line}:${site.column}:${site.member}:${site.callee ?? ""}`;
-    askFresh(countAt, sites.flatMap((site) => (site === undefined ? [] : [{ key: siteKey(site), site }])), (asked) => argumentCounts(asked, signal), UNKNOWN_COUNT);
-    askFresh(acceptedBy, pairs.flatMap(({ declaration }) => homonymsOf(declaration)).map((symbol) => ({ key: symbol.id, site: { file: symbol.file, start: symbol.startLine, name: symbol.name } })), (asked) => acceptedCounts(asked, signal), UNKNOWN_COUNT);
-    return Promise.all(pairs.map(async ({ declaration }, index) => {
-      const site = sites[index];
-      const written = site === undefined ? UNKNOWN_COUNT : await countAt.get(siteKey(site))!;
-      if (written.kind === "unknown") return false;
-      const accepted = await Promise.all(homonymsOf(declaration).map((symbol) => acceptedBy.get(symbol.id)!));
-      return accepted.every((counts) => counts.kind === "counts" && (counts.upward === true ? written.count < counts.count : written.count !== counts.count));
+    askFresh(countAt, calls.flatMap((call) => { const site = siteOf(call); return site === undefined ? [] : [{ key: siteKey(site), site }]; }), (asked) => argumentCounts(asked, signal), UNKNOWN_COUNT);
+    askFresh(acceptedBy, declared.map((symbol) => ({ key: symbol.id, site: { file: symbol.file, start: symbol.startLine, name: symbol.name } })), (asked) => acceptedCounts(asked, signal), UNKNOWN_COUNT);
+    return {
+      written: async (call) => { const site = siteOf(call); return site === undefined ? UNKNOWN_COUNT : countAt.get(siteKey(site))!; },
+      accepted: (declaration) => acceptedBy.get(declaration.id)!,
+    };
+  }
+  async function takesNoCount(pairs: readonly { call: UnboundCall; declaration: GraphSymbol }[], signal?: AbortSignal): Promise<readonly boolean[]> {
+    const counts = countsOf(pairs.map(({ call }) => call), pairs.flatMap(({ declaration }) => homonymsOf(declaration)), signal);
+    if (counts === undefined) return pairs.map(() => false);
+    return Promise.all(pairs.map(async ({ call, declaration }) => {
+      const written = await counts.written(call);
+      return written.kind === "count" && (await Promise.all(homonymsOf(declaration).map(counts.accepted))).every((accepted) => rejects(accepted, written));
+    }));
+  }
+  async function accepting(calls: readonly { call: UnboundCall; among: readonly GraphSymbol[] }[], signal?: AbortSignal): Promise<readonly (readonly GraphSymbol[])[]> {
+    const counts = countsOf(calls.map(({ call }) => call), calls.flatMap(({ among }) => among), signal);
+    if (counts === undefined) return calls.map(({ among }) => among);
+    return Promise.all(calls.map(async ({ call, among }) => {
+      const written = await counts.written(call);
+      if (written.kind !== "count") return among;
+      const accepted = await Promise.all(among.map(counts.accepted));
+      return among.filter((_, index) => !rejects(accepted[index]!, written));
     }));
   }
 
@@ -476,6 +499,7 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     memberOfReceiver,
     mayRunUnder,
     takesNoCount,
+    accepting,
     async boundCalls(calls, signal) {
       const bound = await bindCalls(calls, signal);
       const pending = bound.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
