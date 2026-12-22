@@ -34,9 +34,10 @@ export async function declaredBeyondIndex(store: CodeGraphReader, files: readonl
   const indexed = Map.groupBy(store.symbolsInFiles(files), ({ file }) => file);
   for (const [file, symbols] of indexed) {
     const named = Map.groupBy(symbols, ({ name }) => name);
-    const written = (await declarationsIn(file)).filter(({ typeOrMember }) => typeOrMember === true).map((declaration) => ({ declaration, held: indexedAs(declaration, named) }));
+    const stated = (await declarationsIn(file)).map((declaration) => ({ declaration, held: indexedAs(declaration, named) }));
+    const written = stated.filter(({ declaration }) => declaration.typeOrMember === true);
     if (written.every(({ held }) => held !== undefined)) continue;
-    completeFile(store, symbols, written, found);
+    completeFile(store, symbols, stated, written, found);
   }
   return { overlay: found, types: found.symbols.filter(({ kind }) => TYPES.includes(kind)) };
 }
@@ -72,10 +73,10 @@ interface Written {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] extends readonly (infer E)[] ? E[] : T[K] };
 
-function completeFile(store: CodeGraphReader, symbols: readonly GraphSymbol[], written: readonly Written[], found: Mutable<GraphOverlay>): void {
+function completeFile(store: CodeGraphReader, symbols: readonly GraphSymbol[], stated: readonly Written[], written: readonly Written[], found: Mutable<GraphOverlay>): void {
   const fileNode = symbols.find(({ kind }) => kind === EDGE_POLICY.fileKind);
   const placedAt = new Map(symbols.filter((symbol) => symbol !== fileNode).map((symbol) => [positionKey(startOf(symbol)), symbol]));
-  for (const { declaration, held } of written) if (held !== undefined) placedAt.set(positionKey(declaration.span.start), held);
+  for (const { declaration, held } of stated) if (held !== undefined) placedAt.set(positionKey(declaration.span.start), held);
   const added = new Map<GraphNodeId, GraphSymbol>();
   const moved = new Set<GraphNodeId>();
   /** The index's nodes whose edges and members may be those of a declaration it has no node for. */

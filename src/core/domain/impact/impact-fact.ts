@@ -55,10 +55,11 @@ export interface ImpactedSymbol {
   /**
    * The dependence that first reached the symbol: `lines` are the places inside this symbol's own file, or inside
    * `resource` when present (the template of a component), where it depends on `via`, in line order, and `basis` says
-   * what that dependence is and `derivation` who established it. `substitutes` are the classes a provider may inject
+   * what that dependence is and `derivation` who established it. `writes` are those of `lines` that give a field, a
+   * property or an enum constant its value; the others read it. `substitutes` are the classes a provider may inject
    * instead of the receiver the call was proven on, each with the provider's site.
    */
-  via?: { file: string; symbol: string; resource?: string; lines?: readonly number[]; basis: DependenceBasis; derivation?: DependenceDerivation; substitutes?: readonly ReceiverSubstitute[] };
+  via?: { file: string; symbol: string; resource?: string; lines?: readonly number[]; writes?: readonly number[]; basis: DependenceBasis; derivation?: DependenceDerivation; substitutes?: readonly ReceiverSubstitute[] };
 }
 
 export interface ReceiverSubstitute {

@@ -265,6 +265,18 @@ function fieldOwner(type: TypeDecl, head: string, readerPackage: string, own: bo
   return fieldThroughSupertypes(supertypeClauses(type).map(({ node }) => node), { file: type.file, type: type.outer }, head, readerPackage, visited, project);
 }
 
+/** The repository type whose field of the name `type` has where `file` reads it; `maybe` when a supertype the sources do not settle may declare it. */
+export function fieldTypeOf(type: TypeDecl, name: string, file: JavaFile, project: JavaProject): TypeDecl | "maybe" | undefined {
+  const owner = fieldOwner(type, name, file.packageName, type.file === file, new Set([type]), project);
+  return typeof owner === "object" ? owner.type : owner;
+}
+
+/** The repository type whose field a simple name reads through the types around it, no local or parameter of the name being in scope; `open` when a nearer body may declare it. */
+export function fieldTypeInScope(node: Node, file: JavaFile, owner: TypeDecl | undefined, project: JavaProject): { type: TypeDecl | undefined; declared: boolean; open: boolean } {
+  const { found, open } = fieldInScope(node, node.text, file, owner, project);
+  return { type: typeof found === "object" ? found.type : undefined, declared: found !== undefined, open };
+}
+
 function fieldThroughSupertypes(written: readonly Node[], scope: { file: JavaFile; type: TypeDecl | undefined }, head: string, readerPackage: string, visited: Set<TypeDecl>, project: JavaProject): FieldOwner {
   const found: FieldOwner[] = written.map((node) => {
     const name = typeNodeName(node);

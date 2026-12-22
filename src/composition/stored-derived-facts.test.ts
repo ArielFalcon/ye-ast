@@ -104,7 +104,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [2, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],
-  "java-root-bindings": [1, "2c10462e845e2c3348bccdf8c552f52edd4625b9c6f3410dd699f93952d90813"],
+  "java-root-bindings": [2, "2c10462e845e2c3348bccdf8c552f52edd4625b9c6f3410dd699f93952d90813"],
   "java-declared-types": [1, "ca83ebbb6ddfc18a3e70166b58a6fb5dee2b93f159d2289c6d7b48af2deb8142"],
   "java-opens-platform-types": [1, "61693a10663b507ea9b8a64be73d0bf9ad1ecf7181ceb9edd763eb65e2b32763"],
   tokens: [1, "abdbd629965c9c2d3afecd0b502ffdea9e0015537dc77bee38e7c21f012cee3c"],

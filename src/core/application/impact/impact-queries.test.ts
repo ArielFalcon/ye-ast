@@ -1097,13 +1097,13 @@ test("a requested symbol that names no node at the revision is a typed failure n
   ]);
 });
 
-test("a missing entry names the seedable declarations of its file, sorted and once each, and none for a file the index does not hold", async () => {
+test("a missing entry names the declarations of its file a question may name, fields included, sorted and once each, and none for a file the index does not hold", async () => {
   const nodes = [fakeNode("z", "function", "src/A.java", 1), fakeNode("a1", "method", "src/A.java", 5, 5, "a"), fakeNode("a2", "method", "src/A.java", 9, 9, "a"), fakeNode("d", "field", "src/A.java", 12)];
   const { callers } = setup({ nodes, fileRoots: ["z", "a1", "a2", "d"] });
   const answer = await callers({ targets: [{ file: "src/A.java", symbol: "gone" }, { file: "src/Elsewhere.java", symbol: "x" }] });
   assert.ok(!answer.ok);
   assert.deepEqual(answer.fault.kind === "unknown-symbol" && answer.fault.entries, [
-    { file: "src/A.java", symbol: "gone", absent: false, candidates: ["a", "z"] },
+    { file: "src/A.java", symbol: "gone", absent: false, candidates: ["a", "d", "z"] },
     { file: "src/Elsewhere.java", symbol: "x", absent: true, candidates: [] },
   ]);
 });

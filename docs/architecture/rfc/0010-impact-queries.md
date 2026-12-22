@@ -91,7 +91,9 @@ entry (`{basis: "range", file, start, end, reason: "no-token", candidates}`), th
 fault lists them, and `complete` when every requested range settles and nothing else is requested. Only a range wholly
 past the end of its file keeps the `unknown-symbol` fault below. A requested symbol seeds every
 seedable node of its file whose dotted path in the file's `contains` tree ends with it at whole names (a bare name at
-any depth, `A.m` only an `m` that `A` contains directly), so overloads all seed; a symbol that is both requested
+any depth, `A.m` only an `m` that `A` contains directly), so overloads all seed; where it names no seedable node, it
+seeds the fields, properties and enum constants it names, and so does a requested range that lies in such a member's own
+lines, on which no seedable declaration starts ([ADR-0173](../adr/0173-a-member-that-holds-a-value-is-asked-by-its-uses.md)); a symbol that is both requested
 and inside a requested range is one seed, `requested`.
 
 A deleted component resource is also read through the merge base's decorator metadata. An owner that survives at the
@@ -137,6 +139,7 @@ of traversal facts records the policy in its own validity key.
 | `references` into an interface or type alias (a DTO) | yes; a TypeScript type written as a property's type, which the index places at the property, from the interface, class or type alias that declares the property, read from the sources | a type change breaks its users; qayaba does not follow these. The type that holds the property is reached by its own reference, so its users follow, not only its subtypes (ADR-0017) |
 | `references` into a constant, read by a language pack from the sources (`Type.C`, `pkg.Type.C`, a static import, an inherited name, `value.C` on a settled receiver; [ADR-0083](../adr/0083-the-reads-of-a-java-constant-are-read-from-the-sources.md)) | yes, `proven` at confidence 1, from the declaration that holds code and writes the read (a method, a field's initializer, the type for a static initializer), else the innermost one the index places around the read | the index keeps a cross-file read of a Java constant as a reference to its type and loses the member; the type reached through the constant still follows only the row below |
 | `references` into an element of an annotation type, read by a language pack from an annotation that states it, `value` for a lone argument ([ADR-0172](../adr/0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md)) | yes, `proven`, from the annotated declaration; a `hidden-caller` cut toward each candidate where several types carry the name | the index records nothing for the arguments of an annotation |
+| a field, a property or an enum constant a request names ← every place that reads or writes it, read by its language pack from the sources and the templates of its component ([ADR-0173](../adr/0173-a-member-that-holds-a-value-is-asked-by-its-uses.md)) | yes, `reference`, `proven`, from the innermost declaration that writes it, with `via.writes` for the lines that give it a value; a place on a receiver the sources do not type is a `hidden-caller` cut; its type does not follow | the index records few reads of a member. A member a change touches or a walk reaches stands for its type and opens nothing |
 | `extends`, `implements` into a class or interface | yes | a subtype depends on its supertype |
 | interface method → implementation method of the same name, derived by ye-ast from `implements`/`extends` | yes, both ways | dispatch at run time; codegraph's `interface-impl` bridges are not used, since they stop silently after 40 per class-supertype pair (`bundle:resolution/callback-synthesizer.js:24,1131`) |
 | a reached method → its type, at the same depth | yes; from that type only `extends`/`implements` and `uses-component`/`uses-directive`/`uses-pipe` | routes, components and class-level listeners name the class, not the method; [ADR-0017](../adr/0017-owner-of-a-member-expands-only-whole-type-edges.md) keeps the class and stops it expanding into whoever injects or imports it; the type of a method reached by dispatch up from an implementation follows no subtype ([ADR-0092](../adr/0092-a-type-reached-by-dispatch-up-from-an-implementation-follows-no-subtype.md)) |
@@ -372,7 +375,7 @@ per cause:
 read (`source-unreadable`); an unresolvable revision is a typed fault, as for `map`. A symbol `impact.callers` was asked
 for that names no node at the revision, or a line range wholly past the end of its file, is the typed fault
 `unknown-symbol`, listing every such entry (`{file, symbol}` or `{file, start, end}`) with the dotted containment
-paths of the seedable declarations of its file (sorted, once each, empty when the file declares none or is not indexed), so the caller sees
+paths of the declarations of its file a request may name (sorted, once each, empty when the file declares none or is not indexed), so the caller sees
 what it could have asked for; the CLI exits as
 for an unresolvable revision. A range whose lines hold no token does not fault: it answers `ok` with a `settled` entry
 (`no-token`), as [Seeds](#seeds) states. A requested line range in a file that is not a covered source (a test, an uncovered

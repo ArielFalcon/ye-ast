@@ -12,6 +12,7 @@ import { createJavaDeclaredTypes, declaredTypeAt, opensPlatformTypes } from "./j
 import { createJavaDispatchTargets, createJavaOutsideSupertypes, readHierarchy } from "./java-dispatch-targets.ts";
 import { keptByFile, keptFirstByFile, keptReads, type KeptReads } from "./java-kept-reads.ts";
 import { questions } from "./java-declaration-questions.ts";
+import { createJavaMemberUses } from "./java-member-uses.ts";
 import { createJavaReceiverFits } from "./java-receiver-fits.ts";
 import { createJavaArgumentCounts, createJavaDeclaredSupertypes, createJavaImplementedDeclarations, createJavaImplicitChains, createJavaReceiverMethods, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
 import { declaredVariablesOnce, declaresAnyVariable, type DeclaredVariables } from "../tree-sitter/java-declared-variables.ts";
@@ -68,6 +69,7 @@ export function createJavaNameBindings(parser: () => Promise<JavaParser>, source
     implementedDeclarations: createJavaImplementedDeclarations(parser, sources, paths, hold, build, reads),
     outsideSupertypes: createJavaOutsideSupertypes(parser, sources, paths, hold, build, reads, libraries),
     ...createJavaArgumentCounts(parser, sources, paths, hold, build, reads),
+    memberUses: createJavaMemberUses(parser, sources, paths, hold, build, reads, libraries),
     receiverFits: createJavaReceiverFits(parser, sources, paths, facts, hold, build, reads),
     implicitChains: createJavaImplicitChains(parser, sources, paths, hold, build, reads),
     declaredSupertypes: createJavaDeclaredSupertypes(parser, sources, paths, hold, build, reads),

@@ -49,6 +49,11 @@ export const EDGE_POLICY = {
    */
   qualifiedUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: TYPE_KINDS },
   /**
+   * A place that reads or writes a member that holds a value, asked by its name (ADR-0173): from the innermost declaration
+   * that writes it to the member. No walk opens it: a member reached or changed stands for its type.
+   */
+  memberUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: [...FIELD_KINDS, "enum_member"] },
+  /**
    * Relations ye-ast reads from Angular sources (RFC-0007 rows A2 and A4): a class injects another, or uses it in its
    * template or as a host directive. The source depends on the target, as with a reference. They are read, not guessed,
    * so each is as certain as a resolved edge.
@@ -130,6 +135,11 @@ export function followsEdge({ kind, sourceKind, targetKind }: PolicyEdge): boole
 /** Whether a reached symbol is a file a top-level use names as a dependent, which the walk's answer stops at. */
 export function isFileDependent(kind: string): boolean {
   return kind === EDGE_POLICY.fileKind;
+}
+
+/** Whether a declaration is a member that holds a value: a field, a property, an enum constant. */
+export function isValueMember({ kind }: { kind: string }): boolean {
+  return (EDGE_POLICY.memberUses.to as readonly string[]).includes(kind);
 }
 
 /** The rows a `references` relation into a declaration of `targetKind` follows: the one whose targets hold the kind, otherwise the type row. */

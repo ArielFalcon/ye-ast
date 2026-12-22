@@ -182,6 +182,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0169](adr/0169-a-qualified-name-is-a-use-of-the-type-it-names.md) | `X.m()`, `X.VALUE.name()` and `X::m` are uses of the type `X` in a nominal language, read from the sources and bound by the language's scoping; a type entered through a member follows none. Amends 0083 decision 5 | Accepted |
 | [0170](adr/0170-an-index-call-edge-is-resolved-only-where-something-besides-its-name-ties-it-to-its-target.md) | An index call edge is `resolved` where a reading of the sources offers its target too, a `name-match` where only its name does, and none where the receiver's stated type rules the target out; a call on an outside type is a cut. Amends 0089 decision 1 | Accepted |
 | [0172](adr/0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md) | A type or a member the index has no node for (a record and what it holds, a constant of an interface, an element of an annotation type, a parameter property) is completed from the syntax when a reading is opened, with what its body writes, what names it and its supertypes, for every family | Accepted |
+| [0173](adr/0173-a-member-that-holds-a-value-is-asked-by-its-uses.md) | A request may name a field, a property, an interface member or an enum constant: its language pack binds every place that reads or writes it, generated accessors and the component's template included, and an untyped receiver is a cut. Amends 0083 decision 6 | Accepted |
 
 ## Designs (RFC)
 

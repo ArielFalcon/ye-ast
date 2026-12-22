@@ -14,6 +14,8 @@ export interface Via {
   symbol: GraphSymbol | ModelDeclaration;
   /** The places in the reached symbol's own file, or in `resource`, where it depends on `symbol`, in line order; empty when the store places none. */
   lines: readonly number[];
+  /** Those of `lines` that give `symbol` a value; absent when none does. */
+  writes?: readonly number[];
   /** The file `lines` are in when it is not the reached symbol's own: the template of a component. */
   resource?: string;
   /** What the dependence is. */
@@ -85,7 +87,7 @@ interface Link {
 }
 
 function placeOn(symbol: GraphSymbol | ModelDeclaration, dependence: Dependent): Via {
-  return { symbol, lines: dependence.lines, ...(dependence.resource === undefined ? {} : { resource: dependence.resource }), basis: dependence.basis, derivation: dependence.derivation, ...(dependence.substitutes === undefined ? {} : { substitutes: dependence.substitutes }) };
+  return { symbol, lines: dependence.lines, ...(dependence.writes === undefined ? {} : { writes: dependence.writes }), ...(dependence.resource === undefined ? {} : { resource: dependence.resource }), basis: dependence.basis, derivation: dependence.derivation, ...(dependence.substitutes === undefined ? {} : { substitutes: dependence.substitutes }) };
 }
 
 /**
@@ -143,7 +145,12 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
       const owned = caller.resource === undefined ? caller.lines.map((line) => syntax.owners.memberAt(caller.from, line)) : [];
       if (owned.every((member) => member === undefined)) return [caller];
       const byOwner = Map.groupBy(caller.lines.map((line, index) => ({ line, member: owned[index] })), ({ member }) => member?.id ?? "");
-      return [...byOwner.values()].map((group) => ({ ...caller, from: group[0]!.member ?? caller.from, lines: group.map(({ line }) => line) }));
+      return [...byOwner.values()].map((group) => {
+        const { writes, ...rest } = caller;
+        const lines = group.map(({ line }) => line);
+        const written = writes?.filter((line) => lines.includes(line)) ?? [];
+        return { ...rest, from: group[0]!.member ?? caller.from, lines, ...(written.length === 0 ? {} : { writes: written }) };
+      });
     });
   }
 

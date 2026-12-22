@@ -1,5 +1,6 @@
 import {
   type AST,
+  ASTWithSource,
   Binary,
   Call,
   CombinedRecursiveAstVisitor,
@@ -14,6 +15,7 @@ import {
   SafePropertyRead,
   TaggedTemplateLiteral,
   TypeofExpression,
+  ParsedEventType,
   ParseErrorLevel,
   parseTemplate,
   PropertyRead,
@@ -30,7 +32,7 @@ import {
 import { relation, type Relation, type RelationKind, type SymbolRef } from "../../domain/relations/relation.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import type { Evidence, Finding, UnknownReason } from "../../domain/shared/fact.ts";
-import type { ScopeMember, TemplateEffects, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
+import type { ScopeMember, TemplateEffects, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplatePropertyUse, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
 import { bindTemplate } from "./template-binding.ts";
 
 /**
@@ -74,6 +76,18 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   let inEvent = false;
   const writes: TemplateWrite[] = [];
   const reads: PropertyRead[] = [];
+  const properties = new Map<number, TemplatePropertyUse>();
+  /** A two-way binding states its place twice, as what it reads and as what it writes. */
+  const nameProperty = (read: PropertyRead | SafePropertyRead, as?: "called" | "writes"): void => {
+    const own = read instanceof PropertyRead && ownField(read) === read;
+    if (!own && (read.receiver instanceof ImplicitReceiver || read.receiver instanceof ThisReceiver)) return;
+    const { line, column } = placeOf(read.nameSpan.start);
+    properties.set(read.nameSpan.start, { ...properties.get(read.nameSpan.start), line, column, name: read.name, own, ...(as === undefined ? {} : { [as]: true as const }) });
+  };
+  const nameWritten = (target: AST): void => {
+    const written = peel(target);
+    if (written instanceof PropertyRead) nameProperty(written, "writes");
+  };
   const used = new Set<AST>();
   const use = (ast: AST): void => {
     const own = ownField(ast);
@@ -86,12 +100,15 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   /** Every template call: an own method, or a site that needs an origin proof. */
   const recordCall = (call: AST, callee: AST): void => {
     const own = ownField(callee);
+    const named = peel(callee);
+    if (named instanceof PropertyRead || named instanceof SafePropertyRead) nameProperty(named, "called");
     if (own !== undefined) (inEvent ? handlers : renderHandlers).push({ ...placeOf(call.sourceSpan.start), member: own.name });
     else (inEvent ? eventCalls : renderCalls).push({ ...placeOf(call.sourceSpan.start), name: template.text.slice(callee.sourceSpan.start, callee.sourceSpan.end) });
   };
   const visitor = new (class extends CombinedRecursiveAstVisitor {
     override visitBoundEvent(event: TmplAstBoundEvent): void {
       inEvent = true;
+      if (event.type === ParsedEventType.TwoWay) nameWritten(event.handler instanceof ASTWithSource ? event.handler.ast : event.handler);
       try {
         super.visitBoundEvent(event);
       } finally {
@@ -101,11 +118,13 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
 
     override visitPropertyRead(read: PropertyRead, context?: unknown): void {
       if (ownField(read) === read) reads.push(read);
+      nameProperty(read);
       use(read.receiver);
       super.visitPropertyRead(read, context);
     }
 
     override visitSafePropertyRead(read: SafePropertyRead, context?: unknown): void {
+      nameProperty(read);
       use(read.receiver);
       super.visitSafePropertyRead(read, context);
     }
@@ -155,6 +174,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
       }
       if (Binary.isAssignmentOperation(binary.operation)) {
         const left = peel(binary.left);
+        nameWritten(left);
         const line = template.firstLine + lineOf(binary.sourceSpan.start);
         const own = ownField(left);
         if (own !== undefined) {
@@ -177,6 +197,7 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     renderHandlers: renderHandlers.sort(byPlace),
     renderCalls: renderCalls.sort(byPlace),
     writes,
+    ...(properties.size === 0 ? {} : { properties: [...properties.values()].sort(byPlace) }),
     passed: [...new Set(reads.filter((read) => !used.has(read)).map((read) => read.name))].sort(),
   };
 }

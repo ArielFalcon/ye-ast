@@ -51,6 +51,19 @@ export interface TemplateEventCall {
   name: string;
 }
 
+/**
+ * A property a template reads or writes, where its name stands: a member of the component itself, or one of a value
+ * nothing here types. A template variable is neither.
+ */
+export interface TemplatePropertyUse {
+  line: number;
+  column: number;
+  name: string;
+  own: boolean;
+  called?: true;
+  writes?: true;
+}
+
 /** What each unit's template uses, and in which order: the declarations, in the order they first appear in its text. */
 export interface TemplateUsage {
   relations: readonly Finding<Relation>[];
@@ -68,6 +81,8 @@ export interface TemplateEffects {
   /** Every other call its event bindings make, in text order. */
   eventCalls: readonly TemplateEventCall[];
   writes: readonly TemplateWrite[];
+  /** Every property the template names, called ones included, in text order; absent when it names none. */
+  properties?: readonly TemplatePropertyUse[];
   /** The fields whose value the template hands to something other than a member access, call or test of it. */
   passed: readonly string[];
   unreadable?: true;

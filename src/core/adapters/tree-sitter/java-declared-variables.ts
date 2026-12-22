@@ -5,8 +5,8 @@ const VARIABLE_DECLARATIONS: ReadonlySet<string> = new Set(["variable_declarator
 /** Where a bare identifier declares a variable: a lambda parameter, or a pattern variable. */
 const PATTERN_OR_LAMBDA: ReadonlySet<string> = new Set(["lambda_expression", "inferred_parameters", "instanceof_expression", "type_pattern", "record_pattern_component"]);
 /**
- * The variable names one scope declares, read in a single walk: the fields of every type in it, and every other
- * variable declared anywhere in it.
+ * The variable names one scope declares, read in a single walk: the fields of every type in it, a record's components
+ * included, and every other variable declared anywhere in it.
  */
 export interface DeclaredVariables {
   fields: ReadonlySet<string>;
@@ -54,7 +54,7 @@ function declaredVariables(scope: Node): DeclaredVariables {
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (VARIABLE_DECLARATIONS.has(node.type)) {
       const name = node.childForFieldName("name")?.text;
-      if (name !== undefined) (node.parent?.type === "field_declaration" || node.parent?.type === "constant_declaration" ? fields.add(name) : keepLocal(name, node));
+      if (name !== undefined) (node.parent?.type === "field_declaration" || node.parent?.type === "constant_declaration" || node.parent?.parent?.type === "record_declaration" ? fields.add(name) : keepLocal(name, node));
     }
     if (node.type === "identifier" && PATTERN_OR_LAMBDA.has(node.parent?.type ?? "")) keepLocal(node.text, node);
     for (const child of node.namedChildren) if (child !== null) pending.push(child);
@@ -123,9 +123,11 @@ function declaredAround(around: Node, inner: Node, name: string): Found {
   switch (around.type) {
     case "method_declaration":
     case "constructor_declaration":
+    case "compact_constructor_declaration":
     case "lambda_expression": {
       if (!holdsInBody) return undefined;
-      const parameters = around.childForFieldName("parameters");
+      /** A compact canonical constructor declares the record's components as its parameters (JLS 8.10.4.2). */
+      const parameters = (around.type === "compact_constructor_declaration" ? around.parent!.parent! : around).childForFieldName("parameters");
       return among(parameters?.type === "identifier" ? [parameters] : parameters?.namedChildren ?? []);
     }
     case "block":

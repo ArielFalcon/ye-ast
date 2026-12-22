@@ -30,6 +30,30 @@ export interface ResolvedNameSite {
   name: string;
 }
 
+/** A member that holds a value, by the lines of its declaration and its name. */
+export interface ValueMemberSite {
+  file: string;
+  startLine: number;
+  endLine: number;
+  name: string;
+}
+
+/**
+ * A place that uses a member, `column` 1-based; `writes` when it gives the member a value, `called` when it calls what the
+ * member holds. `through`: the field of `this` the member is read on, where the sources do not type that field.
+ */
+export interface MemberUse {
+  file: string;
+  line: number;
+  column: number;
+  writes?: true;
+  called?: true;
+  through?: string;
+}
+
+/** `enclosed`: the language lets only the code of its own file name the member. */
+export type MemberUses = { kind: "uses"; uses: readonly MemberUse[]; open: readonly MemberUse[]; enclosed?: true } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
+
 /**
  * Where the names a file uses come from, read from the file's own imports. Declared by its consumer,
  * `core/application/impact`: a reference whose rooted name is imported from outside the repository cannot name the
@@ -146,6 +170,14 @@ export interface ImportOrigins {
    * reads as `capability-absent` for every site.
    */
   receiverFits?(sites: readonly ReceiverFitSite[], signal?: AbortSignal): Promise<readonly ReceiverFit[]>;
+  /**
+   * One entry per site, in the order received: the places of the sources that read or write the member that holds a value
+   * at the site (a field, a property, an enum constant), by the language's own binding, a call of a member generated for
+   * it included (ADR-0173). `open` holds the places that spell its name on a receiver the sources do not type, never one
+   * whose type rules the member out. `unknown` where the site names no such member the reader holds. Absent where the
+   * language pack implements none, which reads as `capability-absent` for every site.
+   */
+  memberUses?(sites: readonly ValueMemberSite[], signal?: AbortSignal): Promise<readonly MemberUses[]>;
   /**
    * One entry per site, in the order received: what the chaining call a construction of the class at the site makes
    * without writing it (a Java constructor that writes no `super(...)` or `this(...)`, or the one the language supplies)

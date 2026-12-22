@@ -47,6 +47,8 @@ const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
 const NO_CHAIN: ImplicitChain = { kind: "none" };
 const PROXIED: GeneratedMember = { kind: "proxied" };
 const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
+/** Whether the members a record or a Lombok annotation adds keep the names the annotation gives them: no `lombok.config` may rename them. */
+export const generatesSettledMembers = (paths: readonly string[]): boolean => !paths.some((path) => LOMBOK_CONFIG.test(path));
 const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
@@ -72,7 +74,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const unreadJvmPaths = paths.filter(isUncoveredJvmSource).toSorted();
   const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
-  const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
+  const generated = generatesSettledMembers(paths);
   const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
     const basis = libraries.of(path)?.basis;
     return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
