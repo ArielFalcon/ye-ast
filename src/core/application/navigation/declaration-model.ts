@@ -79,6 +79,12 @@ function compatibleKind(indexed: string, written: DeclaredDeclaration["kind"]): 
   return ["method", "function"].includes(written) && ["method", "function"].includes(indexed);
 }
 
+/** The kind the syntax declares: a member that is a type too is written as the member. */
+function kindDeclared(declaration: GraphSymbol | ModelDeclaration): string {
+  const symbol = "symbol" in declaration ? declaration.symbol : (declaration as GraphSymbol);
+  return symbol?.memberKind ?? declaration.kind;
+}
+
 /**
  * Whether the syntax writes at `written` the declaration the index holds at `indexed`: both start together, or the
  * index starts after what it leaves out of the declaration (`export`, a decorator, a variable's name) and both end together.
@@ -89,7 +95,7 @@ function isWrittenAt(indexed: SourceSpan, written: SourceSpan): boolean {
 
 /** The declaration of `named`, the index's by name, that the syntax writes as `written`; none when the index has no node for it. */
 export function indexedAs<D extends GraphSymbol | ModelDeclaration>(written: DeclaredDeclaration, named: ReadonlyMap<string, readonly D[]>): D | undefined {
-  const candidates = (named.get(written.name) ?? []).filter(({ kind }) => compatibleKind(kind, written.kind)).map((declaration) => ({ ...declarationSpan(declaration), declaration }));
+  const candidates = (named.get(written.name) ?? []).filter((declaration) => compatibleKind(kindDeclared(declaration), written.kind)).map((declaration) => ({ ...declarationSpan(declaration), declaration }));
   const aligned = candidates.filter(({ start, end }) => containsPosition(written.span, start) && comparePositions(end, written.span.end) === 0);
   return owningBody(candidates, written.span.start)?.declaration ?? (aligned.length === 1 ? aligned[0]!.declaration : undefined);
 }

@@ -7,6 +7,7 @@ import { comparePosition, compareText } from "../../domain/shared/code-node.ts";
 import type { SettledRangeChange } from "../../domain/impact/impact-fact.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { branchesOf, type DeclarationBranch } from "../../domain/shared/declaration-tree.ts";
+import { comparePositions, declarationSpan } from "../../domain/shared/owning-body.ts";
 import type { Cut, Evidence } from "../../domain/shared/fact.ts";
 import type { GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -121,8 +122,8 @@ function runsOf(start: number, end: number, selects: (line: number) => boolean):
 
 /**
  * The declarations a request starts from: each requested symbol selects every declaration its name or dotted path
- * names in its file that `isRoot` holds of, and where it names no such one, those `isAsked` holds of; and the changes
- * select what their lines, resources or top-level code touch. A requested symbol that names nothing, or an `uncovered`
+ * names in its file that `isRoot` holds of, and those `isAsked` holds of where it names no such one or one derived from
+ * their own words; and the changes select what their lines, resources or top-level code touch. A requested symbol that names nothing, or an `uncovered`
  * range, makes it `missing`, and nothing is selected.
  */
 export async function selectRoots(
@@ -158,8 +159,10 @@ export async function selectRoots(
 }
 
 /**
- * The declarations only a question may name that hold a whole asked range on lines of their own, where no root starts, and
- * the changes without those ranges: a record's header or a constructor's stays the type's or the constructor's.
+ * The declarations only a question may name that hold a whole asked range on lines of their own, where no root starts but
+ * those derived from their words, and the changes without the ranges that hold no root: a record's header or a
+ * constructor's stays the type's or the constructor's. A range is judged as it was asked (`hunks`), whatever runs the lines
+ * without a token leave of it (`added`).
  */
 function memberRanges(changes: readonly FileChange[], symbolsByFile: ReadonlyMap<string, readonly ModelDeclaration[]>, isRoot: (symbol: GraphSymbol) => boolean, isAsked: (symbol: GraphSymbol) => boolean): { members: readonly ModelDeclaration[]; rest: readonly FileChange[] } {
   const members = new Map<string, ModelDeclaration>();
@@ -167,11 +170,15 @@ function memberRanges(changes: readonly FileChange[], symbolsByFile: ReadonlyMap
     const symbols = symbolsByFile.get(change.path) ?? [];
     const roots = symbols.filter((declaration) => isModelRoot(declaration, isRoot));
     const asked = symbols.filter((declaration) => !roots.includes(declaration) && isModelRoot(declaration, isAsked));
-    return asked.length === 0 ? change : { ...change, added: change.added.filter(({ start, end }) => {
-      const holding = roots.some(({ startLine }) => start <= startLine && startLine <= end) ? [] : asked.filter(({ startLine, endLine }) => startLine <= start && end <= endLine);
+    if (asked.length === 0) return change;
+    const ranges = change.hunks.flatMap(({ head }) => (head === undefined ? [] : [{ head, runs: change.added.filter(({ start, end }) => head.start <= start && end <= head.end) }]));
+    const left = ranges.filter(({ head, runs }) => {
+      const starting = roots.filter(({ startLine }) => head.start <= startLine && startLine <= head.end);
+      const holding = runs.length === 0 || starting.some((root) => !asked.some((member) => isSamePlace(root, member))) ? [] : asked.filter(({ startLine, endLine }) => runs.every(({ start, end }) => startLine <= start && end <= endLine));
       for (const declaration of holding) members.set(declaration.id, declaration);
-      return holding.length === 0;
-    }) };
+      return holding.length === 0 || starting.length > 0;
+    });
+    return { ...change, added: change.added.filter((run) => left.some(({ runs }) => runs.includes(run))) };
   });
   return { members: [...members.values()], rest };
 }
@@ -189,7 +196,14 @@ export async function missingTargets(declarations: DeclarationModel, requested: 
 async function requestedRoots(declarations: DeclarationModel, target: { file: string; symbol: string }, isRoot: (symbol: GraphSymbol) => boolean, isAsked: (symbol: GraphSymbol) => boolean): Promise<readonly ModelDeclaration[]> {
   const named = await declarations.select(target.file, target.symbol);
   const roots = named.filter((declaration) => isModelRoot(declaration, isRoot));
-  return roots.length > 0 ? roots : named.filter((declaration) => isModelRoot(declaration, isAsked));
+  const asked = named.filter((declaration) => !roots.includes(declaration) && isModelRoot(declaration, isAsked));
+  return [...roots, ...asked.filter((member) => roots.length === 0 || roots.some((root) => isSamePlace(root, member)))];
+}
+
+/** Whether two declarations are the same written words: an accessor a generator adds is held where its field is written. */
+function isSamePlace(a: ModelDeclaration, b: ModelDeclaration): boolean {
+  const [one, other] = [declarationSpan(a), declarationSpan(b)];
+  return comparePositions(one.start, other.start) === 0 && comparePositions(one.end, other.end) === 0;
 }
 
 /** The dotted paths of what a file declares that a request can seed, so a symbol that names no node tells the caller what does. */

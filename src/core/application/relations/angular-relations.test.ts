@@ -46,7 +46,7 @@ async function run(classes: AngularClass[], files: SourceFile[] = [], metadataFi
         units.push(...given);
         return { relations: [], uses: [] };
       },
-      effects: () => ({ calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }),
+      hostProperties: () => [], effects: () => ({ calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }),
     },
   });
   return { findings: (await extractor.extract(files)).relations, units };
@@ -180,7 +180,7 @@ test("member proof eligibility and exact uses pass through relation extraction",
       received = context;
       return { classes: [], findings: [], fields: [], locals: [], memberUses: [proof] };
     } },
-    templates: { read: () => ({ relations: [], uses: [] }), effects: () => ({ calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }) },
+    templates: { read: () => ({ relations: [], uses: [] }), hostProperties: () => [], effects: () => ({ calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }) },
   });
   const result = await extractor.extract([], options);
   assert.deepEqual((received as typeof options).memberProofs, options.memberProofs);
@@ -202,7 +202,8 @@ test("each component's template comes with its handlers, its other event calls a
   const extractor = createAngularRelationExtractor({
     metadata: { read: async () => ({ classes, findings: [], fields: [], locals: [] }) },
     templates: {
-      read: () => ({ relations: [], uses: [{ component: ref("Host"), uses: [ref("Card"), ref("Hi")] }] }),
+      read: () => ({ relations: [], uses: [{ component: ref("Host"), uses: [ref("Card"), ref("Hi")], bindings: [] }] }),
+      hostProperties: () => [],
       effects: ({ text }) => (text === "<bad>" ? { calls: [], handlers: [], eventCalls: [], writes: [], passed: [], unreadable: true } : { calls: [], handlers: [handler], eventCalls: [eventCall], writes: [], passed: [] }),
     },
   });
@@ -225,7 +226,7 @@ test("a template the metadata reader already read for its effects is not parsed 
       context?.templateEffects?.(host);
       return { classes: [host], findings: [], fields: [], locals: [] };
     } },
-    templates: { read: () => ({ relations: [], uses: [] }), effects: ({ text }) => (parsed.push(text), { calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }) },
+    templates: { read: () => ({ relations: [], uses: [] }), hostProperties: () => [], effects: ({ text }) => (parsed.push(text), { calls: [], handlers: [], eventCalls: [], writes: [], passed: [] }) },
   });
   await extractor.extract([]);
   assert.deepEqual(parsed, ["<x></x>"]);

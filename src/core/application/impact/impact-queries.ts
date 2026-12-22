@@ -49,7 +49,7 @@ import type { AtRevision, LiveSelector } from "../../ports/live-queries.port.ts"
 import type { PathMatcher } from "../../ports/path-matcher.port.ts";
 import { isEngineConfiguration } from "../../ports/staging-rules.ts";
 import type { FieldOrigin, LocalOrigin } from "../../domain/relations/field-origin.ts";
-import type { ComponentTemplate, RelationExtractor } from "../relations/relation-extractor.ts";
+import type { ComponentTemplate, RelationExtraction, RelationExtractor } from "../relations/relation-extractor.ts";
 import type { CommitExport, Vcs, VcsChanges, VcsFault } from "../../ports/vcs.port.ts";
 import { ABORTED, factBaseOf, trustOf, withScratch, type CommitExtraction, type PreparedCommit } from "../snapshot/read-snapshot.ts";
 import { createHeadReader, preparedLive, withLiveCapture, type FactSpec, type HeadIndex, type HeadReaderDeps, type HeadReading, type Revisioned } from "../snapshot/head-reading.ts";
@@ -68,7 +68,7 @@ import { createConstructions, statedConstructors, type Construction, type Constr
 import { createGraphNavigation } from "../navigation/graph-navigation.ts";
 import { edgeKey, followsUnproven, settlementOf, type EdgeTargets, type FollowedEdge, type UnprovenCallInto } from "../navigation/edge-targets.ts";
 import type { AttributedCall, ReverseCalls, SettledReference } from "../navigation/reverse-calls.ts";
-import { createMemberUses, type HeldMemberUse, type MemberUsesReader } from "../navigation/member-uses.ts";
+import { createMemberUses, type HeldMemberUse, type MemberUseReading, type MemberUsesReader } from "../navigation/member-uses.ts";
 import { createQualifiedUses, namesByQualifier, type QualifiedUses } from "../navigation/qualified-uses.ts";
 import { createWrittenUses, type HeldUse, type WrittenUses } from "../navigation/written-uses.ts";
 import { compactSpelling } from "../../domain/shared/call-place.ts";
@@ -220,7 +220,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
             const names = missing.map(unknownTargetKey).join(", ");
             return { ok: false, fault: { kind: "unknown-symbol", detail: `no symbol at the revision for ${names}`, entries: missing } };
           }
-          const { relations: found, fields, locals, memberUses, externalUses, reassignedUses, templates, cuts: relationCuts = [], unresolved: unresolvedRelations = [] } = await reading.relations();
+          const { relations: found, fields, locals, memberUses, externalUses, reassignedUses, templates, hosts, cuts: relationCuts = [], unresolved: unresolvedRelations = [] } = await reading.relations();
           if (signal?.aborted) return ABORTED;
           const loads = await deps.dynamicLoads.extract(headTree.sources);
           if (signal?.aborted) return ABORTED;
@@ -229,7 +229,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
           if (signal?.aborted) return ABORTED;
           const typed = await reading.typed();
           if (typed === "aborted") return ABORTED;
-          const read = await impactOf({ store: reading.store, templates, changes: ranges.changes, tokens: ranges.tokens, requested, isAsked: isAskable, componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
+          const read = await impactOf({ store: reading.store, templates, hosts, changes: ranges.changes, tokens: ranges.tokens, requested, isAsked: isAskable, componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
           if (signal?.aborted) return ABORTED;
           const settled = settledRangeChanges(ranges.settled);
           const value = settled.length === 0 ? read.value : { ...read.value, settled };
@@ -486,7 +486,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
     const { store, summary } = index;
     try {
       const reading = await readingOf(head, index, head.base(content).snapshot, request);
-      const { relations: found, fields, locals, memberUses, externalUses, reassignedUses, cuts: relationCuts = [], unresolved: unresolvedRelations = [] } = await reading.relations();
+      const { relations: found, fields, locals, memberUses, externalUses, reassignedUses, templates, hosts, cuts: relationCuts = [], unresolved: unresolvedRelations = [] } = await reading.relations();
       if (signal?.aborted) return ABORTED;
       const loads = await deps.dynamicLoads.extract(headTree.sources);
       if (signal?.aborted) return ABORTED;
@@ -512,7 +512,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
       if (signal?.aborted) return ABORTED;
       const typed = await reading.typed();
       if (typed === "aborted") return ABORTED;
-      const read = await impactOf({ store: reading.store, changes: validatedChanges, tokens, requested: [], componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
+      const read = await impactOf({ store: reading.store, templates, hosts, changes: validatedChanges, tokens, requested: [], componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
       if (signal?.aborted) return ABORTED;
       const reached = { ...value, changedPaths: inventoryOf(validatedChanges), ...read.value };
       return { ok: true, value: impactFact(withOutputs(head.base(content, true), typed.outputs), reached, [...unaccounted([...fixed, ...typed.inputsLeftOut, ...buildOutputCuts(typed.buildOutputs), ...read.cuts]), ...moduleCuts], impactWalk(changes.map(({ path }) => path), reached)) };
@@ -656,6 +656,7 @@ interface WalkInput {
   reassignedUses: readonly ReassignedMemberUseOrigin[] | undefined;
   /** What each component's template names; absent for a change, which asks no member. */
   templates?: readonly ComponentTemplate[] | undefined;
+  hosts?: RelationExtraction["hosts"] | undefined;
   /** Every dynamic load the reader found in the head's sources. */
   loads: readonly DynamicLoad[];
   headTree: CommitExtraction;
@@ -721,7 +722,8 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
   const { syntaxOf } = input.reading;
   const constructions = targets?.bindings === undefined || reverse === undefined || reconciled === undefined || origins === undefined || syntaxOf === undefined ? undefined
     : createConstructions({ store, navigation: createGraphNavigation(store, () => false), targets, bindings: targets.bindings, reverse, origins, constructs: statedConstructors(syntaxOf), ownedIn: reconciled.ownedIn });
-  const { inbound, walk, attributed, unsettled, references, unproven, readMembers, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, reverse, originCalls, contradictions, syntax, written, origins?.receiverFits, constructions, qualified, origins === undefined || input.isAsked === undefined ? undefined : createMemberUses({ store, navigation: createGraphNavigation(store, () => false), origins, templates: input.templates ?? [], fields }));
+  const named = new Set(seeds.map(({ symbol }) => symbol.id));
+  const { inbound, walk, attributed, unsettled, references, unproven, readMembers, cuts: contradictedCuts } = await walkInside(seeds.map(({ symbol }) => symbol), build, input.budget, targets, input.signal, typedReferences?.edges, reverse, originCalls, contradictions, syntax, written, origins?.receiverFits, constructions, qualified, origins === undefined ? undefined : createMemberUses({ store, navigation: createGraphNavigation(store, () => false), binder: targets?.binder, origins, places: input.reading.memberPlaces, templates: input.templates ?? [], hosts: input.hosts, isNamed: (node) => input.isAsked !== undefined && named.has(node.id) }));
 
   const walked = walk.reached.flatMap(({ symbol }) => indexedDeclaration(symbol) ?? []).filter(({ kind }) => !isFileDependent(kind));
   const reachedIds = new Set(walked.map((symbol) => symbol.id));
@@ -872,7 +874,7 @@ async function readCallersOf(syntax: SyntaxReading, reverse: ReverseCalls, membe
  * symbol depends on, the walk runs again, because a bound it frees, or an edge it moves, can read edges no earlier walk
  * read. `attributed` holds the unbound written calls attributed to a symbol it reached.
  */
-async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"], constructions?: Constructions, qualified?: QualifiedUses, members?: MemberUsesReader): Promise<WalkedInside> {
+async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: EdgeCorrections) => InboundEdges, budget: ImpactBudget, targets?: EdgeTargets, signal?: AbortSignal, typedEdges: readonly FollowedEdge[] = [], reverse?: ReverseCalls, originCalls?: OriginCalls, contradictions?: ContradictedCalls, syntax?: SyntaxReading, written?: WrittenUses, receiverFits?: ImportOrigins["receiverFits"], constructions?: Constructions, qualified?: QualifiedUses, memberReader?: MemberUsesReader): Promise<WalkedInside> {
   const attributed: AttributedCall[] = [];
   const unproven: UnprovenCallInto[] = [];
   const unsettled: Omit<HeldUse, "from">[] = [];
@@ -958,9 +960,13 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
     writtenHeld.set(target.id, [...(writtenHeld.get(target.id) ?? []), { node: target, from: source, file: source.file, line: edge.line ?? source.startLine, name: target.name }]);
   };
   const seedIds = new Set(seeds.map(({ id }) => id));
-  const memberUses = await members?.into(seeds, signal);
-  unsettled.push(...memberUses?.unsettled ?? []);
-  for (const use of memberUses?.beside ?? []) writtenHeld.set(use.node.id, [...(writtenHeld.get(use.node.id) ?? []), use]);
+  const memberUses = await memberReader?.into(seeds, signal);
+  const holdBeside = (read: MemberUseReading | undefined): boolean => {
+    unsettled.push(...read?.unsettled ?? []);
+    for (const use of read?.beside ?? []) writtenHeld.set(use.node.id, [...(writtenHeld.get(use.node.id) ?? []), use]);
+    return read !== undefined && read.beside.length > 0;
+  };
+  holdBeside(memberUses);
   const done = (inbound: InboundEdges, walk: Walk): WalkedInside => {
     const reachedIds = new Set([...seedIds, ...walk.reached.map(({ symbol }) => symbol.id)]);
     const listed = ({ followed, kept }: UnprovenCallInto): boolean => kept && reachedIds.has(followed.source.id);
@@ -1056,6 +1062,8 @@ async function walkInside(seeds: readonly GraphSymbol[], build: (corrections: Ed
       unsettled.push(...uses.unsettled);
       if (uses.read.size > 0) changed = true;
     }
+    const passed = reached.filter((symbol) => !seedIds.has(symbol.id) && !isValueMember(symbol));
+    if (memberReader !== undefined && passed.length > 0 && holdBeside(await memberReader.into(passed, signal))) changed = true;
     if (!changed) return done(inbound, walk);
   }
 }

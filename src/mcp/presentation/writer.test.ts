@@ -298,6 +298,12 @@ test("completeness is one line per cause in summary and each cut with its places
   for (const place of ["a.ts:1", "b.ts:2", "c.ts:3"]) assert.equal(occurrences(details, place), 1);
 });
 
+test("a cause whose cuts stopped at more places than there are cuts states how many in summary", () => {
+  const cut = (reason: string, ...at: string[]): Cut => ({ kind: "unresolved-link", at, reason, reach: { kind: "anything" } }) as Cut;
+  const cuts = cutSection([cut("hidden-caller", "pet.ts::Pet.id", "a.ts:1 id", "a.ts:9 id", "b.html:2 id"), cut("callee-unknown", "c.ts::Page.load", "c.ts:3")]);
+  assert.match(write(base([cuts]), "summary").text, /\n {2}unresolved-link callee-unknown\n {2}unresolved-link hidden-caller at 3 places$/);
+});
+
 test("children print in summary only where the family marks them as the answer", () => {
   const children = [row("child")];
   const text = (flag: Partial<Row>) => write(base([answer([row("parent", undefined, { children, ...flag })], "tree")]), "summary").text;

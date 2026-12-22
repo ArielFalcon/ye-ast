@@ -10,6 +10,7 @@ export function javaTypeReferences(root: Node): readonly Node[] {
       const name = node.childForFieldName("name");
       if (name !== null) found.push(name);
     }
+    if (isPatternType(node)) found.push(node);
     if (node.type === "scoped_type_identifier") {
       found.push(node);
       continue;
@@ -23,6 +24,11 @@ export function javaTypeReferences(root: Node): readonly Node[] {
     pending.push(...node.namedChildren.toReversed());
   }
   return found;
+}
+
+/** Whether a name is the record type a record pattern takes apart, which the grammar gives no type of its own (JLS 14.30.1). */
+export function isPatternType(node: Node): boolean {
+  return node.type === "identifier" && node.parent?.type === "record_pattern";
 }
 
 /** What an annotation writes: the name of its type, and each element it states, `value` for a lone argument (JLS 9.7.3). */
@@ -104,7 +110,7 @@ export interface JavaSimpleName {
 }
 
 /** Parents under which an identifier never reads a variable nor calls a method. */
-const NOT_AN_EXPRESSION: ReadonlySet<string> = new Set(["labeled_statement", "break_statement", "continue_statement", "inferred_parameters", "scoped_identifier", "import_declaration", "package_declaration", "module_declaration", "type_pattern", "record_pattern_component", "receiver_parameter"]);
+const NOT_AN_EXPRESSION: ReadonlySet<string> = new Set(["labeled_statement", "break_statement", "continue_statement", "inferred_parameters", "scoped_identifier", "import_declaration", "package_declaration", "module_declaration", "type_pattern", "record_pattern", "record_pattern_component", "receiver_parameter"]);
 
 export function javaSimpleNames(root: Node): readonly JavaSimpleName[] {
   const found: JavaSimpleName[] = [];

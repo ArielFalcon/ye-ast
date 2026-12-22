@@ -361,7 +361,7 @@ function readingWorkbench(layout: ReadingLayout): { withWorkspace: Workbench["wi
     engines: {},
     importOrigins: layout.importOrigins ?? (() => importOrigins),
     memberNames: { memberNames: async (file) => layout.syntax[file.path] ?? NOTHING_DECLARED },
-    ...(layout.typeAnswer === undefined ? {} : { typeBindings: { of: async () => layout.typeAnswer! } }),
+    ...(layout.typeAnswer === undefined ? {} : { typeBindings: { of: async () => layout.typeAnswer!, membersOf: async () => ({ members: [], places: [] }) } }),
     callSites: { placed: async () => [] },
     checkerInputs: { resolve: async () => ({ ok: true, value: sha }), filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) },
     ...(layout.declaredOutputs === undefined ? {} : { declaredOutputs: () => layout.declaredOutputs }),
@@ -469,7 +469,7 @@ test("a typed binding to an external target drops the false repository caller", 
     edges: [...CONTAINS, { from: "Store", to: "Api.getArticle", kind: "calls", line: 3, column: 15 }],
     syntax: { [STORE_FILE]: { ...NOTHING_DECLARED, calls: [WRITTEN_CALL] } },
     calls: { web: [CALL_SITE] },
-    typeAnswer: { status: "bound", bindings: [{ file: STORE_FILE, line: 3, column: 16, name: "getArticle", target: { kind: "external", module: "external-api", name: "getArticle" } }], outputs: [], refused: [], unowned: [] },
+    typeAnswer: { status: "bound", members: { members: [], places: [] }, bindings: [{ file: STORE_FILE, line: 3, column: 16, name: "getArticle", target: { kind: "external", module: "external-api", name: "getArticle" } }], outputs: [], refused: [], unowned: [] },
     declaredOutputs: [{ kind: "node-modules", at: "", path: "/host/node_modules" }],
   });
 
@@ -487,7 +487,7 @@ test("a checker that read none of the declared outputs cuts the contract answer"
 });
 
 test("a bound checker names the declared build outputs the answer read", async () => {
-  const bench = readingWorkbench({ nodes: GRAPH, edges: CONTAINS, syntax: { [STORE_FILE]: { ...NOTHING_DECLARED, calls: [WRITTEN_CALL] } }, calls: { web: [CALL_SITE] }, typeAnswer: { status: "bound", bindings: [], outputs: [{ kind: "node-modules", at: "", verified: true, digest: "index" }], refused: [], unowned: [] }, declaredOutputs: [{ kind: "node-modules", at: "", path: "/host/node_modules" }] });
+  const bench = readingWorkbench({ nodes: GRAPH, edges: CONTAINS, syntax: { [STORE_FILE]: { ...NOTHING_DECLARED, calls: [WRITTEN_CALL] } }, calls: { web: [CALL_SITE] }, typeAnswer: { status: "bound", members: { members: [], places: [] }, bindings: [], outputs: [{ kind: "node-modules", at: "", verified: true, digest: "index" }], refused: [], unowned: [] }, declaredOutputs: [{ kind: "node-modules", at: "", path: "/host/node_modules" }] });
 
   const fact = await consequencesOf(bench);
 

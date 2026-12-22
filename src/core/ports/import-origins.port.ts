@@ -1,10 +1,12 @@
 import type { RootOrigin } from "../domain/impact/edge-policy.ts";
+import type { SymbolRef } from "../domain/relations/relation.ts";
 import type { ImportOrigin } from "../domain/relations/resolved-reference.ts";
 import type { CAPABILITY_ABSENT, CutCause, DispatchUnknownReason, Finding } from "../domain/shared/fact.ts";
 import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 import type { LibraryReading } from "./library-signatures.port.ts";
 import type { ParseHold } from "./parse-holds.port.ts";
+import type { MemberPlaces } from "./type-bindings.port.ts";
 
 /** One place a file uses a name, as the index reports it: repository-relative and 1-based. */
 export interface ImportOriginSite {
@@ -30,17 +32,19 @@ export interface ResolvedNameSite {
   name: string;
 }
 
-/** A member that holds a value, by the lines of its declaration and its name. */
+/** A member, by the lines of its declaration and its name; `rendered` when some template names a member so. */
 export interface ValueMemberSite {
   file: string;
   startLine: number;
   endLine: number;
   name: string;
+  rendered?: true;
 }
 
 /**
  * A place that uses a member, `column` 1-based; `writes` when it gives the member a value, `called` when it calls what the
  * member holds. `through`: the field of `this` the member is read on, where the sources do not type that field.
+ * `component`: the one whose template the place is in.
  */
 export interface MemberUse {
   file: string;
@@ -49,6 +53,7 @@ export interface MemberUse {
   writes?: true;
   called?: true;
   through?: string;
+  component?: SymbolRef;
 }
 
 /** `enclosed`: the language lets only the code of its own file name the member. */
@@ -176,10 +181,11 @@ export interface ImportOrigins {
    * One entry per site, in the order received: the places of the sources that read or write the member that holds a value
    * at the site (a field, a property, an enum constant), by the language's own binding, a call of a member generated for
    * it included (ADR-0176). `open` holds the places that spell its name on a receiver the sources do not type, never one
-   * whose type rules the member out. `unknown` where the site names no such member the reader holds. Absent where the
-   * language pack implements none, which reads as `capability-absent` for every site.
+   * whose type rules the member out. `unknown` where the site names no such member the reader holds. `places` gives what
+   * the type checker binds in the snapshot, for a pack whose binding it is. Of a method, only the places of the templates.
+   * Absent where the language pack implements none, which reads as `capability-absent` for every site.
    */
-  memberUses?(sites: readonly ValueMemberSite[], signal?: AbortSignal): Promise<readonly MemberUses[]>;
+  memberUses?(sites: readonly ValueMemberSite[], places: () => Promise<MemberPlaces>, signal?: AbortSignal): Promise<readonly MemberUses[]>;
   /**
    * One entry per site, in the order received: how the receiver of a member call stands to a type of the repository that
    * holds a declaration of the called name, for a call whose member `receiverMethods` does not settle. Absent where the

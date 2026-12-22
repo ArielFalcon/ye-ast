@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { declaredName, recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import { resolve } from "./java-declared-types.ts";
 import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 
@@ -74,17 +75,59 @@ export function builderMember(of: TypeDecl, project: JavaProject, name: string, 
   return set === undefined ? undefined : { kind: "builder", of, field: { type: set.owner, name } };
 }
 
-/** The calls that read or set a field through a member generated for it, a setter of the type's builder included, by the name and the arity they are written with. */
-export function generatedCallsOf({ type, name }: GeneratedFor, project: JavaProject): { name: string; arity: number }[] {
-  const field = type.node.type === "record_declaration" ? undefined : fieldsOf(type).find((candidate) => candidate.name === name);
-  const { getter, setter } = field === undefined ? { getter: name, setter: undefined } : accessorNames(field);
-  const accessors = [{ name: getter, arity: 0 }, ...(setter === undefined ? [] : [{ name: setter, arity: 1 }])].filter((call) => generatedMember(type, project, call.name, call.arity) !== undefined);
+/** Lombok annotations that add no member a field is read or set through. */
+const ADDS_NO_ACCESSOR: ReadonlySet<string> = new Set(["ToString", "ToString.Include", "ToString.Exclude", "EqualsAndHashCode", "EqualsAndHashCode.Include", "EqualsAndHashCode.Exclude", "NonNull", "NoArgsConstructor", "AllArgsConstructor", "RequiredArgsConstructor", "Generated", "Synchronized", "SneakyThrows", "Slf4j", "XSlf4j", "Log", "Log4j", "Log4j2", "CommonsLog", "JBossLog", "Flogger", "CustomLog", "experimental.UtilityClass", "experimental.StandardException"].map((name) => `${LOMBOK}${name}`));
+
+/**
+ * The calls that may read or set a field through a member generated for it, by the name and the arity they are written
+ * with, any arity where none is given. Where every annotation of the class and of the field is modelled, and `renamed`
+ * says no configuration changes the names, they are the members generated; where one is not, every name the generator could
+ * give the field. A class and a field without an annotation of the generator have none.
+ */
+export function generatedCallsOf(member: GeneratedFor, project: JavaProject, renamed: boolean): { name: string; arity?: number }[] {
+  const { type, name } = member;
+  if (type.node.type === "record_declaration") return type.methods.some((method) => method.name === name && method.parameterTypes.length === 0) ? [] : [{ name, arity: 0 }];
+  const field = fieldsOf(type).find((candidate) => candidate.name === name);
+  if (field === undefined) return [];
+  const marks = [...annotationsOf(type.node), ...field.annotations].filter((node) => node.type === "annotation" || node.type === "marker_annotation").flatMap((node) => {
+    const fqn = lombokNameOf(node, type, project);
+    return fqn === undefined || ADDS_NO_ACCESSOR.has(fqn) ? [] : [{ node, fqn }];
+  });
+  if (marks.length === 0) return [];
+  const modelled = !renamed && marks.every(({ fqn }) => ACCESSOR_TYPES.has(fqn) || fqn === BUILDER || fqn === SUPER_BUILDER || fqn === BUILDER_DEFAULT) && isSettled(type, project);
+  return modelled ? modelledCallsOf(member, project, field) : possibleCallsOf(field, marks.map(({ node }) => node));
+}
+
+/** The qualified name of the generator's annotation a node writes; `LOMBOK` alone where the sources do not say whether it is one. */
+function lombokNameOf(annotation: Node, type: TypeDecl, project: JavaProject): string | undefined {
+  const name = annotation.childForFieldName("name");
+  const resolved = name === null ? undefined : resolve(name, type.file, project, type.outer, name, true);
+  if (resolved === undefined) return type.file.onDemandImports.some((container) => `${container}.`.startsWith(LOMBOK)) ? LOMBOK : undefined;
+  return "fqn" in resolved && resolved.fqn.startsWith(LOMBOK) ? resolved.fqn : undefined;
+}
+
+const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Every name an accessor, a wither or a builder's setter of a field may have: with each prefix the generator writes or an annotation states, of the field's name, of what is left of it without a prefix of its own, and of its singular. */
+function possibleCallsOf({ name }: Field, annotations: readonly Node[]): { name: string; arity?: number }[] {
+  const stated = annotations.flatMap((annotation) => annotation.descendantsOfType("string_fragment").flatMap((text) => text?.text ?? []));
+  const parts = [...name].flatMap((letter, index) => (index > 0 && (letter !== letter.toLowerCase() || /[^\p{L}]/u.test(name[index - 1]!)) ? [name.slice(index)] : []));
+  const whole = [name, ...parts].filter((part) => part !== "");
+  const singular = whole.flatMap((part) => [/ies$/.test(part) ? part.replace(/ies$/, "y") : [], /es$/.test(part) ? part.slice(0, -2) : [], /s$/.test(part) ? part.slice(0, -1) : []].flat());
+  const bases = [...new Set([...whole, ...singular, ...stated])];
+  const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+  return [...new Set(bases.flatMap((base) => [base, lower(base), ...["get", "is", "set", "with", "add", "clear", ...stated].map((prefix) => `${prefix}${upper(base)}`)]))].map((spelled) => ({ name: spelled }));
+}
+
+function modelledCallsOf({ type, name }: GeneratedFor, project: JavaProject, field: Field): { name: string; arity: number }[] {
+  const { getter, setter } = accessorNames(field);
+  const accessors = [{ name: getter, arity: 0 }, { name: setter, arity: 1 }].filter((call) => generatedMember(type, project, call.name, call.arity) !== undefined);
   return builderMember(type, project, name, 1) === undefined ? accessors : [...accessors, { name, arity: 1 }];
 }
 
 function recordAccessor(type: TypeDecl, name: string, arity: number): GeneratedMember | undefined {
   if (arity !== 0) return undefined;
-  const component = (type.node.childForFieldName("parameters")?.namedChildren ?? []).find((node) => node?.type === "formal_parameter" && node.childForFieldName("name")?.text === name);
+  const component = recordComponentsOf(type.node).find((node) => declaredName(node)?.text === name);
   return component === undefined ? undefined : { kind: "accessor", type: component.childForFieldName("type") ?? undefined, file: type.file, field: { type, name } };
 }
 
@@ -158,7 +201,6 @@ function builderFields(type: TypeDecl, project: JavaProject): Field[] | undefine
 
 /** Lombok's accessor names for a field: `is` for a primitive `boolean`, and the field's own `is` prefix kept by the pair. */
 function accessorNames(field: Field): { getter: string; setter: string } {
-  const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   if (field.type?.text === "boolean") {
     const prefixed = /^is[A-Z]/.test(field.name);
     return { getter: prefixed ? field.name : `is${upper(field.name)}`, setter: `set${prefixed ? field.name.slice(2) : upper(field.name)}` };

@@ -96,7 +96,7 @@ const MAPPED: readonly SourceFile[] = [
  */
 const PINNED: Readonly<Record<string, readonly [version: number, digest: string]>> = {
   "ts-member-names": [6, "54a1f484cae7aecc6f0bc6e69528219ce7c2c8f898e889406f3b9318da511103"],
-  "java-member-names": [3, "a50a86b2912c2ef224e94865d6b3b51ad3459533eab1fb382570e07c40a25f13"],
+  "java-member-names": [4, "a50a86b2912c2ef224e94865d6b3b51ad3459533eab1fb382570e07c40a25f13"],
   "ts-binding-uses": [1, "8f82a98a0c55b411ab24f9f3420c5162a0625f944447f7c91a5fb160544be31f"],
   "ts-script-globals": [1, "66e1183b6ebfc3a46590953747633de58924ee17f5ddfd3c9a63fd24ca55702e"],
   "ts-written-roots": [1, "d557ab6096c85362657c4fabb463c21becbbc0b6b32aae0f1235b64597373e40"],
@@ -105,7 +105,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-receiver-bindings": [1, "90990e5ddeb91598c35caee6778aaeb4bcfbeca882230eda67aed1a064c6760d"],
   "java-unproven-receiver-bindings": [1, "13ad509415cf6b92554d5c697c59d7ef9fe9cab8686ab216d5676b911921d0cd"],
   "java-declarations": [4, "59a853a37051542aa9e4d64ea5e394852d0052252bfd57bff9ea9ac6ccdd9b5e"],
-  "java-relations": [5, "24aa13309e6660b3169d6120a641436c2bb8d06616f7f1a6eda1b09100a6c91b"],
+  "java-relations": [6, "24aa13309e6660b3169d6120a641436c2bb8d06616f7f1a6eda1b09100a6c91b"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
   "java-receiver-sites": [18, "4582e821f0f59b32e5c7d6d6f37e0c09c49a0c442a5ee695137eef6610372d24"],

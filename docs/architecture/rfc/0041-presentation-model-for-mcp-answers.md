@@ -290,7 +290,8 @@ and `confidence`, which the writer prints beside it (W4 then keeps a place equal
 refusal (`render-budget.ts:28-35`). The writer instead fills the bound:
 
 1. Reserve the envelope and one W6 line per non-empty section (or the section whole, when that is not longer).
-2. Print the status and the completeness summary lines; in `details` the W6 line of a completeness section counts its
+2. Print the status and the completeness summary lines, a cause whose cuts stopped at more places than there are cuts
+   with how many (`hidden-caller at 24 places`); in `details` the W6 line of a completeness section counts its
    cuts by cause.
 3. Print the page asked for (§3.7), then the `answer` entries in reading order (§3.5), the tier 0 of every answer section first and then their upper
    tiers, until the next one would not fit; the remaining ones are counted (W6) and, when the section is the primary

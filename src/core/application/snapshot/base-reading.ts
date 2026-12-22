@@ -12,7 +12,8 @@ import type { RevisionSources } from "../../ports/revision-sources.port.ts";
 import type { SourceReading } from "../../domain/change/source-tokens.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
-import type { TemplateCalls, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
+import type { TemplatePropertyUse } from "../../ports/template-usage.port.ts";
+import type { MemberPlaces, TemplateCalls, TemplateRead, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
@@ -42,6 +43,8 @@ import type { CommitExtraction, PreparedCommit } from "./read-snapshot.ts";
 /** B7's answer: evidence only, which `buildOutputCuts` turns into cuts (ADR-0042 decision 10). */
 export interface TypedReading {
   typed?: ReadonlyMap<string, TypeTarget>;
+  /** The members and the places that name them, as the same run binds them. */
+  members?: MemberPlaces;
   outputs?: readonly BuildOutputInput[];
   /** What the run states about the declared outputs; absent when none was declared. */
   buildOutputs?: BuildOutputEvidence | readonly BuildOutputEvidence[];
@@ -52,6 +55,7 @@ export interface TypedReading {
 }
 
 const NOT_TYPED: TypedReading = { inputsLeftOut: [] };
+const NO_MEMBERS: MemberPlaces = { members: [], places: [] };
 const CONTRADICTED_CALLS = "contradicted-calls";
 
 /** B6 as plain data, for the snapshot cache (ADR-0143 decision 1). */
@@ -71,11 +75,20 @@ function revivedProofs({ external, bound, localParameters, validOccurrences, thi
   return { external: new Set(external), bound: new Map(bound), localParameters: new Set(localParameters), validOccurrences: new Set(validOccurrences), thisMemberCalls: new Set(thisMemberCalls) };
 }
 
-/** What the type checker can answer of a component's template: its calls of the component's own methods and of what its members give. */
-function templateCallsOf({ component, renderHandlers = [], handlers, renderCalls = [], eventCalls, supplies = [] }: ComponentTemplate): TemplateCalls {
+/** What the type checker can answer of a component's template: its calls of the component's own methods and of what its members give, and the members it names. */
+function templateCallsOf({ component, lines, renderHandlers = [], handlers, renderCalls = [], eventCalls, supplies = [], properties = [], bindings = [] }: ComponentTemplate): TemplateCalls {
   const own = [...renderHandlers, ...handlers].map(({ file, line, column, member }) => ({ file, line, column, callee: `this.${member}` }));
   const others = [...renderCalls, ...eventCalls].flatMap(({ file, line, column, callee }) => (typeof callee === "string" ? [] : [{ file, line, column, callee: callee.written }]));
-  return { component, calls: [...own, ...others], supplies };
+  return { component, calls: [...own, ...others], reads: lines === undefined ? [] : [...properties.map((use) => templateReadOf(lines.path, use)), ...bindings.map((use) => ({ file: lines.path, ...use }))], supplies };
+}
+
+function templateReadOf(file: string, { own: _own, ...read }: TemplatePropertyUse): TemplateRead {
+  return { file, ...read };
+}
+
+/** What the type checker reads beside the classes: their templates and the bindings of their host elements. */
+function templatesTyped({ templates = [], hosts = [] }: RelationExtraction): TemplateCalls[] {
+  return [...templates.map(templateCallsOf), ...hosts.map(({ component, properties }) => ({ component, calls: [], reads: properties.map((use) => templateReadOf(component.path, use)), supplies: [] }))];
 }
 
 /** What a declared JDK gave the origins, as its validated identity: each used one's signature digest and release, each unused one's reason (ADR-0143 decision 3). */
@@ -180,6 +193,8 @@ export interface BaseReading {
   referenceProofs(): Promise<ReferenceProofs>;
   /** B7: what the type checker binds over the declared build outputs. */
   typed(): Promise<TypedReading | "aborted">;
+  /** The members of the snapshot and the places that name them, as the type checker binds them: with the declared build outputs `typed` used, by the sources alone otherwise. */
+  memberPlaces(): Promise<MemberPlaces>;
   /** B8: the edge targets, the binder and the base bindings, with the type checker's bindings when given; absent without origins. */
   edgeTargets(typed?: ReadonlyMap<string, TypeTarget>): EdgeTargets | undefined;
   /** B9: each declaration's calls, the index's and the syntax's aligned; absent without syntax. */
@@ -271,7 +286,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     if (!read.ok) return read.fault.kind === "aborted" ? "aborted" : { buildOutputs: unread("inputs-unreadable"), inputsLeftOut: [] };
     let answer;
     try {
-      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts, (await relations()).templates?.map(templateCallsOf));
+      answer = await bindings.of([...tree.sources, ...read.value.files], outputs, signal, prepared?.facts, templatesTyped(await relations()));
     } catch (error) {
       if (signal?.aborted) return "aborted";
       throw error;
@@ -279,7 +294,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     const inputsLeftOut = read.value.cuts;
     if (answer.status === "unused") return { buildOutputs: unread("version-mismatch", new Map(answer.outputs.map(({ at, stale }) => [at, stale.map(({ path }) => path)]))), inputsLeftOut };
     if (answer.status === "fault") return { buildOutputs: answer.fault.kind === "unreadable" ? unread("outputs-unreadable", new Map(answer.fault.outputs.map(({ at, paths }) => [at, paths]))) : unread("checker-failed"), inputsLeftOut };
-    return { typed: typedCallsOf(answer.bindings), outputs: answer.outputs, buildOutputs: { used: true, refused: answer.refused }, inputsLeftOut };
+    return { typed: typedCallsOf(answer.bindings), members: answer.members, outputs: answer.outputs, buildOutputs: { used: true, refused: answer.refused }, inputsLeftOut };
   }
 
   const syntaxOfSources = ({ tree, prepared }: ReadingSource) => (deps.memberNames === undefined ? undefined : syntaxOncePerFile(deps.memberNames, new Map(tree.sources.map((file) => [file.path, file])), prepared?.facts));
@@ -362,6 +377,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     const overloadImplementations = once(async (): Promise<ReadonlyMap<GraphNodeId, GraphNodeId>> => (syntaxOf === undefined ? new Map() : overloadImplementationsOf(store, tree.sources.map(({ path }) => path), navigation(), async (file) => (await syntaxOf(file)).callables)));
     const unresolved = once(() => unresolvedOf(store, tree));
     const relations = once(() => retainedRelations(deps.relations, prepared, tree, request, source.hold, facts));
+    const typed = once(() => typedReading(source, jdks(), relations));
     const declarationUses = once(() => createDeclarationUses(store, navigation(), unresolvedIn));
     const retained = facts === undefined || source.digest === undefined ? undefined : { facts, index: source.digest };
     /** Kept between requests under the index it read and the relations its origins come from. */
@@ -402,7 +418,12 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
       origins,
       relations,
       referenceProofs: once(() => keptOverIndex("reference-proofs", () => referenceProofsOf(origins(), store, tree, request.signal, unresolved()), plainProofs, revivedProofs)),
-      typed: once(() => typedReading(source, jdks(), relations)),
+      typed,
+      memberPlaces: once(async () => {
+        const read = await typed();
+        if (read !== "aborted" && read.members !== undefined) return read.members;
+        return deps.typeBindings?.membersOf(tree.sources, templatesTyped(await relations()), request.signal, prepared?.facts) ?? NO_MEMBERS;
+      }),
       edgeTargets(typed) {
         const read = origins();
         if (read === undefined) return undefined;

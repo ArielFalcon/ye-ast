@@ -15,7 +15,7 @@ import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { readsPastRoot, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, DeclaredType, ImportOriginSite, ImportOrigins, ReplacedRoots, ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
-import { createTypeScriptMemberUses } from "./member-uses.ts";
+import { declaresMethod, memberUsesIn } from "./member-uses.ts";
 import { moduleResolverOf, packageOf, rememberedModuleResolver } from "./module-resolver.ts";
 import { TYPESCRIPT_LIB_GLOBALS } from "./typescript-lib-globals.ts";
 import { recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
@@ -317,7 +317,12 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
     return Promise.all(own.map((answer, index) => answer.kind === "unknown" && signal?.aborted !== true ? typing.methodAt(sites[index]!) : answer));
   },
   outsideSupertypes: thisReceivers.outsideSupertypes,
-  memberUses: createTypeScriptMemberUses(sources),
+  /** A method's own places belong to the call binder; only what a template names of it is asked here. */
+  memberUses: async (sites, places) => {
+    const asked = sites.filter((site) => site.rendered === true || !(texts.has(site.file) && declaresMethod(treeOf(site.file), site)));
+    const usesOf = asked.length === 0 ? undefined : memberUsesIn(await places());
+    return sites.map((site) => (usesOf !== undefined && asked.includes(site) ? usesOf(site) : { kind: "unknown" }));
+  },
   /** The language types structurally, so a member below may stand for any of its name above, save one nothing overrides. */
   implementedDeclarations: async (sites) => sites.map((site) => (overridesNothing(indexOf(site.file)?.index.source, site) ? { kind: "declarations", declarations: [] } : { kind: "unknown" })),
   declaredSupertypes: async (sites, signal) => {

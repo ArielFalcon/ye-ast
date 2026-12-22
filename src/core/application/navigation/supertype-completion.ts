@@ -81,7 +81,7 @@ export async function completedHierarchy(store: CodeGraphReader, files: readonly
       unplaced.push({ type: member, reference: { from: member.id, name: member.name, kind: "extends", file: member.file, ...at, candidates: [] } });
       continue;
     }
-    retyped.push({ ...member, kind: EDGE_POLICY.bodiedMemberType });
+    retyped.push({ ...member, kind: EDGE_POLICY.bodiedMemberType, memberKind: member.kind });
     edges.push(statedEdge(member.id, target.id, "extends", at.line, at.column));
   }
   for (const type of stated) {

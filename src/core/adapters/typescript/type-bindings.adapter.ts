@@ -9,11 +9,13 @@ import type { DeclaredEntry, DeclaredTree, DeclaredTrees } from "../../ports/dec
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { Digest } from "../../ports/digest.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import type { TemplateCalls, TypeBinding, TypeBindings, TypeBindingsAnswer, TypeBindingsFault, TypeTarget, TypedRuns, UnownedSource, UnusedOutput } from "../../ports/type-bindings.port.ts";
+import type { MemberPlaces, TemplateCalls, TemplateRead, TypeBinding, TypeBindings, TypeBindingsAnswer, TypeBindingsFault, TypeTarget, TypedRuns, UnownedSource, UnusedOutput } from "../../ports/type-bindings.port.ts";
 import type { BuildOutputInput } from "../../domain/shared/fact.ts";
+import type { SymbolRef } from "../../domain/relations/relation.ts";
 import { REPOSITORY_ROOT, createConfinedHost, type ConfinedHost, type DeclaredRead, type DirectoryEntries } from "./confined-compiler-host.ts";
 import { createCallRuns, createSuppliedMembers, type CallRuns } from "./call-runs.ts";
 import { installPathOf, lockedVersions } from "./installed-packages.ts";
+import { createMemberPlaces } from "./member-places.ts";
 import { packageOf } from "./module-resolver.ts";
 import { sourceTree } from "./source-tree.ts";
 import { templateCallsIn, withTemplateCalls } from "./template-calls.ts";
@@ -54,6 +56,11 @@ interface Derivation {
 }
 
 const SLOT = "ts-type-bindings-runs";
+const MEMBERS_SLOT = "ts-member-places";
+
+const NO_TREES: DeclaredTrees = { open: () => ({ entry: () => ({ kind: "absent" }), identity: () => undefined }) };
+/** What reads a source no configuration of the repository owns. */
+const UNOWNED: ts.CompilerOptions = { noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], experimentalDecorators: true };
 
 /** A derivation that could not complete; thrown so no derived fact keeps it, and answered as a `fault`. */
 class DerivationFault extends Error {
@@ -70,10 +77,27 @@ class DerivationFault extends Error {
  * With a query's `facts`, the answer is kept by the snapshot's content, the declarations and their install records, and a kept
  * answer is used only while every declared path it asked about answers the same; requests for one key share one pass.
  * A shared pass runs under `shutdown` alone (ADR-0045 decision 6): a requester's abort ends only its own wait, and every
- * waiter receives the pass's outcome.
+ * waiter receives the pass's outcome. The same pass reads the members the sources declare and the places that name them;
+ * `membersOf` runs one of its own over no declared output.
  */
 export function createTypeBindings({ trees, digest, shutdown }: { trees: DeclaredTrees; digest: Digest; shutdown?: AbortSignal | undefined }): TypeBindings {
-  const running = new Map<string, Promise<Derivation>>();
+  const running = new Map<string, Promise<unknown>>();
+  /** What `derive` gives, kept in `slot` by `inputs`: requests for one key share one pass, which only `shutdown` ends. */
+  const shared = async <T>(facts: DerivedFacts, slot: string, inputs: object, signal: AbortSignal | undefined, derive: () => T): Promise<T> => {
+    const key = `${slot}\0${facts.fingerprint(inputs)}`;
+    signal?.throwIfAborted();
+    let pass = running.get(key) as Promise<T> | undefined;
+    if (pass === undefined) {
+      pass = facts.ofInputs(slot, inputs, async () => derive());
+      running.set(key, pass);
+      void pass.then(
+        () => running.delete(key),
+        () => running.delete(key),
+      );
+    }
+    return waitFor(pass, signal);
+  };
+  const layoutOf = (facts: DerivedFacts, sources: readonly SourceFile[]): string => facts.fingerprint(sources.map(({ path, content }) => [path, content]).toSorted(([a], [b]) => compareText(a!, b!)));
   const tagOf = (entry: DeclaredEntry): string => {
     if (entry.kind === "file") return `file:${entry.path}:${digest.of(entry.content)}`;
     if (entry.kind === "directory") return `directory:${entry.path}:${entry.names.join("/")}`;
@@ -148,34 +172,27 @@ export function createTypeBindings({ trees, digest, shutdown }: { trees: Declare
         throw error;
       }
     },
+    async membersOf(sources, templates, signal, facts) {
+      const derive = (ends: AbortSignal | undefined): MemberPlaces => openPrograms(sources, templates, [], NO_TREES, ends).members();
+      return facts === undefined ? derive(signal) : shared(facts, MEMBERS_SLOT, { layout: layoutOf(facts, sources), templates: facts.fingerprint({ templates }) }, signal, () => derive(shutdown));
+    },
   };
 
   async function answerOf(sources: readonly SourceFile[], templates: readonly TemplateCalls[], outputs: readonly DeclaredBuildOutput[], signal: AbortSignal | undefined, facts: DerivedFacts | undefined): Promise<TypeBindingsAnswer> {
     if (facts === undefined) return derive(sources, templates, outputs, signal).answer;
     const inputs = {
-      layout: facts.fingerprint(sources.map(({ path, content }) => [path, content]).toSorted(([a], [b]) => compareText(a!, b!))),
+      layout: layoutOf(facts, sources),
       templates: facts.fingerprint({ templates }),
       outputs: outputs.map((output) => {
         const tree = trees.open(output);
         return { ...output, record: tagOf(tree.entry(".package-lock.json")), listing: tagOf(tree.entry("")) };
       }),
     };
-    const key = facts.fingerprint(inputs);
-    signal?.throwIfAborted();
     let fresh = false;
-    let pass = running.get(key);
-    if (pass === undefined) {
-      pass = facts.ofInputs(SLOT, inputs, async () => {
-        fresh = true;
-        return derive(sources, templates, outputs, shutdown);
-      });
-      running.set(key, pass);
-      void pass.then(
-        () => running.delete(key),
-        () => running.delete(key),
-      );
-    }
-    const kept = await waitFor(pass, signal);
+    const kept = await shared(facts, SLOT, inputs, signal, () => {
+      fresh = true;
+      return derive(sources, templates, outputs, shutdown);
+    });
     return fresh || unchanged(outputs, kept.asked) ? kept.answer : derive(sources, templates, outputs, signal).answer;
   }
 }
@@ -219,21 +236,9 @@ function versionOf(manifest: string): string | undefined {
 }
 
 function bindAll(sources: readonly SourceFile[], templates: readonly TemplateCalls[], outputs: readonly DeclaredBuildOutput[], trees: DeclaredTrees, signal?: AbortSignal): { answer: Omit<Extract<TypeBindingsAnswer, { status: "bound" }>, "outputs">; reads: readonly DeclaredRead[] } {
-  const byFile = Map.groupBy(templates, ({ component }) => component.path);
-  const typed = new Map(sources.flatMap((source) => (byFile.has(source.path) ? [[source.path, withTemplateCalls(source, byFile.get(source.path)!)] as const] : [])));
-  const confined = createConfinedHost(sources.map((source) => typed.get(source.path)?.source ?? source), outputs, trees);
-  const { groups, unowned } = projectsOf(sources, confined);
-  const isOutside = (file: ts.SourceFile): boolean => confined.isLibrary(file.fileName) || confined.declaredPlace(file.fileName) !== undefined;
-  const fileOf = (file: ts.SourceFile): string | undefined => (isOutside(file) || !file.fileName.startsWith(`${REPOSITORY_ROOT}/`) ? undefined : file.fileName.slice(REPOSITORY_ROOT.length + 1));
+  const { confined, isOutside, fileOf, programs, unowned, callsIn, members } = openPrograms(sources, templates, outputs, trees, signal);
   const supplied = createSuppliedMembers(fileOf);
-  const programs = groups.map((group) => {
-    signal?.throwIfAborted();
-    const program = ts.createProgram({ rootNames: [...group.roots].toSorted(compareText), options: group.options, host: confined.host });
-    const checker = program.getTypeChecker();
-    const owned = group.owned.flatMap((file) => program.getSourceFile(`${REPOSITORY_ROOT}/${file}`) ?? []);
-    supplied.read(owned, checker);
-    return { checker, owned };
-  });
+  for (const { checker, owned } of programs) supplied.read(owned, checker);
   const contents = new Map(sources.map((source) => [source.path, source]));
   supplied.read(unowned.map(({ file }) => sourceTree({ ...contents.get(file)!, path: `${REPOSITORY_ROOT}/${file}` }, ts.ScriptTarget.Latest)));
   for (const { file, line, member } of templates.flatMap(({ supplies }) => supplies)) supplied.readUntyped({ file, line, name: member });
@@ -243,18 +248,97 @@ function bindAll(sources: readonly SourceFile[], templates: readonly TemplateCal
     const runsOf = createCallRuns({ checker, isOutside, isLanguage: (file) => confined.isLibrary(file.fileName), fileOf }, supplied);
     for (const tree of owned) {
       signal?.throwIfAborted();
-      const { own, calls } = templateCallsIn(tree, typed.get(fileOf(tree)!)?.written ?? []);
+      const { own, calls } = callsIn(tree);
       bindings.push(...bindingsIn(tree, own, fileOf(tree)!, checker, confined, runsOf));
       for (const { node, at: { file, line, column } } of calls) inTemplates.push(...bindingOf(node, { file, line, column }, checker, confined, runsOf));
     }
   }
   bindings.push(...onePerPlace(inTemplates));
   bindings.sort((a, b) => compareText(a.file, b.file) || a.line - b.line || a.column - b.column || compareText(a.name, b.name));
-  return { answer: { status: "bound", bindings, unowned, refused: [...confined.refused].toSorted(compareText) }, reads: confined.reads };
+  return { answer: { status: "bound", bindings, unowned, refused: [...confined.refused].toSorted(compareText), members: members() }, reads: confined.reads };
+}
+
+interface OpenedProgram {
+  program: ts.Program;
+  checker: ts.TypeChecker;
+  owned: readonly ts.SourceFile[];
+}
+
+/**
+ * The programs of `sources` over `outputs`, one per group of `projectsOf`, each component's class with what its template
+ * calls and reads written after it. `callsIn`: a source's own statements and the calls of its templates. `members`: every
+ * member and the places that name one, those of a source no configuration owns read under `UNOWNED` and over no output.
+ */
+function openPrograms(sources: readonly SourceFile[], templates: readonly TemplateCalls[], outputs: readonly DeclaredBuildOutput[], trees: DeclaredTrees, signal?: AbortSignal) {
+  type Call = TemplateCalls["calls"][number];
+  const reads = new Map<Call, { component: SymbolRef; read: TemplateRead }>();
+  const unwritten = new Set<{ component: SymbolRef; read: TemplateRead }>();
+  const given: { component: SymbolRef; read: TemplateRead; on: SymbolRef }[] = [];
+  const named = templates.map((template): TemplateCalls => {
+    const written = (template.reads ?? []).flatMap((read): Call[] => {
+      const use = { component: template.component, read };
+      if (read.on !== undefined) return given.push({ ...use, on: read.on }), [];
+      unwritten.add(use);
+      if (read.written === undefined) return [];
+      const call = { file: read.file, line: read.line, column: read.column, callee: read.written };
+      reads.set(call, use);
+      return [call];
+    });
+    return { ...template, calls: [...template.calls, ...written] };
+  });
+  const byFile = Map.groupBy(named, ({ component }) => component.path);
+  const typed = new Map(sources.flatMap((source) => (byFile.has(source.path) ? [[source.path, withTemplateCalls(source, byFile.get(source.path)!)] as const] : [])));
+  const texts = sources.map((source) => typed.get(source.path)?.source ?? source);
+  const confined = createConfinedHost(texts, outputs, trees);
+  const { groups, unowned } = projectsOf(sources, confined);
+  const isOutside = (file: ts.SourceFile): boolean => confined.isLibrary(file.fileName) || confined.declaredPlace(file.fileName) !== undefined;
+  const fileOf = (file: ts.SourceFile): string | undefined => (isOutside(file) || !file.fileName.startsWith(`${REPOSITORY_ROOT}/`) ? undefined : file.fileName.slice(REPOSITORY_ROOT.length + 1));
+  const open = (group: Group, host: ts.CompilerHost): OpenedProgram => {
+    signal?.throwIfAborted();
+    const program = ts.createProgram({ rootNames: [...group.roots].toSorted(compareText), options: group.options, host });
+    return { program, checker: program.getTypeChecker(), owned: group.owned.flatMap((file) => program.getSourceFile(`${REPOSITORY_ROOT}/${file}`) ?? []) };
+  };
+  const programs = groups.map((group) => open(group, confined.host));
+  const writtenIn = (tree: ts.SourceFile) => templateCallsIn(tree, typed.get(fileOf(tree)!)?.written ?? []);
+  return {
+    confined,
+    isOutside,
+    fileOf,
+    programs,
+    unowned,
+    callsIn: (tree: ts.SourceFile) => {
+      const { own, calls } = writtenIn(tree);
+      return { own, calls: calls.filter(({ at }) => !reads.has(at)) };
+    },
+    members: (): MemberPlaces => {
+      const places = createMemberPlaces(fileOf);
+      const paths = unowned.map(({ file }) => file);
+      const others = paths.length === 0 ? [] : [open({ options: UNOWNED, roots: new Set(paths.map((path) => `${REPOSITORY_ROOT}/${path}`)), owned: paths }, createConfinedHost(texts, [], NO_TREES).host)];
+      for (const { program, checker, owned } of [...programs, ...others]) {
+        const read = owned.map((tree) => {
+          signal?.throwIfAborted();
+          const { own, calls } = writtenIn(tree);
+          return { tree, own, templates: calls.flatMap(({ node, at }) => {
+            const use = reads.get(at);
+            if (use !== undefined) unwritten.delete(use);
+            return use === undefined ? [] : [{ ...use, node }];
+          }) };
+        });
+        places.read(checker, read, program.getSourceFiles().filter((file) => fileOf(file) !== undefined));
+      }
+      const programOf = new Map([...programs, ...others].flatMap(({ checker, owned }) => owned.map((tree) => [fileOf(tree)!, { checker, tree }] as const)));
+      for (const { component, read, on } of given) {
+        const holder = programOf.get(on.path);
+        if (holder !== undefined) places.bound(holder.checker, holder.tree, on.symbol, component, read);
+      }
+      for (const { component, read } of unwritten) places.untyped(component, read);
+      return places.all();
+    },
+  };
 }
 
 /** The programs the snapshot's sources are read under: those whose owning configurations state equal options share one. */
-export function projectsOf(sources: readonly SourceFile[], confined: ConfinedHost): { groups: Group[]; unowned: UnownedSource[] } {
+function projectsOf(sources: readonly SourceFile[], confined: ConfinedHost): { groups: Group[]; unowned: UnownedSource[] } {
   const present = new Set(sources.map(({ path }) => path));
   const parseHost: ts.ParseConfigHost = {
     useCaseSensitiveFileNames: true,

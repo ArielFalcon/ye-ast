@@ -23,7 +23,7 @@ function impactedRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row 
   const places = !via.lines?.length ? "" : words` at ${via.resource === undefined ? "" : words`${inRepo({ path: via.resource })} `}${via.lines.join(", ")}`;
   return {
     ...row, tier, ...holderCount(symbol.kind, via.basis),
-    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: words`${dependency}${places} (${via.basis})` }],
+    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: words`${dependency}${places} (${via.basis}${via.writes === undefined ? "" : `, writes ${via.writes.join(", ")}`})` }],
     childrenAreAnswer: true,
     children: (via.substitutes ?? []).map((substitute) => ({
       counted: { as: "possible replacement", in: "summary" },

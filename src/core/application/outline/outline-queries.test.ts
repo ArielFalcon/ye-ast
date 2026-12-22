@@ -442,7 +442,7 @@ test("a focused declaration lists what its body uses outside itself, in order of
 
 test("a focus reads the type checker's bindings: a call it binds outside the repository is a use of the package, and the fact records what it read", async () => {
   const outputs = [{ kind: "node-modules" as const, at: "", verified: false, digest: "read" }];
-  const typed: TypeBindingsAnswer = { status: "bound", bindings: [{ file: USE, line: 11, column: 3, name: "helper", target: { kind: "external", module: "kit", name: "helper" } }], unowned: [], refused: [], outputs };
+  const typed: TypeBindingsAnswer = { status: "bound", members: { members: [], places: [] }, bindings: [{ file: USE, line: 11, column: 3, name: "helper", target: { kind: "external", module: "kit", name: "helper" } }], unowned: [], refused: [], outputs };
 
   const answer = await setup({ ...USES_INDEX, typed }).queries.outline({ repo: "/work/shop", repoId: "shop", revision: "HEAD", focus: [{ file: USE, symbol: "run" }] });
 

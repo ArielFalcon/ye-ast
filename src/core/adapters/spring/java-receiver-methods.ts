@@ -10,6 +10,7 @@ import type { LibraryReading, LibraryType } from "../../ports/library-signatures
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverHolder, ReceiverHolderSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding, thisField } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
+import { recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf, TYPE_NAMES } from "./java-declared-types.ts";
@@ -1541,7 +1542,7 @@ function constructorArity(constructor: MethodDecl): number {
 }
 
 function recordComponents(record: Node): number {
-  return (record.childForFieldName("parameters")?.namedChildren ?? []).filter((component) => component?.type === "formal_parameter").length;
+  return recordComponentsOf(record).length;
 }
 
 /** How a file reaches a method (JLS 6.6): `unknown` when a protected member of another package depends on the receiver's type. */

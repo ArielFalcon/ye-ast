@@ -38,7 +38,7 @@ async function typedOf(snapshot: SnapshotRef, answer: TypeBindingsAnswer, inputs
     resolve: async () => ({ ok: true, value: SHA.kind === "sha" ? SHA.sha : "" }),
     filesAt: async () => (inputs === "read" ? { ok: true, value: { files: [], cuts: [] } } : { ok: false, fault: { kind: "unreadable" } as unknown as WorkspaceFault }),
   };
-  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async () => answer }, checkerInputs });
+  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async () => answer, membersOf: async () => ({ members: [], places: [] }) }, checkerInputs });
   const source = { tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot, request: { repo: "/work/shop", buildOutputs: OUTPUTS } };
   return (await readings.of(source, {})).typed();
 }
@@ -51,7 +51,7 @@ test("a declared generated-source directory never reaches the type bindings, and
   };
   const readings = createBaseReadings({
     relations: NO_RELATIONS,
-    typeBindings: { of: async (_sources, outputs) => { asked.push(outputs); return { status: "unused", outputs: [] }; } },
+    typeBindings: { of: async (_sources, outputs) => { asked.push(outputs); return { status: "unused", outputs: [] }; }, membersOf: async () => ({ members: [], places: [] }) },
     checkerInputs,
   });
   const source = { tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", buildOutputs: [...OUTPUTS, ...SOURCES] } };
@@ -68,7 +68,7 @@ test("a reading that declares only generated sources answers as one that declare
     filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }),
   };
   const answer: TypeBindingsAnswer = { status: "unused", outputs: [{ kind: "node-modules", at: "", stale: [{ path: "kit" } as never] }] };
-  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async (_sources, outputs) => (asked.push(outputs), answer) }, checkerInputs });
+  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async (_sources, outputs) => (asked.push(outputs), answer), membersOf: async () => ({ members: [], places: [] }) }, checkerInputs });
   const readOf = async (buildOutputs: readonly { kind: "node-modules" | "java-sources"; at: string; path: string }[] | undefined) =>
     (await readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", ...(buildOutputs === undefined ? {} : { buildOutputs }) } }, {})).typed();
 
@@ -89,7 +89,7 @@ test("the typed reading answers evidence and builds no cut, whatever kept it fro
     [SHA, { status: "unused", outputs: [{ kind: "node-modules", at: "", stale: [{ path: "kit" } as never] }] }],
     [SHA, { status: "fault", fault: { kind: "unreadable", outputs: [{ kind: "node-modules", at: "", paths: ["kit"] }] } }],
     [SHA, { status: "fault", fault: { kind: "checker-failed", detail: "x" } }],
-    [SHA, { status: "bound", bindings: [], unowned: [], refused: ["node_modules/link"], outputs: [] }],
+    [SHA, { status: "bound", members: { members: [], places: [] }, bindings: [], unowned: [], refused: ["node_modules/link"], outputs: [] }],
   ];
   for (const [snapshot, answer, inputs] of answers) {
     const reading = await typedOf(snapshot, answer, inputs);

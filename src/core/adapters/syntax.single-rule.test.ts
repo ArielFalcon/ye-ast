@@ -25,9 +25,9 @@ const RULES: readonly Rule[] = [
     pending: [],
   },
   {
-    concept: "a program: one file's lexical bindings, a snapshot's type bindings over declared build outputs, the assignability of a class to a written object's type (ADR-0111), or the uses of a member (ADR-0176)",
+    concept: "a program: one file's lexical bindings, a snapshot's typed calls and members, with declared build outputs or by its sources alone (ADR-0176), or the assignability of a class to a written object's type (ADR-0111)",
     pattern: /\bts\.createProgram\(/,
-    owners: ["typescript/lexical-bindings.ts", "typescript/member-uses.ts", "typescript/receiver-types.ts", "typescript/type-bindings.adapter.ts"],
+    owners: ["typescript/lexical-bindings.ts", "typescript/receiver-types.ts", "typescript/type-bindings.adapter.ts"],
     pending: [],
   },
   {

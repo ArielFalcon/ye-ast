@@ -49,6 +49,8 @@ export type GraphNodeId = string & { readonly [graphNodeId]: true };
 export interface GraphSymbol {
   id: GraphNodeId;
   kind: string;
+  /** The kind of member a type is too: a Java enum constant with a class body of its own. */
+  memberKind?: string;
   name: string;
   qualifiedName: string;
   file: string;

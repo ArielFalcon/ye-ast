@@ -1175,7 +1175,7 @@ const PARAMETER_CUT = [["unresolved-link", ["src/a.ts:9 save", "src/a.ts::Twin.s
 const DECLARED = [{ kind: "node-modules" as const, at: "", path: "/host/checkout/node_modules" }];
 const USED = [{ kind: "node-modules" as const, at: "", verified: false, digest: "read" }];
 /** The checker's answer binding the call at `src/a.ts:9:5` named `name` to `target`. */
-const typedAt = (name: string, target: TypeTarget): TypeBindingsAnswer => ({ status: "bound", bindings: [{ file: A, line: 9, column: 5, name, target }], unowned: [], refused: [], outputs: USED });
+const typedAt = (name: string, target: TypeTarget): TypeBindingsAnswer => ({ status: "bound", members: { members: [], places: [] }, bindings: [{ file: A, line: 9, column: 5, name, target }], unowned: [], refused: [], outputs: USED });
 const REPO_SAVE_TYPE: TypeTarget = { kind: "repository", file: B, line: 3, name: "save" };
 
 test("a call the type checker binds to another declaration is a step there, and the trace records the build output it read", async () => {

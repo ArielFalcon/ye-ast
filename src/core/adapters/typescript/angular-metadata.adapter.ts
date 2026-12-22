@@ -181,13 +181,14 @@ async function readProject(contents: ReadonlyMap<string, SourceFile>, packages: 
     const ref = { path: file, symbol: raw.name, line: raw.line };
     const selector = textOf(raw.selector);
     const hostDirectives = await operandsOf(file, raw.hostDirectives);
+    const host = raw.host === undefined ? {} : { host: raw.host };
     switch (raw.kind) {
       case "component": {
         const template = templateOf(file, raw.template);
-        return { kind: "component", ref, ...(selector !== undefined ? { selector } : {}), ...(template !== undefined ? { template } : {}), imports: await operandsOf(file, raw.imports), hostDirectives };
+        return { kind: "component", ref, ...(selector !== undefined ? { selector } : {}), ...(template !== undefined ? { template } : {}), imports: await operandsOf(file, raw.imports), hostDirectives, ...host };
       }
       case "directive":
-        return { kind: "directive", ref, ...(selector !== undefined ? { selector } : {}), hostDirectives };
+        return { kind: "directive", ref, ...(selector !== undefined ? { selector } : {}), hostDirectives, ...host };
       case "pipe": {
         const name = textOf(raw.pipeName);
         return { kind: "pipe", ref, ...(name !== undefined ? { name } : {}) };

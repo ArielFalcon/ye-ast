@@ -2570,11 +2570,11 @@ const TYPED_NODES = [fakeNode("store-get", "method", "src/store.ts", 4, 6, "get"
 const TYPED_EDGES: FakeEdge[] = [{ from: "id", to: "store-get", kind: "calls", line: 8, column: 4, confidence: 0.6, provenance: "heuristic" }];
 const DECLARED = [{ kind: "node-modules" as const, at: "", path: "/host/checkout/node_modules" }];
 const USED = [{ kind: "node-modules" as const, at: "", verified: false, digest: "read" }];
-const boundTo = (target: TypeTarget): Extract<TypeBindingsAnswer, { status: "bound" }> => ({ status: "bound", bindings: [{ file: "src/reader.ts", line: 8, column: 5, name: "get", target }], unowned: [], refused: [], outputs: USED });
+const boundTo = (target: TypeTarget): Extract<TypeBindingsAnswer, { status: "bound" }> => ({ status: "bound", members: { members: [], places: [] }, bindings: [{ file: "src/reader.ts", line: 8, column: 5, name: "get", target }], unowned: [], refused: [], outputs: USED });
 const STORE_GET: TypeTarget = { kind: "repository", file: "src/store.ts", line: 4, name: "get" };
 
 function checker(answer: TypeBindingsAnswer, seen: (readonly SourceFile[])[] = []): TypedOption {
-  const bindings: TypeBindings = { of: async (sources) => (seen.push(sources), answer) };
+  const bindings: TypeBindings = { of: async (sources) => (seen.push(sources), answer), membersOf: async () => ({ members: [], places: [] }) };
   return { bindings, outputs: DECLARED };
 }
 

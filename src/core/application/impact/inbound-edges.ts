@@ -390,7 +390,7 @@ export function createInboundEdges(
   }
 
   const memberUsesOf = (uses: readonly HeldMemberUse[]): InboundEdge[] =>
-    uses.filter(({ from }) => !isTestFile(from.file)).map(({ from, line, calls, writes, resource }) => ({ from, confidence: EDGE_POLICY.relations.confidence, basis: calls === true ? "call" : "reference", derivation: "proven", lines: [line], ...(resource === undefined ? {} : { resource }), ...(writes === true ? { writes: [line] } : {}) }));
+    uses.filter(({ from }) => !isTestFile(from.file)).map(({ from, line, calls, typed, writes, resource }) => ({ from, confidence: EDGE_POLICY.relations.confidence, basis: calls === true ? "call" : "reference", derivation: typed === true ? "typed" : "proven", lines: [line], ...(resource === undefined ? {} : { resource }), ...(writes === true ? { writes: [line] } : {}) }));
 
   type Gathered = InboundEdge & { provenance?: GraphEdge["provenance"] };
   function gather(node: GraphSymbol, contractChanged: boolean, reach?: OwnerReach, origins?: readonly GraphSymbol[]): Gathered[] {

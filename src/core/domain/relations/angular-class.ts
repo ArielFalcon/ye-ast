@@ -7,10 +7,18 @@ export type Operand = { ref: SymbolRef; at: Evidence } | { unresolved: Evidence 
 /** Where the template of a component is: written in the decorator, in a file, or named by an expression the sources do not give as text. */
 export type TemplateSource = { inline: { text: string; line: number } } | { file: { path: string; at: Evidence } } | { unreadable: Evidence };
 
+/** A binding of a class to its own host element: `'(click)': 'save()'`, with where the expression starts in the file, its line and column from 1. */
+export interface HostBinding {
+  name: string;
+  text: string;
+  line: number;
+  column: number;
+}
+
 /** A class decorated with `@Component`, `@Directive`, `@Pipe` or `@NgModule`, with the metadata the template scope is made of. */
 export type AngularClass =
-  | { kind: "component"; ref: SymbolRef; selector?: string; template?: TemplateSource; imports: readonly Operand[]; hostDirectives: readonly Operand[] }
-  | { kind: "directive"; ref: SymbolRef; selector?: string; hostDirectives: readonly Operand[] }
+  | { kind: "component"; ref: SymbolRef; selector?: string; template?: TemplateSource; imports: readonly Operand[]; hostDirectives: readonly Operand[]; host?: readonly HostBinding[] }
+  | { kind: "directive"; ref: SymbolRef; selector?: string; hostDirectives: readonly Operand[]; host?: readonly HostBinding[] }
   | { kind: "pipe"; ref: SymbolRef; name?: string }
   | { kind: "module"; ref: SymbolRef; declarations: readonly Operand[]; imports: readonly Operand[]; exports: readonly Operand[] };
 

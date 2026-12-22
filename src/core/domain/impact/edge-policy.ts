@@ -138,8 +138,8 @@ export function isFileDependent(kind: string): boolean {
 }
 
 /** Whether a declaration is a member that holds a value: a field, a property, an enum constant. */
-export function isValueMember({ kind }: { kind: string }): boolean {
-  return (EDGE_POLICY.memberUses.to as readonly string[]).includes(kind);
+export function isValueMember({ kind, memberKind = kind }: { kind: string; memberKind?: string }): boolean {
+  return (EDGE_POLICY.memberUses.to as readonly string[]).includes(memberKind);
 }
 
 /** The rows a `references` relation into a declaration of `targetKind` follows: the one whose targets hold the kind, otherwise the type row. */

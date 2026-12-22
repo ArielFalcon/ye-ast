@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { Relation, SymbolRef } from "../../domain/relations/relation.ts";
 import type { Finding } from "../../domain/shared/fact.ts";
 import type { ScopeMember, TemplateUnit } from "../../ports/template-usage.port.ts";
+import { parsedTemplate } from "./template-binding.ts";
+import { unreadNames } from "./template-names.ts";
 import { createTemplateUsageReader } from "./template-usage.adapter.ts";
 
 const HOST: SymbolRef = { path: "src/app/host.ts", symbol: "Host", line: 3 };
@@ -140,6 +142,40 @@ test("a call states what its callee is read from: the component's members, writt
   assert.equal(read("form.at({ a: 1 }).get()"), "template-form");
 });
 
+test("a member a template names is written as its class would read it, on the value a loop's item, a @let or an alias stands for; one no class could write states nothing", () => {
+  const read = (text: string): (string | undefined)[] => (createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 1 }).properties ?? []).flatMap(({ name, written }) => (name === "at" ? [written] : []));
+  const shapes: readonly [string, string | undefined][] = [
+    ["{{ at }}", "this.at"],
+    ["{{ pet?.at }}", "this.pet?.at"],
+    ["{{ pet['at'] }}", "this.pet[\"at\"]"],
+    ["@for (pet of owner.pets; track $index) { {{ pet.at }} }", "[...(this.owner.pets)!][0]!.at"],
+    ["<p *ngFor=\"let pet of pets; let i = index\">{{ pet.at }}</p>", "[...(this.pets)!][0]!.at"],
+    ["<p *ngFor=\"let pet of pets; let i = index\">{{ i.at }}</p>", undefined],
+    ["@let first = pets()[0]; {{ first.at }}", "this.pets()[0].at"],
+    ["@if (owner.pet; as pet) { {{ pet.at }} }", "this.owner.pet.at"],
+    ["<p *ngIf=\"owner.pet as pet\">{{ pet.at }}</p>", "this.owner.pet.at"],
+    ["<p *ngIf=\"owner$ | async as owner\">{{ owner.at }}</p>", undefined],
+    ["<input type=\"text\" #pet />{{ pet.at }}", "globalThis.document.createElement(\"input\").at"],
+    ["<input appPet #pet />{{ pet.at }}", undefined],
+    ["<app-pet #pet />{{ pet.at }}", undefined],
+    ["<form #pet=\"ngForm\"></form>{{ pet.at }}", undefined],
+  ];
+  for (const [text, written] of shapes) assert.deepEqual(read(text), [written], text);
+});
+
+test("a host binding's names stand where its expression has them, and every word of one that does not parse may be a name", () => {
+  const names = (text: string) => createTemplateUsageReader().hostProperties("a.ts", [{ name: "(click)", text, line: 7, column: 20 }]).map(({ name, line, column, own }) => `${name}@${line}:${column}${own ? "" : "?"}`);
+  assert.deepEqual(names("pick(rank)"), ["pick@7:20", "rank@7:25"]);
+  assert.deepEqual(names("pick(rank"), ["pick@7:20?", "rank@7:25?"]);
+});
+
+test("every word an expression writes is a name no walk placed, unless it is a text, a key, a pipe, a parameter or a word of the syntax", () => {
+  const text = "text {{ a.b | pipe:c }} word\n<p [x]=\"{ key: 'str', 'quoted-key': !d, ...e }\" title=\"static\" (y)=\"rows.map((row) => typeof row === `${f} tail`)\"></p>\n@for (g of h; track g) {} @switch (i) { @case (true) {} } @let j = this.k;";
+  const { nodes } = parsedTemplate(text, "a.html");
+  const words = unreadNames(nodes, text, new Set([text.indexOf("a.b")]));
+  assert.deepEqual(words.map(({ name }) => name).toSorted(), ["b", "c", "d", "e", "f", "g", "h", "i", "k", "map", "row", "rows"]);
+});
+
 test("a call is read wherever a template holds an expression, what a loop tracks by and a trigger waits for included", () => {
   const text = "@for (a of one(); track two(a)) {} @empty { {{ three() }} } @defer (when four(); prefetch when five()) {} @switch (six()) { @case (seven()) {} } @if (eight()) {} @let b = nine();";
   const { renderHandlers } = createTemplateUsageReader().effects({ path: "src/app/host.html", text, firstLine: 1 });
@@ -166,7 +202,7 @@ test("the declarations a template uses are listed in the order they first appear
     { component: deferred, path: "src/app/deferred.html", text: "@defer { <child-x /> } @loading { {{ value | fmt }}<i mark></i> } @placeholder { <b mark></b> }", firstLine: 1, scope },
     { component: twice, path: "src/app/twice.html", text: "@defer { } @loading { <i mark></i><child-x /> } @placeholder { <b mark></b> }", firstLine: 1, scope },
   ]);
-  assert.deepEqual(usage.uses, [
+  assert.deepEqual(usage.uses.map(({ component, uses }) => ({ component, uses })), [
     { component: HOST, uses: [ref("Mark"), ref("Fmt"), ref("Child")] },
     { component: deferred, uses: [ref("Child"), ref("Fmt"), ref("Mark")] },
     { component: twice, uses: [ref("Mark"), ref("Child")] },
