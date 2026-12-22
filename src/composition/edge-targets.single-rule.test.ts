@@ -45,3 +45,12 @@ for (const { concept, pattern, owner, pending } of RULES) {
     assert.deepEqual(holders, [owner, ...pending].sort());
   });
 }
+
+test("a store's edges are read through the policy: only containment, which nothing synthesizes, is asked of the store itself", () => {
+  const raw = /\.(?:incoming|outgoing)Edges\((?![^\n]*\[(?:"contains"|CONTAINMENT)\])/;
+  const holders = sourceFiles(join(SOURCE, "core/application")).filter((file) => raw.test(readFileSync(file, "utf8"))).map((file) => relative(SOURCE, file)).sort();
+  /** The readers that stand in for a store hand its edges on. */
+  const standIns = ["core/application/live/live-tree.ts", "core/application/navigation/declaration-completion.ts", "core/application/navigation/graph-overlay.ts"];
+
+  assert.deepEqual(holders, ["core/application/navigation/graph-edges.ts", ...standIns].sort());
+});

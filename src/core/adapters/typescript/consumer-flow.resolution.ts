@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { Origin, Program, Unit } from "./consumer-flow.index.ts";
-import { lineage, memberDeclaration, methodDeclared } from "./consumer-flow.classes.ts";
+import { baseOf, lineage, memberDeclaration, methodDeclared } from "./consumer-flow.classes.ts";
 import { injectedClass } from "./angular-injection.ts";
 import { declaringScope, isDynamicName, isFunctionNode, namedFunction, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { constructorParameters, thisClass, typeName, unwrapped } from "./syntax.ts";
@@ -20,6 +20,10 @@ export function resolveFunction(program: Program, unit: Unit, callee: ts.Express
   const receiver = unwrapped(expression.expression);
   if (cls === undefined) return undefined;
   if (receiver.kind === ts.SyntaxKind.ThisKeyword) return methodOf(program, unit, cls, expression.name.text);
+  if (receiver.kind === ts.SyntaxKind.SuperKeyword) {
+    const base = ts.isClassDeclaration(cls) ? baseOf(program, { unit, cls }) : undefined;
+    return base === undefined ? undefined : methodOf(program, base.unit, base.cls, expression.name.text);
+  }
   const className = receiverClass(unit, receiver, cls);
   if (className === undefined) return undefined;
   const owner = unit.classes.get(className);

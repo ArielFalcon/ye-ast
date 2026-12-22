@@ -2,8 +2,8 @@ import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { angularCoreExport, injectedClass } from "./angular-injection.ts";
-import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
+import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
+import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
 export interface ClassRef {
@@ -46,14 +46,17 @@ function keyedBySymbol(name: ts.PropertyName): boolean {
 
 /**
  * The declaration that may be the member `name` denotes. Names are the language's: `render`, `'render'` and `['render']`
- * are one; a name computed from anything else may denote any, so it is the declaration. Static members live on the
- * constructor: `statics` selects the side, and a member of the other side never answers.
+ * are one; a name computed from anything else may denote any, so it is the declaration. An overloaded method is its
+ * implementation. Static members live on the constructor: `statics` selects the side, and a member of the other side
+ * never answers.
  */
 export function memberDeclaration(cls: ts.ClassLikeDeclaration, name: string, statics?: boolean): ts.ClassElement | ts.ParameterDeclaration | undefined {
   const named = cls.members.filter((member) => member.name !== undefined && (statics === undefined || isStatic(member) === statics));
+  const written = named.filter((member) => propertyNameText(member.name!) === name);
   return (
     named.find((member) => propertyNameText(member.name!) === undefined && !keyedBySymbol(member.name!)) ??
-    named.find((member) => propertyNameText(member.name!) === name) ??
+    written.find((member) => !ts.isMethodDeclaration(member) || member.body !== undefined) ??
+    written[0] ??
     (statics !== true && ts.isClassDeclaration(cls) ? constructorParameters(cls).find((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name) : undefined)
   );
 }
@@ -75,10 +78,40 @@ export function isOverridden(program: Program, method: ts.Node): boolean {
   return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
 }
 
+const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
+
 /** A class and the classes of the snapshot below it. */
-function familyOf(program: Program, cls: ts.ClassDeclaration): ClassRef[] {
-  return [...program.index.units.values()].flatMap((unit) => [...unit.classes.values()].map((candidate) => ({ unit, cls: candidate }))).filter((ref) => lineage(program, ref).some((above) => above.cls === cls));
+function familyOf(program: Program, cls: ts.ClassDeclaration): readonly ClassRef[] {
+  const held = FAMILIES.get(program) ?? familiesOf(program);
+  FAMILIES.set(program, held);
+  return held.get(cls) ?? [];
 }
+
+function familiesOf(program: Program): ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]> {
+  const families = new Map<ts.ClassDeclaration, ClassRef[]>();
+  for (const unit of program.index.units.values()) for (const cls of unit.classes.values()) {
+    for (const above of lineage(program, { unit, cls })) families.set(above.cls, [...(families.get(above.cls) ?? []), { unit, cls }]);
+  }
+  return families;
+}
+
+/**
+ * The functions a call of a method on an instance can run: the declaration the call names, unless it is abstract, and
+ * each one a class below declares under its name. An abstract declaration no class of the snapshot implements stands alone.
+ */
+export function implementationsOf(program: Program, file: string, method: NamedFunction): { file: string; named: NamedFunction }[] {
+  const member = ts.isMethodDeclaration(method.node) ? method.node : method.node.parent;
+  const own = { file, named: method };
+  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return [own];
+  const owner = member.parent;
+  const below = familyOf(program, owner).flatMap(({ unit, cls }) => {
+    const named = cls === owner ? undefined : methodDeclared(cls, method.name);
+    return named === undefined || isAbstract(named) ? [] : [{ file: unit.file, named }];
+  });
+  return isAbstract(method) && below.length > 0 ? below : [own, ...below];
+}
+
+const isAbstract = ({ node }: NamedFunction): boolean => ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword);
 
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {
@@ -173,20 +206,20 @@ function handedOn(program: Program): ReadonlySet<string> {
   const held = HANDED_ON.get(program);
   if (held !== undefined) return held;
   const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
+  const visit = (unit: Unit, node: ts.Node): void => {
     if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
-    if (ts.isIdentifier(node) && !obtains(node)) names.add(node.text);
-    node.forEachChild(visit);
+    if (ts.isIdentifier(node) && !obtains(unit, node)) names.add(node.text);
+    node.forEachChild((child) => visit(unit, child));
   };
-  for (const unit of program.index.units.values()) visit(unit.tree);
+  for (const unit of program.index.units.values()) visit(unit, unit.tree);
   HANDED_ON.set(program, names);
   return names;
 }
 
-function obtains(node: ts.Identifier): boolean {
+function obtains(unit: Unit, node: ts.Identifier): boolean {
   const { parent } = node;
   if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
   if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
-  if (ts.isCallExpression(parent)) return parent.expression === node || (ts.isIdentifier(parent.expression) && parent.expression.text === "inject");
+  if (ts.isCallExpression(parent)) return parent.expression === node || injectedToken(parent, unit) === node;
   return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
 }

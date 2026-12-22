@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import { requestCallOf, requestFileShapeOf, summariesOf, type RequestCall, type SummaryResolver } from "./request-summaries.ts";
+import { observedOf, requestCallOf, requestFileShapeOf, summariesOf, type RequestCall, type SummaryResolver } from "./request-summaries.ts";
 import { createHttpSummaryResolver } from "./http-call-sites.adapter.ts";
 
 /** A path the fake states: its text, and the parameter index each `{}` reads (undefined when it is not a parameter). */
@@ -556,6 +556,32 @@ test("a fetch whose init states a method and a body is a request with that metho
   assert.equal(call.kind, "request");
   assert.deepEqual(call.kind === "request" ? call.method : undefined, { kind: "established", verb: "POST" });
   assert.equal(call.kind === "request" && call.body.kind === "established" ? call.body.expression.getText() : undefined, "x");
+});
+
+test("each method of the client takes its path, its body and the options that say how the response comes back at its own place", () => {
+  const read = (call: string) => {
+    const found = requestCallIn(["import { HttpRequest } from '@angular/common/http'", `function send(http, url, body, options) { return ${call} }`], call.slice(0, call.indexOf("(")));
+    assert.ok(found.kind === "undecided");
+    const { path, method, body, response } = found;
+    return [method.kind === "established" ? method.verb : "?", path?.getText(), body.kind === "established" ? body.expression.getText() : body.kind, response.kind === "options" ? observedOf(response) : response.kind];
+  };
+  const LOOKS_LIKE_OPTIONS = "{ observe: 'response' }";
+  assert.deepEqual(read(`http.get(url, { observe: 'response' })`), ["GET", "url", "none", "response"]);
+  assert.deepEqual(read(`http.post(url, body, { observe: 'response' as const })`), ["POST", "url", "body", "response"]);
+  assert.deepEqual(read(`http.put(url, body, { observe: 'body', params })`), ["PUT", "url", "body", "body"]);
+  assert.deepEqual(read(`http.patch(url, ${LOOKS_LIKE_OPTIONS})`), ["PATCH", "url", LOOKS_LIKE_OPTIONS, "body"]);
+  assert.deepEqual(read(`http.post(url, body, { observe: 'body', ...options })`), ["POST", "url", "body", undefined]);
+  assert.deepEqual(read(`http.post(url, body, { ...options, observe: 'response' })`), ["POST", "url", "body", "response"]);
+  assert.deepEqual(read(`http.post(url, body, options)`), ["POST", "url", "body", undefined]);
+  assert.deepEqual(read(`http.delete(url, { body, observe: 'response' })`), ["DELETE", "url", "body", "response"]);
+  assert.deepEqual(read(`http.delete(url, options)`), ["DELETE", "url", "unknown", undefined]);
+  assert.deepEqual(read(`http.request('POST', url, { body, observe: 'events' })`), ["POST", "url", "body", undefined]);
+  assert.deepEqual(read(`http.request('GET', url)`), ["GET", "url", "none", "body"]);
+  assert.deepEqual(read(`http.request(new HttpRequest('POST', url, body, options))`), ["POST", "url", "body", "events"]);
+  assert.deepEqual(read(`http.request(new HttpRequest('GET', url, options))`), ["GET", "url", "none", "events"]);
+  assert.deepEqual(read(`http.request(new HttpRequest('DELETE', url, body, options))`), ["DELETE", "url", "body", "events"]);
+  assert.deepEqual(read(`http.request(new HttpRequest(options.verb, url, body))`), ["?", "url", "unknown", "events"]);
+  assert.deepEqual(read(`http.request(options)`), ["?", undefined, "unknown", "events"]);
 });
 
 test("a fetch or an httpResource the file binds itself is not a request, and the global fetch and the imported httpResource are", () => {

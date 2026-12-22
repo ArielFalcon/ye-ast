@@ -23,7 +23,8 @@ const FILES: Record<string, string> = {
   "star.ts": "export * from './one';\nexport * from './two';\n",
   "ns-star.ts": "import * as N from './star';\nexport function together() { return N.same(); }\n",
   "src/main/java/q/Helper.java": "package q;\npublic class Helper {}\n",
-  "src/main/java/p/Service.java": "package p;\nimport q.*;\nclass Service {\n  void together() { new Helper(); }\n}\n",
+  "src/main/java/r/Helper.java": "package r;\npublic class Helper {}\n",
+  "src/main/java/p/Service.java": "package p;\nimport q.*; import r.*;\nclass Service {\n  void together() { new Helper(); }\n}\n",
   "factory.ts": "export function make(deps: { graph: { open(): number } }) {\n  return function together() { return deps.graph.open(); };\n}\n",
   "defaulted.ts": "import { real } from './defs';\nexport function together(value = real()) { return value; }\n",
   "ambiguous.ts": "export function handler() {\n  const handler = () => 1;\n  function together() { return handler.call(null); }\n  return together;\n}\n",
@@ -111,7 +112,7 @@ test("a namespace member two star exports could supply is a cut, never one of th
   assert.deepEqual(fact.status === "partial" ? fact.cuts.map((cut) => cut.at) : [], [["ns-star.ts::together", "ns-star.ts:2 same"]]);
 });
 
-test("a Java type only a wildcard import supplies is a cut, never the type the graph matched", async () => {
+test("a Java type two wildcard imports supply is a cut, never the type the graph matched", async () => {
   const fact = await focusOf("src/main/java/p/Service.java");
   assert.deepEqual(fact.value.focus?.[0]?.uses, []);
   assert.deepEqual(fact.status === "partial" ? fact.cuts.map((cut) => cut.at) : [], [["src/main/java/p/Service.java::p.Service.together", "src/main/java/p/Service.java:4 Helper"]]);

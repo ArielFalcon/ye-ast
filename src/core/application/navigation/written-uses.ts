@@ -8,6 +8,7 @@ import type { CodeGraphReader, GraphNodeId, GraphSymbol } from "../../ports/code
 import type { DeclaredMemberNames } from "../../ports/declared-member-names.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ImportOrigins, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
+import { edgesInto } from "./graph-edges.ts";
 
 /**
  * A place a source writes a name bound to `node`, held by `from`: the declaration the edge policy lets depend on `node`
@@ -27,7 +28,8 @@ export interface HeldUse {
  * settled: a held use, an export statement, or a binding of another declaration. A file with a use inside a declaration
  * the edge policy does not admit, or a place whose binding is unknown, is not read and keeps the index's importer fallback.
  * `unsettled`: the places a namespace that may hold a node is written where the sources do not settle which declaration
- * the place reads (`ns[key]`, `use(ns)`, `export { ns }`); no importer fallback stands for them.
+ * the place reads (`ns[key]`, `use(ns)`, `export { ns }`), and those that take the whole module by a `require`; no importer
+ * fallback stands for them.
  */
 export interface WrittenUseReading {
   read: ReadonlyMap<GraphNodeId, ReadonlySet<string>>;
@@ -103,7 +105,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
   async function filesOf(node: GraphSymbol): Promise<Map<string, { locals: ReadonlySet<string>; own: boolean }>> {
     const files = new Map<string, { locals: ReadonlySet<string>; own: boolean }>();
     if (topLevelOf(declarationsIn(node.file).filter(isSeedable)).some(({ id }) => id === node.id)) files.set(node.file, { locals: new Set([node.name]), own: true });
-    const importing = store.symbolsByIds([...new Set(store.incomingEdges([node.id], ["imports"]).map((edge) => edge.source))]);
+    const importing = store.symbolsByIds([...new Set(edgesInto(store, [node.id], ["imports"]).map((edge) => edge.source))]);
     for (const file of new Set(importing.filter(({ kind }) => kind === "file").map((symbol) => symbol.file))) {
       if (file === node.file || !readsWrittenUses(file)) continue;
       const locals = new Set([...(await importedDeclarations(file))].filter(([, declaration]) => declaration.id === node.id).map(([local]) => local));
@@ -112,13 +114,13 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
     return files;
   }
 
-  let statements: Promise<{ reexports: ReadonlyMap<string, readonly ModuleDependency[]>; imports: ReadonlyMap<string, readonly ModuleDependency[]>; unreadReaching: (module: string) => readonly string[] }> | undefined;
+  let statements: Promise<{ reexports: ReadonlyMap<string, readonly ModuleDependency[]>; imports: ReadonlyMap<string, readonly ModuleDependency[]>; required: ReadonlyMap<string, readonly ModuleDependency[]>; unreadReaching: (module: string) => readonly string[] }> | undefined;
   const statementsByTarget = (read: NonNullable<WrittenUsesDeps["modules"]>) =>
     (statements ??= read().then(({ dependencies, unread }) => {
       const into = dependencies.filter((dependency) => dependency.target.kind === "repository");
-      const byTarget = (kind: ModuleDependency["kind"]) => Map.groupBy(into.filter((dependency) => dependency.kind === kind), (dependency) => (dependency.target as { file: string }).file);
+      const byTarget = (selected: (dependency: ModuleDependency) => boolean) => Map.groupBy(into.filter(selected), (dependency) => (dependency.target as { file: string }).file);
       const links = unread.filter(({ file, reason }) => reason === "source-unreadable" && readsWrittenUses(file)).map(({ file, reaches }) => ({ file, reaches: reaches === undefined ? undefined : new Set(reaches) }));
-      return { reexports: byTarget("reexport"), imports: byTarget("import"), unreadReaching: (module: string) => links.filter(({ reaches }) => reaches === undefined || reaches.has(module)).map(({ file }) => file) };
+      return { reexports: byTarget(({ kind }) => kind === "reexport"), imports: byTarget(({ kind }) => kind === "import"), required: byTarget(({ form }) => form === "require"), unreadReaching: (module: string) => links.filter(({ reaches }) => reaches === undefined || reaches.has(module)).map(({ file }) => file) };
     }));
 
   /**
@@ -129,12 +131,13 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
    * module exports a namespace under (`export * as ns from`), whose members are not bounded. A source whose module
    * statements are not read joins the chain under any name when a string it writes leads to a module of it (ADR-0085), and
    * every name a file imports from it, or from a module the chain reaches through it, binds one the join does not settle.
+   * `required`: the places that take such a module by a `require`, under no name.
    */
-  async function namespacesOf(node: GraphSymbol): Promise<{ files: Map<string, Map<string, Names>>; throughUnread: Map<string, "namespace" | "name"> }> {
+  async function namespacesOf(node: GraphSymbol): Promise<{ files: Map<string, Map<string, Names>>; throughUnread: Map<string, "namespace" | "name">; required: readonly ModuleDependency[] }> {
     const files = new Map<string, Map<string, Names>>();
     const throughUnread = new Map<string, "namespace" | "name">();
-    if (modules === undefined || !topLevelOf(declarationsIn(node.file).filter(isSeedable)).some(({ id }) => id === node.id)) return { files, throughUnread };
-    const { reexports, imports, unreadReaching } = await statementsByTarget(modules);
+    if (modules === undefined || !topLevelOf(declarationsIn(node.file).filter(isSeedable)).some(({ id }) => id === node.id)) return { files, throughUnread, required: [] };
+    const { reexports, imports, required, unreadReaching } = await statementsByTarget(modules);
     const names = new Map<string, Names>([[node.file, await exposedNames(node.file, new Set([node.name]), true)]]);
     const exported = new Map<string, Set<string>>();
     const unsettledThrough = new Set<string>();
@@ -178,7 +181,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
         }
       }
     }
-    return { files, throughUnread };
+    return { files, throughUnread, required: [...names.keys()].flatMap((module) => required.get(module) ?? []).filter(({ file }) => file !== node.file && byPath.has(file)) };
   }
 
   /**
@@ -209,7 +212,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
    * place to the declaration around it that may: the type that declares the property.
    */
   function indexedLines(node: GraphSymbol, file: string): ReadonlySet<number> {
-    const edges = store.incomingEdges([node.id], FOLLOWED_EDGE_KINDS).filter((edge) => edge.line !== null);
+    const edges = edgesInto(store, [node.id], FOLLOWED_EDGE_KINDS).filter((edge) => edge.line !== null);
     const sources = new Map(store.symbolsByIds([...new Set(edges.map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
     return new Set(edges.flatMap((edge) => {
       const source = sources.get(edge.source);
@@ -296,6 +299,7 @@ export function createWrittenUses({ store, sources, tokensOf, syntaxOf, origins,
           read.set(node.id, (read.get(node.id) ?? new Set()).add(file));
         }
         const namespaces = await namespacesOf(node);
+        for (const { file, line, specifier } of namespaces.required) unsettled.push({ node, file, line, name: specifier });
         for (const [file, locals] of namespaces.files) {
           const source = byPath.get(file);
           if (source === undefined) continue;

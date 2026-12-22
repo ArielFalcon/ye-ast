@@ -260,6 +260,18 @@ function instanceClassOf(keyword: ts.Node): ts.ClassDeclaration | undefined {
   return owner;
 }
 
+/** Whether every class member of the name that starts on the site's line is a constructor (ECMA-262 15.7.14) or a `#name`, which no class shares with one above it. */
+export function overridesNothing(tree: ts.SourceFile | undefined, { start, name }: Pick<ImplementingSite, "start" | "name">): boolean {
+  if (tree === undefined) return false;
+  const found: ts.ClassElement[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassLike(node)) found.push(...node.members.filter((member) => lineOf(tree, member) === start && (ts.isConstructorDeclaration(member) ? name === "constructor" : member.name?.getText(tree) === name)));
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return found.length > 0 && found.every((member) => ts.isConstructorDeclaration(member) || (member.name !== undefined && ts.isPrivateIdentifier(member.name)));
+}
+
 /** The instance-side declarations of `member` a class writes, by their lines; `open` where an index signature or a computed name may declare it. */
 function declaredMember(cls: ts.ClassLikeDeclaration, member: string): { start: number; nameLine: number; abstract: boolean } | "open" | undefined {
   const source = cls.getSourceFile();

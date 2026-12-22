@@ -49,5 +49,5 @@ calls was an unknown flow. All 60 answers were `complete`, and each held at leas
 - `complete` on a contract answer means that every request that may be the operation is linked and every response was
   followed to its uses. An answer that was `complete` with doubts is now `partial` with the same findings.
 - The result shapes of `request-summaries.ts` beyond a request's own call have no reader left.
-- A renderer that does not know `uncalled` prints "no findings" for an answer whose client method nobody calls, which is
-  true and says less than the fact.
+- The MCP reply names the `uncalled` functions beside "no findings", so an answer without uses says why. A composed
+  answer (`ye_ast_compose`) has no part for them yet.

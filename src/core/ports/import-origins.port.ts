@@ -141,8 +141,9 @@ export interface ImportOrigins {
   /**
    * One entry per site, in the order received: the declarations of the supertypes' methods the method at the site
    * implements or overrides, by the signature each has as a member of the method's class. A site whose class has no
-   * supertype in the repository names none. `unknown` when a signature the sources do not settle could be the same, or
-   * the method cannot be placed.
+   * supertype in the repository names none, and neither does a member no language lets another override: a constructor, or
+   * one no type below can see or replaces only by hiding it (a Java private or static method, a `#name`). `unknown` when a
+   * signature the sources do not settle could be the same, or the method cannot be placed.
    */
   implementedDeclarations(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly ImplementedDeclarations[]>;
   /**
@@ -155,9 +156,10 @@ export interface ImportOrigins {
   outsideSupertypes?(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly OutsideSupertypes[]>;
   /**
    * One entry per site, in the order received: the number of arguments the one call of the member that starts at the site
-   * writes (ADR-0084 decision 1). `unknown` where the site cannot be placed, several calls of the member start there, the
-   * form writes no argument list (a method reference) or is neither a method call nor a construction, or the reading proves no binding. Absent
-   * where the language pack implements none, which reads as `capability-absent` for every site.
+   * writes (ADR-0084 decision 1); a constant of an enum is a call of the enum's constructor. `unknown` where the site
+   * cannot be placed, several calls of the member start there, the form writes no argument list (a method reference) or is
+   * neither a method call nor a construction, or the reading proves no binding. Absent where the language pack implements
+   * none, which reads as `capability-absent` for every site.
    */
   argumentCounts?(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ArgumentCount[]>;
   /**
@@ -184,6 +186,12 @@ export interface ImportOrigins {
    * Absent where the language pack implements none, which reads as `capability-absent` for every site.
    */
   memberUses?(sites: readonly ValueMemberSite[], places: () => Promise<MemberPlaces>, signal?: AbortSignal): Promise<readonly MemberUses[]>;
+  /**
+   * One entry per site, in the order received: how the receiver of a member call stands to a type of the repository that
+   * holds a declaration of the called name, for a call whose member `receiverMethods` does not settle. Absent where the
+   * language pack implements none, which reads as `capability-absent` for every site.
+   */
+  receiverHolders?(sites: readonly ReceiverHolderSite[], signal?: AbortSignal): Promise<readonly ReceiverHolder[]>;
   /**
    * One entry per site, in the order received: what the chaining call a construction of the class at the site makes
    * without writing it (a Java constructor that writes no `super(...)` or `this(...)`, or the one the language supplies)
@@ -328,6 +336,21 @@ export interface ReceiverFitSite extends ReceiverCallSite {
 /** `capability-absent`: the language pack of the site's file declares it cannot answer (ADR-0045 decision 12). */
 export type ReceiverFit = { kind: "disjoint" } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
+/** A member call and a type, by its file and the 1-based line its declaration starts on, that holds a declaration of the called name. */
+export interface ReceiverHolderSite extends ReceiverCallSite {
+  holder: { file: string; line: number };
+}
+
+/**
+ * `stated`: the holder is the type the receiver is stated to hold, or one above it; for a call on `this`, `super` or
+ * nothing, one of the innermost class around it that has a member of the name, or of any when none is seen to have one. A
+ * type name or a field that only a type outside the sources could change is read as the sources show it, so this relates
+ * the two and proves no binding. `excluded`: the call runs no member of the holder, which only a proven static type
+ * whose hierarchy, and that of every type below it, was read rules out. `capability-absent`: the language pack of the
+ * site's file declares it cannot answer (ADR-0045 decision 12).
+ */
+export type ReceiverHolder = { kind: "stated" } | { kind: "excluded" } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
+
 /**
  * The supertype methods a method declares it implements, sorted by place. `declarations`, possibly empty, is established
  * only from a hierarchy the reader read in full: a supertype it did not read may declare the contract, so that answers
@@ -439,8 +462,8 @@ export type RootBinding =
   | { kind: "local"; root: string; lines: readonly number[] }
   | { kind: "located"; root: string; file: string; path: string }
   | { kind: "ambient"; root: string }
-  /** The sources name more than one declaration the root could be, or only a wildcard import could supply it. */
-  | { kind: "ambiguous"; root: string }
+  /** The sources name more than one declaration the root could be: any of its name, or, where the reader tells them, those of `among`, each by its file and dotted containment path. */
+  | { kind: "ambiguous"; root: string; among?: readonly { file: string; path: string }[] }
   | { kind: "this"; member?: string }
   | { kind: "unknown" };
 

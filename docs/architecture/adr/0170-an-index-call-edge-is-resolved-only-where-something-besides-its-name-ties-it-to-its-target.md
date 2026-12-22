@@ -26,16 +26,19 @@ followed as `resolved` or `proven`, 111 were wrong, 33 of them constructions by 
 ## Decision
 
 1. **Evidence is stated, never assumed.** A kept call edge of a nominal language is `resolved` when the reading offers
-   its target, among candidates that an answer names alike, or when a type the sources state for the receiver declares
-   the target, itself or above it: the type written where a variable or a parameter is declared, the types a field's
-   declaration names, the type a static call names, the types around a call on `this`, `super` or nothing.
-   Otherwise it is a `name-match`, counted as a heuristic edge without a score (ADR-0036 decision 3).
-2. **A stated type rules a target out.** When the receiver's stated type and every type above it declare no such member,
-   the member comes from outside, so the call is no call of the target. This holds only where the file's scoping proves
-   each type name, the sources place every supertype, and the target's class is not below the stated type.
-3. **Generated code runs no written body.** A call the reading answers as generated or supplied is a call of its target
-   only where decision 1 finds the target declared by the receiver's type, as a derived query of a repository interface
-   is. A target with a body is none.
+   its target, among candidates that an answer names alike, or when the type the sources state for the receiver holds
+   the target, itself or above it. Otherwise it is a `name-match`, counted as a heuristic edge without a score (ADR-0036
+   decision 3). The language pack answers both questions (`ImportOrigins.receiverHolders`) with the typing that names a
+   call's method, never a second reading of the receiver's text: it reads as the sources show it what only a type outside
+   them could change, such as a name an unread superclass may redefine, and a field or a captured variable is the innermost
+   one around the call, anonymous and local classes included (JLS 6.4.1).
+2. **A proven type rules a target out.** The call is no call of the target when it can run no member of the type that holds
+   it: the receiver's static type is proven, and that type, every type above it and every type below it, with all theirs,
+   were read and are not that one. A class below that inherits the target's body from elsewhere, one the sources do not
+   place, or a method reference that may be the value leaves a `name-match`.
+3. **A member generated code supplies is settled where the receiver's type holds it**: the index may hold a declaration
+   for it, as for a derived query of a repository interface or an accessor of a processor. Toward any other target the
+   call is judged by decisions 1 and 2.
 4. **A receiver of an outside type is no caller.** The language binds such a call outside the repository. Where the target
    may run under that type (ADR-0079 decision 5) the call is a `name-only` cut toward it, as it already is toward each
    other declaration of the name.
@@ -57,11 +60,14 @@ followed as `resolved` or `proven`, 111 were wrong, 33 of them constructions by 
 - **A `name-only` cut instead of the edge.** Dropped for decision 1: on the five repositories 75 of the 93 edges left as a
   name match are true callers, most of them on a lambda's inferred parameter, and an answer that lists them with their
   derivation says more than a cut.
+- **Read the receiver's written type in the core, from the first name of its spelling and the index's edges.** Dropped: it
+  took `Upload` for the type of an `Upload.Listener` field and the outermost field for one an anonymous class declares, so
+  it ruled out the true target and the caller vanished from a `complete` answer.
 - **Mark every edge the reading does not prove.** Dropped: of 1,341 edges whose target the reading offers on a hierarchy
   open to outside types, one is wrong.
 
 ## Consequences
 
 - On the five Java repositories, the wrong edges among the `resolved` and `proven` go from 111 to 1. No edge the compiler
-  binds is lost; 75 right ones, 0.5 %, read `name-match`.
+  binds is lost; 65 right ones, 0.4 %, read `name-match`.
 - An `outline` of a body states as unproved a use matched by name, and one the receiver's type rules out.

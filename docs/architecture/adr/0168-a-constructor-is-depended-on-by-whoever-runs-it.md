@@ -31,13 +31,20 @@ construction sites a compiler binds were listed, and 44 of 58 answers were `comp
    written constructor accepts runs one that no source writes, or does not compile: a cut too, never silence.
 3. A constructor of a subclass that writes no chaining call runs the constructor of no arguments of its superclass (JLS
    8.8.7), as the language pack places it (`implicitChains`); where the pack settles none, a constructor that may accept
-   no arguments has a cut there. A TypeScript constructor runs its superclass's where it writes `super(...)`.
+   no arguments has a cut there. A TypeScript constructor runs its superclass's where it, or a function it holds, writes
+   `super(...)`.
 4. A class that writes no constructor passes the construction on: to the constructor of no arguments in Java (JLS 8.8.9),
    with the same arguments in TypeScript (ECMA-262 15.7.14). Whoever constructs it is a caller of the constructor that
    runs, through any number of such classes.
-5. The constants of an enum are the callers of its constructor (JLS 8.9), and lead nowhere.
+5. The constants of an enum are its constructions (JLS 8.9.1), each a caller of the constructor its number of arguments
+   selects, and lead nowhere.
 6. A construction in a file's top-level statements is the file's (ADR-0082).
-7. ADR-0017 stands for the class: entered because it declares a constructor, it still follows only its whole-type rows. A
+7. A constructor overrides no other, whatever it is named (JLS 8.8, ECMA-262 15.7.14): the bridge between a member and the
+   one of its name above or below never joins two of them, nor a Java private or static method or a `#name`. The language
+   pack answers it with the contracts a method implements (`implementedDeclarations`).
+8. An edge the index synthesizes and the policy ignores constructs nothing. Every family reads a store's edges through
+   one reader that applies the policy (`graph-edges.ts`); a test holds it.
+9. ADR-0017 stands for the class: entered because it declares a constructor, it still follows only its whole-type rows. A
    method of the class reaches no construction, unless a constructor calls it.
 
 ## Consequences

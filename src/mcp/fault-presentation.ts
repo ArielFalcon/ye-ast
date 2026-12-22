@@ -1,3 +1,4 @@
+import { ELEMENT_ENTRY_FORMS } from "../core/domain/contracts/change.ts";
 import { SUPPORTED_ENTRIES } from "../core/domain/contracts/hypothesis.ts";
 import { namesRepository } from "../core/domain/topology/repository-identity.ts";
 import { entrypointCandidateText, unknownEntryText, unknownTargetKey, type UnknownSymbolEntry } from "../core/domain/shared/unknown-target.ts";
@@ -247,7 +248,7 @@ function nextStep(fault: Exclude<RenderedFault, { kind: "composition-source-faul
       const resend = `Correct hypotheses[${fault.index}] and resend them all: nothing is answered while one is refused.`;
       switch (fault.refusal.kind) {
         case "element-is-not-a-property":
-          return `${resend} property names a property, never an element: write the array's own path (pets) or a property of its elements (pets[].name).`;
+          return `${resend} property names an element (pets[]), which takes only a change of its value in a response: ${ELEMENT_ENTRY_FORMS.join(", ")}. For another change, or for target request, write the array's own path (pets) or a property of its elements (pets[].name).`;
         case "unsupported-change":
         case "contradictory-change":
           return `${resend} change takes, for target response: ${SUPPORTED_ENTRIES.response.join(", ")}; for target request: ${SUPPORTED_ENTRIES.request.join(", ")}. An object entry has that one key; a list holds entries that do not contradict each other.`;

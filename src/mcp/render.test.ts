@@ -353,6 +353,45 @@ test("shared findings are stated once and every evidence place remains available
   assert.ok(details.includes(`src/auth/use-${LISTED_ITEMS + 29}.ts:${LISTED_ITEMS + 30}`));
 });
 
+const answersOf = (fact: Fact<ConsequencesValue>, mode: "summary" | "details") => renderContractConsequences(fact, mode).split(/^answers:$/m)[1]!.split(/^\S/m)[0]!;
+
+test("what an answer could not follow is one line per cause, with its count and every place it stopped at", () => {
+  const stop = (path: string, line: number, via?: string) => ({ repo: "web", path, line, ...(via === undefined ? {} : { via }) });
+  const lost = (...evidence: object[]) => ({ status: "unknown", reason: "unresolved", evidence });
+  const requests = lost(stop("src/a.ts", 1, "unresolved-call-site"), stop("src/b.ts", 2, "unresolved-call-site"), stop("src/why.ts", 9));
+  const fact = consequences([requests, lost(stop("src/client.ts", 3, "basis:exact"), stop("src/c.ts", 4, "unmodelled-sink:open")), lost(stop("src/client.ts", 3, "basis:exact"), stop("src/d.ts", 5, "unmodelled-sink:keep"))]);
+  for (const mode of ["summary", "details"] as const) {
+    const lines = answersOf(fact, mode).split("\n").filter((line) => line.includes("unknown (unresolved)"));
+    assert.equal(lines.length, 2, mode);
+    assert.match(lines[0]!, /2 unresolved-call-site.*src\/a\.ts:1.*src\/b\.ts:2/);
+    assert.doesNotMatch(lines[0]!, /why\.ts/);
+    assert.match(lines[1]!, /2 unmodelled-sink.*src\/c\.ts:4.*src\/d\.ts:5/);
+  }
+  const details = answersOf(fact, "details");
+  for (const part of ["src/why.ts:9", "unmodelled-sink:open", "unmodelled-sink:keep"]) assert.ok(details.includes(part), part);
+});
+
+test("a use reached in several ways is one row, and the other ways are counted", () => {
+  const review = { kind: "review", reason: "consumed" };
+  const another = useAt(1, review);
+  const way = { ...another, value: { ...another.value, chain: [{ step: "return", evidence: { repo: "web", path: "src/way.ts", line: 8 } }] } };
+  const elsewhere = { ...another, evidence: [{ repo: "web", path: "src/use-2.ts", line: 2 }] };
+  const fact = consequences([another, way, elsewhere]);
+  for (const mode of ["summary", "details"] as const) {
+    const answers = answersOf(fact, mode);
+    assert.equal(answers.split("use review").length - 1, 2, mode);
+    assert.match(answers, /\+1 other way to a use below/);
+  }
+});
+
+test("an answer names the client functions its value ends at because nobody calls them", () => {
+  const fact = consequences([]);
+  if (fact.status === "unknown") throw new Error("fixture has no value");
+  const [answer] = fact.value.answers;
+  Object.assign(answer!, { uncalled: [{ repo: "web", path: "src/pet.service.ts", line: 47 }, { repo: "web", path: "src/owner.service.ts", line: 71 }] });
+  for (const mode of ["summary", "details"] as const) assert.match(answersOf(fact, mode), /complete; no findings; no given repository calls .*src\/pet\.service\.ts:47, .*src\/owner\.service\.ts:71/);
+});
+
 test("consequences retain verdicts, places, frontiers and unknown statuses", () => {
   const verdicts = [{ kind: "incompatible", witness: "null", at: 1, failing: {}, capability: "member" }, { kind: "admits", guards: [] }, { kind: "review", reason: "consumed" }];
   const findings = [...Array.from({ length: 12 }, (_, index) => useAt(index + 1, verdicts[index % 3]!)), { status: "unknown", reason: "source-unreadable", evidence: [{ repo: "web", path: "src/broken.ts", line: 99 }] }];

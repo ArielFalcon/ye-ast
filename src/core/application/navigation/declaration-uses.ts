@@ -1,4 +1,4 @@
-import { CALL_EDGE_KINDS, EDGE_POLICY, isIgnoredEdge } from "../../domain/impact/edge-policy.ts";
+import { CALL_EDGE_KINDS, EDGE_POLICY } from "../../domain/impact/edge-policy.ts";
 import { referenceKey } from "../../domain/impact/impact-cuts.ts";
 import type { OutlinePlace, OutlineUseTarget } from "../../domain/outline/outline-fact.ts";
 import type { FoundUse, UnprovedUse } from "../../domain/outline/outline-uses.ts";
@@ -9,6 +9,7 @@ import type { DeclarationModel, ModelDeclaration } from "./declaration-model.ts"
 import { branchesOf, type DeclarationBranch } from "../../domain/shared/declaration-tree.ts";
 import { followsUnproven, settlementOf, type EdgeTargets, type FollowedEdge } from "./edge-targets.ts";
 import { ownMembersOf, type GraphNavigation } from "./graph-navigation.ts";
+import { edgesOutOf } from "./graph-edges.ts";
 
 /**
  * What one declaration's own body names, as the index records it: the edges it resolved and the references it left
@@ -45,7 +46,7 @@ export function unresolvedOncePerFile(store: CodeGraphReader): UnresolvedIn {
  */
 export function unresolvedReferencesIn(store: CodeGraphReader, files: readonly string[]): GraphUnresolvedReference[] {
   const symbols = new Map(store.symbolsInFiles(files).map((symbol) => [symbol.id, symbol]));
-  const retyped = store.outgoingEdges([...symbols.keys()]).flatMap((edge): GraphUnresolvedReference[] => {
+  const retyped = edgesOutOf(store, [...symbols.keys()]).flatMap((edge): GraphUnresolvedReference[] => {
     const { resolvedFrom, line, column } = edge;
     const source = symbols.get(edge.source);
     const isRetypedCall = resolvedFrom !== null && CALL_EDGE_KINDS.includes(resolvedFrom.kind) && !CALL_EDGE_KINDS.includes(edge.kind);
@@ -122,7 +123,7 @@ export async function usesOf(branch: DeclarationBranch<ModelDeclaration>, input:
     if (!nested.has(symbol.id)) use({ declaration: { file: symbol.file, name: symbol.name, kind: symbol.kind, line: symbol.startLine, endLine: symbol.endLine } }, relation, place);
   };
 
-  const edges = node.symbol === undefined ? [] : uses.followed(node.symbol, store.outgoingEdges([node.symbol.id], USE_EDGE_KINDS).filter((edge) => !isIgnoredEdge(edge)));
+  const edges = node.symbol === undefined ? [] : uses.followed(node.symbol, edgesOutOf(store, [node.symbol.id], USE_EDGE_KINDS));
   const verdicts = await targets.verdictsOf(edges, signal);
   const edgeSites = edges.flatMap(({ edge, target }, index): (UseSite & { index: number })[] => (edge.line === null || edge.column === null ? [] : [{ index, file: node.file, line: edge.line, column: edge.column + 1, spelled: target.name, owner }]));
   const edgeBindings = await origins.rootBindings(edgeSites, signal);

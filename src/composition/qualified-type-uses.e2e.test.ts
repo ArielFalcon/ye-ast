@@ -19,6 +19,9 @@ const FILES: Record<string, string> = Object.fromEntries([
   java("Util", ["public class Util {", "  static int twice(int x) { return x; }", "}"], "q"),
   java("Other", ["public class Other {", "  int own() { return Util.twice(1); }", "}"], "q"),
   java("Wild", ["import p.*;", "public class Wild {", "  int wild() { return Util.thrice(1); }", "}"], "r"),
+  java("Torn", ["import p.*;", "import q.*;", "public class Torn {", "  int torn() { return Util.thrice(1); }", "}"], "s"),
+  java("Util", ["public class Util {", "}"], "t"),
+  ["src/main/java/p/package-info.java", "@Marked(Kind.A)\npackage p;\n"],
 ]);
 
 let root: string;
@@ -58,18 +61,25 @@ const undecided = (fact: Awaited<ReturnType<typeof ask>>): string[] => (fact.sta
 test("whoever calls or references a static member names its type, and a homonym type's users and the type's own code do not", async () => {
   const fact = await ask("p/Util.java", "Util", 1);
 
-  assert.deepEqual(uses(fact), ["Calls.java:call proven L4", "Calls.java:reference proven L7", "Calls.java:field proven L10"]);
+  assert.deepEqual(uses(fact), ["Calls.java:call proven L4", "Calls.java:reference proven L7", "Calls.java:field proven L10", "Wild.java:wild proven L4"]);
 });
 
-test("a name only an import on demand may supply is a cut at the type, never a proven use", async () => {
-  assert.deepEqual(undecided(await ask("p/Util.java", "Util", 1)), ["Wild.java:4 Util"]);
-  assert.deepEqual(uses(await ask("q/Util.java", "Util", 1)), ["Other.java:own proven L3"]);
+test("a name two imports on demand may supply is a cut at each of the types they offer, never a proven use, and nothing at a homonym the file cannot see", async () => {
+  assert.deepEqual(undecided(await ask("p/Util.java", "Util", 1)), ["Torn.java:5 Util"]);
+  const other = await ask("q/Util.java", "Util", 1);
+  assert.deepEqual([undecided(other), uses(other)], [["Torn.java:5 Util"], ["Other.java:own proven L3"]]);
+  const unseen = await ask("t/Util.java", "Util", 1);
+  assert.deepEqual([unseen.status, uses(unseen)], ["complete", []]);
 });
 
 test("a member called on an enum's constant and one the language supplies name the enum, and a comment or a text does not", async () => {
   const fact = await ask("p/Kind.java", "Kind", 1);
 
-  assert.deepEqual([fact.status, uses(fact)], ["complete", ["Names.java:constant proven L3", "Names.java:all proven L4"]]);
+  assert.deepEqual(uses(fact), ["Names.java:constant proven L3", "Names.java:all proven L4"]);
+});
+
+test("a use the index holds no declaration around is a cut at the type, never silence", async () => {
+  assert.deepEqual(undecided(await ask("p/Kind.java", "Kind", 1)), ["package-info.java:1 Kind"]);
 });
 
 test("a caller of one member is no dependent of another: the type a member enters follows no qualified use (ADR-0017)", async () => {

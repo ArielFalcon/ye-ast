@@ -149,6 +149,7 @@ function setup(options: Options) {
       rootBindings: async (sites: readonly UseSite[]) => sites.map((site) => options.receiverRoots?.[site.spelled] ?? { kind: "unknown" }),
       declaredTypes: async (sites: readonly UseSite[]) => sites.map((site) => options.declared?.[site.spelled] ?? { kind: "unknown" }),
       dispatchTargets: async (sites: readonly DispatchSite[]) => sites.map((site) => options.dispatch?.[site.name] ?? { kind: "unknown" }),
+      implementedDeclarations: async (sites: readonly unknown[]) => sites.map(() => ({ kind: "unknown" })),
       receiverMethods: async (sites: readonly ReceiverCallSite[]) => (options.onReceivers?.(sites.map((site) => site.member)), sites.map((site) => options.receivers?.[site.member] ?? { kind: "unknown" })),
       outsideSupertypes: async (sites: readonly { file: string }[]) => sites.map(({ file }) => options.outsideSupertypes?.[file] ?? { kind: "unknown" }),
       origins: async (sites: readonly ImportOriginSite[]) => { options.onOrigins?.(); return sites.map(answer); },
