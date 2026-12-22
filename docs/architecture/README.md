@@ -177,6 +177,7 @@ marked **Proposed** awaits the owner's acceptance.
 
 | [0165](adr/0165-advice-steps-require-evidence-that-a-call-enters-a-proxy.md) | Advice steps require evidence that the actual call enters a proxy; absent proof, the result carries advice-undecided. The current reader provides cuts and reverse relations, not definite advice steps | Accepted |
 | [0166](adr/0166-a-java-override-is-proven-through-the-type-arguments-its-hierarchy-states.md) | A Java override is proven through the type arguments the `extends` and `implements` clauses state: one module substitutes them, and the call-site flow, the implemented declarations, dispatch and overload selection ask it; a raw supertype, a wildcard or an unsettled name stays undecided. Amends ADR-0134 decision 2 for class type variables | Accepted |
+| [0167](adr/0167-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) | `importers` reads the index's edges by the policy `callers` and `impact` follow, and adds the uses the sources state: an interface is no user of its implementation, a commented-out template element makes none, and a guess of the index is a namer. A Java type written without an import, a declaration taken through a barrel by a dynamic import, a triple-slash path and an augmentation are uses; a literal specifier nobody follows cuts only the file it may name. Amends RFC-0010, RFC-0020 and RFC-0044 rule Q | Accepted |
 
 ## Designs (RFC)
 

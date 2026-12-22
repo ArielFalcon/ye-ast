@@ -11,13 +11,19 @@ export interface ImportedFile {
   /** Direct static imports and indexed imports into the file or its declarations, test files included when exported. */
   importers: readonly string[];
   reexporters?: readonly string[];
+  /** Runtime imports of the file, or of a module that re-exports a declaration of it they take by name; `typeImporters`, the same for import types. */
   dynamicImporters?: readonly string[];
   typeImporters?: readonly string[];
-  /** Files with an edge of any kind but containment and a name match into the file or a symbol it declares, test files included. */
+  /**
+   * Files that use the file or a symbol it declares, test files included: by an edge the shared edge policy reads as a use,
+   * or by a relation read from the sources (ADR-0167). A name match is no use, and neither is an edge the index synthesizes
+   * for dispatch or a template.
+   */
   users: readonly string[];
   /**
    * Files holding a reference the index could not resolve that names the file or a symbol it declares, or whose only
-   * dependence on it is an edge the index matched by name alone (ADR-0036).
+   * dependence on it is an edge the index matched by name alone or guessed, a name the sources leave open, or a module
+   * that re-exports the file and is handed on whole (ADR-0036, ADR-0167).
    */
   unresolvedNamers: readonly string[];
 }
@@ -33,7 +39,7 @@ export interface ImportersValue {
 export const NOT_DECLARED_KINDS: readonly string[] = ["file", "import", "export", "route"];
 
 /** The file name without its last extension; a module is named by a path that ends with it. */
-function stemOf(file: string): string {
+export function stemOf(file: string): string {
   const name = file.slice(file.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(0, dot) : name;

@@ -53,7 +53,7 @@ import type { RelationExtractor } from "../relations/relation-extractor.ts";
 import type { CommitExport, Vcs, VcsChanges, VcsFault } from "../../ports/vcs.port.ts";
 import { ABORTED, factBaseOf, trustOf, withScratch, type CommitExtraction, type PreparedCommit } from "../snapshot/read-snapshot.ts";
 import { createHeadReader, preparedLive, withLiveCapture, type FactSpec, type HeadIndex, type HeadReaderDeps, type HeadReading, type Revisioned } from "../snapshot/head-reading.ts";
-import { readImporters, type BoundInto } from "./importers.ts";
+import { readImporters, unreadNamesOf, type BoundInto } from "./importers.ts";
 import { inboundEdgesOf } from "./inbound-origins.ts";
 import { createOwnerRelation, removedNotUses } from "./removed-uses.ts";
 import type { OriginCalls } from "../navigation/origin-calls.ts";
@@ -133,7 +133,6 @@ type Answer = Result<Fact<ImpactValue>, OfChangeFault>;
 
 export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
   const { vcs, digest } = deps;
-  const importersEngines = sortedEngines(deps.engines);
   const angularReadingEngines = sortedEngines({ ...deps.engines, ...deps.angularEngines });
   const walkBounds = (budget: ImpactBudget | undefined): Pick<DeclaredConfig, "walk"> => (budget === undefined ? {} : { walk: { ...budget } });
   /** The config a change fact records: the walk bounds, and the selection when the caller set one. */
@@ -246,7 +245,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
 
     async importers(request) {
       const files = sortedUnique(request.files);
-      const spec: FactSpec = { declaredConfig: { files }, engines: importersEngines };
+      const spec: FactSpec = { declaredConfig: { files }, engines: angularReadingEngines };
 
       return importerReader.atSources({ ...request, synthesized: true }, spec, async (head): Promise<Result<Fact<ImportersValue>, ImpactFault>> => {
         const headTree = head.tree;
@@ -277,8 +276,11 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
           const typed = await reading.typed();
           if (typed === "aborted") return ABORTED;
           const targets = reading.edgeTargets(typed.typed);
-          const read = await readImporters(reading.store, covered, references, modules, targets, targets === undefined ? undefined : boundInto(reading, targets), request.signal);
+          const relations = await reading.relations();
           if (request.signal?.aborted) return ABORTED;
+          const read = await readImporters(reading.store, covered, references, { modules, relations, targets, into: targets === undefined ? undefined : boundInto(reading, targets), signal: request.signal });
+          if (request.signal?.aborted) return ABORTED;
+          const unreadNames = relations.cuts?.some(({ reason }) => reason === "relation-unread") === true ? unreadNamesOf(read.files, headTree.sources, reading.store) : [];
           const moduleOnly = new Set(modules?.files.filter((file) => file.moduleOnly).map((file) => file.file));
           const loadPlaces = await deps.dynamicLoads.extract(headTree.sources);
           if (request.signal?.aborted) return ABORTED;
@@ -293,9 +295,11 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
             ),
             ...summary.filesNotIndexed.filter((file) => !moduleOnly.has(file)).map((file) => fileCut("no-extractor", file, "not-indexed")),
             ...read.unheld.map((file) => unheldCut(file, held)),
+            ...(relations.cuts ?? []).filter(({ kind }) => kind === "no-extractor"),
+            ...unreadRelationCuts(unreadNames, new Set(unreadNames.map(({ path }) => path)), new Map()),
             ...unplacedSupertypeCuts(reading.unplacedSupertypes(reading.store.symbolsInFiles(covered))),
             ...(modules?.unread.map(({ file }) => fileCut("no-extractor", file, "module-unread")) ?? []),
-            ...unresolvedSpecifierCuts(modules?.dependencies.filter((edge) => edge.target.kind === "unresolved") ?? []),
+            ...unresolvedSpecifierCuts([...modules?.dependencies ?? [], ...modules?.untraversed ?? []].flatMap((edge) => (edge.target?.kind === "unresolved" && edge.specifier !== undefined ? [{ ...edge, specifier: edge.specifier }] : []))),
           ];
           return { ok: true, value: impactFact(withOutputs(head.base(content, true), typed.outputs), { files: read.files }, cuts, { kind: "dependents", files }) };
         } finally {

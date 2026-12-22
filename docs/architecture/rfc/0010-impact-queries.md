@@ -324,18 +324,21 @@ interface ImportersValue { files: ImportedFile[] }
 interface ImportedFile {
   file: string;
   importers: string[];        // files with an `imports` edge into the file or a symbol it declares, tests included
-  users: string[];            // files with an edge of any kind but `contains` into them, tests included, a name match excepted
+  users: string[];            // files that use them, tests included: an edge the edge policy reads as a use, or a relation read from the sources (ADR-0167)
   places?: { readonly file: string; readonly line: number }[]; // distinct recorded relationship places, sorted by file then line; absent when none
   unresolvedNamers: string[]; // files of a runtime that may reach the file (never Java for TypeScript nor the reverse) with an unresolved reference naming the file's stem or a symbol it declares, or whose only edges into it are name matches (ADR-0036)
 }
 ```
 
-`importers` and `users` are reported information, not walk edges, so tests count and the policy table does not apply,
-except for the one judgement of what an edge reaches (`EdgeTargets`): an edge whose name is rooted outside the repository,
-or that an import moves to a declaration of another file, makes no user of the file the graph matched;
-`users` is broader than the followed edges so that it contains qayaba's `importersOf`
-(qayaba@cfc69e3b `codegraph-store-reader.mjs:144`, which reads `imports`, any-kind and unresolved-name matches the same
-way). A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
+`importers` and `users` are reported information, not walk edges, so tests count and every edge kind that writes a use
+does (an `imports` edge, a decorator), whatever the kinds of its ends. What an edge is and what it reaches is read by the
+policy of the walk ([ADR-0167](../adr/0167-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md)):
+the edges codegraph synthesizes for a template or an interface bridge and `navigates` make no user, a heuristic edge no
+proof settles is a name match, and an edge whose name is rooted outside the repository, or that an import moves to a
+declaration of another file, makes no user of the file the graph matched (`EdgeTargets`). The injections and template uses
+of rows A2 and A4 make users, at the place that writes them: a template's own file for a template use. So does every
+type name a Java source writes, with or without an import, and a name the sources leave open makes a namer of the files
+that declare one of its candidates. A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
 stem. The snapshot, `inputs.content` and `inputs.config` are `head`'s sha, the in-scope files of the revision and the
 requested targets (sorted) with the budget.
 
@@ -378,10 +381,11 @@ identities and binding chain.
 
 `impact.importers` is `complete` unless a cut applies: a requested file outside the declared scope or that the index
 holds no node of (`no-extractor`, with no entry for it), a file that loads modules by a computed name outside the tests
-(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a staged file
-the index did not hold (`no-extractor`), or an export cut. `unresolvedNamers` are reported in
-the value, not cut. Not yet read by `users`: the Angular injection and template relations of rows A2 and A4, and
-references from files outside the declared scope. An Angular impact whose relations
+(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a literal
+specifier no resolution settles that may name the file ([ADR-0167](../adr/0167-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) decision 11), a staged file
+the index did not hold (`no-extractor`), an export cut, or, while a Java source does not parse, a source that writes the
+name of a type of the asked file and is no user of it (`relation-unread`). `unresolvedNamers` are reported in
+the value, not cut. Not yet read by `users`: references from files outside the declared scope. An Angular impact whose relations
 were all read carries no cut for them. Measured on one Angular store, about 15 % of the project's method names
 collide with an unresolved reference outside test files, so `unresolved-link` cuts will be frequent; they stay, since dropping them gives false `complete` facts, and receiver scoping waits for measurements.
 
@@ -632,7 +636,7 @@ with a change query at any commit whose written files are equal and survives an 
   - **Equality** on every shape and every step, on what facts read (the edge kinds the walk follows), lets live facts
     use `sync`, and lets the owner decide whether `sha` facts may read `sync`-derived indexes. The one difference
     found, the edges synthesized from a template a `sync` took alone, is named by the adapter: the live mirror records
-    those paths until its next full build, and a query that reads synthesized edges (`importers`, whose users count
+    those paths until its next full build, and a query that reads synthesized edges (`importers`, whose namers count
     them) builds the store in full first, while every other query keeps the synced store (ADR-0015).
   - **Any difference** refuses `sync` for live facts as well: each new `stateId` rebuilds the mirror's store in
     full until the engine is fixed, and the difference is recorded. This is stricter than ADR-0015 decision 3, which

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import ts from "typescript";
 import { sourceTree } from "./source-tree.ts";
 import assert from "node:assert/strict";
-import { createModuleDependenciesReader, LOCAL_REQUIRE } from "./module-dependencies.adapter.ts";
+import { createModuleDependenciesReader } from "./module-dependencies.adapter.ts";
+import { LOCAL_REQUIRE } from "./module-loader.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { rememberingFacts } from "./remembering-facts.testing.ts";
@@ -195,11 +196,89 @@ test("a require of a relative string literal is a module dependency", async () =
   ]);
 });
 
+test("a triple-slash path and an augmentation of a module name the file they lead to, as type-only statements that bind nothing", async () => {
+  const content = '/// <reference path="lib/item.ts" />\n/// <reference types="node" />\nimport "./other";\ndeclare module "./lib/item" { interface Item { extra: string } }';
+  const ambient = 'declare module "./lib/item" { export const item: string }';
+  const read = await createModuleDependenciesReader().extract([{ path: "src/lib/item.ts", content: "export interface Item {}" }, { path: "src/other.ts", content: "export {};" }, { path: "src/use.ts", content }, { path: "src/ambient.ts", content: ambient }]);
+
+  assert.deepEqual(read.dependencies.filter(({ specifier }) => specifier !== "./other").map(({ file, line, specifier, kind, typeOnly, form, target, bindings }) => ({ file, line, specifier, kind, typeOnly, form, target, bindings })), [
+    { file: "src/use.ts", line: 1, specifier: "./lib/item.ts", kind: "import", typeOnly: true, form: undefined, target: { kind: "repository", file: "src/lib/item.ts" }, bindings: [] },
+    { file: "src/use.ts", line: 4, specifier: "./lib/item", kind: "import", typeOnly: true, form: undefined, target: { kind: "repository", file: "src/lib/item.ts" }, bindings: [] },
+  ]);
+});
+
+test("a runtime or type reference takes the files that declare what it reads of the module by name, and none is stated when it hands the module on", async () => {
+  const PAGE = "src/lazy/page.ts";
+  const OTHER = "src/lazy/other.ts";
+  const barrel = [
+    { path: PAGE, content: "export class Page {}\nexport interface Data { id: number }\nexport default class {}" },
+    { path: OTHER, content: "export const other = 1;" },
+    { path: "src/lazy/index.ts", content: 'export { Page as Renamed, default } from "./page";\nexport * from "./page";\nexport * from "./other";' },
+  ];
+  const takesOf = async (content: string) => (await createModuleDependenciesReader().extract([...barrel, { path: "src/use.ts", content }])).dependencies.find(({ file }) => file === "src/use.ts")?.takes;
+  const load = 'import("./lazy")';
+
+  for (const [content, takes] of [
+    [`${load}.then((m) => m.Page);`, [PAGE]],
+    [`${load}.catch(() => null).then(({ Renamed, other: o }) => [Renamed, o]);`, [OTHER, PAGE]],
+    [`async function f() { return (await ${load})["default"]; }`, [PAGE]],
+    [`async function f() { const { Page } = await ${load}; }`, [PAGE]],
+    [`async function f() { const lazy = (await ${load})!; const { other } = lazy; { const lazy = { Page: 1 }; lazy.Page; } }`, [OTHER]],
+    [`let data: ${load}.Data;`, [PAGE]],
+    [`${load};`, []],
+    [`${load}.then(() => done());`, []],
+    [`const page = () => ${load};`, undefined],
+    [`${load}.then(render);`, undefined],
+    [`${load}.then((m) => render(m));`, undefined],
+    [`${load}.then(({ Page, ...rest }) => rest);`, undefined],
+    [`async function f(key: string) { return (await ${load})[key]; }`, undefined],
+    [`${load}.then((m) => m.missing);`, undefined],
+    [`let lazy: typeof ${load};`, undefined],
+  ] as const) assert.deepEqual(await takesOf(content), takes, content);
+});
+
+test("a require an ambient declaration states, or one Node creates over the file itself, is the module loader", async () => {
+  const item = { path: "src/lib/item.ts", content: "export const item = 1;" };
+  const read = await createModuleDependenciesReader().extract([
+    item,
+    { path: "src/test.ts", content: "declare const require: any;\nexport const tests = require.context('./', true);" },
+    { path: "src/ambient.ts", content: "declare var require: any;\nexport const lib = require('./lib/item');" },
+    { path: "src/created.ts", content: "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nexport const lib = require('./lib/item');" },
+    { path: "src/plain.ts", content: "export const lib = require('./lib/item');" },
+  ]);
+
+  assert.deepEqual(read.dependencies.filter(({ form }) => form === "require").map(({ file, target }) => ({ file, target })), ["src/ambient.ts", "src/created.ts", "src/plain.ts"].map((file) => ({ file, target: { kind: "repository", file: item.path } })));
+  assert.deepEqual(read.untraversed, []);
+});
+
+test("a require of another source is followed unless a source replaces the loader of the repository", async () => {
+  const followed = async (content: string) => {
+    const read = await createModuleDependenciesReader().extract([{ path: "src/lib/item.ts", content: "export const item = 1;" }, { path: "src/use.ts", content: "require('./lib/item');" }, { path: "src/other.ts", content }]);
+    return read.dependencies.some(({ file, form }) => file === "src/use.ts" && form === "require");
+  };
+
+  for (const content of ["Object.assign(globalThis, { require: load });", "Object.defineProperty(globalThis, 'require', { value: load });", "require = load;", "function require(name) { return name; }"]) assert.equal(await followed(content), false, content);
+  for (const content of ["declare var require: any;", "export interface Host { require: unknown }", "export function run(require: unknown) {}", "export function run() { const require = load; }"]) assert.equal(await followed(content), true, content);
+});
+
+test("a literal reference module traversal does not follow states the one file it may name, save where the file creates its loader over another place", async () => {
+  const item = { path: "src/lib/item.ts", content: "export const item = 1;" };
+  const own = "export function run(require: (name: string) => unknown) { return [require('./lib/item'), require('./gone')]; }";
+  const elsewhere = "const require = createRequire(root);\nexport const lib = require('./lib/item');";
+  const read = await createModuleDependenciesReader().extract([item, { path: "src/own.ts", content: own }, { path: "src/elsewhere.ts", content: elsewhere }], { listing: [item.path, "src/own.ts", "src/elsewhere.ts"] });
+
+  assert.deepEqual((read.untraversed ?? []).map(({ file, specifier, stem, namesNoFile }) => ({ file, specifier, stem, namesNoFile })), [
+    { file: "src/elsewhere.ts", specifier: "./lib/item", stem: undefined, namesNoFile: undefined },
+    { file: "src/own.ts", specifier: "./lib/item", stem: "src/lib/item.ts", namesNoFile: undefined },
+    { file: "src/own.ts", specifier: "./gone", stem: "src/gone", namesNoFile: true },
+  ]);
+});
+
 test("a require the file binds, a computed require, or one the snapshot writes the loader from stays outside module traversal", async () => {
   const own = ["function require(name: string) { return name; }", "require('./lib/item');"].join("\n");
   const bound = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: own }]);
   assert.deepEqual(bound.dependencies, []);
-  assert.deepEqual(bound.untraversed, [{ file: "src/use.ts", line: 2, offset: own.indexOf("require('./lib/item')"), form: "require", endLine: 2, specifier: "./lib/item", target: { kind: "unresolved", reason: LOCAL_REQUIRE } }]);
+  assert.deepEqual(bound.untraversed, [{ file: "src/use.ts", line: 2, offset: own.indexOf("require('./lib/item')"), form: "require", endLine: 2, specifier: "./lib/item", target: { kind: "unresolved", reason: LOCAL_REQUIRE }, stem: "src/lib/item.ts" }]);
 
   const written = await createModuleDependenciesReader().extract([item, { path: "src/use.ts", content: "const lib = require('./lib/item');" }, { path: "src/global.ts", content: "globalThis.require = load;" }]);
   assert.deepEqual(written.dependencies.filter(({ file }) => file === "src/use.ts"), []);

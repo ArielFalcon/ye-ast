@@ -15,11 +15,12 @@ export type ExportLookup = (file: string, name: string) => Promise<Declaration |
 export function createExportLookup(
   parse: (file: string) => Promise<ModuleShape | undefined>,
   fileOf: (from: string, specifier: string) => Promise<string | undefined>,
+  options: Pick<LookupOptions, "anonymousDefault"> = {},
 ): ExportLookup {
   /** As a module resolves an export: a star export that is ambiguous anywhere along the chain makes the name ambiguous. */
   return async (file, name) => {
     let ambiguous = false;
-    const found = await createDeclarationLookup(parse, fileOf, { onAmbiguous: () => (ambiguous = true) })(file, name);
+    const found = await createDeclarationLookup(parse, fileOf, { ...options, onAmbiguous: () => (ambiguous = true) })(file, name);
     return ambiguous ? "ambiguous" : found;
   };
 }

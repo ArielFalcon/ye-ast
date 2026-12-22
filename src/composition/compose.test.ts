@@ -361,7 +361,7 @@ test("map of a commit that changes only a template a component names changes the
   assert.deepEqual(names(after), names(before));
 });
 
-test("an importers fact declares no template engine and a callers fact declares it, since only callers reads Angular templates", async () => {
+test("an importers fact and a callers fact declare the template engine, since both read Angular templates", async () => {
   const { impact } = composeQueries({ scratchRoot });
   const request = { repo, repoId: "shop-service", revision: "HEAD" };
 
@@ -369,7 +369,7 @@ test("an importers fact declares no template engine and a callers fact declares 
   const callers = await impact.callers({ ...request, targets: [{ file: "src/OrderController.java", start: 1, end: 1 }] });
 
   assert.ok(importers.ok && callers.ok);
-  assert.equal("@angular/compiler" in importers.value.inputs.engines, false);
+  assert.equal(importers.value.inputs.engines["@angular/compiler"], installedVersion("@angular/compiler"));
   assert.equal(callers.value.inputs.engines["@angular/compiler"], installedVersion("@angular/compiler"));
 });
 

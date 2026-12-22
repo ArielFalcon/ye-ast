@@ -201,8 +201,8 @@ export type CutReach =
   | { kind: "call-at"; place: string }
   /**
    * Edges from an importing file through these specifiers; `package` when the resolver classified one, absent when it did
-   * not; `namesNoFile` when no path of the snapshot could be its target; `stem` when the resolver read a relative specifier
-   * by its text alone, so every file it could name is the stem with an extension or under it as a directory.
+   * not; `namesNoFile` when no path of the snapshot could be its target; `stem` when the specifier's text or its mapping
+   * leads to one place, so every file it could name is the stem with an extension or under it as a directory.
    */
   | { kind: "module"; importer: string; specifiers: readonly { specifier: string; package?: boolean; namesNoFile?: true; stem?: string }[] }
   | CallSiteReach;

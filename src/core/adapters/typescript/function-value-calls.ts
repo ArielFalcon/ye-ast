@@ -329,7 +329,7 @@ function isClassPrivate(field: ts.Node): boolean {
   return hasModifier(field, ts.SyntaxKind.PrivateKeyword);
 }
 
-function isAssignment(kind: ts.SyntaxKind): boolean {
+export function isAssignment(kind: ts.SyntaxKind): boolean {
   return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
