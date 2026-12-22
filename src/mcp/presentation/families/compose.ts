@@ -88,7 +88,6 @@ class CompositionPresentation {
   private readonly readNumbers;
   private readonly originsByRepo = new Map<string, Set<string>>();
   private readonly primaryOrigins = new Map<string, string>();
-  private readonly listedFiles = new Map<SourceId, Set<string>>();
 
   constructor(private readonly result: CompositionResult) {
     this.graph = result.graph;
@@ -120,11 +119,6 @@ class CompositionPresentation {
     this.bindings = new Map(this.graph.bindings.map(item => [item.anchor, item.binding]));
     this.snapshotNumbers = new Map(this.graph.snapshots.map((item, index) => [item.id, index + 1]));
     this.readNumbers = new Map(this.graph.reads.map((item, index) => [item.id, index + 1]));
-    for (const part of this.graph.parts) if (part.kind === "outline-file" || part.kind === "unheld-file" || part.kind === "file-query") for (const support of part.supports) {
-      const files = this.listedFiles.get(support.source) ?? new Set<string>();
-      files.add(this.files.get(part.file)!.path);
-      this.listedFiles.set(support.source, files);
-    }
     const add = (repo: string, origin: string) => {
       const origins = this.originsByRepo.get(repo) ?? new Set<string>();
       origins.add(origin);
@@ -276,14 +270,9 @@ class CompositionPresentation {
     }
   }
 
-  /** Whether a range to read is exactly the declaration of each step it covers, so the subjects already place it. */
-  private isStepSpan(range: Extract<Part, { kind: "reading-range" }>): boolean {
-    const read = range.supports[0]!.read;
-    const steps = this.graph.parts.filter((part): part is Extract<Part, { kind: "trace-step" }> => part.kind === "trace-step" && range.steps.includes(part.step) && part.supports.some(support => support.read === read));
-    return steps.length > 0 && steps.every(step => {
-      const anchor = this.anchors.get(step.anchor)!;
-      return anchor.file === range.file && anchor.line === range.start && (anchor.endLine ?? anchor.line) === range.end;
-    });
+  /** What an answer file alone holds: what the walk cost, the reading plan, whose spans are the ones of the steps, a target of a trace that selected steps, and an impact with nothing to compare. */
+  private isLeftToAnswer(part: Part): boolean {
+    return part.kind === "walk-cost" || part.kind === "trace-totals" || part.kind === "reading-range" || (part.kind === "trace-root" && part.steps.length > 0) || (part.kind === "impact-context" && part.mergeBase === undefined && part.changedEntrypoints.state === "absent" && part.changedContracts.state === "absent");
   }
 
   /** What a source states of an entrypoint, after `named`: its base path, the places that say so, and its guards. */
@@ -323,13 +312,6 @@ class CompositionPresentation {
   }
 
   private supportOf(part: Part): string { return [...new Set(part.supports.map(item => this.read(item.read)))].join(", "); }
-
-  /** How many ranges to read are left out because a step's declaration already states them. */
-  private spanNote(read: ReadId): string {
-    const ranges = this.graph.parts.filter((part): part is Extract<Part, { kind: "reading-range" }> => part.kind === "reading-range" && part.supports.some(support => support.read === read));
-    const spans = ranges.filter(range => this.isStepSpan(range)).length;
-    return spans === 0 ? "" : `, ${spans === ranges.length ? "the" : `${spans} of ${ranges.length} ranges the`} spans of its steps`;
-  }
 
   /** The row of an observation; one printed under its subject does not name the subject again. */
   private partRow(part: Part, context = false, nested = false): Row {
@@ -485,7 +467,7 @@ class CompositionPresentation {
         return { key: this.key([part.kind, part.mergeBase, part.changedEntrypoints, part.changedContracts, provenance]), label: `impact ${this.read(part.owner)}: ${part.mergeBase === undefined ? "no merge base" : `diff ${this.revision(this.snapshotsById.get(this.reads.get(part.owner)!.snapshot)!.value.repo, part.mergeBase)}..V${this.snapshotNumbers.get(this.reads.get(part.owner)!.snapshot)}`}${counted("entrypoint changes", part.changedEntrypoints)}${counted("contract changes", part.changedContracts)}` };
       }
       case "walk-cost": return { key: this.key([part.kind, part.walk, part.expansionsUsed, provenance]), label: `${part.walk} walk used ${part.expansionsUsed} expansions (${this.read(part.owner)})` };
-      case "trace-totals": return { key: this.key([part.kind, part.lines, part.expanded, provenance]), label: `trace read ${part.expanded} bodies; reading plan ${part.lines} lines${this.spanNote(part.owner)} (${this.read(part.owner)})` };
+      case "trace-totals": return { key: this.key([part.kind, part.lines, part.expanded, provenance]), label: `trace read ${part.expanded} bodies; reading plan ${part.lines} lines (${this.read(part.owner)})` };
       case "consequence-use": case "consequence-producer": {
         const place = this.evidencePlace(part.place);
         const key = this.key([part.kind, place, part.hypothesis, part.path, part.verdict, provenance]);
@@ -531,27 +513,21 @@ class CompositionPresentation {
     }
   }
 
+  /** The clones of the repositories read, which only `answer.json` places: a reply prints no host path. */
+  private cloneRows(): Row[] {
+    const roots = (this.result.delivery ?? []).flatMap(({ repositoryRoots }) => repositoryRoots ?? []);
+    return [...new Map(roots.map(root => [this.key(root), root]))].map(([key, { repo }]) => ({ key, label: repo, counted: { as: "clone" } }));
+  }
+
   private sourceRows(): Row[] {
-    const roots = new Map<string, { repo: string; path: string; sources: SourceId[] }>();
     const ordered = this.graph.sources.toSorted((a, b) => a.requestIndex - b.requestIndex);
     const deliveryBySource = new Map((this.result.delivery ?? []).map(item => [item.source, item]));
-    for (const source of ordered) for (const root of deliveryBySource.get(source.id)?.repositoryRoots ?? []) {
-      const key = this.key([root.repo, root.path]);
-      const entry = roots.get(key) ?? { ...root, sources: [] };
-      entry.sources.push(source.id);
-      roots.set(key, entry);
-    }
-    const pathsByRepo = Map.groupBy([...roots.values()], root => root.repo);
-    const rootsByOwner = Map.groupBy([...roots.values()], root => root.sources[0]!);
     return ordered.map(source => {
-      const read = this.reads.get(source.rootRead)!;
       const request = this.result.requests[source.requestIndex];
       const status = source.analysis.status === "unknown" ? `unknown (${source.analysis.reason})` : source.analysis.status;
       const snapshots = source.snapshotVector.map(item => `V${this.snapshotNumbers.get(item.snapshot)}`).join(", ");
       const branch = "branch" in source ? `/${source.branch}` : "";
-      const config = read.inputs.declaredConfig;
-      const unlistedFiles = config.files?.filter(file => !this.listedFiles.get(source.id)?.has(file));
-      const selection = [config.changed === undefined ? undefined : `changed ${config.changed.join(", ")}`, config.targets === undefined ? undefined : `targets ${config.targets.join(", ")}`, config.focus === undefined ? undefined : `focus ${config.focus.join(", ")}`, unlistedFiles === undefined || unlistedFiles.length === 0 ? undefined : `files ${unlistedFiles.join(", ")}`, config.walk === undefined ? undefined : `walk ${Object.entries(config.walk).map(([name, value]) => `${name} ${value}`).join(", ")}`, config.exportBudget === undefined ? undefined : `export budget ${config.exportBudget.maxEntries} entries/${config.exportBudget.maxBytes} bytes`].filter(item => item !== undefined);
+      const { changed = [] } = this.reads.get(source.rootRead)!.inputs.declaredConfig;
       const { id: _sourceId, requestIndex: _requestIndex, ...sourceIdentity } = source;
       const key = this.key(sourceIdentity);
       const delivery = deliveryBySource.get(source.id);
@@ -560,9 +536,7 @@ class CompositionPresentation {
       for (const notice of delivery?.workspaceLive ?? []) children.push({ key: this.key([key, "workspace-live", notice]), label: notice.kind === "stale" ? `${notice.repo}: changed after state ${notice.notice.stateId}: ${notice.notice.changed.join(", ")}` : `${notice.repo}: staleness unavailable (${notice.cause.kind})` });
       for (const remote of delivery?.freshness ?? []) if (remote.freshness.status === "unverified") children.push({ key: this.key([key, "freshness", remote]), label: `${remote.repo}: unverified (${remote.freshness.reason})` });
       for (const resolution of delivery?.resolution ?? []) children.push({ key: this.key([key, "resolution", resolution]), label: `${resolution.repo}: ${resolution.step}${resolution.sha === undefined ? "" : ` ${resolution.sha}`}` });
-      const ownRoots = (rootsByOwner.get(source.id) ?? []).map(root => ({ key: this.key([key, "root", { repo: root.repo, path: root.path }]), label: `${root.repo}=${root.path}${pathsByRepo.get(root.repo)!.length === 1 ? "" : ` (${root.sources.map(id => this.source(id)).join(", ")})`}` }));
-      if (ownRoots.length > 0) children.push({ key: this.key([key, "roots"]), label: "repository roots", children: ownRoots });
-      return { key, label: `${this.source(source.id)} ${source.family}${branch}: ${status}; ${snapshots}${request?.status === "unavailable" ? `; request unavailable (${request.reason})` : ""}${selection.length === 0 ? "" : `; ${selection.join("; ")}`}`, children, childrenAreAnswer: true };
+      return { key, label: `${this.source(source.id)} ${source.family}${branch}: ${status}; ${snapshots}${request?.status === "unavailable" ? `; request unavailable (${request.reason})` : ""}${changed.length === 0 ? "" : `; only changes matching ${changed.join(", ")}`}`, children, childrenAreAnswer: true };
     });
   }
 
@@ -888,7 +862,7 @@ class CompositionPresentation {
         if (direct(item.part)) directEntities.add(entrypoint);
         continue;
       }
-      if (item.part.kind === "walk-cost" || (item.part.kind === "impact-context" && item.part.mergeBase === undefined && item.part.changedEntrypoints.state === "absent" && item.part.changedContracts.state === "absent")) continue;
+      if (this.isLeftToAnswer(item.part) && !referenced.has(item.part.id)) continue;
       if (!direct(item.part)) {
         const relation = this.partRelations.get(item.part.id);
         if (relation !== undefined && !directRelations.has(relation.id) && !restated.has(relation.id)) append(byRelation, relation.id, item.row);
@@ -896,8 +870,8 @@ class CompositionPresentation {
         continue;
       }
       if (item.part.kind === "outline-file") { outlineFiles.push(item.row); continue; }
-      if (item.part.kind === "reading-range" && this.isStepSpan(item.part)) continue;
       const subject = this.subjectOf(item.part);
+      if (subject !== undefined && item.part.kind === "seed" && item.part.basis === "requested") { directEntities.add(subject); continue; }
       if (subject !== undefined) { append(byEntity, subject, item.row); continue; }
       let entity = item.part.kind === "outline-declaration" ? undefined : this.partEntities.get(item.part.id);
       const anchor = item.part.kind === "outline-declaration" ? item.part.anchor : undefined;
@@ -963,6 +937,7 @@ class CompositionPresentation {
     const sections: Section[] = [
       { id: "graph.snapshots", title: "snapshots", role: "answer", layout: "list", rows: snapshots },
       { id: "graph.sources", title: "sources", role: "answer", layout: "list", rows: this.sourceRows() },
+      { id: "delivery[].repositoryRoots", title: "repository roots", role: "context", layout: "list", rows: this.cloneRows() },
       { id: "graph.reads", title: "reads", role: "answer", layout: "list", rows: reads },
       { id: "graph.reads", title: "context", role: "answer", layout: "list", rows: contexts },
       { id: "graph.entities", title: "subjects", role: "answer", layout: "by-file", rows: [...subjects.filter((_, index) => directEntities.has(this.graph.entities[index]!.id)), ...outlineFiles] },

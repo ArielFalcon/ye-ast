@@ -20,13 +20,12 @@ function focused(selected: boolean): CompositionResult {
   } as CompositionResult;
 }
 
-test("focused and enumerated declarations retain coordinates without fabricating a focus", () => {
+test("focused and enumerated declarations retain coordinates, and no source repeats what it was asked", () => {
   const selected = renderComposition(focused(true), "summary");
-  assert.match(selected, /S1[^\n]*focus src\/Api.ts:get/);
   assert.match(selected, /src\/Api\.ts[\s\S]*10-20 [^\n]*get/);
+  assert.doesNotMatch(selected, /Api\.ts:get/);
   const enumerated = renderComposition(focused(false), "summary");
   assert.match(enumerated, /src\/Api\.ts[\s\S]*10-20 [^\n]*get/);
-  assert.doesNotMatch(enumerated, /focus src\/Api\.ts:get/);
   const unbound = focused(true);
   unbound.graph = { ...unbound.graph, bindings: unbound.graph.bindings.map(({ anchor }) => ({ anchor, binding: { status: "unresolved", anchor, reason: "ambiguous" } })) };
   assert.match(renderComposition(unbound, "summary"), /10-20 [^\n]*get \(unbound: ambiguous\)/);

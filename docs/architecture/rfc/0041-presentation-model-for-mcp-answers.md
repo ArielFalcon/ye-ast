@@ -149,7 +149,9 @@ Rules of the model:
 3. **The model has no mode.** A mapper builds the same presentation for `summary` and `details`; the writer decides
    what each mode prints (§3.5). A mapper that branches on the mode is a defect.
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
-   row. `context`: what helps read the answer and was not asked (seeds, changed paths, outward names behind a link).
+   row. `context`: what helps read the answer and was not asked (outward names behind a link, a base path). What the
+   request said, or another section states, is not a section: a seed that is a row of the symbols, the target that
+   selected the steps of a trace, the reading plan, and a changed path that heads rows stay in `answer.json` alone.
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
 6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
    declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
@@ -200,7 +202,9 @@ larger than the separate `details` replies):
 | An entrypoint one source states | On the row of the entrypoint, with its base path, guards and evidence; several sources, one row each under it |
 | A relation or connection that rests on one source | In the rows of that source; the status counts them. An import, a use, an unresolved name and a workspace link have no other row, so they stay |
 | A dependence two sources attest | One relation with its reads, its confidence and its sites; the reach rows point at it (`via L14`) |
-| The range to read of a trace step | On the step's declaration when the range is its span; otherwise a row |
+| What each source was asked, the clone of each repository, the reading plan of a trace | In `answer.json`; a reply counts the clones. Only a selection of changed paths stays, since it bounds the answer |
+| A requested target | On its declaration, which is a subject; its row says no more |
+| An issue of the merge (an endpoint left unresolved, two snapshots) | Counted by kind |
 | The repository of a place | In the snapshots when the composition holds one repository |
 | The cost of a walk, an impact with nothing to compare | In `answer.json` (§3.11) |
 | The signature of a declaration | In `outline` and in `answer.json`; a composition names a declaration by its symbol and span |
@@ -264,8 +268,8 @@ layout prints them, so a file is listed whole before the next one starts.
 No new constant is introduced. A caller that wants less states it with `page.limit` or `answerBytes`.
 
 Settled in U3 (`entrypoints`) and U12: a row a selection or another row addresses carries `number`, its zero-based
-position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex`, the
-`cutIndex` or the seed an origin names. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
+position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex` or the
+`cutIndex`. An origin names its seed, or its file for a module, and no number. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
 qualifier on the row, an unguarded route states nothing per row, and a base path is one `context` row per distinct
 value (`routes n`, its evidence) that a route names as the child `base <row number>`. An evidence place may carry `via`
 and `confidence`, which the writer prints beside it (W4 then keeps a place equal to the row's own that adds them).
@@ -337,7 +341,7 @@ answer: answers/trace/d5a31c1a...40eb71b0/answer.json
 | `Recovery recipe and resultIdentity: ...` line | removed | It only pointed at the line above |
 | `answer files: <absolute folder> — answer.json (...): <inventory>; summary.txt, details.txt` | one closing line `answer: answers/<tool>/<key>/answer.json`, relative to the cache root the instructions name once; the absolute folder stays in `_meta["ye-ast/answer-files"]`; the inventory is what the W6 lines already name | 350 bytes become about 100; no host path in the text |
 | `no answer file written: <reason>` | unchanged (ADR-0113 decision 4) | It is a fact about this reply |
-| `repository root: <id> -> <path>` | the instructions list every declared repository with its root; `answer.json` keeps `repositoryRoots`. A reply prints a root only for a repository neither the instructions nor the request named (a persisted member) | A session constant |
+| `repository root: <id> -> <path>` | the instructions list every declared repository with its root; `answer.json` keeps `repositoryRoots`. A reply names the repositories neither the instructions nor the request placed (a persisted member) and points there: `repository roots of <ids>: answer.json repositoryRoots` | A session constant, and no reply prints a host path |
 | `declared scope: languages ...; frameworks ...` | the instructions state it for the launch repository; a reply prints it only when it differs from that | Identical in 121 of 127 replies |
 | `scope:`, `change:` | kept, shortened, only when the caller narrowed (`Presentation.narrowing`) | They bound the answer |
 | `test dependents: excluded; ...` | the descriptions of `ye_ast_callers` and `ye_ast_impact` (the instructions already say it) | A property of the tool, not of the answer |
@@ -536,7 +540,9 @@ found, on the real answers of one repository and on the fixtures:
 | The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
-| The column of an issuing call, the sum of the reading plan | The line and the ranges are printed |
+| The column of an issuing call | The line is printed |
+| How a seed was picked, the disposition of a walked path, the `modified` of a module origin | The seed is a row of the symbols and the file heads rows; any other disposition or change is a row |
+| The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
 
@@ -548,6 +554,8 @@ W6's, so it names the member of `answer.json` that holds the rows). The same tes
 | An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
+| An issue of a composition | What the merge could not join; each source keeps its own rows |
+| The clone of a repository a composition read | A host path |
 
 Why this balance and not a smaller reply: the anatomy shows the waste is in bytes that state no fact (48 % of a
 `summary` reply at the median), while the facts themselves are under-printed (49 % of identities recognisable). So the

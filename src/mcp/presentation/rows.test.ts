@@ -56,12 +56,18 @@ test("a finding and the same entrypoint reached from a change share one key, and
   const row = entrypointRow(reached);
   assert.equal(row.key, finding.key);
   assert.deepEqual(row.place, { path: "src/A.java", line: 7, endLine: 20 });
-  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "origins", value: "0" }, { name: "confidence", value: "0.5" }]);
+  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "origins", value: "#0" }, { name: "confidence", value: "0.5" }]);
   assert.notEqual(entrypointRow({ ...reached, handler: { ...handler, line: 30 } }).key, row.key);
   assert.notEqual(entrypointRow(reached, "other").key, row.key);
-  const owned = entrypointRow(reached, "other", { seeds: [{ file: "src/seed.ts", symbol: "seed", line: 4, basis: "requested" }] });
-  assert.equal(owned.place?.repo, "other");
-  assert.equal(owned.evidence?.[0]?.repo, "other");
+  assert.equal(entrypointRow(reached, "other").place?.repo, "other");
+});
+
+test("an origin names its seed, with the place where another seed has the same symbol", () => {
+  const seed = (file: string, symbol: string) => ({ file, symbol, line: 4, basis: "requested" as const });
+  const seeds = [seed("src/a.ts", "find"), seed("src/b.ts", "find"), seed("src/a.ts", "save")];
+  const row = entrypointRow({ kind: "job", name: "j", handler: { path: "src/H.java", symbol: "H.run", line: 7 }, depth: 1, confidence: 1, seeds: [1, 2] }, "other", { seeds });
+  assert.deepEqual(row.qualifiers?.find(({ name }) => name === "origins")?.value, ["find", " ", { repo: "other", path: "src/b.ts", line: 4 }, ", ", "save"]);
+  assert.equal(row.evidence, undefined);
 });
 
 test("a reached unknown entrypoint keeps each distinct observation as a child, and a UI route its declaration as a qualifier", () => {

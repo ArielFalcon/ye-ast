@@ -14,6 +14,7 @@ import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.tes
 import { assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
 import type { Place, Row } from "./model.ts";
 import { write } from "./writer.ts";
+import { plainText } from "./file-names.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const { name, fact } = fixture;
@@ -67,7 +68,8 @@ test("impact rows resolve to the same answer.json and retain declaration and ass
     });
     mapped.sections.find((section) => section.id === "value.entrypoints")!.rows.forEach((row, index) => {
       assert.equal(row.place?.endLine, fact.value.entrypoints[index]!.handler.endLine);
-      assert.deepEqual(row.evidence?.map((place) => [place.path, place.line]), fact.value.entrypoints[index]!.seeds.map((seed) => [fact.value.seeds[seed]!.file, fact.value.seeds[seed]!.line]));
+      const origins = row.qualifiers?.find(({ name }) => name === "origins")?.value;
+      assert.equal(plainText(origins ?? ""), fact.value.entrypoints[index]!.seeds.map((seed) => fact.value.seeds[seed]!.symbol).join(", "));
     });
   }
 });

@@ -39,8 +39,9 @@ every reply of a session (121 of 127 for the scope).
    `ye-ast/result`, with or without a byte bound, and remain in `answer.json`. The `result JSON:` line and the
    recovery pointer line are removed. The recovery recipe and the result identity are read from `answer.json`.
 5. The server instructions list every declared repository with its root, the declared scope of the launch repository
-   and the cache root of the answer folders. A reply prints a root only for a repository neither the instructions nor
-   the request named, and a declared scope only when it differs from the one the instructions state.
+   and the cache root of the answer folders. A reply prints no host path: it names the repositories neither the
+   instructions nor the request placed and points to `repositoryRoots` in `answer.json`. It prints a declared scope only
+   when it differs from the one the instructions state.
 6. A property of a tool (for example that `callers` and `impact` list no test dependents) is stated in the tool's
    description, not in its replies.
 7. One function builds the envelope for every family. Redaction applies as before to everything that leaves the

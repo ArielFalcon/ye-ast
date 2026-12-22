@@ -203,12 +203,22 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
 
 export interface ReachedOptions { seeds?: readonly Seed[] }
 
-function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, options: ReachedOptions): Row {
+/** What a reach starts from: each seed by its symbol, with its place where another seed has the same one. */
+function originNames(indexes: readonly number[], seeds: readonly Seed[], repo: string | undefined): Words {
+  return listed([...new Set(indexes)].map((index) => {
+    const seed = seeds[index];
+    if (seed === undefined) return `#${index}`;
+    const place: Place = { ...(repo === undefined ? {} : { repo }), path: seed.file, line: seed.line };
+    return seeds.some((other) => other !== seed && other.symbol === seed.symbol) ? words`${seed.symbol} ${place}` : seed.symbol;
+  }));
+}
+
+function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, { seeds = [] }: ReachedOptions): Row {
   const place = placeOfHandler(reached.handler);
   const name = reached.name === undefined ? reached.kind : `${reached.kind} ${reached.name}`;
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
-    ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
+    ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: originNames(reached.seeds, seeds, repo) }]),
     ...confidenceQualifiers(reached.confidence),
     ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: [placeOfHandler(reached.declaredAt)] }]),
   ];
@@ -219,7 +229,6 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
     ...namedLabel(reached.handler.symbol, reached.handler.signature, (named) => `${name} -> ${named}`),
     qualifiers,
     ...(observations.length === 0 ? {} : { children: observations, childrenAreAnswer: true }),
-    ...(options.seeds === undefined ? {} : { evidence: reached.seeds.flatMap((index) => { const seed = options.seeds![index]; return seed === undefined ? [] : [{ path: seed.file, line: seed.line, ...(seed.endLine === undefined ? {} : { endLine: seed.endLine }) }]; }) }),
   };
 }
 

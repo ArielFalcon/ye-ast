@@ -67,7 +67,7 @@ const REPLIES: readonly [string, object, { statuses: number; states: boolean }][
   ["entrypoints", { select: { kind: "entrypoint-evidence", findingIndex: 0 }, page: { limit: 1 } }, { statuses: 1, states: true }],
   ["callers", helper, { statuses: 1, states: true }],
   ["impact", { base: "HEAD~1" }, { statuses: 1, states: true }],
-  ["trace", { targets: [{ kind: "http-route", name: `GET ${ROUTE}` }] }, { statuses: 1, states: true }],
+  ["trace", { targets: [{ kind: "http-route", name: `GET ${ROUTE}` }] }, { statuses: 1, states: false }],
   ["outline", outline, { statuses: 1, states: true }],
   ["importers", { files: ["web/forged.ts"] }, { statuses: 1, states: false }],
   ["workspace", {}, { statuses: 1, states: false }],

@@ -271,8 +271,8 @@ written: <reason>`
 fields (mode, status, snapshot, recovery, an unknown reason) are in `_meta` under `ye-ast/result`, with or without a
 byte bound; `structuredContent` is not used and no `outputSchema` is published. The instructions state once what is
 constant for the session: every declared repository with its root, the answers cache directory and the declared scope;
-a reply prints a `repository root:` only for a clone neither the instructions nor the request named, and a `declared
-scope:` only when it differs. Consequently clients cannot obtain machine-readable output types from discovery or validate
+a reply prints no host path (it names the repositories neither the instructions nor the request placed, and `answer.json`
+holds their clones), and a `declared scope:` only when it differs. Consequently clients cannot obtain machine-readable output types from discovery or validate
 responses against a server-advertised schema. The server validates the complete canonical result with its per-family Zod
 schema before delivery, including selected responses. The exported full schemas remain available to local consumers.
 

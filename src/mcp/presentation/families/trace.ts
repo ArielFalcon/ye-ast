@@ -15,7 +15,6 @@ export const EFFECTS_SECTION = "value.steps[].effects";
 export const REQUESTS_SECTION = "value.steps[].unresolvedEffects";
 export const ROOTS_SECTION = "value.roots";
 export const SETTLED_SECTION = "value.settled";
-export const READING_PLAN_SECTION = "value.readingPlan.ranges";
 export const LINKS_SECTION = "value.links";
 export const UNLINKED_SECTION = "value.unlinked";
 export const CUTS_SECTION = "cuts";
@@ -118,19 +117,16 @@ function traceUnlinkedRow(site: TraceLinked<UnlinkedCallSite>): Row {
   return site.issuedAt === undefined ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "issued at", value: issuers(site.issuedAt, site.from.repo) }] };
 }
 
-function rootRows(roots: TraceValue["roots"]): Row[] {
-  return roots.map((root) => ({ key: ["roots", root.target].join("\0"), label: `${root.target} matches ${root.steps.length}${root.steps.length === 0 ? "" : `: ${root.steps.map((id) => `#${id}`).join(", ")}`}` }));
+/** The targets that reached no declaration; the steps at the root of the tree are what the others selected. */
+function unmatchedRoots(roots: TraceValue["roots"]): Row[] {
+  return roots.filter((root) => root.steps.length === 0).map((root) => ({ key: ["roots", root.target].join("\0"), label: root.target }));
 }
 
 function settledRows(settled: NonNullable<TraceValue["settled"]>): Row[] {
   return settled.map((range) => ({ key: ["settled", canonicalJson(range)].join("\0"), place: placeOf(range.file, range.start, range.end), label: range.reason, ...(range.candidates.length === 0 ? {} : { qualifiers: [{ name: "candidates", value: range.candidates.join(", ") }] }) }));
 }
 
-function readingPlanRows(ranges: TraceValue["readingPlan"]["ranges"]): Row[] {
-  return ranges.map((range) => ({ key: ["range", canonicalJson({ file: range.file, start: range.start, end: range.end })].join("\0"), place: placeOf(range.file, range.start, range.end), label: range.steps.length === 0 ? "no step" : `steps ${range.steps.join(", ")}` }));
-}
-
-/** The trace of a selection as rows: the call sequence as a tree, its effects and requests, roots, reading plan and cuts. */
+/** The trace of a selection as rows: the call sequence as a tree, its effects and requests, the targets that matched nothing and the cuts. */
 export function present(fact: Fact<TraceValue>): Presentation {
   const value = fact.status === "unknown" ? undefined : fact.value;
   const sections: Section[] = [];
@@ -139,9 +135,8 @@ export function present(fact: Fact<TraceValue>): Presentation {
       { id: STEPS_SECTION, title: "steps", role: "answer", layout: "tree", primary: true, rows: stepRows(value.steps) },
       { id: EFFECTS_SECTION, title: "effects", role: "answer", layout: "by-file", rows: effectRows(value.steps) },
       { id: REQUESTS_SECTION, title: "unresolved requests", role: "answer", layout: "by-file", rows: requestRows(value.steps) },
-      { id: ROOTS_SECTION, title: "roots", role: "context", layout: "list", rows: rootRows(value.roots) },
+      { id: ROOTS_SECTION, title: "targets that match no declaration", role: "context", layout: "list", rows: unmatchedRoots(value.roots) },
       { id: SETTLED_SECTION, title: "requested ranges", role: "context", layout: "list", rows: settledRows(value.settled ?? []) },
-      { id: READING_PLAN_SECTION, title: "reading plan", role: "context", layout: "by-file", rows: readingPlanRows(value.readingPlan.ranges) },
     );
     if (value.repositorySnapshots !== undefined) {
       sections.push(

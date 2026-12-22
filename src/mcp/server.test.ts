@@ -774,7 +774,7 @@ test("every consumer route receives findings, status, snapshot, provenance, reco
     ["ye_ast_callers", { targets: [{ file: "src/a.ts", symbol: "Partial" }], mode: "summary" }, ["partial", "depth"]],
     ["ye_ast_entrypoints", { mode: "summary", select: { kind: "entrypoint-evidence", findingIndex: 0 }, page: { limit: 1 } }, ["src/EvidenceA.java"]],
     ["ye_ast_callers", { targets: [{ file: "src/a.ts", symbol: "Gone" }], mode: "details", select: handlerOrigins, page: { limit: 1 } }, ["unresolved"]],
-    ["ye_ast_workspace", { mode: "summary" }, ["/clones/frontend"]],
+    ["ye_ast_workspace", { mode: "summary" }, ["repository roots of shop-web: answer.json repositoryRoots"]],
     ["ye_ast_callers", { targets, workspace: {}, mode: "summary" }, ["src/web-change.ts", "shop-web"]],
   ];
   try {
@@ -831,7 +831,8 @@ test("workspace repository roots accompany the answer without entering the fact"
     } else {
       assert.deepEqual(fieldsOf(structured), envelopeOf(fact, mode));
       assert.equal("repositoryRoots" in structured, false);
-      assert.match(textOf(result), /repository root: shop-web -> \/clones\/frontend/);
+      assert.match(textOf(result), /^repository roots of shop-web: answer\.json repositoryRoots$/m);
+      assert.doesNotMatch(textOf(result), /\/clones\/frontend/);
     }
     assert.equal(JSON.stringify(structured["inputs"])?.includes("/clones/frontend") ?? false, false);
     assert.equal(JSON.stringify(structured["value"])?.includes("/clones/frontend") ?? false, false);
@@ -968,7 +969,7 @@ test("an outline call with both files and focus, or with neither, is refused bef
   await session.close();
 });
 
-test("a trace forwards its targets, revision, scope and walk bounds, and answers its roots and reading plan", async () => {
+test("a trace forwards its targets, revision, scope and walk bounds, and answers its steps", async () => {
   const { session, calls } = await setup();
   const text = textOf(await session.callTool("ye_ast_trace", { targets: [{ file: "src/Order.java", symbol: "total" }, { file: "src/Order.java", start: 3, end: 9 }], revision: "topic", scope: { include: ["src/**"] }, budget: { depth: 2, expansions: 7 } }));
 
@@ -976,9 +977,8 @@ test("a trace forwards its targets, revision, scope and walk bounds, and answers
   assert.equal(calls.trace[0]?.revision, "topic");
   assert.deepEqual(calls.trace[0]?.scope, { include: ["src/**"] });
   assert.deepEqual(calls.trace[0]?.budget, { depth: 2, expansions: 7 });
-  assert.match(text, /src\/Order\.java:total matches 1: #0/);
   assert.match(text, /src\/Order\.java:20-24 #0 total \(method\)/);
-  assert.match(text, /reading plan:\n {2}Order\.java\n {4}20-24 steps 0/);
+  assert.match(text, /^steps:\n {2}src\/Order\.java:20-24 #0 total \(method\)$/m);
   await session.close();
 });
 
@@ -1468,7 +1468,7 @@ test("module dependencies have separate provenance and summary never masquerades
     const summary = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
     assert.match(summary, /module dependencies/);
     assert.match(summary, /not symbol or entrypoint impact/);
-    assert.match(summary, /\(each origins 0\):\n[\s\S]*src\/consumer-9\.ts head \(depth 10, via/);
+    assert.match(summary, /\(each origins src\/index\.ts\):\n[\s\S]*src\/consumer-9\.ts head \(depth 10, via/);
     const result = await session.callFull("ye_ast_impact", { base: "main" });
     assert.deepEqual(((resultFields(result) as { value: ImpactValue }).value).modules, value.modules);
     assert.match(textOf(result), /value\.modules/);
@@ -1485,10 +1485,10 @@ test("impact reads a change of the bound repository, head defaulting to HEAD, an
   assert.deepEqual(withoutRecovery(resultFields(result)), envelopeOf(impactFact(), "details"));
   const text = textOf(result);
   assert.match(text, /status: complete/);
-  assert.match(text, /^seeds \(1\):\n {2}OrderService\.java\n {4}0\. 31 OrderService\.find \(lines\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}OrderService\.java\n {4}31 OrderService\.find \(lines\)$/m);
   assert.match(text, /src\/OrderController\.java\n {4}17 OrderController\.one \[method\] \(depth 2, confidence 0\.75, fan-in 3, via src\/OrderService\.java:OrderService\.find at 44 \(call\)\)/);
   assert.match(text, /changed entrypoints \(1\):\n {2}OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
-  assert.match(text, /GET \/orders\/\{id\} -> OrderController\.one \(depth 2, origins 0/);
+  assert.match(text, /GET \/orders\/\{id\} -> OrderController\.one \(depth 2, origins OrderService\.find/);
   await session.close();
 });
 
@@ -1861,7 +1861,7 @@ test("impact summary bounds change origins while details and full JSON preserve 
   const fact = impactFact({ value: { ...IMPACT, seeds, symbols: [], entrypoints: [], changedEntrypoints: [] } } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   const summary = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(summary, /0\. 1 a0 \(lines\)/);
+  assert.match(summary, /1 a0 \(lines\)/);
   assert.match(summary, /\+1 more: answer\.json value\.seeds/);
   assert.doesNotMatch(summary, new RegExp(`src/feature-${LISTED_ITEMS}\\.ts`));
   const full = await session.callFull("ye_ast_impact", { base: "main" });
@@ -1870,7 +1870,7 @@ test("impact summary bounds change origins while details and full JSON preserve 
   const details = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   for (const [index, seed] of seeds.entries()) {
     assert.ok(details.includes(seed.file));
-    assert.ok(details.includes(`${index}. ${seed.line} ${seed.symbol} (${seed.basis})`));
+    assert.ok(details.includes(`${seed.line} ${seed.symbol} (${seed.basis})`));
   }
   assert.doesNotMatch(details, /\+\d+ more/);
   await session.close();
@@ -1884,32 +1884,18 @@ test("impact text names each changed contract operation with the side of the exc
   await session.close();
 });
 
-test("a summary lists requested seeds and counts change seeds beyond the context bound", async () => {
-  const seeds = [
-    { file: "src/a.ts", symbol: "asked", line: 1, basis: "requested" as const },
-    ...Array.from({ length: LISTED_ITEMS + 1 }, (_, index) => ({ file: "src/a.ts", symbol: `a${index}`, line: index + 2, basis: "lines" as const })),
-  ];
-  const fact = impactFact({ value: { ...IMPACT, seeds, symbols: [], entrypoints: [], changedEntrypoints: [] } } as Partial<Fact<ImpactValue>>);
-  const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
-  const summary = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.ok(summary.includes(`seeds (${seeds.length}):`));
-  assert.match(summary, /^ {2}src\/a\.ts\n {4}0\. 1 asked \(requested\)$/m);
-  assert.ok(summary.includes(`${LISTED_ITEMS - 1}. ${LISTED_ITEMS} a${LISTED_ITEMS - 2} (lines)`));
-  assert.match(summary, /\+2 more: answer\.json value\.seeds/);
-  await session.close();
-});
-
-test("the seeds of an impact answer are grouped under their file with indexed bases", async () => {
+test("a seed the impacted symbols state is not repeated, and one they do not keeps its row with how it was picked", async () => {
   const seeds = [
     { file: "src/a.ts", symbol: "a", line: 3, basis: "lines" as const },
     { file: "src/a.ts", symbol: "b", line: 9, basis: "top-level" as const },
-    { file: "src/b.ts", symbol: "c", line: 2, basis: "requested" as const },
   ];
-  const fact = impactFact({ value: { ...IMPACT, seeds, entrypoints: [] } } as Partial<Fact<ImpactValue>>);
+  const symbols = [{ file: "src/a.ts", symbol: "a", kind: "function", line: 3, depth: 0, confidence: 1, fanIn: 0 }];
+  const fact = impactFact({ value: { ...IMPACT, seeds, symbols, entrypoints: [] } } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
-  const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /^seeds \(3\):\n {2}src\/a\.ts\n {4}0\. 3 a \(lines\)\n {4}1\. 9 b \(top-level\)\n {2}src\/b\.ts\n {4}2\. 2 c \(requested\)$/m);
-  assert.equal(text.split("src/a.ts").length - 1, 1, "the path of a grouped file is printed once");
+  for (const mode of ["summary", "details"]) {
+    const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
+    assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}9 b \(top-level\)$/m);
+  }
   await session.close();
 });
 
@@ -1927,7 +1913,7 @@ test("a symbol prints the span it covers and the place inside itself where it de
   const fact = impactFact({ value } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}0\. 3-9 A\.seed \(requested\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}3-9 A\.seed \(requested\)$/m);
   assert.match(text, /^ {2}src\/b\.ts\n {4}40-58 B\.user \[function\] \(depth 1, via src\/a\.ts:A\.seed at 44, 51, 63 \(call\)\)$/m);
   assert.match(text, /^ {4}7 C\.one \[constant\] \(depth 2, via b\.ts:B\.user \(dispatch\)\)$/m);
   assert.match(text, /^ {4}9 D\.type \[class\] \(depth 2, via b\.ts:B\.user at 12 \(reference\)\)$/m);
@@ -1944,7 +1930,7 @@ test("a one-line declaration prints one line and a handler prints its span", asy
   const fact = impactFact({ value } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /^ {4}0\. 3 A\.seed \(requested\)$/m);
+  assert.match(text, /^ {4}3 A\.seed \(requested\)$/m);
   assert.match(text, /src\/OrderController\.java\n {4}17-31 http-route GET \/orders\/\{id\} -> OrderController\.one \(depth 1/m);
   assert.doesNotMatch(text, /3-3/);
   await session.close();
@@ -1968,7 +1954,8 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
-  assert.equal((text.match(/0\. 1 A\.seed \(requested\)/g) ?? []).length, 1);
+  assert.doesNotMatch(text, /^seeds/m);
+  assert.match(text, /origins A\.seed/);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
   await session.close();
 });
@@ -2046,8 +2033,8 @@ test("reached entrypoints print their confidence only when it is below 1", async
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: entrypoints }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1, 1 place\)/);
-  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, confidence 0\.4, 1 place\)/);
+  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1\)/);
+  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, confidence 0\.4\)/);
   await session.close();
 });
 
@@ -2928,7 +2915,7 @@ test("the sidecar is redacted with the composed redaction like every other value
     assert.deepEqual(fieldsOf(resultFields(answer)), envelopeOf(workspaceFact(), mode));
     assert.ok(textOf(answer).includes(`https://user:${REDACTED}@git.example.com/orders.git`));
     assert.ok(textOf(answer).includes(`fatal: ${REDACTED}`));
-    assert.ok(textOf(answer).includes(`/clones/${REDACTED}`));
+    assert.doesNotMatch(textOf(answer), /\/clones\//);
     assert.doesNotMatch(textOf(answer), new RegExp(SECRET));
   }
   await session.close();
@@ -3075,10 +3062,10 @@ test("impact detail retains a selected origin association while both text modes 
   const full = await session.callTool("ye_ast_impact", { base: "main", mode: "details" });
   const structured = await session.callFull("ye_ast_impact", { base: "main" });
   assert.deepEqual(withoutRecovery(resultFields(structured)), { ...fact, mode: "full", repositoryRoots: [{ repo: "shop", path: REPOSITORY.path }] });
-  assert.match(textOf(summary), /origins 2, 1/);
-  assert.match(textOf(full), /origins 2, 1[^\n]*\n {6}evidence: src\/pages\/checkout\.component\.ts:30-45, src\/services\/checkout\.service\.ts:12-20/);
-  assert.match(textOf(full), /2\. 30-45 Checkout \(resource\)/);
-  assert.match(textOf(full), /1\. 12-20 checkout \(lines\)/);
+  assert.match(textOf(summary), /origins Checkout, checkout[,)]/);
+  assert.match(textOf(full), /origins Checkout, checkout[,)]/);
+  assert.match(textOf(full), /30-45 Checkout \(resource\)/);
+  assert.match(textOf(full), /12-20 checkout \(lines\)/);
   assert.doesNotMatch(textOf(full).split("seeds (")[0]!, /src\/unrelated/);
   for (const seed of seeds) assert.ok(textOf(full).includes(seed.file));
   await session.close();
@@ -3137,16 +3124,6 @@ test("direct details for path-only importers keeps associations without invented
     assert.match(text, /src\/OrderService\.java/);
     assert.match(text, /src\/OrderController\.java/);
     assert.doesNotMatch(text, /src\/OrderController\.java:\d/);
-  } finally { await session.close(); }
-});
-
-test("impact details state the origin of a reached entrypoint by its seed number and place", async () => {
-  const small = impactFact({ value: { ...IMPACT, changedEntrypoints: [], symbols: [], seeds: [IMPACT.seeds[0]!], entrypoints: [{ ...IMPACT.entrypoints[0]!, seeds: [0] }] } } as Partial<Fact<ImpactValue>>);
-  const { session } = await setup({ ofChange: async () => ({ ok: true, value: small }) });
-  try {
-    const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-    assert.match(text, /origins 0[^\n]*\n {6}evidence: src\/OrderService\.java:31/);
-    assert.match(text, /0\. 31 OrderService\.find \(lines\)/);
   } finally { await session.close(); }
 });
 
@@ -4645,7 +4622,7 @@ test("a bounded reply retains its context lines or explicitly refuses", async ()
   try {
     const cases: [string, Record<string, unknown>, string[]][] = [
       ["ye_ast_entrypoints", { live: true }, ["stale:"]],
-      ["ye_ast_callers", { targets: [{ file: "src/OrderService.java", symbol: "OrderService.find" }], workspace: {} }, ["workspace live:", "repository root:"]],
+      ["ye_ast_callers", { targets: [{ file: "src/OrderService.java", symbol: "OrderService.find" }], workspace: {} }, ["workspace live:", "repository roots of shop-web:"]],
     ];
     for (const [tool, args, context] of cases) {
       const details = await session.callTool(tool, { ...args, mode: "details", answerBytes: 100000 });
@@ -4962,7 +4939,7 @@ test("a reply opens with its status and snapshot, closes with a relative pointer
         assert.match(lines[0]!, /^status: /);
         assert.equal(lines.filter((line) => line.startsWith("snapshot: ")).length, 1);
         assert.equal(lines.at(-1), "answer: answers/callers/k1/answer.json");
-        assert.doesNotMatch(text, /\/home\/dev|result JSON|Result JSON|answer files:|Recovery recipe|repository root:|structuredContent/);
+        assert.doesNotMatch(text, /\/home\/dev|result JSON|Result JSON|answer files:|Recovery recipe|repository roots? |structuredContent/);
         assert.equal(result.structuredContent, undefined);
         assert.equal(result._meta?.[ANSWER_FILES_META], "/home/dev/.cache/ye-ast/answers/callers/k1");
         const fields = result._meta?.[RESULT_META] as Record<string, unknown>;
@@ -4985,12 +4962,12 @@ test("the declared scope is stated once in the instructions and printed by a rep
   } finally { await same.session.close(); await other.session.close(); }
 });
 
-test("a repository root is printed only for a clone neither the instructions nor the request named", async () => {
+test("a clone neither the instructions nor the request named is pointed to in answer.json, never by its host path", async () => {
   const roots = [{ repo: "shop", path: REPOSITORY.path }, { repo: "shop-web", path: "/clones/frontend" }, { repo: "persisted", path: "/clones/persisted" }];
   const { session } = await setup({ outwardNames: async () => ({ ok: true, value: { fact: workspaceFact(), repositoryRoots: roots } }) }, undefined, undefined, REPOSITORY, fakeRedaction, undefined, undefined);
   try {
     const text = textOf(await session.callTool("ye_ast_workspace", { repos: [{ path: "/clones/frontend", id: "shop-web" }] }));
-    assert.equal(text.split("\n").filter((line) => line.startsWith("repository root: ")).join("|"), "repository root: persisted -> /clones/persisted");
+    assert.deepEqual(text.split("\n").filter((line) => /root|clones/.test(line)), ["repository roots of persisted: answer.json repositoryRoots"]);
   } finally { await session.close(); }
 });
 

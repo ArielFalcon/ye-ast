@@ -242,14 +242,10 @@ test("every observation, relation and connection has its row in details or is co
     const { text, printed } = write(present(fact), "details");
     const keys = new Set(printed.map(({ key }) => key));
     const { graph } = fact;
-    const spans = new Set(graph.parts.flatMap(part => { const anchor = part.kind === "trace-step" ? graph.anchors.find(({ id }) => id === part.anchor)! : undefined; return anchor === undefined ? [] : [`${anchor.file}:${anchor.line}-${anchor.endLine ?? anchor.line}`]; }));
     for (const { id, ...part } of graph.parts) {
-      if (part.kind === "walk-cost" || part.kind === "file-dependency" || part.kind === "entrypoint" || (part.kind === "outline-declaration" && part.uses === undefined)) continue;
+      if (["walk-cost", "trace-totals", "reading-range", "trace-root", "file-dependency"].includes(part.kind) || part.kind === "entrypoint" || (part.kind === "outline-declaration" && part.uses === undefined)) continue;
       if (part.kind === "impact-context" && part.mergeBase === undefined) continue;
-      if (part.kind === "reading-range" && spans.has(`${part.file}:${part.start}-${part.end}`)) {
-        assert.ok(!keys.has(canonicalJson(part)) && /reading plan \d+ lines, (?:the|\d+ of \d+ ranges the) spans of its steps/.test(text), `${name}: the span of a step says its range`);
-        continue;
-      }
+      if (part.kind === "seed" && part.basis === "requested") continue;
       assert.ok(keys.has(canonicalJson(part)), `${name}: ${part.kind} ${id} has no row`);
     }
     const counted = (kind: string) => Number(new RegExp(`^of one source, stated in its rows: .*?(\\d+) ${kind}`, "m").exec(text)?.[1] ?? 0);

@@ -115,9 +115,9 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
-test("rows state their origins by number and the full guide joins them to the recorded lists", () => {
+test("rows name the seeds they start from and the full guide joins them to the recorded lists", () => {
   const value: ImpactValue = { ...impact, symbols: [{ file: "caller.ts", symbol: "use", kind: "function", line: 12, depth: 1, confidence: 1, fanIn: 0, via: { file: "first.ts", symbol: "first", lines: [15], basis: "reference" } }] };
-  for (const detail of ["summary", "details"] as const) assert.match(renderImpact({ ...fact, value }, detail), /origins 0, 1/);
+  for (const detail of ["summary", "details"] as const) assert.match(renderImpact({ ...fact, value }, detail), /origins first, second/);
   const guide = renderImpact({ ...fact, value }, "full").split("Investigation guide:")[1] ?? "";
   assert.ok(guide.includes("value.entrypoints"));
   assert.ok(guide.includes("handler.path") && guide.includes("handler.symbol") && guide.includes("handler.line"));
@@ -252,7 +252,7 @@ test("the full workspace guide names the recorded owner only where another repos
 test("a reached UI route names the place its route entry is declared at", () => {
   const value: ImpactValue = { ...impact, entrypoints: [{ kind: "ui-route", name: "/orders", handler: { path: "src/orders.page.ts", symbol: "OrdersPage", line: 5 }, depth: 1, confidence: 1, seeds: [0], declaredAt: { path: "src/routes.ts", line: 12 } }] };
   const output = renderImpact({ ...fact, value }, "details");
-  assert.match(output, /ui-route \/orders -> OrdersPage \(depth 1, origins 0, at src\/routes\.ts:12\)/);
+  assert.match(output, /ui-route \/orders -> OrdersPage \(depth 1, origins first, at src\/routes\.ts:12\)/);
 });
 
 test("a reached HTTP route names no declaration place", () => {

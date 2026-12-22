@@ -40,12 +40,11 @@ export function requestedRepositories(query: SemanticQuery): readonly { id: stri
 }
 
 /**
- * The root lines a reply states: one per repository neither the server instructions (every declared repository with its
- * root) nor the request named, such as a persisted workspace member.
+ * The line that names the repositories neither the server instructions (every declared repository with its root) nor the
+ * request placed, such as a persisted workspace member: `answer.json` holds their clones, since a reply prints no host path.
  */
 export function unnamedRootLines(roots: readonly RepositoryRoot[] | undefined, declared: readonly RepositoryBinding[], query: SemanticQuery): string[] {
   const requested = requestedRepositories(query);
-  return (roots ?? [])
-    .filter(({ repo, path }) => !declared.some((binding) => binding.repoId === repo && binding.path === path) && !requested.some((named) => named.id === repo || named.path === path))
-    .map(({ repo, path }) => `repository root: ${repo} -> ${path}`);
+  const unnamed = (roots ?? []).filter(({ repo, path }) => !declared.some((binding) => binding.repoId === repo && binding.path === path) && !requested.some((named) => named.id === repo || named.path === path));
+  return unnamed.length === 0 ? [] : [`repository roots of ${unnamed.map(({ repo }) => repo).join(", ")}: answer.json repositoryRoots`];
 }

@@ -266,7 +266,7 @@ for (const id of ["handler-outline", "change-duplicate-dependence", "seven-famil
       assert.match(definition(text, entrypoint!)[0]!, new RegExp(`; handler ${handler}\\b`));
     }
     for (const connection of graph.connections.filter(({ supports }) => new Set(supports.map(({ source }) => source)).size > 1)) assert.match(text, new RegExp(`C${graph.connections.indexOf(connection) + 1}\\b`), connection.rule);
-    for (const root of (result.delivery ?? []).flatMap((delivery) => delivery.repositoryRoots ?? [])) assert.ok(text.includes(`${root.repo}=${root.path}`));
+    for (const root of (result.delivery ?? []).flatMap((delivery) => delivery.repositoryRoots ?? [])) assert.equal(text.includes(root.path), false, "no host path");
     for (const source of graph.sources) {
       const status = source.analysis.status === "unknown" ? `unknown (${source.analysis.reason})` : source.analysis.status;
       assert.match(text, new RegExp(`S${source.requestIndex + 1} ${source.family}[^\\n]*: ${status.replace(/[()]/g, "\\$&")}`));
@@ -542,15 +542,6 @@ test("details states a trace step's effects with their targets and lines", () =>
   assert.match(text, /trace #1/);
   assert.match(text, /34 http GET \/stock\/\{\}/);
   assert.match(text, /36 message kafka orders\.found/);
-});
-
-test("a range to read that is not the span of its step has its own row", () => {
-  const range = (start: number, end: number) => ({ file: "src/api.ts", start, end, steps: [0] });
-  const text = (ranges: ReturnType<typeof range>[]) => renderComposition(resultOf([sourceFixture("trace", { value: { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, endLine: 12 }], readingPlan: { ranges, lines: 9 }, cost: { expanded: 1 } } })]), "details");
-  assert.match(text([range(4, 12)]), /4-12 reading range for #0/);
-  assert.match(text([range(4, 12)]), /reading plan 9 lines \(/);
-  assert.match(text([range(10, 12), range(10, 20)]), /reading plan 9 lines, 1 of 2 ranges the spans of its steps \(/);
-  assert.match(text([range(10, 12)]), /reading plan 9 lines, the spans of its steps \(/);
 });
 
 test("a trace with only unplaced requests states destinations without an empty effects section", () => {

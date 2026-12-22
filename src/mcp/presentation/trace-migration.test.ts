@@ -7,7 +7,7 @@ import { isRecord, projectFull, type Json } from "../full-projection.ts";
 import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import type { Row } from "./model.ts";
 import { write } from "./writer.ts";
-import { CUTS_SECTION, EFFECTS_SECTION, LINKS_SECTION, READING_PLAN_SECTION, REQUESTS_SECTION, ROOTS_SECTION, SETTLED_SECTION, STEPS_SECTION, UNLINKED_SECTION, present } from "./families/trace.ts";
+import { CUTS_SECTION, EFFECTS_SECTION, LINKS_SECTION, REQUESTS_SECTION, ROOTS_SECTION, SETTLED_SECTION, STEPS_SECTION, UNLINKED_SECTION, present } from "./families/trace.ts";
 import { ENTRYPOINT_ROOT_FIXTURE, TRACE_FIXTURES } from "./families/trace.fixtures.testing.ts";
 import { TRACE_LEGACY } from "./families/trace.legacy.testing.ts";
 
@@ -36,7 +36,6 @@ function resolver(fact: unknown): (section: string, key: string) => boolean {
     }
   }
   const roots = new Set(records(value["roots"]).map((root) => ["roots", String(root["target"])].join("\0")));
-  const ranges = new Set(records(isRecord(value["readingPlan"]) ? value["readingPlan"]["ranges"] : []).map((range) => ["range", canonicalJson({ file: range["file"], start: range["start"], end: range["end"] })].join("\0")));
   const settled = new Set(records(value["settled"]).map((item) => ["settled", canonicalJson(item)].join("\0")));
   const links = new Set(records(value["links"]).flatMap((link) => { const key = linkIdentity(link as never); return [key, [key, "handler"].join("\0")]; }));
   const unlinked = new Set(records(value["unlinked"]).map((site) => canonicalJson([site["from"], site["transport"], site["method"], site["name"], site["outcome"]])));
@@ -44,7 +43,7 @@ function resolver(fact: unknown): (section: string, key: string) => boolean {
     const key = ["cut", cut["kind"], cut["reason"], cut["subReason"] ?? "", String(cut["limit"] ?? ""), (cut["at"] as string[]).join("\u0001")].join("\0");
     return [key, ...[...(cut["at"] as string[]), ...((cut["cause"] as string[] | undefined) ?? [])].map((place) => [key, place].join("\0"))];
   }));
-  return (section, key) => section === STEPS_SECTION ? treeKeys.has(key) : section === EFFECTS_SECTION ? effectKeys.has(key) || (key === "no-effects" && steps.every((step) => records(step["effects"]).length === 0 && records(step["unresolvedEffects"]).length === 0)) : section === REQUESTS_SECTION ? requestKeys.has(key) : section === ROOTS_SECTION ? roots.has(key) : section === READING_PLAN_SECTION ? ranges.has(key) : section === SETTLED_SECTION ? settled.has(key) : section === LINKS_SECTION ? links.has(key) : section === UNLINKED_SECTION ? unlinked.has(key) : section === CUTS_SECTION ? cuts.has(key) : false;
+  return (section, key) => section === STEPS_SECTION ? treeKeys.has(key) : section === EFFECTS_SECTION ? effectKeys.has(key) || (key === "no-effects" && steps.every((step) => records(step["effects"]).length === 0 && records(step["unresolvedEffects"]).length === 0)) : section === REQUESTS_SECTION ? requestKeys.has(key) : section === ROOTS_SECTION ? roots.has(key) : section === SETTLED_SECTION ? settled.has(key) : section === LINKS_SECTION ? links.has(key) : section === UNLINKED_SECTION ? unlinked.has(key) : section === CUTS_SECTION ? cuts.has(key) : false;
 }
 
 for (const { name, fact } of TRACE_FIXTURES) {
@@ -52,10 +51,11 @@ for (const { name, fact } of TRACE_FIXTURES) {
   const presentation = present(fact);
   const texts = { summary: normalize(write(presentation, "summary").text), details: normalize(write(presentation, "details").text) };
   /** The cut places and anchors a legacy summary stated: the completeness section counts its rows and leaves places to details. */
+  const ranges = fact.status === "unknown" ? [] : fact.value.readingPlan.ranges.map(({ file, start, end }) => `place ${file}:${start}${end === start ? "" : `-${end}`}`);
   const movedToDetails = new Set(legacy.summary.filter((token) => token.startsWith("cut ") || token.startsWith("anchor ")));
 
   test(`trace migration (${name}): no fact the legacy text stated is lost, in either mode`, () => {
-    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails });
+    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode].filter((token) => !ranges.includes(token)), texts, { movedToDetails });
   });
 
   test(`trace migration (${name}): every row is an entry of answer.json`, () => {
@@ -91,19 +91,15 @@ test("no two rows of a section share a key, children included", () => {
   }
 });
 
-test("a trace summary states every step and root, so the call sequence is the answer", () => {
+test("a trace summary states every step, so the call sequence is the answer, and names a target only when it reached no declaration", () => {
   for (const { name, fact } of TRACE_FIXTURES) {
     if (fact.status === "unknown") continue;
     const text = write(present(fact), "summary").text;
     for (const step of fact.value.steps) assert.match(text, new RegExp(`#${step.id} `), `${name}: step ${step.id}`);
-    for (const root of fact.value.roots) assert.ok(text.includes(`${root.target} matches`), `${name}: root ${root.target}`);
+    assert.doesNotMatch(text, /targets that match no declaration/, name);
+    const unmatched = { ...fact, value: { ...fact.value, roots: [...fact.value.roots, { target: "ui-route /gone", steps: [] }] } };
+    assert.match(write(present(unmatched), "summary").text, /^targets that match no declaration:\n {2}ui-route \/gone$/m, name);
   }
-});
-
-test("an entrypoint root states the target and the steps it selected", () => {
-  const text = write(present(ENTRYPOINT_ROOT_FIXTURE), "summary").text;
-  assert.ok(text.includes("http-route GET /orders matches 1: #0"), text);
-  assert.equal(text.includes("src/order.ts:1-30 matches"), false, "the declaration target is not printed again");
 });
 
 test("a cut whose cause is a function value awaiting a declared JDK carries the step that lifts it, in both modes", () => {

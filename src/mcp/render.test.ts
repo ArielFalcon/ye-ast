@@ -172,18 +172,16 @@ function traceFact(cuts: readonly unknown[] = []): Fact<TraceValue> {
   return { ...base, status: cuts.length === 0 ? "complete" : "partial", cuts: reasoned, value } as unknown as Fact<TraceValue>;
 }
 
-test("a trace summary states the root, its class step and every reading range at its place", () => {
+test("a trace opens with the step its target selected, and leaves the target and the reading plan to answer.json", () => {
   const fact = traceFact();
   const text = renderTrace(fact);
-  assert.ok(text.includes("  src/order.ts:1-30 matches 1: #0"), text);
   assert.ok(text.includes("  src/order.ts:1-30 #0 Order (class)"), text);
-  assert.ok(text.includes("reading plan:\n  src/order.ts\n    1-30 steps 0, 1, 3\n    40 steps 1\n  src/tax.ts\n    4-9 steps 2"), text);
+  assert.doesNotMatch(text, /reading plan|roots|matches/);
 });
 
-test("a trace in details keeps every reading range and every place of a cut, without an omission line", () => {
+test("a trace in details keeps every place of a cut, without an omission line", () => {
   const fact = traceFact([{ kind: "unresolved-link", at: ["src/order.ts:15 this.handler.handle", "src/a.ts:handle"] }]);
   const text = renderTrace(fact, "details");
-  assert.ok(text.includes("    1-30 steps 0, 1, 3\n    40 steps 1"), text);
   assert.ok(text.includes("cuts:\n  unresolved-link callee-unknown\n    src/order.ts:15 this.handler.handle\n    src/a.ts:handle"), text);
   assert.equal(text.includes("places omitted"), false);
 });

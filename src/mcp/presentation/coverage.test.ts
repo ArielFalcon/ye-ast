@@ -26,22 +26,37 @@ const PROVENANCE = /(?:^|\.)(?:schema|producer|inputs|snapshot|repositorySnapsho
 
 /** The leaves `details` states in another form, by family. */
 const STATED_AS: Readonly<Record<string, RegExp>> = {
-  impact: /changedPaths\[\]\.deleted$|via\.typeOnly$|settled\[\]\.basis$|link\.to\.kind$/,
+  impact: /changedPaths\[\]\.deleted$|\.(?:seeds|origins)\[\]$|via\.typeOnly$|settled\[\]\.basis$|link\.to\.kind$/,
   entrypoints: /access\.rules\[\]\.annotation$|evidence\.sameAs$|guards\[\]\.external$/,
   outline: /typeOnly$|imports\[\]\.(?:kind|specifier)$|target\.kind$/,
-  trace: /deferred$|steps\[\]\.(?:via|kind)$|external\[\]\.kind$|role$|links\[\]\.(?:id|to\.kind)$|settled\[\]\.basis$|readingPlan\.lines$/,
+  trace: /deferred$|steps\[\]\.(?:via|kind)$|external\[\]\.kind$|role$|links\[\]\.(?:id|to\.kind)$|settled\[\]\.basis$/,
   workspace: /links\[\]\.(?:id|to\.kind)$/,
   decisions: /decisions\[\]\.(?:id|required|allowsFreeText)$|recommended$/,
   consequences: /guards\[\]\.(?:holds|covers|test)|verdict\.(?:at|failing)|operation\.steps\[\]\.(?:kind|optional)$|operation\.end\.kind$|conditions\[\]\.holds$|link\.id$/,
 };
 
-/** The leaves only `answer.json` holds, by family; RFC-0041 §3.11 says why each. */
-const LEFT_OUT: Readonly<Record<string, RegExp>> = {
-  impact: /testDependents$|expansionsUsed$|via\.(?:derivation|specifier)$/,
-  entrypoints: /access\.(?:read|unread)\[\]$/,
-  outline: /declaration\.(?:endLine|kind)$/,
-  trace: /cost\.expanded$|issuedAt\[\]\.column$/,
-  consequences: /oldContract$|verdict\.capability$|differences\[\]\.delta$/,
+/** The leaves only `answer.json` holds, by family, and why (RFC-0041 §3.11). */
+const LEFT_OUT: Readonly<Record<string, readonly (readonly [RegExp, string])[]>> = {
+  impact: [
+    [/testDependents$/, "a property of the tool, in its description"],
+    [/expansionsUsed$/, "what the walk cost"],
+    [/via\.(?:derivation|specifier)$/, "the row marks the derivations that lower its value, and names the target the specifier resolves to"],
+    [/seeds\[\]\.basis$/, "how the request or the diff picked the declaration; a seed is a row of the symbols"],
+    [/(?:changedPaths|origins)\[\]\.(?:disposition|change)$/, "a walked or modified file heads the rows of what it reaches"],
+  ],
+  entrypoints: [[/access\.(?:read|unread)\[\]$/, "which access sources the engine reads is a property of the tool"]],
+  outline: [[/declaration\.(?:endLine|kind)$/, "the place of an imported declaration opens it"]],
+  trace: [
+    [/cost\.expanded$/, "what the walk cost"],
+    [/issuedAt\[\]\.column$/, "the line is printed"],
+    [/roots\[\]\.(?:target|steps\[\])$/, "the request named the targets, and the steps at the root of the tree are what they selected"],
+    [/readingPlan\./, "its ranges are the spans of the steps, merged by file"],
+  ],
+  consequences: [
+    [/oldContract$/, "the hypothesis on the row states it"],
+    [/verdict\.capability$/, "the operation on the row states it"],
+    [/differences\[\]\.delta$/, "the rule on the row states it"],
+  ],
 };
 
 /**
@@ -90,7 +105,8 @@ test("details states every value of answer.json, counts the row that holds it, o
   for (const [family, facts] of FACTS) for (const { fact, presentation } of facts) {
     const words = new Set([...wordsOf(write(presentation, "details").text), ...countedWords(presentation)]);
     const silent = leaves(fact).filter(([path, value]) => {
-      if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.test(path) === true) return false;
+      if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.some(([left]) => left.test(path)) === true) return false;
+      if (/fanIn$/.test(path) && value === 0) return false;
       return typeof value === "boolean" || wordsOf(String(value)).some((word) => word !== "" && !words.has(word));
     });
     assert.deepEqual([...new Set(silent.map(([path, value]) => `${path} = ${value}`))], [], family);
