@@ -50,7 +50,7 @@ const method = (source: SourceFile, line: number): ReceiverMethod => ({ kind: "m
 const place = (source: SourceFile, line: number) => ({ file: source.path, start: line, nameLine: line });
 
 const KOTLIN = (sources: readonly SourceFile[]) => [...sources.map(({ path }) => path), "src/main/kotlin/Twin.kt"];
-const unreadKotlin = { kind: "unproven", repositoryWide: true, causes: [{ kind: "unread-source", path: "src/main/kotlin/Twin.kt", line: 1, reach: "repository" }] };
+const unreadKotlin = { kind: "unproven", repositoryWide: true, causes: [{ kind: "unread-source", path: "src/main/kotlin/Twin.kt", line: 1 }] };
 
 test("a lambda parameter without a type is typed by the functional interface of the library method it is passed to", async () => {
   const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
@@ -258,10 +258,10 @@ test("an annotation by which a processor adds overloads or rewrites calls proves
   const proxy = java("Proxies.java", ["package app;", "", "import java.lang.reflect.Proxy;", "", "class Proxies {", "  Object make() { return Proxy.newProxyInstance(null, null, null); }", "}"]);
   const sources = [STORE, JDBC, use("store.save(\"x\")")];
 
-  assert.deepEqual(await methodAt([...sources, delegating]), { kind: "unproven", repositoryWide: true, causes: [{ kind: "call-rewriting", path: delegating.path, line: 4, reach: "repository" }] });
-  assert.deepEqual(await methodAt([...sources, broken]), { kind: "unproven", repositoryWide: true, causes: [{ kind: "unparsed-source", path: broken.path, line: withJavaSources(await createJavaParser(), (parse) => parse([broken]).unparsed[0]!.line), reach: "repository" }] });
+  assert.deepEqual(await methodAt([...sources, delegating]), { kind: "unproven", repositoryWide: true, causes: [{ kind: "call-rewriting", path: delegating.path, line: 4 }] });
+  assert.deepEqual(await methodAt([...sources, broken]), { kind: "unproven", repositoryWide: true, causes: [{ kind: "unparsed-source", path: broken.path, line: withJavaSources(await createJavaParser(), (parse) => parse([broken]).unparsed[0]!.line) }] });
   assert.deepEqual(await methodAt(sources, "save", KOTLIN(sources)), unreadKotlin);
-  assert.deepEqual(await methodAt([...sources, proxy]), { kind: "unproven", repositoryWide: true, causes: [3, 6].map((line) => ({ kind: "dynamic-implementation", path: proxy.path, line, reach: "repository" })) });
+  assert.deepEqual(await methodAt([...sources, proxy]), { kind: "unproven", repositoryWide: true, causes: [3, 6].map((line) => ({ kind: "dynamic-implementation", path: proxy.path, line })) });
 });
 
 test("unread sources withhold declared receiver proof, a bare call without a declared type and a call on super included", async () => {

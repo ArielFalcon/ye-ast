@@ -202,7 +202,7 @@ function bindingReach(files: readonly JavaFile[], project: JavaProject, unparsed
 
 /** What a source writes that leaves every binding unproven: a JDK API that implements an interface at run time, whose value may stand for any declared type, and an annotation that rewrites calls. */
 function* unprovenIn(file: JavaFile, project: JavaProject): Generator<UnprovenCause> {
-  const causeAt = (kind: "dynamic-implementation" | "call-rewriting", node: Node): UnprovenCause => ({ kind, path: file.path, line: node.startPosition.row + 1, reach: "repository" });
+  const causeAt = (kind: "dynamic-implementation" | "call-rewriting", node: Node): UnprovenCause => ({ kind, path: file.path, line: node.startPosition.row + 1 });
   const pending = [file.root];
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (namesDynamicImplementation(node, file, project)) yield causeAt("dynamic-implementation", node);

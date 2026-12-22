@@ -52,8 +52,8 @@ Options weighed:
 
 1. **Every unproven answer caused by a source or construct names the cause.** The answer states, per cause, its kind
    (`unparsed-source`, `unread-source`, `unreadable-declaration`, `dynamic-implementation`, `call-rewriting`), its place
-   (path and line) and its reach. The repository-wide flag is true if and only if some cause has reach `repository`,
-   the one reach the port holds while decision 6 builds no narrower rule.
+   (path and line) and, once decision 6 builds a narrower rule, its reach. Until then every cause the port holds reaches
+   the repository, and the repository-wide flag is true if and only if the answer names one.
 2. **A call-reach cause leaves unproven only the calls it can reach.** A dynamic implementation reaches only a call
    whose receiver's static type is not a placed repository class (a class cannot be the type of a runtime-made
    interface instance). `@Delegate` reaches a call on the carrier, on a type below it, or on a type whose hierarchy has

@@ -887,7 +887,7 @@ test("a repository-wide receiver cause makes callers partial while retaining the
   const caller = "src/Caller.java";
   const nodes = [fakeNode("save", "method", target, 1, 3), fakeNode("run", "method", caller, 1, 3)];
   const edges: FakeEdge[] = [{ from: "run", to: "save", kind: "calls", line: 2, column: 4 }];
-  const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3, reach: "repository" as const };
+  const cause = { kind: "unparsed-source" as const, path: "src/Broken.java", line: 3 };
   const importOrigins: ImportOriginsReader = (sources) => ({ ...origins(() => undefined)(sources), receiverMethods: async (sites) => sites.map(() => ({ kind: "unproven" as const, repositoryWide: true as const, causes: [cause] })) });
   const answer = callersFact(await setup({ nodes, edges, exports: listingOf([target, caller]), sources: [{ path: caller, content: "class Caller {\n void run() { save(); }\n}" }], importOrigins, written: { [caller]: [{ kind: "calls", line: 2, column: 5, name: "save", callee: "save", owners: [] }] } }).callers({ targets: [{ file: target, symbol: "save" }] }));
   assert.equal(answer.status, "partial");

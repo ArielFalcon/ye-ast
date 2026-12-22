@@ -257,12 +257,12 @@ test("a source that is not read is a cause only when it may hold an aspect or an
   const brokenAspect = source("app/Broken", "package app;\n@Aspect class {");
   const twin = "src/main/kotlin/app/Twin.kt";
   const read = (sources: readonly { path: string; content: string }[], paths?: string[]) => adviceAt(sources, "app/Task", 2, "run", paths);
-  const unparsed = { kind: "unparsed-source", path: broken.path, line: 2, reach: "repository" };
+  const unparsed = { kind: "unparsed-source", path: broken.path, line: 2 };
   assert.deepEqual(await read([service, broken, body]), NOTHING);
   assert.deepEqual(await read([service, brokenAspect]), { ...NOTHING, causes: [unparsed] });
   assert.deepEqual(await read([service, broken, aspect]), { ...NOTHING, causes: [unparsed] }, "the pointcut may name a type the source declares");
   assert.deepEqual(await read([service, body, aspect]), NOTHING, "an error inside a body leaves the declarations read");
-  assert.deepEqual(await read([service], [service.path, twin]), { ...NOTHING, causes: [{ kind: "unread-source", path: twin, line: 1, reach: "repository" }] });
+  assert.deepEqual(await read([service], [service.path, twin]), { ...NOTHING, causes: [{ kind: "unread-source", path: twin, line: 1 }] });
 });
 
 test("every reader of a project's advice shares one reading of its aspects and of its hierarchy, which none is read for without a selection", async () => {

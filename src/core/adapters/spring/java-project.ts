@@ -114,9 +114,9 @@ async function buildHeldJavaProject(hold: ParseHold, parser: () => Promise<JavaP
 /** The sources no reader of a project read: those left unparsed, those of a JVM language no extractor reads, and those whose declarations the project could not read. */
 export function unreadSources(project: JavaProject, unparsed: readonly UnparsedSource[], paths: readonly string[]): UnprovenCause[] {
   return [
-    ...unparsed.map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
-    ...paths.filter(isUncoveredJvmSource).map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1, reach: "repository" })),
-    ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1, reach: "repository" })),
+    ...unparsed.map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line })),
+    ...paths.filter(isUncoveredJvmSource).map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1 })),
+    ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1 })),
   ];
 }
 

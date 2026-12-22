@@ -71,8 +71,6 @@ export interface UnprovenCause {
   path: string;
   /** 1-based; 1 where the cause is a whole file (an unread source, an unreadable declaration). */
   line: number;
-  /** How far the cause reaches: every call of the repository. */
-  reach: "repository";
 }
 
 // ReceiverMethod, the `unproven` variant:
@@ -80,16 +78,15 @@ export interface UnprovenCause {
 ```
 
 **The reach `call` is not built.** U0 measured no repository of the corpus where C4 to C7 fire, so U2, U3 and U4, the
-only units that produce it, are not built and the port does not name it. Everything below that speaks of a `call` reach
-(rows C4 to C7 of R1, R3, R4, the second column of R5, U2 to U4) is the design those units add, with the member, when a
-measurement shows their condition firing.
+only units that produce it, are not built. Every cause the port carries reaches the repository, so `UnprovenCause` has no
+`reach` member. Everything below that speaks of a reach (rows C4 to C7 of R1, R3, R4, the second column of R5, U2 to U4)
+is the design those units add, with the member, when a measurement shows their condition firing.
 
 Invariants of the `unproven` variant, held by one function `unprovenOf(causes, base)` (new, `java-receiver-methods.ts`):
 
 1. `causes` is present only when the answer is `unproven` because of a cause of this table; it is sorted by `(path, line, kind)`,
    without duplicates.
-2. `repositoryWide === true` if and only if some entry of `causes` has `reach: "repository"`. A `call`-reach-only answer
-   leaves `repositoryWide` absent.
+2. `repositoryWide === true` if and only if `causes` is present.
 3. An answer with `causes` carries no `candidates` (a cause withholds the declaration selection).
 
 `CallBindings` (`call-binding.ts`) gains:

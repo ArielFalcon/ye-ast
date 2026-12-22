@@ -489,7 +489,7 @@ test("a constructor and a declaration no language states are no join points; a s
   const references = called.map((symbol, index) => ({ from: entry!.id, file: use, name: symbol.name, kind: "calls", line: index + 2, column: 2, candidates: [] }));
   const input = {
     store, unresolvedIn: () => [],
-    origins: { dispatchTargets: async () => [{ kind: "unknown" }], advice: async ([site]: readonly { name: string }[]) => { asked.push(site!.name); return [{ kind: "read", undecided: [], unread: [], causes: [{ kind: "unparsed-source", path: "src/Broken.java", line: 3, reach: "repository" }] }]; } },
+    origins: { dispatchTargets: async () => [{ kind: "unknown" }], advice: async ([site]: readonly { name: string }[]) => { asked.push(site!.name); return [{ kind: "read", undecided: [], unread: [], causes: [{ kind: "unparsed-source", path: "src/Broken.java", line: 3 }] }]; } },
     targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map(({ reference }) => ({ kind: "declaration", target: called.find(({ name }) => name === reference.name), link: "own-member" })), boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
