@@ -21,7 +21,7 @@ import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
 import { addedMethods, builderMember, configuresLombok, generatedMember, mayAddMethod, mayGenerateConstructors, mayGenerateObjectMethod, type AddedMethods, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, isObjectMethod, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
-import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
+import { everyReleaseDeclares, everyReleaseFinal, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
 import { questions } from "./java-declaration-questions.ts";
@@ -829,7 +829,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   const outsideValue = (fqn: string, file: JavaFile, name: string | undefined, arity: number | undefined): { type: string; module: string; exact?: true; noFunctionValue?: true } => {
-    if (libraries?.of(file.path)?.typeOf(fqn)?.final === true) return { type: fqn, module: packageOf(fqn), exact: true };
+    if (everyReleaseFinal(fqn) || libraries?.of(file.path)?.typeOf(fqn)?.final === true) return { type: fqn, module: packageOf(fqn), exact: true };
     const closure = heldLibraryTypes(fqn, file);
     const first = closure?.[0];
     let safe = first !== undefined && fqn !== ROOT_CLASS && (first.kind === "class" || first.kind === "enum" || first.kind === "record");
