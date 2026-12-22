@@ -1,13 +1,19 @@
 import type { Node } from "web-tree-sitter";
 import type { DataEffect } from "../../domain/trace/trace-fact.ts";
 import type { UnplacedCause } from "../../domain/trace/data-effect-site.ts";
+import { isJvmTestFile } from "../../domain/languages/java.ts";
 import { resolve } from "./java-declared-types.ts";
+import { SCANNED_STEREOTYPES } from "./request-mapping.ts";
 import { annotationsOf, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
 type Access = DataEffect["access"];
-interface Statement {
+export interface Statement {
   access: Access;
   table?: string;
+  /** Its text and its result maps name no type handler, other statement, call or part the document does not hold: it only reads its parameters and fills its results. */
+  plain: boolean;
+  /** One of its result maps picks a constructor by its arguments. */
+  constructs: boolean;
 }
 
 /** The statements of the XML mappers of a snapshot, by namespace and statement id. */
@@ -33,6 +39,24 @@ const CONFIGURED_SCAN = /\b(?:MapperScannerConfigurer|ClassPathMapperScanner|Map
 const UNREAD_CONFIGURATION = /(^|\/)src\/main\/webapp\/.+\.xml$/;
 /** A package a scan names in full: no placeholder, no pattern, no list in one text. */
 const SETTLED_PACKAGE = /^[\w.]+$/;
+
+/** What a snapshot says of MyBatis beside the declarations of its types. */
+export interface MapperContext {
+  /** Whether a scan `MapperDeclarations` does not read may implement interfaces. */
+  scansInterfaces: boolean;
+  /** The statements of the XML mappers; absent where the sources configure MyBatis in code, which may run around any statement. */
+  statements?: MapperStatements;
+}
+
+/** A name of MyBatis, or of a library that extends it with interfaces of its own, in a Java source. */
+const MYBATIS_NAME = /\b(?:org\.apache\.ibatis|org\.mybatis|com\.baomidou\.mybatisplus|com\.github\.pagehelper|tk\.mybatis)\.[\w.]+/g;
+/** The names of it that declare mappers and type handlers, and configure nothing else. */
+const DECLARING_NAME = /^org\.apache\.ibatis\.(?:annotations\.|type\.[A-Z])|^org\.mybatis\.spring\.annotation\.MapperScan$/;
+
+export function mapperContextOf(sources: readonly { path: string; content: string }[], paths: readonly string[]): MapperContext {
+  const configured = sources.some(({ path, content }) => path.endsWith(".java") && !isJvmTestFile(path) && [...content.matchAll(MYBATIS_NAME)].some(([name]) => !DECLARING_NAME.test(name)));
+  return { scansInterfaces: configuresInterfaceScan(sources, paths), ...(configured ? {} : { statements: mapperStatements(sources) }) };
+}
 
 /** Whether the sources may register implementations of interfaces by a scan `MapperDeclarations` does not read. */
 export function configuresInterfaceScan(sources: readonly { content: string }[], paths: readonly string[]): boolean {
@@ -68,11 +92,23 @@ function packageOf(type: TypeDecl): string {
   return type.fqn.slice(0, Math.max(0, type.fqn.length - type.qualifiedName.length - 1));
 }
 
-/** The effect of `operation` on a mapper: its statement decides the access, and the table when one table is proven. */
-export function mapperEffect(line: number, operation: string, type: TypeDecl, project: JavaProject, statements: MapperStatements): MapperOutcome | undefined {
+/** The statements that may run for `operation` on a mapper, by annotation or by XML; none for a method with a body, which is code. */
+export function statementsOf(type: TypeDecl, operation: string, project: JavaProject, statements: MapperStatements): readonly Statement[] | undefined {
   const methods = project.hierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => method.name === operation));
   if (methods.some((method) => method.hasBody)) return undefined;
-  const found = [...methods.flatMap((method) => annotatedStatements(method, project)), ...(statements.get(`${type.fqn}#${operation}`) ?? [])];
+  return [...methods.flatMap((method) => annotatedStatements(method, project)), ...(statements.get(`${type.fqn}#${operation}`) ?? [])];
+}
+
+/** Whether an annotation of a mapper or of its method states no more than the mapper and its statement, or a bean of it. */
+export function declaresStatement(annotation: Node, type: TypeDecl, project: JavaProject): boolean {
+  const name = annotationTypeOf(annotation, type, project);
+  return name !== undefined && (name === MAPPER || SQL_ANNOTATIONS.has(name) || SCANNED_STEREOTYPES.has(name));
+}
+
+/** The effect of `operation` on a mapper: its statement decides the access, and the table when one table is proven. */
+export function mapperEffect(line: number, operation: string, type: TypeDecl, project: JavaProject, statements: MapperStatements): MapperOutcome | undefined {
+  const found = statementsOf(type, operation, project, statements);
+  if (found === undefined) return undefined;
   if (found.length === 0) return { unplaced: "mapper-statement-absent" };
   const [statement] = found;
   if (found.length !== 1 || statement === undefined) return { unplaced: "mapper-statement-ambiguous" };
@@ -85,28 +121,62 @@ function annotatedStatements(method: MethodDecl, project: JavaProject): Statemen
     if (access === undefined) return [];
     const sql = stringValues(annotation, "value");
     const table = sql === undefined ? undefined : sqlTable(sql.join(" "));
-    return [{ access, ...(table === undefined ? {} : { table }) }];
+    return [{ access, ...(table === undefined ? {} : { table }), plain: sql !== undefined && statesOnlyValues(sql.join(" ")), constructs: false }];
   });
 }
 
 /** The statements of every `<mapper namespace>` document among the sources. */
 export function mapperStatements(sources: readonly { path: string; content: string }[]): MapperStatements {
   const statements = new Map<string, Statement[]>();
-  for (const { path, content } of sources) {
-    if (!path.endsWith(".xml") || !content.includes("<mapper")) continue;
+  const documents = sources.flatMap(({ path, content }) => {
+    if (!path.endsWith(".xml") || !content.includes("<mapper")) return [];
     const text = content.replace(/<!--[\s\S]*?-->/g, "");
     const namespace = /<mapper\b[^>]*\bnamespace\s*=\s*"([^"]+)"/.exec(text)?.[1];
-    if (namespace === undefined) continue;
+    return namespace === undefined ? [] : [{ namespace, text }];
+  });
+  const resultMaps = new Map<string, string>();
+  for (const { namespace, text } of documents) for (const [whole, attributes] of text.matchAll(/<resultMap\b([^>]*?)(?:\/>|>[\s\S]*?<\/resultMap>)/g)) {
+    const key = `${namespace}.${/\bid\s*=\s*"([^"]+)"/.exec(attributes!)?.[1]}`;
+    resultMaps.set(key, `${resultMaps.get(key) ?? ""}${whole}`);
+  }
+  for (const { namespace, text } of documents) {
     const fragments = new Map([...text.matchAll(/<sql\b[^>]*\bid\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/sql>/g)].map((match) => [match[1]!, match[2]!] as const));
     for (const match of text.matchAll(/<(select|insert|update|delete)\b([^>]*)>([\s\S]*?)<\/\1>/g)) {
       const id = /\bid\s*=\s*"([^"]+)"/.exec(match[2]!)?.[1];
       if (id === undefined) continue;
-      const table = sqlTable(plainSql(expandIncludes(match[3]!, fragments, 0)));
+      const body = expandIncludes(match[3]!, fragments, 0);
+      const table = sqlTable(plainSql(body));
+      const maps = resultMapsNamed(match[2]!, namespace, resultMaps);
       const key = `${namespace}#${id}`;
-      statements.set(key, [...statements.get(key) ?? [], { access: XML_STATEMENTS.get(match[1]!)!, ...(table === undefined ? {} : { table }) }]);
+      statements.set(key, [...statements.get(key) ?? [], { access: XML_STATEMENTS.get(match[1]!)!, ...(table === undefined ? {} : { table }), plain: maps !== undefined && statesOnlyValues(`${match[2]!} ${body} ${maps}`), constructs: maps?.includes("<constructor") === true }]);
     }
   }
   return statements;
+}
+
+/** The text of the result maps the attributes of a text name, with those each one extends or nests; none when a document declares one of them nowhere. */
+function resultMapsNamed(text: string, namespace: string, resultMaps: ReadonlyMap<string, string>, seen: Set<string> = new Set()): string | undefined {
+  let found = "";
+  for (const [, , names] of text.matchAll(/\b(?:resultMap|extends)\s*=\s*(["'])(.*?)\1/g)) for (const name of names!.split(",").map((each) => each.trim())) {
+    const key = name.includes(".") ? name : `${namespace}.${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const map = resultMaps.get(key);
+    const nested = map === undefined ? undefined : resultMapsNamed(map, key.slice(0, key.lastIndexOf(".")), resultMaps, seen);
+    if (nested === undefined) return undefined;
+    found += `${map}${nested}`;
+  }
+  return found;
+}
+
+/** What makes MyBatis run more than a statement states: a type handler or a language it names, a nested statement, a legacy parameter map, a fragment no document holds. */
+const RUNS_MORE = /typeHandler|\b(?:lang|parameterMap|select)\s*=|\$\{unresolved\}/;
+/** The parts of a statement MyBatis evaluates: placeholders and the attributes of its dynamic tags. */
+const EXPRESSIONS = /[#$]\{[^}]*\}|\b(?:collection|test|value)\s*=\s*(?:"[^"]*"|'[^']*')/g;
+
+/** Whether the text of a statement and its result maps states only values: it names nothing that runs more, and no expression of it calls. */
+function statesOnlyValues(text: string): boolean {
+  return !RUNS_MORE.test(text) && (text.match(EXPRESSIONS) ?? []).every((expression) => !/[(@]/.test(expression));
 }
 
 /** An `<include refid>` becomes its fragment's body; one that names no fragment of the document stays, which hides the table. */

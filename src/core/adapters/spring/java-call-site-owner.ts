@@ -123,7 +123,7 @@ function ownerProofOf(project: JavaProject, proof: CallSiteProof): OwnerProof {
   if (held === undefined) {
     const files = readingOf(project).files;
     const proves = provesBinding(files, project, proof.unparsed, proof.unreadJvm);
-    held = { proves, dispatch: proves ? dispatchReadingOf(files, project, proof.unparsed, proof.unreadJvm, proof.scansInterfaces, proof.libraries) : undefined, answers: new Map() };
+    held = { proves, dispatch: proves ? dispatchReadingOf(files, project, proof.unparsed, proof.unreadJvm, { scansInterfaces: proof.scansInterfaces }, proof.libraries) : undefined, answers: new Map() };
     byProof.set(proof, held);
   }
   return held;
