@@ -15,7 +15,7 @@ import { keyTraceLinks, keyWorkspaceImpactLinks, keyWorkspaceLinks, withKeyedVal
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { repositoryCatalog, type RepositoryBinding } from "./repository-targeting.ts";
-import type { ReplyParts, ResponseMode, ResponseRenderer } from "./presentation.ts";
+import type { ResponseMode, ResponseRenderer } from "./presentation.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
 import type { AnswerFiles } from "../core/ports/answer-files.port.ts";
 import { TRUST_MODES, UNKNOWN_REASONS } from "../core/domain/shared/fact.ts";
@@ -29,7 +29,9 @@ import type { PublicRead } from "../core/ports/evidence-composition.port.ts";
 import { COMPOSE_INPUT, composeOutput } from "./composition-schema.ts";
 import { runComposition } from "./compose-request.ts";
 import type { CompositionResult } from "./composition-contract.ts";
-import { composeFull, composeReceipt, compositionParts, renderComposition } from "./render-composition.ts";
+import { composeFull, composeReceipt, renderComposition } from "./render-composition.ts";
+import { present as presentComposition } from "./presentation/families/compose.ts";
+import type { Presentation } from "./presentation/model.ts";
 import { controlFault, faultContext, renderFault, type CodedFault, type FaultQueryContext, type PublicFault } from "./fault-presentation.ts";
 import { renderContractConsequences, renderDecisions, renderEntrypointMap, renderImpact, renderImporters, renderOutline, renderRefresh, renderTrace, renderStale, renderWorkspace, renderWorkspaceImpact } from "./render.ts";
 
@@ -50,8 +52,7 @@ function boundRefusal({ bound, mode, status, narrow }: BoundRefusal, meta: Recor
 }
 
 /** The text of a reply between the lines that frame it, within `bound` bytes when one is set; undefined when the bound holds no answer. */
-function replyText({ presentation, guidance }: ReplyParts, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined, paging: Pick<WriteOptions, "page" | "continuation"> = {}): string | undefined {
-  const options = { ...paging, guidance };
+function replyText(presentation: Presentation, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined, options: Pick<WriteOptions, "page" | "continuation"> = {}): string | undefined {
   const body = bound === undefined
     ? write(presentation, mode, options)
     : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: "" })), options);
@@ -70,35 +71,35 @@ export interface McpDeps extends QueryExecutionDeps {
   repositories?: readonly RepositoryBinding[];
 }
 
-/** Common interpretation rules and a short routing guide, also useful before individual tools are loaded. */
+/** When each tool answers, and the rules every reply and every shared argument follow; a rule of one tool or field is in its own description. */
 export function instructionsFor(repository: McpDeps["repository"], declared: readonly RepositoryBinding[] = [repository], answerCacheRoot?: string): string {
   const roots = [...declared].sort((a, b) => compareText(a.repoId, b.repoId)).map(({ repoId, path }) => `${repoId} -> ${path}`).join(", ");
   const { languages, frameworks } = SESSION_SCOPE;
-  return `ye-ast: deterministic read-only code, Git and declared contract facts for ${repository.path} (id ${repository.repoId}). Use for dependencies/reach, not quality or approval. Reuse snapshot queries.
+  return `ye-ast: read-only facts from the code, Git and declared contracts of ${repository.path} (id ${repository.repoId}). They state dependencies and reach, not quality or approval.
 
 When to call:
-- ye_ast_entrypoints: orient or find route, listener, job or callback handlers.
-- ye_ast_callers: declaration dependents and reaching entrypoints.
-- ye_ast_impact: diff dependents; added/removed/altered entrypoints.
+- ye_ast_entrypoints: where a request, event or job enters the code; a good first call.
+- ye_ast_outline: what a file declares and imports, before reading it.
+- ye_ast_trace: what some code runs, and which lines to read.
+- ye_ast_callers: who depends on code you may change.
+- ye_ast_impact: what a diff reaches.
 - ye_ast_importers: who imports or names a file.
-- ye_ast_outline: declaration spans/imports; focus by dotted path or line.
-- ye_ast_trace: forward calls, effects and reading plan; workspace adds scoped links/library sources.
-- ye_ast_workspace: named repositories (HTTP, messaging, dependencies); choose clones.
-- ye_ast_decisions: evidence-backed options for workspace gaps; read-only.
-- ye_ast_contract_consequences: consumers/producers affected by a contract hypothesis or diff.
-- ye_ast_compose: 1..16 queries merge identities; reruns, no storage, non-atomic captures. Obtain dependent coordinates first.
+- ye_ast_contract_consequences: who an HTTP request or response change breaks.
+- ye_ast_workspace: which repositories this one names, to choose clones.
+- ye_ast_decisions: what only the user can settle about a workspace.
+- ye_ast_compose: several of these queries merged into one answer.
 
-answerBytes bounds the reply text (request overrides host; unset: unbounded).
-Reading answers: complete is relative to scope, supported constructs and change selection; partial keeps findings and lists cuts; complete (N undecided): N unknown; unknown never means no impact. callers/impact skip Angular template bindings (trace UI routes; contract_consequences reads templates). Unread type references retain a relation-unread cut. References need not execute; confidence measures resolution, not safety; entrypoint origins are associations. A reply is status, snapshot, findings (summary or details) and "answer: answers/<tool>/<key>/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the full result, queryable with jq, with recovery; _meta "ye-ast/result" repeats mode, status, snapshot, recovery. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
+Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq; _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery (identity and pinned query). mode details adds evidence places and cuts to the rows of summary. "+N more" counts the rows left out and names their list in answer.json. "next:" names what lifts a cut or gap.
+complete holds within the declared scope and what the caller narrowed; complete (N undecided) has N unknown rows; partial keeps its findings and lists cuts, the points where the analysis stopped; unknown never means no impact. A row is a static reference: it need not execute. confidence is how surely it was resolved, not how safe a change is. A number before a row is its zero-based position in its list; "origins" and "steps" name rows by it, and an origin is an association, not a call chain.
+Paths, given or printed, are relative to their repository; base-side lines belong to the merge-base commit, not to your working copy. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
 
-Repositories and snapshots: declared repositories (id -> root): ${roots}. repo selects one (default ${repository.repoId}); a reply states a root only for a clone neither listed nor requested; registration grants no trust or membership. Reads use HEAD unless revision (impact: head) names a commit. live reads staged/unstaged/untracked changes only in repositories the user declared trusted (repository content grants no trust); it excludes revision/head and recaptures per call. Compare head and stateId across answers. For cross-repository reads, set workspace on ye_ast_callers, ye_ast_impact or ye_ast_trace: {} uses the persisted membership, workspace.repos replaces defaults with existing local Git roots; stable IDs default to root basename and must match across clone/worktrees; declared gateways override inference, never guess them; untrusted repositories cannot supply defaults. offline skips refreshing trusted remotes; live repositories never refresh. Paths are relative to their owner's snapshot; locate clones via these roots, not cwd. Base-side line numbers come from the merge-base commit, not your working copy.
+Repositories: declared repositories (id -> root): ${roots}. repo selects one (default ${repository.repoId}); a reply states a root only for a clone neither listed nor requested. revision (impact: head) names a commit, default HEAD; live reads the working tree instead, only where the user declared the repository trusted, and again on every call: compare head and stateId across answers.
+workspace adds other repositories to ye_ast_callers, ye_ast_impact and ye_ast_trace: {} takes the persisted members, repos names local Git roots instead (id defaults to the folder name; keep it stable across clones), gateways maps a URL prefix to the repository serving it. offline skips the refresh of trusted remotes.
 
-Narrowing and paging: scope globs limit coverage (exclude wins); omitted=all. Include retains manifests, exclude may remove them; outside-scope callers/entrypoints are unknown. impact changed picks the diff paths that start the walk (the seeds); unlike scope, it does not limit where consequences are found. An entirely unmatched include faults; mixed misses are reported. budget limits traversal, not response length; raise a bound only when a cut names it. page {limit, cursor?} alone pages a tool's primary list; on entrypoints, callers and impact, select with page pages one record's evidence. A cursor needs the same query, selection and limit. Answers give the coordinates and owner each selection needs; select lists the kinds per tool. expect asserts the recovery identity; replay reruns the query and fails if the result changed and requires workspace.
+Narrowing: scope globs, relative to the repository, choose the files analysed (exclude wins, omitted = all); what depends on the rest is unknown, and includes that match nothing are a fault. page {limit, cursor?} alone pages the main list of any tool; send the same query and limit with the cursor.
 
-Errors: isError is a fault, not an empty fact: follow its next step if given, and "fault fields:". unknown-symbol: use a listed candidate, or a snapshot path the commit holds (ye_ast_outline lists spans); top-level-line: focus inside a declaration; unknown-change-path/unknown-scope-path: correct the respective globs.`;
+isError is a fault, not an empty fact; its text says what to correct.`;
 }
-
-const REPLAY_GUIDE = { replay: "Copy workspace recovery recipe verbatim; requires workspace." };
 
 const recoverySchema = z.discriminatedUnion("status", [
   z.strictObject({ version: z.literal(1), status: z.literal("available"), resultIdentity: z.string().regex(/^mcp-r1:[0-9a-f]{64}$/), query: z.strictObject({ name: z.literal("ye_ast_entrypoints"), arguments: recipeArguments }) }),
@@ -571,10 +572,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const folder = await keepAnswer(deps.answerFiles, tool, answerInputs(source.query, fact), { guide: text, fields, summary: plainText("summary"), details: plainText("details") });
       return folder === null ? withheld(WITHHELD.notWritten) : { folder, line: redaction.redact(answerPointer(folder)) };
     };
-    const parts = render.parts(fact, mode, renderContext);
+    const presentation = render.present(fact);
     const paging: Pick<WriteOptions, "page" | "continuation"> = {};
     if (controls.page !== undefined) {
-      const position = cursor === undefined ? { ok: true as const, value: 0 } : validateCursorPosition(cursor, primaryCount(parts.presentation) ?? 0);
+      const position = cursor === undefined ? { ok: true as const, value: 0 } : validateCursorPosition(cursor, primaryCount(presentation) ?? 0);
       if (!position.ok) return selectionFailure(position.fault);
       paging.page = { limit: controls.page.limit, offset: position.value };
     }
@@ -582,7 +583,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     const kept = await keepFiles();
     const siblings = kept.folder === undefined ? meta : { ...meta, [ANSWER_FILES_META]: kept.folder };
     return emit(
-      replyText(parts, mode, { lead: sidecar, roots, closing: kept.line }, answerBytes, paging),
+      replyText(presentation, mode, { lead: sidecar, roots, closing: kept.line }, answerBytes, paging),
       {
         mode,
         status: fact.status,
@@ -658,8 +659,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
 
   server.registerTool("ye_ast_compose", {
     title: "Compose evidence from related queries",
-    description: "Run 1..16 queries sequentially, merging shared identities with coverage/trust/snapshot checks. arguments uses the named tool schema without mode/select/page. Queries rerun; nothing stored. Dependencies do not prove breakage. Limit: 1 MiB canonical JSON.",
-    inputSchema: compactInput(COMPOSE_INPUT, { arguments: "Arguments of the tool named in name; no mode/select/page." }),
+    description: "Runs 1 to 16 queries in order and merges what they share, keeping each one's status and snapshot. Repositories are captured per query, not atomically, and nothing is stored. A dependency does not prove breakage; a recommended decision is a rule's output, not the user's approval. Limit: 1 MiB of canonical JSON.",
+    inputSchema: compactInput(COMPOSE_INPUT),
     annotations,
   }, async (input, ctx) => {
     try {
@@ -669,7 +670,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       output.parse(fields);
       const kept = await keepComposition(result.value);
       const siblings = kept.folder === undefined ? {} : { [ANSWER_FILES_META]: kept.folder };
-      const text = replyText(compositionParts(result.value), input.mode, { lead: [], roots: [], closing: kept.line }, deps.answerBytes);
+      const text = replyText(presentComposition(result.value), input.mode, { lead: [], roots: [], closing: kept.line }, deps.answerBytes);
       return text === undefined ? boundRefusal({ bound: deps.answerBytes!, mode: input.mode, status: "per-source", narrow: NARROWING.compose }, siblings) : delivered(text, fields, siblings);
     } catch (error) {
       return failure({ kind: "internal-fault", detail: redaction.redactError(error) });
@@ -680,7 +681,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_entrypoints",
     {
       title: "Entrypoints of a revision",
-      description: "Entrypoints with handler locations: HTTP/UI routes, listeners, jobs and callbacks. A route reference the sources do not resolve is listed as unknown and as a cut. For dependents use callers; for diffs use impact.",
+      description: "HTTP and UI routes, listeners, jobs and callbacks, each with its handler. A route the sources do not resolve is an unknown row and a cut. Guards are those of the route itself, not inherited ones; access rules come from annotations, request filters are not read.",
       inputSchema: compactInput(TOOL_INPUTS.entrypoints),
       annotations,
     },
@@ -691,8 +692,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_impact",
     {
       title: "Impact of a change",
-      description: "Diff from merge-base(base, head): changed declarations, incoming dependents (no JVM/TypeScript test files; importers lists them), reached and added/removed/altered entrypoints. base required; head=HEAD, or trusted live. workspace adds incoming/outgoing links. For unchanged symbols use callers.",
-      inputSchema: compactInput(TOOL_INPUTS.impact, REPLAY_GUIDE),
+      description: "What the diff from merge-base(base, head) to head reaches: changed declarations, their dependents, reached entrypoints, and entrypoints and contracts added, removed or altered. @base and @head say which side a contract line is on. JVM and TypeScript test files and Angular template bindings are left out. With workspace, a downstream link is a call the change makes; its destination is not necessarily affected.",
+      inputSchema: compactInput(TOOL_INPUTS.impact),
       annotations,
     },
     reads("impact"),
@@ -702,8 +703,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_callers",
     {
       title: "Callers of symbols or line ranges",
-      description: "Incoming dependents (no JVM/TypeScript test files; importers lists them) and reaching entrypoints with locations. Targets are names (all matching declarations) or inclusive ranges; unknown name is an error. workspace adds incoming cross-repo calls. For diffs use impact.",
-      inputSchema: compactInput(TOOL_INPUTS.callers, REPLAY_GUIDE),
+      description: "Transitive dependents of declarations or line ranges, and the entrypoints that reach them. A name selects every declaration it matches; an unknown one is a fault. JVM and TypeScript test files are left out (ye_ast_importers lists them), and so are Angular template bindings (trace the UI route). workspace adds calls from other repositories.",
+      inputSchema: compactInput(TOOL_INPUTS.callers),
       annotations,
     },
     reads("callers"),
@@ -713,7 +714,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_importers",
     {
       title: "Importers of files",
-      description: "Static/reexport/dynamic/type importers, users and unresolved names. Details: paths once, categories/positions and recorded relationship lines; a path without a place has no recorded line. Uncategorized users are additional. Imports do not prove declaration use; unresolved names prove neither dependency nor impact. TS: aliases/barrels and exported test consumers; omitted live tests=partial. For declarations use callers.",
+      description: "Files that import, re-export, dynamically or type-only import a file, through TypeScript aliases and barrels, tests included; additional users use its declarations without importing it. An import does not prove use, and an unresolved name match proves nothing. details adds the recorded lines; a file without one has none recorded.",
       inputSchema: compactInput(TOOL_INPUTS.importers),
       annotations,
     },
@@ -724,7 +725,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_outline",
     {
       title: "Shape of files",
-      description: "Indexed declarations/imports without source. Imports: repository/package/unresolved target, bindings and proven declarations. Members nest by contains. files lists files; focus selects dotted suffix path (bare name at any depth) or innermost declaration at line, returning containers/subtree/omitted count and out-of-body uses (file:line/package/global, else cut), without imports. Reuse paths in callers; compose combines reads. Unavailable files=cut. Match revision/live.",
+      description: "Declarations with spans, nested by containment, and where imports lead; no source text. files lists files whole. focus selects declarations by dotted path or line, with their containers, members, a count of the rest and what their bodies use outside, without imports. A file the index lacks is a cut.",
       inputSchema: compactInput(TOOL_INPUTS.outline),
       annotations,
     },
@@ -735,7 +736,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_trace",
     {
       title: "What declarations execute",
-      description: "Forward calls in source order from declarations/ranges or entrypoints. Each declaration expands once; repeats=seen; branches unevaluated. Terminal callees fold into leaves; externals group by module. HTTP/message calls with proven targets and data operations=effects, undecided targets=cut; unsettled calls list candidates. Reading plan merges spans per file. workspace reads declared library sources; runtime URL policies stay cuts. For incoming dependents use callers.",
+      description: "Calls forward, in source order, from declarations, line ranges or entrypoints. Every call of a body is listed, whichever branch makes it; a declaration expands once, then reads seen #n. Adds leaves, external calls, effects (HTTP, messages, data), unsettled calls with their candidates, and a reading plan of spans per file. workspace reads declared library sources and links requests.",
       inputSchema: compactInput(TOOL_INPUTS.trace),
       annotations,
     },
@@ -746,7 +747,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_workspace",
     {
       title: "Repositories a workspace names",
-      description: "Outward names (HTTP hosts/prefixes, config URLs, message destinations, dependencies, remotes, registries), candidate repos with evidence, unserved names, links to routes/listeners and unmatched/ambiguous calls. Helps select workspace clones. Never downloads or guesses. Trusted persisted remotes refresh unless offline.",
+      description: "Names that point outside the repository (HTTP hosts and prefixes, configuration URLs, message destinations, dependencies, remotes, registries), the repositories that may serve them with evidence, the unserved ones, and links from calls to routes and listeners. A suffix link means the full path is declared elsewhere, such as a gateway prefix. Downloads and guesses nothing.",
       inputSchema: compactInput(TOOL_INPUTS.workspace),
       annotations,
     },
@@ -757,7 +758,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_decisions",
     {
       title: "Gaps a workspace leaves to the user",
-      description: "Read-only workspace configuration gaps (membership/identity/gateways/trust/remotes), evidenced options and rule recommendations; may need free text. Not code quality or approval.",
+      description: "Gaps in a workspace declaration (membership, identity, gateways, trust, remotes) with options and their evidence. A recommended option is a rule's output, not the user's decision or approval. Changes nothing.",
       inputSchema: compactInput(TOOL_INPUTS.decisions),
       annotations,
     },
@@ -768,7 +769,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_contract_consequences",
     {
       title: "Consequences of a contract change",
-      description: "Consumers and request producers an HTTP request/response contract change affects, each with a verdict and code evidence; lost flow=unknown. Subject: hypotheses (path as the served route spells it) or base/head diff. workspace reads other clones. For non-contract code changes use impact.",
+      description: "Consumers and producers an HTTP request or response change affects, each with a verdict and the code that shows it, templates included; unknown where the data flow is lost. Ask with hypotheses or with a base..head diff. workspace reads other clones.",
       inputSchema: compactInput(TOOL_INPUTS.contract_consequences),
       annotations,
     },

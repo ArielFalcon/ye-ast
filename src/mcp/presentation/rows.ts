@@ -60,10 +60,16 @@ function cutRow(cut: Cut): Row {
   };
 }
 
-/** The cuts as the completeness section of an answer, the cause that cut most first (ADR-0042 decision 8). */
-export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts"): Section {
+export const numberedRows = (rows: readonly Row[]): Row[] => rows.map((row, number) => ({ ...row, number }));
+
+/**
+ * The cuts as the completeness section of an answer, the cause that cut most first (ADR-0042 decision 8). Where a
+ * selection addresses a cut, `addressedIn` is the list its index refers to.
+ */
+export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts", addressedIn: readonly Cut[] = []): Section {
+  const numbers = new Map(addressedIn.map((cut, number) => [cut, number] as const));
   const groups = [...Map.groupBy(cuts, cutRowLabel)].toSorted(([a, ofA], [b, ofB]) => ofB.length - ofA.length || compareText(a, b));
-  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map(cutRow)) };
+  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map((cut) => ({ ...cutRow(cut), ...(numbers.has(cut) ? { number: numbers.get(cut)! } : {}) }))) };
 }
 
 const placeOfEvidence = ({ path, line, column, endLine }: Evidence): Place => ({ path, line, ...(column === undefined ? {} : { column }), ...(endLine === undefined ? {} : { endLine }) });
@@ -143,7 +149,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   };
 }
 
-export interface ReachedOptions { seeds?: readonly Seed[]; handlerSelector?: string }
+export interface ReachedOptions { seeds?: readonly Seed[] }
 
 function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, options: ReachedOptions): Row {
   const place = placeOfHandler(reached.handler);
@@ -151,7 +157,6 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
     ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
-    ...(options.handlerSelector === undefined ? [] : [{ name: "lookup example:", value: options.handlerSelector }]),
     ...(reached.confidence < 1 ? [{ name: "confidence", value: String(reached.confidence) }] : []),
     ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: spanOf(reached.declaredAt) }]),
   ];
@@ -264,9 +269,9 @@ export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
   };
 }
 
-export function repositorySourceLine(source: WorkspaceSource, reposArgument: "repos" | "workspace.repos" = "repos"): string {
+export function repositorySourceLine(source: WorkspaceSource): string {
   const label = { request: "the request", persisted: `${FIXED_LAYER_DIRECTORY}/${WORKSPACE_MANIFEST_FILE}`, none: "nothing: this answer covers the bound repository alone" }[source];
-  return `repositories declared by: ${label}${source === "none" ? ` (pass ${reposArgument}, or persist a declaration with ye-ast init --workspace)` : ""}`;
+  return `repositories declared by: ${label}`;
 }
 
 function cutCausePlaces(causes: readonly string[]): { evidence: Place[]; unplaced: string[]; summary: string } {

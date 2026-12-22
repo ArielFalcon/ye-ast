@@ -87,6 +87,8 @@ export interface Qualifier { name: string; value?: string }
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
   key: string;
+  /** The zero-based position of the fact in its `answer.json` list, printed as `n. ` where a selection or another row addresses it. */
+  number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
   /** What the fact is: `http-route GET /api/x`, `save(account: Account): Observable<{}> [method]`. */
@@ -233,9 +235,9 @@ layout prints them, so a file is listed whole before the next one starts.
 
 No new constant is introduced. A caller that wants less states it with `page.limit` or `answerBytes`.
 
-Settled in U3 (`entrypoints`): a section a selection addresses sets `numbered`, and each of its top-level rows prints its
-zero-based position in the section (`3. `) in both modes, so the number is the `findingIndex` and the position in
-`answer.json` and a `summary` reader can select; a UI route's own guards are children (`details`) with a `guards n`
+Settled in U3 (`entrypoints`) and U12: a row a selection or another row addresses carries `number`, its zero-based
+position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex`, the
+`cutIndex` or the seed an origin names. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
 qualifier on the row, an unguarded route states nothing per row, and a base path is one `context` row per distinct
 value (`routes n`, its evidence) that a route names as the child `base <row number>`. An evidence place may carry `via`
 and `confidence`, which the writer prints beside it (W4 then keeps a place equal to the row's own that adds them).
@@ -255,8 +257,7 @@ refusal (`render-budget.ts:28-35`). The writer instead fills the bound:
 4. With bytes left, print `completeness` places, the `next:` lines, then `context`, the same way.
 5. When step 2 plus the reserves does not fit, refuse as today (`answer-over-bound`, ADR-0051 decision 3).
 
-A bound that holds the whole text changes nothing. The guidance a family still prints after its sections (it leaves in
-U12) is printed only with the whole answer. The unit of the fill is the entry: a trace is cut between two steps, never
+A bound that holds the whole text changes nothing. The unit of the fill is the entry: a trace is cut between two steps, never
 between a step and its leaves.
 
 A bounded reply is a shorter projection with every omission counted, never a truncation, so ADR-0051 decision 3 holds.
@@ -266,9 +267,12 @@ thresholds" and the standing rule against default limits without measurements bo
 ### 3.7 `page` alone pages the primary list
 
 - `page: { limit, cursor? }` without `select` pages the entries of the presentation's `primary` section, in reading
-  order (§3.5), whatever their tier. Other sections print as in the requested mode. The section title states
+  order (§3.5), whatever their tier. On the first page (no `cursor`) the other sections print as in the requested
+  mode. A page a cursor continues is only the continuation: the header, the rows of the page, and one W6 line for each
+  other section, since the cursor asserts the result whose first reply gave them; what a byte bound left out of that
+  first reply stays in `answer.json`. The section title states
   `rows <from>-<to> of <total>`, counted from one (`rows 0 of 0` for an empty list), and the W6 line the next cursor.
-  The numbers of a numbered section stay its zero-based positions, and an entry whose container is on an earlier page
+  A row keeps its number on every page, and an entry whose container is on an earlier page
   keeps its indentation. A container and its entries count one by one, so the steps of a trace with one root page.
 - The cursor is the existing one (`evidence-cursor.ts`): result identity, digest of the selection (here the constant
   selection `primary`), limit and next offset; a changed result fails as today. It needs an available identity: an
@@ -330,8 +334,21 @@ One function builds the envelope for every family (`src/mcp/presentation/envelop
 | `ye_ast_decisions lists the declarations that would resolve these gaps` | a `next:` line, only when this answer has such gaps |
 
 A reply may carry `next:` lines only for a cut or gap of that answer, each naming the parameter or tool that lifts it,
-once per distinct cause (`Presentation.next`). `walkBoundRemedies` and the JDK step (`render.ts:948,1352`) are of this
-kind and stay.
+once per distinct cause (`Presentation.next`). `presentation/next-steps.ts` is the only place that writes them, over
+every fact an answer holds:
+
+| Cause | Step names |
+|---|---|
+| A depth or hub cut at the very bound the request set | that `budget` field; an expansion budget is not named, because the cut does not say which walk spent it |
+| A deadline, as a cut or as the reason of an unknown | a narrower scope or fewer targets |
+| A one-implementation port that waits for a JDK | `--jdk` |
+| Names or gateways nothing given serves | `ye_ast_decisions` |
+| No workspace declared (`workspace`, `decisions`, workspace reads) | the argument that declares it, or `ye-ast init --workspace` |
+
+Built in U12: the header of a reply holds only verdicts and read context (status, evidence, snapshot, scope, change,
+declared scope, build output, merge base, who declared the repositories, a stated absence), and a test over every
+family holds it. The cuts of an `entrypoints` answer are two lists, `cuts` and `entrypoint cuts`, because a selection
+addresses them by different owners. `answer.json` keeps its guide: it is read outside the session.
 
 **Schema diet.** `$defs` and `$ref` do not help: a definition is local to one tool's schema, so `workspace` (one
 schema in four tools, 3.7 KB) and `scope` (nine tools) cannot be shared across tools, and support for `$ref` in tool
@@ -345,6 +362,13 @@ mechanism that exists, `src/mcp/compact-schema.ts`:
 | Keywords that carry no information removed from the published schema: `maximum: 9007199254740991`, `minLength: 1` on identifiers, nested `additionalProperties: false` | a pruning pass beside `publishedField` | about 3 KB |
 | `answerBytes` described as a ceiling: "Upper bound on the reply in bytes; a larger value adds nothing" | description | 23 of 133 calls sent it to get more |
 | Instructions: the selection and answer-reading paragraphs shrink to what no description says; repository roots and the cache root are added | `instructionsFor` | 4.4 KB to about 3 KB |
+
+Built in U13 (`compact-schema.ts`, `query-schema.ts`): one text per shape, derived from the zod object (`{path, id?,
+live?: true}`), opens the description of an opaque field and answers a value of another shape, with the keys it does
+not take. `replay` is opaque without an example, since it is only ever copied. The published schema no longer says
+which owners a `workspace` admits in a selection; the server answers it. `tools/list` went from 37.8 KB (36.7 KB before
+U12 moved the selection shapes into the descriptions) to 23.4 KB, and the instructions from 4.4 KB to 3.0 KB plus the
+declared roots.
 
 Target: tools/list from 35.4 KB to under 24 KB. The server keeps validating with the full zod schemas, so a wrong
 shape is still a typed fault. The risk is that a model writes an opaque field wrong more often; these fields were used

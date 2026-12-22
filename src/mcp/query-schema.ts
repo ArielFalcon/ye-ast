@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pageShape, recoveryControlShapeFor, recoveryControlIssues, recoveryControlConstraintsFor } from "./evidence-schema.ts";
+import { pageShape, recoveryControlShapeFor, recoveryControlIssues, SELECT_NEEDS_PAGE } from "./evidence-schema.ts";
 import { crossField, type CrossField } from "./compact-schema.ts";
 import { responseModeSchema } from "./presentation.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
@@ -43,9 +43,27 @@ function reportIssues<T>(issuesOf: (value: T) => FieldIssue[]) {
 const controlIssues = (tool: "entrypoints" | "callers" | "impact", value: { select?: unknown; page?: unknown; workspace?: unknown }) =>
   recoveryControlIssues(tool, value).filter(({ constraint }) => constraint !== "selection-shape" && constraint !== "page-shape");
 
+/** The shape of an input as one line, `{path, id?, live?: true}`: the text a tool publishes for it and a fault answers with. */
+function shapeText(schema: z.core.$ZodType): string {
+  if (schema instanceof z.ZodOptional) return shapeText(schema.unwrap());
+  if (schema instanceof z.ZodArray) return `[${shapeText(schema.element)}]`;
+  if (schema instanceof z.ZodLiteral) return [...schema.values].map((value) => JSON.stringify(value)).join("|");
+  if (schema instanceof z.ZodObject) return objectText(schema.shape);
+  return "";
+}
+function objectText(shape: z.ZodRawShape): string {
+  return `{${Object.entries(shape).map(([name, field]) => `${name}${field instanceof z.ZodOptional ? "?" : ""}${shapeText(field) === "" ? "" : `: ${shapeText(field)}`}`).join(", ")}}`;
+}
+
+/** The refusal of an input that has another shape: the keys it does not take, if any, and the shape it takes. */
+export const shapeError = (name: string, shape: string) => ({
+  error: (issue: { code?: string; keys?: readonly string[] }) => `${issue.code === "unrecognized_keys" ? `unknown ${issue.keys!.join(", ")}: ` : ""}${name} is ${shape}`,
+});
+const namedObject = <S extends z.ZodRawShape>(name: string, shape: S) => z.strictObject(shape, shapeError(name, objectText(shape)));
+const namedList = <T extends z.ZodType>(name: string, item: T) => z.array(item, shapeError(name, `[${shapeText(item)}]`)).min(1);
+
 /** Runtime validation and tool discovery share the same working-tree exclusions. */
-function liveSchema<S extends z.ZodRawShape>(shape: S, fields: readonly (keyof S & string)[]) {
-  let schema = z.strictObject(shape);
+function liveSchema<S extends z.ZodRawShape>(shape: S, fields: readonly (keyof S & string)[], schema = z.strictObject(shape)) {
   for (const field of fields) {
     schema = schema.refine((value: Record<string, unknown>) => !(value["live"] === true && value[field] !== undefined), { message: `live reads the working tree; omit ${field} or live`, path: [field], params: { constraint: "live-excludes" } });
   }
@@ -56,61 +74,32 @@ function liveExclusion(field: string): CrossField {
 }
 const count = z.int().positive();
 
-/** Exhaustive over the fields, so a bound added to `ImpactBudget` fails to compile until it is described here. */
-const BUDGET_FIELDS: Readonly<Record<WalkBoundsField, z.ZodOptional<z.ZodNumber>>> = {
-  depth: count.optional().describe("Incoming depth per symbol/module (seeds=0), not service hops; stop=depth cut."),
-  hubFanIn: count.optional().describe("Max fan-in for symbol/module expansion; larger hubs yield a hub cut."),
-  expansions: count.optional().describe("Expansion cap per symbol/module walk; modules share base+head; stop=caller-budget cut."),
-};
-export const budget = z
-  .strictObject(BUDGET_FIELDS)
-  .optional()
-  .describe("Optional work bounds, no defaults; stopped branches=cut; no output cap.");
-
+const bound = count.optional();
+/** Exhaustive over the fields, so a bound added to `ImpactBudget` fails to compile until it is accepted here. */
+const BUDGET_FIELDS: Readonly<Record<WalkBoundsField, typeof bound>> = { depth: bound, hubFanIn: bound, expansions: bound };
 /** Exhaustive over the trace's own bounds; a caller-count bound has no outbound meaning, so the strict object refuses it. */
-const TRACE_BUDGET_FIELDS: Readonly<Record<(typeof TRACE_BOUND_FIELDS)[number], z.ZodOptional<z.ZodNumber>>> = {
-  depth: count.optional().describe("Deepest call level whose body is read (roots=0); a step stopped there yields a depth cut."),
-  expansions: count.optional().describe("Max bodies read across the whole trace; once spent, every later step yields a caller-budget cut."),
-};
-const traceBudget = z
-  .strictObject(TRACE_BUDGET_FIELDS)
+const TRACE_BUDGET_FIELDS: Readonly<Record<(typeof TRACE_BOUND_FIELDS)[number], typeof bound>> = { depth: bound, expansions: bound };
+const budgetOf = <S extends z.ZodRawShape>(fields: S, meaning: string) => namedObject("budget", fields)
   .optional()
-  .describe("Optional bounds on how far the trace follows calls, unset by default. Limits work, not result size; stopped steps report cuts.");
+  .describe(`${objectText(fields)}: ${meaning}. Limits the work, not the reply; unset by default, and what a bound stops is a cut. Raise the one a cut names. Example: {"depth":2}`);
+export const budget = budgetOf(BUDGET_FIELDS, "levels from the seeds, dependents a declaration may have and still be expanded, expansions per walk");
+const traceBudget = budgetOf(TRACE_BUDGET_FIELDS, "call levels whose body is read, bodies read in all");
 
-const workspaceRepo = liveSchema({
-  path: z.string().regex(/\S/).describe("Existing local Git root; no clone/remote authorization."),
-  id: z
-    .string()
-    .regex(/\S/)
-    .optional()
-    .describe("Stable repo ID across clone/worktrees; default=root basename."),
-  revision: z.string().regex(/\S/).optional().describe("Default=HEAD; refreshed reads report pinned SHA and resolution."),
+const WORKSPACE_REPO_FIELDS = {
+  path: z.string().regex(/\S/).describe("Local Git root."),
+  id: z.string().regex(/\S/).optional().describe("Default: the folder name."),
+  revision: z.string().regex(/\S/).optional(),
   live: z.literal(true).optional(),
-}, ["revision"]);
+};
+const workspaceRepo = liveSchema(WORKSPACE_REPO_FIELDS, ["revision"], namedObject("a repos entry", WORKSPACE_REPO_FIELDS));
+const workspaceRepos = namedList("repos", workspaceRepo).optional();
+const gateways = namedList("gateways", namedObject("a gateways entry", { prefix: z.string().min(1).describe("Such as the first path segment of the calls."), repo: z.string().min(1).describe("ID of the repository serving it.") })).optional();
 
-const gateways = z
-  .array(z.strictObject({ prefix: z.string().min(1).describe("Call's gateway prefix, e.g. first path segment."), repo: z.string().min(1).describe("Destination repo ID.") }))
-  .min(1)
+const WORKSPACE_FIELDS = { repos: workspaceRepos, gateways };
+const workspaceOf = (omitted: string) => namedObject("workspace", WORKSPACE_FIELDS)
   .optional()
-  .describe("Declared gateway prefixes override inference; never guess.");
-
-const workspaceRepos = z
-  .array(workspaceRepo)
-  .min(1)
-  .optional()
-  .describe("Local clones replacing persisted membership; omit for defaults; result states source.");
-
-export const workspace = z
-  .strictObject({
-    repos: z
-      .array(workspaceRepo)
-      .min(1)
-      .optional()
-      .describe("Local clones replacing persisted membership; omit for eligible init defaults."),
-    gateways,
-  })
-  .optional()
-  .describe("Workspace: omit=local; {}=eligible defaults (else selected repo); repos=local clones. Callers: incoming; impact: both directions. Captures per repo, not atomic.");
+  .describe(`${objectText(WORKSPACE_FIELDS)}; {} takes the persisted members. Omitted: ${omitted}. Example: {"repos":[{"path":"/work/web","id":"web"}],"gateways":[{"prefix":"api","repo":"web"}]}`);
+export const workspace = workspaceOf("this repository alone");
 
 const globs = z
   .array(z.string().refine(isValidGlob, "a glob is relative to the repository root, with / separators and no empty, . or .. segment"))
@@ -118,13 +107,12 @@ const globs = z
   .optional();
 export const scope = z
   .strictObject({
-    include: globs.describe("Include matching paths; omitted=all."),
-    exclude: globs.describe("Exclude matching paths, even if included."),
+    include: globs,
+    exclude: globs,
   })
-  .optional()
-  .describe("Repo-relative coverage globs; omitted=all, exclude wins. Include retains manifests; exclude may remove them. Outside-scope callers/entrypoints=unknown; mode trims output.");
+  .optional();
 
-const file = z.string().min(1).describe("Repo-relative file path.");
+const file = z.string().min(1);
 
 /** The SDK reports a refused union by its message alone, so the message names the keys of every shape the union accepts. */
 function shapesError(subject: string, options: readonly z.ZodObject[]): string {
@@ -138,19 +126,18 @@ const targetShapes = [
       symbol: z
         .string()
         .min(1)
-        .describe("Outline dotted path or bare name: suffix match at whole names, all overloads; bare names at any depth."),
-    })
-    .describe("Match by declaration name."),
+        .describe("Name or dotted path as ye_ast_outline nests it, e.g. Order.save; matches every declaration whose path ends with it."),
+    }),
   z
     .strictObject({ file, start: count, end: count })
     .refine(({ start, end }) => end >= start, { message: "end must not precede start", path: ["end"] })
-    .describe("File line range, 1-based inclusive; end >= start."),
+    .describe("Lines, 1-based and inclusive."),
 ] as const;
 export const target = z.union(targetShapes, { error: shapesError("a target", targetShapes) });
 
 const focusShapes = [
-  z.strictObject({ file, symbol: z.string().min(1).describe("Dotted path as ye_ast_outline nests it, e.g. Class.member; matches every declaration whose path ends with it at whole names. A bare name matches at any depth.") }).describe("Focus by name."),
-  z.strictObject({ file, line: count.describe("1-based line; selects the innermost declaration holding it.") }).describe("Focus by line."),
+  z.strictObject({ file, symbol: z.string().min(1).describe("Name or dotted path, e.g. Order.save; matches every declaration whose path ends with it.") }),
+  z.strictObject({ file, line: count.describe("Selects the innermost declaration holding it.") }),
 ] as const;
 const focusSelector = z.union(focusShapes, { error: shapesError("a focus", focusShapes) });
 
@@ -218,31 +205,31 @@ const entrypointFields = { repo, revision, live, scope };
 const callersFields = { repo, revision, live, offline, targets: z.array(target).min(1), scope, budget };
 const impactFields = {
   repo,
-  base: z.string().min(1).describe("Comparison ref, e.g. main. Diff starts at merge-base(base, head), not necessarily base itself."),
-  head: z.string().min(1).optional().describe("Change commit/ref; default HEAD. Omit with live."),
+  base: z.string().min(1).describe("Commit to compare with, e.g. main; the diff starts at its merge base with head."),
+  head: z.string().min(1).optional(),
   live, offline, scope,
-  changed: globs.describe("Globs of the diff paths that start the walk (seeds); omitted=all changes. Callers elsewhere within scope remain eligible. Unlike scope, leaves consequence coverage intact. Unmatched globs are errors."),
+  changed: globs.describe("Globs of the changed paths to start from, default all. Unlike scope, it does not limit where consequences are found. A glob that matches nothing is a fault."),
   budget,
 };
-const crossingFields = { workspace, replay: replaySchema.optional() };
+const crossingFields = { workspace, replay: replaySchema.optional().describe("The replay object of a workspace recovery, copied as it is; needs workspace.") };
 
 const changeEntry = z.union([z.string(), z.record(z.string(), z.unknown())]);
 const hypothesis = z.strictObject({
-  method: z.string().describe("HTTP method of the operation, e.g. GET."),
-  path: z.string().describe("Operation path starting with /, as the served route spells it (context prefix included), e.g. /api/owners/{id}."),
-  target: z.string().describe("response: what the handler returns; request: what the handler reads from the body."),
-  property: z.string().describe("Access path of the changed property from the body root; [] marks array elements, e.g. pets[].name."),
-  change: z.union([changeEntry, z.array(changeEntry).min(1)]).describe(`One entry or a non-empty list on the same property. Target response: ${SUPPORTED_ENTRIES.response.join(", ")}; target request: ${SUPPORTED_ENTRIES.request.join(", ")}. An object entry has that one key.`),
+  method: z.string().describe("Such as GET."),
+  path: z.string().describe("As the served route spells it, context prefix included: /api/owners/{id}."),
+  target: z.string().describe("response (what the handler returns) or request (the body it reads)."),
+  property: z.string().describe("Path from the body root; [] marks array elements: pets[].name."),
+  change: z.union([changeEntry, z.array(changeEntry).min(1)]).describe(`One entry or a list for the same property. For response: ${SUPPORTED_ENTRIES.response.join(", ")}. For request: ${SUPPORTED_ENTRIES.request.join(", ")}. An object entry has that one key.`),
 });
 const consequencesFields = {
   repo,
-  workspace: workspace.describe("Repositories read with the selected one; omit for the persisted workspace (else the selected repo only); repos supplies other clones. Always prepared once per call."),
+  workspace: workspaceOf("the persisted workspace, or this repository when there is none"),
   scope,
-  hypotheses: z.array(hypothesis).min(1).optional().describe("One or more written contract changes to answer together; exclusive with base."),
-  base: z.string().min(1).optional().describe("Comparison ref: derives the hypotheses from the contract change between base and head and answers them at head. Exclusive with hypotheses."),
-  head: z.string().min(1).optional().describe("Change commit/ref with base; default HEAD."),
-  revision: z.string().min(1).optional().describe("Commit/ref for this repo with hypotheses; default HEAD."),
-  live: z.boolean().optional().describe("With hypotheses: read trusted staged, unstaged and untracked changes; not with revision."),
+  hypotheses: z.array(hypothesis).min(1).optional().describe("Changes to suppose; give these or base."),
+  base: z.string().min(1).optional().describe("Commit to compare with: the changes are those of its contract against head."),
+  head: z.string().min(1).optional(),
+  revision: z.string().min(1).optional(),
+  live: z.boolean().optional(),
 };
 /** Exactly one subject, and each of `head` and `revision` only beside the subject that reads it; `live` is excluded by `liveSchema`. */
 function consequencesIssues(value: { hypotheses?: unknown; base?: unknown; head?: unknown; revision?: unknown }): FieldIssue[] {
@@ -260,11 +247,11 @@ const consequencesConstraints: CrossField = crossField(liveExclusion("revision")
 });
 const consequencesInput = <S extends z.ZodRawShape>(shape: S) =>
   liveSchema({ ...consequencesFields, ...shape }, ["revision", "base"]).superRefine(reportIssues(consequencesIssues)).meta(consequencesConstraints);
-const fileFields = { repo, revision, live, files: z.array(z.string().min(1)).min(1).describe("Repository-relative paths."), scope };
+const fileFields = { repo, revision, live, files: z.array(z.string().min(1)).min(1), scope };
 const outlineFields = {
   repo, revision, live,
-  files: fileFields.files.optional().describe("Repository-relative paths to list whole; exclusive with focus."),
-  focus: z.array(focusSelector).min(1).optional().describe("Instead of files: declarations with containers/subtree/omitted count; no imports."),
+  files: fileFields.files.optional().describe("Files to list whole; give these or focus."),
+  focus: z.array(focusSelector).min(1).optional(),
   scope,
 };
 const exactlyOneSubject = (value: { files?: unknown; focus?: unknown }): boolean => (value.files === undefined) !== (value.focus === undefined);
@@ -272,9 +259,9 @@ const ONE_SUBJECT = { message: "give exactly one of files and focus", path: ["fi
 const subjectConstraint: CrossField = { dependentSchemas: { files: { not: { required: ["focus"] } } }, if: { not: { required: ["files"] } }, then: { required: ["focus"] } };
 const traceTarget = z.union([
   ...target.options,
-  z.strictObject({ kind: z.enum(ENTRYPOINT_KINDS), name: z.string().min(1) }).describe("Entrypoint as ye_ast_entrypoints names it; starts at its handler, a UI route at its component."),
+  z.strictObject({ kind: z.enum(ENTRYPOINT_KINDS), name: z.string().min(1) }).describe("As ye_ast_entrypoints names it; starts at its handler or component."),
 ]);
-const traceFields = { repo, revision, live, workspace, offline, targets: z.array(traceTarget).min(1).refine((targets) => !mixesTargetKinds(targets as TraceTarget[]), "declarations or entrypoints, not both").describe("Declarations, or entrypoints, to start from; every declaration a target selects is a root."), scope, budget: traceBudget };
+const traceFields = { repo, revision, live, workspace, offline, targets: z.array(traceTarget).min(1).refine((targets) => !mixesTargetKinds(targets as TraceTarget[]), "declarations or entrypoints, not both").describe("Declarations and lines, or entrypoints, not both."), scope, budget: traceBudget };
 const workspaceFields = { repo, revision: workspaceRevision, live: z.literal(true).optional(), offline, scope, repos: workspaceRepos, gateways };
 
 /** The semantic inputs: what the analysis reads, without presentation or recovery controls. */
@@ -295,20 +282,20 @@ export const SEMANTIC_INPUTS = {
 } satisfies Record<QueryFamily, z.ZodType>;
 
 /** The inputs each original tool publishes and validates: the semantic fields plus presentation and recovery controls. */
-const answerBytes = z.int().nonnegative().optional().describe("Pass your client limit as UTF-8 answerBytes; without a request or host limit the answer text is unbounded.");
+const answerBytes = z.int().nonnegative().optional().describe("Upper bound on the reply in bytes; a larger value adds nothing.");
 
 export const TOOL_INPUTS = {
   entrypoints: liveSchema({ ...entrypointFields, mode, answerBytes, ...recoveryControlShapeFor("entrypoints") }, ["revision"])
     .superRefine(reportIssues((value) => controlIssues("entrypoints", value)))
-    .meta(crossField(liveExclusion("revision"), recoveryControlConstraintsFor("entrypoints"))),
+    .meta(crossField(liveExclusion("revision"), SELECT_NEEDS_PAGE)),
   callers: liveSchema({ ...callersFields, mode, answerBytes, ...crossingFields, ...recoveryControlShapeFor("callers") }, ["revision"])
     .superRefine(reportIssues((value) => controlIssues("callers", value)))
     .superRefine(reportIssues(traversalIssues))
-    .meta(crossField(liveExclusion("revision"), traversalConstraints("revision"), recoveryControlConstraintsFor("callers"))),
+    .meta(crossField(liveExclusion("revision"), traversalConstraints("revision"), SELECT_NEEDS_PAGE)),
   impact: liveSchema({ ...impactFields, mode, answerBytes, ...crossingFields, ...recoveryControlShapeFor("impact") }, ["head"])
     .superRefine(reportIssues((value) => controlIssues("impact", value)))
     .superRefine(reportIssues(traversalIssues))
-    .meta(crossField(liveExclusion("head"), traversalConstraints("head"), recoveryControlConstraintsFor("impact"))),
+    .meta(crossField(liveExclusion("head"), traversalConstraints("head"), SELECT_NEEDS_PAGE)),
   importers: liveSchema({ ...fileFields, mode, answerBytes, ...pageShape }, ["revision"]),
   outline: liveSchema({ ...outlineFields, mode, answerBytes, ...pageShape }, ["revision"]).refine(exactlyOneSubject, ONE_SUBJECT).meta(crossField(liveExclusion("revision"), subjectConstraint)),
   trace: liveSchema({ ...traceFields, mode, answerBytes, ...pageShape }, ["revision"]).superRefine(reportIssues(traversalIssues)).meta(crossField(liveExclusion("revision"), traversalConstraints("revision"))),

@@ -38,7 +38,7 @@ function resolver(fact: unknown): (section: string, key: string) => boolean {
       return extra.length === 0 || (extra[0] === "base" && isRecord(inner["basePath"]));
     }
     if (id === BASE_PATHS_SECTION) return key.startsWith("base-path\0") && findings.some((finding) => isRecord(finding["value"]) && canonicalJson(finding["value"]["basePath"]) === key.slice("base-path\0".length));
-    if (id === "cuts") return cuts.some((cut) => cut["kind"] === kind && cut["reason"] === name);
+    if (id === "cuts" || id === "value.entrypoints.cuts") return cuts.some((cut) => cut["kind"] === kind && cut["reason"] === name);
     return false;
   };
 }

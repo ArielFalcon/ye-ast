@@ -431,9 +431,6 @@ test("selected callers pages replay real pinned origins and reject a changed liv
   const details = await call({ ...recovery.query.arguments, mode: "details" });
   assert.notEqual(details.isError, true, JSON.stringify(details));
   const detailText = details.content?.find((part) => part.type === "text")?.text ?? "";
-  const exampleText = detailText.match(/complete select example: (\{[^\n]+\})/)?.[1];
-  assert.ok(exampleText, detailText);
-  const example = JSON.parse(exampleText);
   const entrypointBlock = detailText.split("reached entrypoints (")[1]?.split("seeds (")[0] ?? "";
   let rowPath: string | undefined;
   const handlers = entrypointBlock.split("\n").flatMap((row) => {
@@ -444,7 +441,7 @@ test("selected callers pages replay real pinned origins and reject a changed liv
   });
   const handler = handlers.find((item) => item.path === path && item.line === line && item.symbol === symbol);
   assert.ok(handler, detailText);
-  const select = { kind: example.kind, owner: example.owner, handler };
+  const select = { kind: "handler-origins", owner: { kind: "local" }, handler };
   const args = { ...recovery.query.arguments, select, page: { limit: 1 }, expect: recovery.resultIdentity };
   const first = await call(args);
   assert.notEqual(first.isError, true, JSON.stringify(first));

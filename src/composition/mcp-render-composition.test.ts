@@ -14,7 +14,6 @@ import { createEvidenceComposition } from "../core/application/composition/evide
 import type { ComposeQuery } from "../mcp/query-schema.ts";
 /** The label of the line that closed a reply in the recorded run, which is measured in the format it was recorded in. */
 const RESULT_JSON_LABEL = "result JSON: ";
-import { renderEntrypointMap, renderImpact, renderOutline } from "../mcp/render.ts";
 import { blockBytes } from "../mcp/presentation-sharing.ts";
 import type { ComposeFull, CompositionResult, CoverageSummary, RepeatRequest } from "../mcp/composition-contract.ts";
 import type { ReadOwner } from "../core/ports/evidence-composition.port.ts";
@@ -178,7 +177,6 @@ test("decisions keep every option, basis, recommendation and evidence count; a r
       if (option.basis !== undefined) assert.ok(line.includes(`basis ${option.basis}`));
     }
   }
-  assert.match(text, /recommendations are not user decisions/);
 });
 
 test("summary counts omitted evidence and complete recovery controls stay in the receipt", () => {
@@ -197,11 +195,8 @@ test("summary counts omitted evidence and complete recovery controls stay in the
   assert.ok(result.graph.evidence.every(record => details.includes(record.value.path) && details.includes(`${record.value.line}`)));
 });
 
-test("deliberate overlap: details is smaller than the concatenated original details and keeps the required facts", () => {
+test("deliberate overlap: details keeps the required facts", () => {
   const details = renderComposition(overlapResult, "details");
-  const facts = overlap.map(source => source.read.fact);
-  const originals = [renderEntrypointMap(facts[0] as Parameters<typeof renderEntrypointMap>[0], "details"), renderOutline(facts[1] as Parameters<typeof renderOutline>[0], "details"), renderImpact(facts[2] as Parameters<typeof renderImpact>[0], "details"), renderImpact(facts[3] as Parameters<typeof renderImpact>[0], "details")].join("\n");
-  assert.ok(blockBytes(lines(details)) < blockBytes(lines(originals)), `${blockBytes(lines(details))} >= ${blockBytes(lines(originals))}`);
   for (const required of ["GET /orders", "POST /orders v2", "kafka orders", "OrderService.find", "DELETE /orders", "src/gone.ts", "partial", "depth (limit 2)", "no-extractor not-indexed", "basePath unknown (unresolved)", "src/Missing.java"]) assert.ok(details.includes(required), required);
 });
 

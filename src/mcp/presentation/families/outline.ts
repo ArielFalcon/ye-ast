@@ -4,6 +4,7 @@ import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import type { Cut, Fact } from "../../../core/domain/shared/fact.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
+import { nextSteps } from "../next-steps.ts";
 import { cutSection, declarationRow } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
@@ -164,5 +165,6 @@ export function present(fact: Fact<OutlineValue>): Presentation {
     snapshots: [fact.snapshot],
     narrowing: renderFactNarrowing(fact),
     sections: fact.status === "unknown" ? [] : outlineSections(fact),
+    next: nextSteps([fact]),
   };
 }

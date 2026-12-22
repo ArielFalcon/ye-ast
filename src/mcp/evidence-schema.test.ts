@@ -6,7 +6,7 @@ import { unresolvedCallSiteSchema } from './composition-schema-parts.ts';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
 
 const validator = (schema: unknown) => new AjvJsonSchemaValidator().getValidator(schema as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
-import { recoveryControlShapeFor, validRecoveryControls, recoveryControlConstraintsFor, selectedOutputFor } from './evidence-schema.ts';
+import { recoveryControlShapeFor, validRecoveryControls, selectedOutputFor } from './evidence-schema.ts';
 
 test('unresolved request schemas preserve method-only facts and reject unstated methods or undefined keys', () => {
   const site = { path: 'client.ts', line: 3, symbol: 'Client.send', transport: 'http', reason: 'unresolved', evidence: [] };
@@ -51,35 +51,6 @@ test('a selection receipt states its page only when available', () => {
   assert.equal(schema.safeParse({...common, kind:'projection', availability:'available', page}).success, false);
 });
 
-test('advertised control constraints match runtime for each branch', () => {
-  const handler = (owner: object) => ({kind:'handler-origins',owner,handler:{path:'a',symbol:'x',line:1}});
-  const local = {kind:'local'}, section = {kind:'section',repo:'r'};
-  const options = [
-    {}, {expect:`mcp-r1:${'a'.repeat(64)}`}, {page:{limit:1}},
-    {select:handler(local),page:{limit:1}}, {select:handler(section),page:{limit:1},workspace:{}},
-    {select:handler(section),page:{limit:1}}, {select:handler(local),page:{limit:1},workspace:{}},
-    {select:{kind:'module-origins',owner:local,module:{file:'a',snapshot:'head'}},page:{limit:1}},
-    {select:{kind:'cut-places',owner:{kind:'read',repo:'r',index:1},cutIndex:0},page:{limit:1},workspace:{}},
-    {select:{kind:'entrypoint-evidence',findingIndex:0},page:{limit:1}},
-    {select:{kind:'workspace-link-evidence',linkId:'id'},page:{limit:1},workspace:{}},
-    {select:{kind:'workspace-link-evidence',linkId:'id'},page:{limit:1}},
-    {select:{kind:'cut-places',owner:{kind:'entrypoints'},cutIndex:0},page:{limit:1}},
-    {select:{kind:'cut-places',owner:section,cutIndex:0},page:{limit:1}}, {select:{kind:'cut-places',owner:section,cutIndex:0},page:{limit:1},workspace:{}},
-    {select:{kind:'module-origins',owner:section,module:{file:'a',snapshot:'base'}},page:{limit:1},workspace:{}},
-    {select:handler(local),page:{limit:0}}, {select:handler(local),page:{limit:1,cursor:'x',extra:1}},
-    {select:handler(local),page:{limit:9007199254740992}},
-  ];
-  for (const tool of ['entrypoints','callers','impact'] as const) {
-    const base = z.strictObject({...recoveryControlShapeFor(tool),workspace:z.strictObject({}).optional()});
-    const json = z.toJSONSchema(base,{target:'draft-2020-12'});
-    const validate = validator({...json,...recoveryControlConstraintsFor(tool)});
-    for (const value of options) {
-      const result = base.safeParse(value);
-      assert.equal(validate(value).valid, result.success && validRecoveryControls(tool,result.data), `${tool}: ${JSON.stringify(value)}`);
-    }
-  }
-});
-
 test('receipts validate the same in runtime and draft-7 schema for every selection a tool allows', () => {
   const str = z.string();
   const schema = selectedOutputFor('impact',{recovery:z.strictObject({status:z.literal('available')}),baseFact:{schema:str,snapshot:z.strictObject({repo:str,kind:z.literal('sha'),sha:str}),producer:z.strictObject({name:str,version:str}),inputs:z.strictObject({})}});
@@ -99,5 +70,15 @@ test('receipts validate the same in runtime and draft-7 schema for every selecti
       assert.equal(schema.safeParse(candidate).success, expected);
       assert.equal(validate(candidate).valid, expected);
     }
+  }
+});
+
+test('the description of select names every kind and owner the tool accepts, and its example is an accepted selection', () => {
+  const accepted = { entrypoints: ['entrypoint-evidence', 'fact', 'entrypoints'], callers: ['handler-origins', 'workspace-link-evidence', 'local', 'section', 'fact'], impact: ['handler-origins', 'module-origins', 'workspace-link-evidence', 'local', 'section', 'fact'] };
+  for (const tool of ['entrypoints', 'callers', 'impact'] as const) {
+    const text = recoveryControlShapeFor(tool).select.description!;
+    for (const name of [...accepted[tool], 'cut-places']) assert.match(text, new RegExp(`\\b${name}\\b`), `${tool}: ${name}`);
+    const example: unknown = JSON.parse(/Example: (\{.*\})$/.exec(text)![1]!);
+    assert.equal(validRecoveryControls(tool, { select: example, page: { limit: 1 } }), true, tool);
   }
 });

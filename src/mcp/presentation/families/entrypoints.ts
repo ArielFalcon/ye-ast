@@ -5,13 +5,12 @@ import type { Fact, Finding } from "../../../core/domain/shared/fact.ts";
 import { renderFactNarrowing, renderFactStatus, undecidedOf } from "../../presentation-context.ts";
 import type { Entrypoint } from "../../../core/domain/entrypoints/entrypoint.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
-import { cutSection, entrypointRow, evidencePlace } from "../rows.ts";
+import { nextSteps } from "../next-steps.ts";
+import { cutSection, entrypointRow, evidencePlace, numberedRows } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const ENTRYPOINTS_SECTION = "value.entrypoints.value";
 export const BASE_PATHS_SECTION = "value.entrypoints.value[].value.basePath";
-
-const UNREAD_FILTERS = "access rules are read from handler and class annotations; request filters are not read";
 
 type BaseFinding = Finding<BasePath>;
 
@@ -38,7 +37,7 @@ function basePaths(findings: readonly Finding<Entrypoint>[]): { section: Section
   const groups = [...Map.groupBy(bases, canonicalJson)];
   const positions = new Map(groups.map(([key], position) => [key, position] as const));
   return {
-    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", numbered: true, rows: groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length)) },
+    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", rows: numberedRows(groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length))) },
     positions,
   };
 }
@@ -55,16 +54,16 @@ export function present(fact: Fact<EntrypointMap>): Presentation {
     const reference = baseOf(finding);
     return reference === undefined ? row : { ...row, children: [...(row.children ?? []), { key: `${row.key}\0base`, label: `base ${positions.get(canonicalJson(reference))}` }] };
   });
-  const unreadFilters = findings.some((finding) => finding.status === "complete" && finding.value.kind === "http-route" && finding.value.access?.unread.includes("request-filters") === true);
-  const cuts = [...(fact.status === "partial" ? fact.cuts : []), ...(section?.status === "partial" ? section.cuts : [])].filter((cut) => cut.kind !== "section");
   return {
     status: [...status, ...(unknownSection === undefined ? [] : renderFactStatus(unknownSection).slice(1)), ...(section === undefined || unknownSection !== undefined || findings.length > 0 ? [] : ["entrypoints: none"])],
     snapshots: [fact.snapshot],
-    narrowing: [...renderFactNarrowing(fact), ...(unreadFilters ? [UNREAD_FILTERS] : [])],
+    narrowing: renderFactNarrowing(fact),
     sections: [
-      { id: ENTRYPOINTS_SECTION, title: "entrypoints", role: "answer", layout: "by-file", numbered: true, primary: true, rows },
+      { id: ENTRYPOINTS_SECTION, title: "entrypoints", role: "answer", layout: "by-file", primary: true, rows: numberedRows(rows) },
       base,
-      cutSection(cuts),
+      ...(fact.status === "partial" ? [cutSection(fact.cuts.filter((cut) => cut.kind !== "section"), "cuts", "cuts", fact.cuts)] : []),
+      ...(section?.status === "partial" ? [cutSection(section.cuts, "value.entrypoints.cuts", "entrypoint cuts", section.cuts)] : []),
     ],
+    next: nextSteps([fact, ...(section === undefined ? [] : [section])]),
   };
 }

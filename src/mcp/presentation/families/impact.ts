@@ -5,11 +5,10 @@ import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import { httpTargetOf, statedRequestsOf, type CallSite } from "../../../core/domain/topology/call-site.ts";
 import type { ImpactedLink } from "../../../core/domain/topology/link.ts";
 import type { WorkspaceImpactValue } from "../../../core/ports/workspace-impact-queries.port.ts";
-import type { ImpactOwner } from "../../select-evidence.ts";
-import { literalSelection } from "../../presentation-guidance.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import type { Presentation, Row, Section } from "../model.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, inheritedGapRow, linkRow, propagatedEvidence, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
+import { nextSteps } from "../next-steps.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, inheritedGapRow, linkRow, numberedRows, propagatedEvidence, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
 
 function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo);
@@ -52,15 +51,15 @@ function settledRow(change: SettledChange, repo?: string): Row {
   };
 }
 
-export function sections(value: ImpactValue, prefix = "value", repo?: string, owner: ImpactOwner = { kind: "local" }, literalHandlers = false, snapshot?: SnapshotRef, mergeBase = value.mergeBase): Section[] {
+export function sections(value: ImpactValue, prefix = "value", repo?: string, snapshot?: SnapshotRef, mergeBase = value.mergeBase): Section[] {
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const symbols = value.symbols.map((symbol) => impactedRow(symbol, repo));
   return [
     { ...section("symbols", "impacted symbols", symbols), primary: true },
-    section("entrypoints", "reached entrypoints", value.entrypoints.map((entrypoint) => entrypointRow(entrypoint, repo, { seeds: value.seeds, ...(literalHandlers ? { handlerSelector: literalSelection({ kind: "handler-origins", owner, handler: { path: entrypoint.handler.path, symbol: entrypoint.handler.symbol, line: entrypoint.handler.line } }) } : {}) }))),
+    section("entrypoints", "reached entrypoints", value.entrypoints.map((entrypoint) => entrypointRow(entrypoint, repo, { seeds: value.seeds }))),
     section("modules.modules", "module dependencies (not symbol or entrypoint impact)", (value.modules?.modules ?? []).map((module) => moduleRow(module, repo)), "answer", "list"),
     section("modules.origins", "module origins", (value.modules?.origins ?? []).map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: origin.file }, label: origin.change })), "context", "list"),
-    { ...section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)), "context"), numbered: true },
+    section("seeds", "seeds", numberedRows(value.seeds.map((seed) => declarationRow(seed.file, seed, repo))), "context"),
     section("changedPaths", "changed paths", (value.changedPaths ?? []).map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
     section("changedEntrypoints", "changed entrypoints", (value.changedEntrypoints ?? []).map((change) => ({ ...entrypointRow({ ...change, seeds: [], depth: 0, confidence: 1 }, repo), qualifiers: [{ name: change.change }] }))),
     section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => changedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
@@ -68,11 +67,12 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, ow
   ];
 }
 
-export function present(fact: Fact<ImpactValue>, literalHandlers = false): Presentation {
+export function present(fact: Fact<ImpactValue>): Presentation {
   return {
     status: [...renderFactStatus(fact), ...(fact.status !== "unknown" && !fact.value.symbols.some((symbol) => symbol.via?.basis !== "contains" && symbol.via?.basis !== "dispatch") ? ["no dependent recorded"] : [])], snapshots: [fact.snapshot],
-    narrowing: [...renderFactNarrowing(fact), ...(fact.status === "unknown" || fact.value.mergeBase === undefined ? [] : [`merge base: ${fact.value.mergeBase}`]), ...(fact.status === "unknown" || (fact.value.changedContracts?.length ?? 0) === 0 ? [] : ["@head: recorded snapshot"]), ...(fact.status === "unknown" || !fact.value.changedContracts?.some(change => change.change === "removed") ? [] : [`@base: ${fact.value.mergeBase ?? "not recorded"}`])],
-    sections: [...(fact.status === "unknown" ? [] : sections(fact.value, "value", undefined, { kind: "local" }, literalHandlers, fact.snapshot)), cutSection(fact.status === "partial" ? fact.cuts : [])],
+    narrowing: [...renderFactNarrowing(fact), ...(fact.status === "unknown" || fact.value.mergeBase === undefined ? [] : [`merge base: ${fact.value.mergeBase}`])],
+    sections: [...(fact.status === "unknown" ? [] : sections(fact.value, "value", undefined, fact.snapshot)), ...(fact.status === "partial" ? [cutSection(fact.cuts, "cuts", "cuts", fact.cuts)] : [])],
+    next: nextSteps([fact]),
   };
 }
 
@@ -100,8 +100,8 @@ function workspaceCallRow(site: CallSite): Row {
   };
 }
 
-export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners: ReadonlySet<string> = new Set()): Presentation {
-  if (fact.status === "unknown") return { status: renderFactStatus(fact), snapshots: [fact.snapshot], narrowing: renderFactNarrowing(fact), sections: [] };
+export function presentWorkspace(fact: Fact<WorkspaceImpactValue>): Presentation {
+  if (fact.status === "unknown") return { status: renderFactStatus(fact), snapshots: [fact.snapshot], narrowing: renderFactNarrowing(fact), sections: [], next: nextSteps([fact]) };
   const { value } = fact;
   const baseFor = (repo: string) => {
     const section = value.sections[repo];
@@ -119,9 +119,10 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners
     { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name })) },
     { id: "value.trigger", title: "bound repository", role: "context", layout: "list", rows: [{ key: canonicalJson(value.trigger), label: value.trigger.repo }] },
   ];
-  const removedRepos = new Set([...value.links.flatMap(item => (item.operations ?? []).filter(operation => operation.change === "removed").map(() => item.link.to.repo)), ...Object.entries(value.sections).flatMap(([repo, section]) => section.status !== "unknown" && section.value.impact?.changedContracts?.some(change => change.change === "removed") === true ? [repo] : [])]);
-  const hasChanges = value.links.some(item => (item.operations?.length ?? 0) > 0) || Object.values(value.sections).some(section => section.status !== "unknown" && (section.value.impact?.changedContracts?.length ?? 0) > 0);
-  const narrowing = [...renderFactNarrowing(fact), repositorySourceLine(value.workspace.source, "workspace.repos"), ...(hasChanges ? ["@head: recorded repository snapshot"] : []), ...[...removedRepos].map(repo => `base ${repo}: ${baseFor(repo) ?? "not recorded"} (@base)`), ...(value.links.some(item => item.direction === "downstream") ? ["Downstream links identify invoked destinations; a destination is not necessarily affected by the change."] : [])];
+  const narrowing = [
+    ...renderFactNarrowing(fact), repositorySourceLine(value.workspace.source),
+    ...Object.keys(value.sections).flatMap((repo) => { const base = baseFor(repo); return base === undefined ? [] : [`merge base ${repo}: ${base}`]; }),
+  ];
   for (const repo of value.workspace.repos) {
     const section = value.sections[repo];
     if (section === undefined) continue;
@@ -129,8 +130,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners
     if (section.status === "unknown") continue;
     const owned = section.value;
     if (owned.impact !== undefined) {
-      if (owned.impact.mergeBase !== undefined) narrowing.push(`merge base ${repo}: ${owned.impact.mergeBase}`);
-      for (const part of sections(owned.impact, `value.sections.${repo}.value.impact`, repo, { kind: "section", repo }, literalOwners.has(repo), section.snapshot, baseFor(repo))) {
+      for (const part of sections(owned.impact, `value.sections.${repo}.value.impact`, repo, section.snapshot, baseFor(repo))) {
         const { primary: _primary, ...rest } = part;
         mapped.push({ ...rest, title: `${repo} ${part.title}`, ...(part.primary === true && repo === value.trigger.repo ? { primary: true } : {}) });
       }
@@ -142,11 +142,12 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>, literalOwners
       { id: `value.sections.${repo}.value.inherited`, title: `${repo} inherited gaps`, role: "answer", layout: "by-file", rows: (owned.inherited ?? []).map(gap => inheritedGapRow(gap, repo)) },
       { id: `value.sections.${repo}.value.reads`, title: `${repo} reads`, role: "completeness", layout: "list", rows: [...groupedReads].flatMap(([key, reads]) => { const read = reads[0]!; return read.fact.status === "unknown" ? [{ key, label: `${read.kind}: unknown (${read.fact.reason})${reads.length === 1 ? "" : ` (${reads.length} reads)`}` }] : []; }) },
       { id: `value.sections.${repo}.value.unrelated`, title: `${repo} not in this question`, role: "context", layout: "list", rows: owned.unrelated === undefined ? [] : [{ key: canonicalJson(owned.unrelated), label: `${owned.unrelated.unmatched} unmatched, ${owned.unrelated.external} external, ${owned.unrelated.unresolved} unresolved` }] });
-    if (section.status === "partial") mapped.push(cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`));
+    if (section.status === "partial") mapped.push(cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`, section.cuts));
   }
-  mapped.push(cutSection(fact.status === "partial" ? fact.cuts : []));
+  if (fact.status === "partial") mapped.push(cutSection(fact.cuts, "cuts", "cuts", fact.cuts));
   return {
     status: renderFactStatus(fact, "", { unknownSection: (repo) => { const section = value.sections[repo]; return section?.status === "unknown" ? section.reason : undefined; } }),
     snapshots: value.repositorySnapshots.length === 0 ? [fact.snapshot] : value.repositorySnapshots.map(item => item.snapshot), narrowing, sections: mapped,
+    next: nextSteps([fact, ...Object.values(value.sections)], { unserved: value.workspace.unserved.length > 0 || value.workspace.unmatchedGateways.length > 0, workspace: { source: value.workspace.source, argument: "workspace.repos" } }),
   };
 }

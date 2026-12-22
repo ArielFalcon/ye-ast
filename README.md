@@ -321,7 +321,8 @@ How the arguments behave:
 Every tool but `ye_ast_compose` accepts `page: { "limit": n }` alone: it pages the list that answers the question
 (findings, impacted symbols, related files, declarations, steps, links, decisions or consequences), states
 `rows <from>-<to> of <total>` and returns the cursor of the next page, to pass in `page.cursor` with the same request and
-limit. `answerBytes` bounds a reply instead: rows are printed in the order of what was asked and the rest are counted.
+limit. The first page also prints the other sections of the answer; the next ones only count them. `answerBytes` bounds
+a reply instead: rows are printed in the order of what was asked and the rest are counted.
 
 ### Select recorded evidence
 
@@ -363,16 +364,15 @@ zero-item page is not an unknown or unavailable source, which carries its actual
 not change analysis scope or traversal budgets. The public redaction boundary also applies to evidence and recipes;
 internal source sidecars are not exposed.
 
-Recovery metadata is delivered once, as the `recovery` field of `_meta["ye-ast/result"]` and of `answer.json`, in every mode, including selected pages. The text carries neither the recipe nor the result identity; unavailable recovery states its reason.
+Recovery metadata is delivered once, as the `recovery` field of `_meta["ye-ast/result"]` and of `answer.json`, in every mode, including selected pages. The text carries neither the recipe nor the result identity.
 
 MCP text responses share status, scope, snapshot and recovery conventions across tools. Selected evidence keeps
-each read's owner and uncertainty, with explicit snapshot/scope/configuration overrides. When importer paths are
-counted, one recovery instruction covers the target-file category; each target retains its own counts.
+each read's owner and uncertainty, with explicit snapshot/scope/configuration overrides.
 
-Selected source text retains root context, read owners and analysis (including unknown reasons), and owner limits. Reads explicitly inherit matching snapshot, trust, declared scope and configuration; overrides are printed. Complete provenance catalogs remain in the `source` field of `_meta["ye-ast/result"]` and of the plain query's `answer.json`. Handler and module categories provide literal selector examples; each row keeps its named JSON coordinate, distinct span/depth/confidence and origin facts. Shared origin headings apply only to the stated following rows. Category recovery rules cover recorded counts/examples without adding presentation caps. Structured provenance, recovery and pagination contracts are unchanged.
+Selected source text retains root context, read owners and analysis (including unknown reasons), and owner limits. Reads explicitly inherit matching snapshot, trust, declared scope and configuration; overrides are printed. Complete provenance catalogs remain in the `source` field of `_meta["ye-ast/result"]` and of the plain query's `answer.json`. A selection takes the coordinates a `details` row prints: the path, line and name of a handler or module, the number of an entrypoint or cut, the `linkId` of a link. The description of `select` gives the shape of each kind and one example.
 
 `importers` lists each related path once per target and includes recorded relationship lines when available. Detailed rows retain its static, reexport, dynamic and type
-import memberships, users and unresolved name matches, with zero-based positions in the original categories.
+import memberships, users and unresolved name matches; `answer.json` keeps the original lists and their order.
 Users without a module category are additional users. The distinct-file count counts each path once, while category
 counts retain overlapping memberships. An import does not prove declaration usage, and a name match does not prove a
 dependency. The default summary counts categories when that is shorter than listing them; use `mode: "details"`
@@ -407,11 +407,11 @@ Unserved names can be counted in either text level. Use `answer.json` for exhaus
 reference places and names. Counted omissions concern presentation, while `partial` and cuts describe missing
 analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original impact fact.
 
-When needed, impact/callers answers include a contextual investigation guide. It identifies useful full-JSON lookups,
-matching fields and joins for the data present: entrypoint origin indexes belong to that walk's seed array,
-workspace links join by link ID, and repository evidence stays in its owning section. Unknown answers guide you
-to reason/evidence instead of an absent value. Fault responses retain their typed metadata and explain an applicable
-correction or the prerequisite to inspect before retrying.
+A reply carries no instructions: how to call a tool is in its description and in the server instructions. A `next:` line
+appears only for a cut or gap of that answer and names the argument, flag or tool that lifts it. The guide in
+`answer.json` names the lists, matching fields and joins of the data present: entrypoint origin indexes belong to that
+walk's seed array, workspace links join by link ID, and repository evidence stays in its owning section. Fault responses
+retain their typed metadata and explain an applicable correction or the prerequisite to inspect before retrying.
 
 Working rules:
 
@@ -775,4 +775,4 @@ repositories; artifact-proven dependency closures determine which library source
 for the unchanged local-only answer. Undecidable runtime URL policies remain cuts. Compose relates trace effects to
 other observations through shared call-place evidence, without implying causality.
 
-MCP query tools accept optional `answerBytes`, a nonnegative UTF-8 text byte limit. A request overrides the host limit. Without either the text is unbounded. When needed the server uses a summary or returns an `answer-over-bound` error; its metadata includes status and narrowing inputs even when no text fits. Structured content remains complete. Set the host limit with `ye-ast mcp --answer-bytes <n>` or include it in the registration printed by `ye-ast init --answer-bytes <n>`.
+MCP query tools accept optional `answerBytes`, a nonnegative UTF-8 text byte limit. It is an upper bound: a larger value adds nothing. A request overrides the host limit. Without either the text is unbounded. When needed the server uses a summary or returns an `answer-over-bound` error; its metadata includes status and narrowing inputs even when no text fits. Structured content remains complete. Set the host limit with `ye-ast mcp --answer-bytes <n>` or include it in the registration printed by `ye-ast init --answer-bytes <n>`.

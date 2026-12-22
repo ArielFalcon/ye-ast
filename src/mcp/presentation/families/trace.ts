@@ -1,4 +1,4 @@
-import { FUNCTION_VALUE_AWAITS_JDK, type Cut, type Fact } from "../../../core/domain/shared/fact.ts";
+import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import type { ExternalCalls, TraceEffect, TraceLeaf, TraceLinked, TraceStep, TraceValue } from "../../../core/domain/trace/trace-fact.ts";
 import type { UnresolvedCallSite } from "../../../core/domain/topology/call-site.ts";
@@ -6,6 +6,7 @@ import type { Link, UnlinkedCallSite } from "../../../core/domain/topology/link.
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { effectText } from "../../presentation.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
+import { nextSteps } from "../next-steps.ts";
 import { callSiteRow, cutSection, declarationRow, linkRow } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
@@ -18,8 +19,6 @@ export const READING_PLAN_SECTION = "value.readingPlan.ranges";
 export const LINKS_SECTION = "value.links";
 export const UNLINKED_SECTION = "value.unlinked";
 export const CUTS_SECTION = "cuts";
-
-const JDK_STEP = "declare a JDK (--jdk on ye-ast trace or ye-ast mcp) so the function values of undeclared library calls are read; a one-implementation port is followed once none of them may implement it";
 
 function stepKeys(steps: readonly TraceStep[]): ReadonlyMap<number, string> {
   const keys = new Map<number, string>();
@@ -129,11 +128,6 @@ function readingPlanRows(ranges: TraceValue["readingPlan"]["ranges"]): Row[] {
   return ranges.map((range) => ({ key: ["range", canonicalJson({ file: range.file, start: range.start, end: range.end })].join("\0"), place: placeOf(range.file, range.start, range.end), label: range.steps.length === 0 ? "no step" : `steps ${range.steps.join(", ")}` }));
 }
 
-function nextSteps(cuts: readonly Cut[]): NonNullable<Presentation["next"]> {
-  const followable = cuts.some((cut) => cut.at.length === 2 && (cut.cause ?? []).some((place) => place.endsWith(` ${FUNCTION_VALUE_AWAITS_JDK}`)));
-  return followable ? [{ cause: FUNCTION_VALUE_AWAITS_JDK, step: JDK_STEP }] : [];
-}
-
 /** The trace of a selection as rows: the call sequence as a tree, its effects and requests, roots, reading plan and cuts. */
 export function present(fact: Fact<TraceValue>): Presentation {
   const value = fact.status === "unknown" ? undefined : fact.value;
@@ -155,13 +149,12 @@ export function present(fact: Fact<TraceValue>): Presentation {
     }
   }
   const cuts = fact.status === "partial" ? fact.cuts : [];
-  const next = nextSteps(cuts);
   sections.push(cutSection(cuts, CUTS_SECTION));
   return {
     status: renderFactStatus(fact),
     snapshots: [fact.snapshot],
     narrowing: renderFactNarrowing(fact),
     sections,
-    ...(next.length === 0 ? {} : { next }),
+    next: nextSteps([fact]),
   };
 }

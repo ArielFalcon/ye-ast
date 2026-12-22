@@ -45,7 +45,8 @@ counted and continued by a cursor. `page` without `select` pages the tool's prim
 6. `page: { limit, cursor? }` without `select` pages the presentation's primary section; each of the nine read tools
    declares one. The cursor is the existing one (result identity, selection digest, limit, offset) and needs an
    available identity, which every read tool computes the same way; without one the page prints and counts the rest,
-   and names no cursor. `select` with `page` is unchanged.
+   and names no cursor. A page with a cursor prints the header and its rows, and counts every other section in one
+   line: the first page gave them, for the same result. `select` with `page` is unchanged.
 7. `mode` keeps `summary | details` and its default.
 
 ## Consequences

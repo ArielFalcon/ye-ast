@@ -3,6 +3,7 @@ import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { completeText, cutCounts, renderFactNarrowing, renderFactStatus, undecidedOf } from "../../presentation-context.ts";
 import type { Presentation, Row, Section } from "../model.ts";
+import { nextSteps } from "../next-steps.ts";
 import { cutSection, qualifiedEvidence } from "../rows.ts";
 
 export const ROOT_PATH_TEXT = "(whole body)";
@@ -99,5 +100,5 @@ export function present(fact: Fact<ConsequencesValue>): Presentation {
     const section = sectionsByName.get(name);
     return section?.status === "unknown" ? section.reason : undefined;
   };
-  return { status: renderFactStatus(fact, "", { undecided, unknownSection }), snapshots: value === undefined || value.repositorySnapshots.length === 0 ? [fact.snapshot] : value.repositorySnapshots.map(item => item.snapshot), narrowing: renderFactNarrowing(fact), sections };
+  return { status: renderFactStatus(fact, "", { undecided, unknownSection }), snapshots: value === undefined || value.repositorySnapshots.length === 0 ? [fact.snapshot] : value.repositorySnapshots.map(item => item.snapshot), narrowing: renderFactNarrowing(fact), sections, next: nextSteps([fact, ...(value?.change === undefined ? [] : [value.change.derivation])]) };
 }

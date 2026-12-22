@@ -149,9 +149,9 @@ test("every row key summary prints is printed by details, over generated present
   }
 });
 
-test("a numbered section prints each top-level row's position in the section, wherever its file group sits, and nothing for children", () => {
+test("a numbered row prints its number wherever its file group sits, and a row without one prints none", () => {
   const rows = [row("a", { path: "src/a.ts", line: 1 }), row("b", { path: "src/b.ts", line: 2 }), row("c", { path: "src/a.ts", line: 3 }, { children: [row("child")] })];
-  const text = write(base([{ ...answer(rows), numbered: true }]), "details").text;
+  const text = write(base([answer(rows.map((item, number) => ({ ...item, number })))]), "details").text;
   assert.match(text, /^ {2}src\/a\.ts\n {4}0\. 1 label-a\n {4}2\. 3 label-c\n {6}label-child\n {2}src\/b\.ts\n {4}1\. 2 label-b$/m);
   assert.doesNotMatch(write(base([answer(rows)]), "details").text, /\d\. /);
 });
@@ -316,15 +316,6 @@ test("a bound cuts a tree between its entries, never between an entry and its pa
   assert.match(held.find(({ printed: rows }) => rows.length === 2)!.text, /\n {2}label-root\n {4}label-root-part\n {2}\+3 more: answer\.json symbols$/);
 });
 
-test("the guidance a family says after its sections is printed only with the whole answer", () => {
-  const guidance = ["guide one", "guide two"];
-  const options = { listedItems: 3, continuation: cursor };
-  const { held } = atEveryBound(layered(), "summary", { ...options, guidance });
-  const unguided = write(layered(), "summary", options).text;
-  for (const { text } of held) assert.ok(!text.includes("guide") || text === `${unguided}\nguide one\nguide two`);
-  assert.ok(held.some(({ text }) => text === unguided));
-});
-
 test("over generated presentations every bound holds the text, counts what it leaves out and gives the same bytes twice", () => {
   for (let seed = 1; seed <= 6; seed++) for (const mode of ["summary", "details"] as const) {
     const presentation = generated(seed);
@@ -377,7 +368,7 @@ test("the pages of the primary section print each entry once, tier by tier and f
       const to = Math.min(7, (index + 1) * limit);
       assert.match(text, new RegExp(`^symbols, rows ${index * limit + 1}-${to} of 7`, "m"));
       assert.equal(text.includes(`+${7 - to} more`), to < 7);
-      assert.equal(printed.filter(({ section }) => section === "ctx").length, 1);
+      assert.equal(printed.filter(({ section }) => section === "ctx").length, index === 0 ? 1 : 0);
     });
   }
 });

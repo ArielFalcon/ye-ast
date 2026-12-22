@@ -16,12 +16,10 @@ export type ResponseMode = z.infer<typeof responseModeSchema>;
 /** What a renderer produces: the two presentations a caller asks for, and the guide `answer.json` opens with. */
 export type RenderDetail = ResponseMode | "full";
 export type RenderContext = { tool: QueryFamily; recovery?: Recovery };
-/** What the writer turns into a reply: the family's presentation, and the lines it still states after its sections. */
-export interface ReplyParts { presentation: Presentation; guidance: readonly string[] }
 export interface ResponseRenderer<T> {
   /** The whole text of a mode, or the guide `answer.json` opens with. */
   (fact: Fact<T>, detail?: RenderDetail, context?: RenderContext): string;
-  parts(fact: Fact<T>, mode: ResponseMode, context?: RenderContext): ReplyParts;
+  present(fact: Fact<T>): Presentation;
 }
 
 export function unresolvedLabel(site: Pick<UnresolvedCallSite, "reason" | "diagnostic">): string {

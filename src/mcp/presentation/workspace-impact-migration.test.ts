@@ -109,7 +109,7 @@ test("annotated inherited-gap causes retain their provenance", () => {
   assert.match(write(model, "summary").text, /1 place/);
 });
 
-test("changed contract documents retain base and head provenance, including an unrecorded base", async () => {
+test("a changed contract document says which side its line belongs to, and a merge base is stated only when it is recorded", async () => {
   const { renderImpact, renderWorkspaceImpact } = await import("../render.ts");
   const fact = structuredClone(workspaceImpactFixture);
   if (fact.status !== "partial") throw new Error("fixture has no workspace");
@@ -138,16 +138,16 @@ test("changed contract documents retain base and head provenance, including an u
   assert.match(local, /@base openapi\.yaml/);
   assert.match(local, /@head openapi\.yaml/);
   const { mergeBase: _mergeBase, ...withoutBase } = impact;
-  assert.match(renderImpact({ ...fact, status: "complete", value: withoutBase }, "details"), /@base: not recorded/);
+  assert.match(local, new RegExp(`^merge base: ${mergeBase}$`, "m"));
+  assert.doesNotMatch(renderImpact({ ...fact, status: "complete", value: withoutBase }, "details"), /^merge base/m);
   const missing = structuredClone(fact);
   delete missing.value.trigger.mergeBase;
   const section = missing.value.sections.api;
   if (section === undefined || section.status === "unknown" || section.value.impact === undefined) throw new Error("fixture has no impact");
   delete section.value.impact.mergeBase;
   const unknown = renderWorkspaceImpact(missing, "details");
-  assert.match(unknown, /base api: not recorded/);
   assert.match(unknown, /@base api:openapi\.yaml:10 calls operation removed/);
-  assert.doesNotMatch(unknown, new RegExp(`base api: ${"a".repeat(40)}`));
+  assert.doesNotMatch(unknown, /^merge base api/m);
   const same = structuredClone(fact);
   same.value.trigger.mergeBase = "a".repeat(40);
   const sameSection = same.value.sections.api;

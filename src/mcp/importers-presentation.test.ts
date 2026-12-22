@@ -7,7 +7,7 @@ import { LISTED_ITEMS } from "./render-budget.ts";
 
 const base: FactBase = { schema: SCHEMA, snapshot: { repo: "a", kind: "sha", sha: "abc" }, producer: { name: "test", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "c", declaredConfig: {}, engines: {} }, evidence: [] };
 
-test("details conserve ordered category memberships per target with one path occurrence", () => {
+test("details conserve every category membership per target with one path occurrence", () => {
   const value: ImportersValue = { files: [
     { file: "target-a", importers: ["a", "shared"], reexporters: ["shared", "barrel"], dynamicImporters: ["shared"], typeImporters: ["type"], users: ["shared", "other", "a"], unresolvedNamers: ["other", "shared", "unknown"] },
     { file: "target-b", importers: ["other"], users: [], unresolvedNamers: [] },
@@ -16,34 +16,33 @@ test("details conserve ordered category memberships per target with one path occ
   const fact: Fact<ImportersValue> = { ...base, status: "complete", value };
   const output = renderImporters(fact, "details");
   const first = output.split("  target-a\n")[1]!.split("  target-b\n")[0]!;
-  assert.match(first, /shared \(importers\[1\], reexporters\[0\], dynamic importers\[0\], users\[0\], also unresolved name matches\[1\]\)/);
-  assert.match(first, /other \(additional users\[1\], also unresolved name matches\[0\]\)/);
-  assert.match(first, /barrel \(reexporters\[1\]\)/);
-  assert.match(first, /unknown \(unresolved name matches\[2\]\)/);
+  assert.match(first, /shared \(importers, reexporters, dynamic importers, users, also unresolved name matches\)/);
+  assert.match(first, /other \(additional users, also unresolved name matches\)/);
+  assert.match(first, /barrel \(reexporters\)/);
+  assert.match(first, /unknown \(unresolved name matches\)/);
   for (const path of ["shared", "other", "barrel", "unknown"]) assert.equal(first.split(`${path} (`).length - 1, 1);
-  assert.match(output.split("  target-b\n")[1]!, /other \(importers\[0\]\)/);
+  assert.match(output.split("  target-b\n")[1]!, /other \(importers\)/);
   assert.deepEqual(value, original);
 });
 
-test("details reconstruct source arrays including nonadjacent overlaps and unusual paths", () => {
+test("details give back every source list including nonadjacent overlaps and unusual paths", () => {
   const entry = { file: "target", importers: ['x: odd', 'quote"file'], reexporters: ['quote"file', 'x: odd'], dynamicImporters: ['x: odd'], typeImporters: [], users: ['quote"file', 'extra', 'x: odd'], unresolvedNamers: ['extra', 'x: odd'] };
   const output = renderImporters({ ...base, status: "complete", value: { files: [entry] } }, "details");
-  const rebuilt: Record<string, string[]> = {};
+  const rebuilt: Record<string, Set<string>> = {};
   for (const line of output.split("\n")) {
     const row = line.match(/^    (.*) \((.*)\)$/);
     if (!row) continue;
     const path = row[1]!;
     for (const membership of row[2]!.split(", ")) {
-      const match = membership.match(/^(.*?)\[(\d+)\]$/)!;
-      const label = match[1] === "additional users" ? "users" : match[1] === "also unresolved name matches" ? "unresolved name matches" : match[1]!;
-      (rebuilt[label] ??= [])[Number(match[2])] = path;
+      const label = membership === "additional users" ? "users" : membership === "also unresolved name matches" ? "unresolved name matches" : membership;
+      (rebuilt[label] ??= new Set()).add(path);
     }
   }
-  assert.deepEqual(rebuilt.importers, entry.importers);
-  assert.deepEqual(rebuilt.reexporters, entry.reexporters);
-  assert.deepEqual(rebuilt["dynamic importers"], entry.dynamicImporters);
-  assert.deepEqual(rebuilt.users, entry.users);
-  assert.deepEqual(rebuilt["unresolved name matches"], entry.unresolvedNamers);
+  assert.deepEqual(rebuilt.importers, new Set(entry.importers));
+  assert.deepEqual(rebuilt.reexporters, new Set(entry.reexporters));
+  assert.deepEqual(rebuilt["dynamic importers"], new Set(entry.dynamicImporters));
+  assert.deepEqual(rebuilt.users, new Set(entry.users));
+  assert.deepEqual(rebuilt["unresolved name matches"], new Set(entry.unresolvedNamers));
 });
 
 test("empty results remain explicit in every mode", () => {
@@ -71,16 +70,15 @@ test("summary preserves full memberships for multiple targets", () => {
   const text = renderImporters({ ...base, status: "complete", value }, "summary");
   assert.doesNotMatch(text, /File paths omitted/);
   for (const path of paths) assert.equal(text.split(path).length - 1, 2);
-  assert.equal((text.match(/reexporters\[1\]/g) ?? []).length, 2);
-  assert.equal((text.match(/also unresolved name matches\[2\]/g) ?? []).length, 2);
+  assert.equal((text.match(/reexporters/g) ?? []).length, 4);
+  assert.equal((text.match(/also unresolved name matches/g) ?? []).length, 6);
 });
 
-test("recorded, mixed and legacy relationship places are presented honestly", () => {
+test("the recorded lines of a relationship are its evidence, and a file without one has none", () => {
   const entry = { file: "target", importers: ["a", "b"], users: [], unresolvedNamers: [] };
   const render = (places?: readonly { file: string; line: number }[]) => renderImporters({ ...base, status: "complete", value: { files: [{ ...entry, ...(places ? { places } : {}) }] } }, "details");
   const recorded = render([{ file: "a", line: 11 }, { file: "a", line: 8 }, { file: "b", line: 4 }]);
-  assert.match(recorded, /a \(importers\[0\]\)\n {6}evidence: a:8,11/);
-  assert.doesNotMatch(recorded, /paths only|no recorded line/);
-  assert.match(render([{ file: "a", line: 8 }]), /no recorded line/);
-  assert.match(render(), /These relationships are paths only; no relationship line locations were recorded\./);
+  assert.match(recorded, /^ {4}a\n {6}evidence: a:8,11$/m);
+  assert.match(render([{ file: "a", line: 8 }]), /^ {4}a\n {6}evidence: a:8\n {4}b$/m);
+  assert.doesNotMatch(render(), /evidence:/);
 });

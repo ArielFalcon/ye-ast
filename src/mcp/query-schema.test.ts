@@ -173,3 +173,11 @@ test("a target that is not an object is refused with the keys each accepted shap
   assert.ok(issue !== undefined);
   for (const option of target.options) for (const key of Object.keys(option.shape)) assert.ok(issue.message.includes(key), key);
 });
+
+test("a workspace value of another shape is refused at its own level with the shape that level takes", () => {
+  const messageOf = (workspace: unknown, path: string) => TOOL_INPUTS.callers.safeParse({ ...MINIMAL.callers, workspace }).error?.issues.find((issue) => issue.path.join(".") === path)?.message;
+  assert.match(messageOf({ repos: ["/work/web"] }, "workspace.repos.0")!, / is \{path, id\?, revision\?, live\?: true\}$/);
+  assert.match(messageOf({ repos: [{ path: "/work/web", branch: "main" }] }, "workspace.repos.0")!, /^unknown branch: .*\{path, id\?/);
+  assert.match(messageOf({ gateways: { api: "shop" } }, "workspace.gateways")!, / is \[\{prefix, repo\}\]$/);
+  assert.match(messageOf({ gateways: [{ api: "shop" }] }, "workspace.gateways.0")!, /^unknown api: .*\{prefix, repo\}$/);
+});

@@ -58,7 +58,6 @@ test("selected text keeps unknown read coverage but leaves producer catalogs in 
   assert.doesNotMatch(text, /unique-heavy-engine-catalog/);
   assert.match(text, /index-unavailable/);
   assert.match(text, /"repo":"other"/);
-  assert.match(text, /source in the result JSON/);
   assert.equal(JSON.stringify(records.source), before);
 });
 
@@ -83,14 +82,4 @@ test("selected read context inherits exactly and preserves ordered owner-specifi
   const limits = lines.find(line => line.startsWith("Source limits: "))!;
   assert.deepEqual(JSON.parse(limits.slice("Source limits: ".length)), [{ owner: { kind: "section", repo: "other" }, kind: "depth", cuts: 2, places: 3, limit: 1 }]);
   assert.deepEqual(records, before);
-});
-
-test("a page offers continuation only while records remain", () => {
-  const records = { source, availability: "available", kind: "cut-places", context: { owner: { kind: "fact" }, snapshot: source.snapshot, analysis: { status: "partial" }, cutIndex: 0, kind: "depth", reason: "depth", anchor: "anchor" }, items: [{ atIndex: 1, place: "p" }] } as EvidenceSelectionResult;
-  const select = { kind: "cut-places", owner: { kind: "fact" }, cutIndex: 0 } as const;
-  const more = renderEvidenceSelection({ select, records, page: { limit: 1, offset: 0, returned: 1, total: 2, nextCursor: "cursor-1" } }).split("\n");
-  const at = more.findIndex((line) => line.startsWith("Page: "));
-  assert.match(more[at + 1]!, /^Next page: .*page\.cursor.*nextCursor.*expect.*recovery\.resultIdentity/);
-  const last = renderEvidenceSelection({ select, records, page: { limit: 1, offset: 1, returned: 1, total: 2 } });
-  assert.doesNotMatch(last, /Next page|cursor/);
 });

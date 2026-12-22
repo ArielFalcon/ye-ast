@@ -1093,7 +1093,7 @@ test("workspace membership advice uses the publishing tool's accepted argument s
       for (const mode of ["summary", "details"] as const) {
         const response = await session.callTool(name, { ...args, mode });
         assert.notEqual(response.isError, true, name);
-        const parameter = textOf(response).match(/\(pass ([a-z.]+),/)?.[1];
+        const parameter = textOf(response).match(/^next: pass ([a-z.]+),/m)?.[1];
         assert.ok(parameter, name);
         const declared = [{ path: "/work/shop-web", id: "shop-web" }];
         const fields = parameter.split(".");
@@ -1105,7 +1105,7 @@ test("workspace membership advice uses the publishing tool's accepted argument s
   } finally { await session.close(); }
 });
 
-test("cut lookup categories share context while every coordinate reconstructs a usable selector", async () => {
+test("a printed cut row number, with the owner its list names, is a selection that pages its places", async () => {
   const cut = (index: number): Cut => ({
     kind: "unresolved-link",
     at: [`src/consumer-${index}.ts::load`, `src/consumer-${index}.ts:${index + 3} unresolved`], reason: "hidden-caller", reach: { kind: "anything" },
@@ -1125,12 +1125,8 @@ test("cut lookup categories share context while every coordinate reconstructs a 
       const response = await session.callTool(name, { ...args, mode: "details" });
       assert.notEqual(response.isError, true);
       const text = textOf(response);
-      assert.equal(text.split('"kind":"cut-places"').length - 1, 1);
-      const example = text.match(/Cut lookup:.*select example: (\{[^\n]+\})/)?.[1];
-      assert.ok(example, name);
-      const context = JSON.parse(example) as Record<string, unknown>;
-      const selectors = [...text.matchAll(/^\s+cutIndex (\d+)/gm)].map(match => ({ ...context, cutIndex: Number(match[1]) }));
-      assert.deepEqual(selectors, cuts.map((_, cutIndex) => ({ kind: "cut-places", owner: { kind: "fact" }, cutIndex })));
+      const selectors = [...text.split(/^cuts:$/m)[1]!.matchAll(/^ {2}(\d+)\. unresolved-link/gm)].map((match) => ({ kind: "cut-places", owner: { kind: "fact" }, cutIndex: Number(match[1]) }));
+      assert.deepEqual(selectors.map(({ cutIndex }) => cutIndex), cuts.map((_, cutIndex) => cutIndex));
       const schema = validatorOf(tools.find(tool => tool.name === name)!.inputSchema);
       for (const select of selectors) assert.equal(schema({ ...args, select, page: { limit: 1 } }).valid, true);
       const selected = await session.callTool(name, { ...args, select: selectors.at(-1), page: { limit: 1 } });
@@ -1140,7 +1136,7 @@ test("cut lookup categories share context while every coordinate reconstructs a 
   } finally { await session.close(); }
 });
 
-test("handler and module rows print one compact coordinate each that rebuilds a usable selector", async () => {
+test("the place and name a handler or module row prints are the coordinates of its selection", async () => {
   const entrypoints = Array.from({ length: 8 }, (_, index) => ({ kind: "http-route" as const, name: `GET /orders/${index}`, handler: { path: `src/route ${index}:Controller.java`, symbol: `Controller.r${index}`, line: index + 3, endLine: index + 9 }, depth: 1, confidence: 1, seeds: [0] }));
   const modules = Array.from({ length: 8 }, (_, index) => ({ file: `src/module ${index}.ts`, snapshot: index % 2 === 0 ? "base" as const : "head" as const, depth: 1, origins: [0] }));
   const origin = { file: "src/OrderService.java", change: "modified" as const };
@@ -1151,19 +1147,17 @@ test("handler and module rows print one compact coordinate each that rebuilds a 
     const schema = validatorOf(tools.find(tool => tool.name === "ye_ast_impact")!.inputSchema);
     for (const mode of ["summary", "details"] as const) {
       const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
-      assert.equal(text.split('"path":').length - 1, 1, mode);
-      assert.equal(text.split('"file":').length - 1, 1, mode);
-      const handlerExample = JSON.parse(text.match(/Handler lookup:.*select example: (\{[^\n]+\})/)![1]!);
-      const moduleExample = JSON.parse(text.match(/Module lookup:.*select example: (\{[^\n]+\})/)![1]!);
+      const byHandlerOf = { kind: "handler-origins", owner: { kind: "local" } };
+      const byModuleOf = { kind: "module-origins", owner: { kind: "local" } };
       const handlers = [...text.split("changed entrypoints")[0]!.matchAll(/^ {2}(.+)\n {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+)/gm)].map(([, path, line, symbol]) => ({ path, symbol, line: Number(line) }));
       const listed = [...text.matchAll(/^ {2}(.+) (base|head)$/gm)].map(([, file, snapshot]) => ({ file, snapshot }));
       assert.deepEqual(handlers, entrypoints.map(({ handler: { path, symbol, line } }) => ({ path, symbol, line })), mode);
       assert.deepEqual(listed, modules.map(({ file, snapshot }) => ({ file, snapshot })), mode);
-      for (const handler of handlers) assert.equal(schema({ base: "main", select: { ...handlerExample, handler }, page: { limit: 1 } }).valid, true, mode);
-      for (const module of listed) assert.equal(schema({ base: "main", select: { ...moduleExample, module }, page: { limit: 1 } }).valid, true, mode);
-      const byHandler = await session.callTool("ye_ast_impact", { base: "main", select: { ...handlerExample, handler: handlers.at(-1) }, page: { limit: 5 } });
+      for (const handler of handlers) assert.equal(schema({ base: "main", select: { ...byHandlerOf, handler }, page: { limit: 1 } }).valid, true, mode);
+      for (const module of listed) assert.equal(schema({ base: "main", select: { ...byModuleOf, module }, page: { limit: 1 } }).valid, true, mode);
+      const byHandler = await session.callTool("ye_ast_impact", { base: "main", select: { ...byHandlerOf, handler: handlers.at(-1) }, page: { limit: 5 } });
       assert.deepEqual(printed(byHandler, "Records: "), [{ seedIndex: 0, seed: IMPACT.seeds[0] }], mode);
-      const byModule = await session.callTool("ye_ast_impact", { base: "main", select: { ...moduleExample, module: listed.at(-1) }, page: { limit: 5 } });
+      const byModule = await session.callTool("ye_ast_impact", { base: "main", select: { ...byModuleOf, module: listed.at(-1) }, page: { limit: 5 } });
       assert.deepEqual(printed(byModule, "Records: "), [{ originIndex: 0, origin }], mode);
     }
   } finally { await session.close(); }
@@ -1492,7 +1486,6 @@ test("impact reads a change of the bound repository, head defaulting to HEAD, an
   assert.match(text, /src\/OrderController\.java\n {4}17 OrderController\.one \[method\] \(depth 2, confidence 0\.75, fan-in 3, via src\/OrderService\.java:OrderService\.find at 44 \(call\)\)/);
   assert.match(text, /changed entrypoints \(1\):\n {2}src\/OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
   assert.match(text, /GET \/orders\/\{id\} -> OrderController\.one \(depth 2, origins 0/);
-  assert.match(text, /lookup example:.*"path":"src\/OrderController\.java","symbol":"OrderController\.one","line":17/);
   await session.close();
 });
 
@@ -1511,7 +1504,7 @@ test("impact forwards the changed selection", async () => {
   await session.close();
 });
 
-test("a changed selection keeps callers eligible only within scope and recorded limits", async () => {
+test("a changed selection and a scope are stated apart, and neither hides a cut", async () => {
   const fact = impactFact({
     inputs: { ...base().inputs, declaredScope: { ...base().inputs.declaredScope, include: ["src/allowed/**"] }, declaredConfig: { changed: ["src/allowed/a/**"] } },
     status: "partial",
@@ -1520,12 +1513,8 @@ test("a changed selection keeps callers eligible only within scope and recorded 
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   try {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-    const change = text.split("\n").find((line) => line.startsWith("change:")) ?? "";
-    assert.match(change, /src\/allowed\/a\/\*\*/);
-    assert.match(change, /callers outside.*eligible.*scope/i);
-    assert.match(change, /cuts|limits/i);
-    assert.doesNotMatch(change, /indexed whole|callers outside.*are known/i);
-    assert.match(text, /scope: include src\/allowed\/\*\*/);
+    assert.match(text, /^change: only paths matching src\/allowed\/a\/\*\*$/m);
+    assert.match(text, /^scope: include src\/allowed\/\*\*$/m);
     assert.match(text, /status: partial.*depth/);
   } finally { await session.close(); }
 });
@@ -1553,9 +1542,9 @@ test("importers forwards the files and identifies related file memberships", asy
   assert.equal(calls.importers[0]?.revision, "topic");
   const text = textOf(result);
   assert.match(text, /src\/OrderService\.java/);
-  assert.match(text, /src\/OrderController\.java \(importers\[0\], users\[0\]\)/);
-  assert.match(text, /src\/Billing\.java \(additional users\[1\]\)/);
-  assert.match(text, /src\/Legacy\.java \(unresolved name matches\[0\]\)/);
+  assert.match(text, /src\/OrderController\.java \(importers, users\)/);
+  assert.match(text, /src\/Billing\.java \(additional users\)/);
+  assert.match(text, /src\/Legacy\.java \(unresolved name matches\)/);
   await session.close();
 });
 
@@ -1576,10 +1565,9 @@ test("importers detail lists each related file once and preserves pending matche
     assert.equal(text.split(path).length - 1, 1, path);
   }
 
-  assert.match(text, /src\/Shared\.java \(importers\[1\], users\[1\], also unresolved name matches\[1\]\)/);
-  assert.match(text, /src\/UsedPending\.java \(additional users\[3\], also unresolved name matches\[2\]\)/);
-  assert.match(text, /src\/Candidate\.java \(unresolved name matches\[0\]\)/);
-  assert.match(text, /not establish additional dependencies/);
+  assert.match(text, /src\/Shared\.java \(importers, users, also unresolved name matches\)/);
+  assert.match(text, /src\/UsedPending\.java \(additional users, also unresolved name matches\)/);
+  assert.match(text, /src\/Candidate\.java \(unresolved name matches\)/);
   await session.close();
 });
 
@@ -2060,7 +2048,7 @@ test("reached entrypoints print their confidence only when it is below 1", async
   await session.close();
 });
 
-test("entrypoints closes with the cut list of the map and of its section", async () => {
+test("entrypoints lists the cuts of its section under their own title, with every place in details", async () => {
   const section = {
     ...base(),
     status: "partial",
@@ -2072,9 +2060,9 @@ test("entrypoints closes with the cut list of the map and of its section", async
   const text = textOf(await session.callTool("ye_ast_entrypoints", {}));
   const lines = text.split("\n");
   assert.equal(lines[0], "status: partial (cuts: 1 section section-partial: entrypoints)");
-  assert.match(text, /\ncuts:\n {2}no-extractor not-indexed\n(?:[^\n]*\n)*(?: {2}lookup example: [^\n]+\n)+answer: answers\/entrypoints\/\d+\/answer\.json$/);
+  assert.match(text, /\nentrypoint cuts:\n {2}no-extractor not-indexed\n/);
   const details = textOf(await session.callTool("ye_ast_entrypoints", { mode: "details" }));
-  assert.match(details, /\ncuts:\n {2}no-extractor not-indexed\n {4}src\/scripts\/build\.js\n/);
+  assert.match(details, /\nentrypoint cuts:\n {2}0\. no-extractor not-indexed\n {4}src\/scripts\/build\.js\n/);
   await session.close();
 });
 
@@ -2386,7 +2374,7 @@ test("an answer read within a caller's scope says so under its status, and one w
   const scoped = impactFact({ inputs: { ...base().inputs, declaredScope } });
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: scoped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /^status: complete\nsnapshot: [^\n]+\ndeclared scope: languages java; frameworks spring\nscope: include src\/app\/\*\*; exclude \*\*\/\*\.spec\.ts, src\/legacy\/\*\* \(the content it selects; the configuration that interprets it is read too\)\n/);
+  assert.match(text, /^status: complete\nsnapshot: [^\n]+\ndeclared scope: languages java; frameworks spring\nscope: include src\/app\/\*\*; exclude \*\*\/\*\.spec\.ts, src\/legacy\/\*\*\n/);
   const plain = textOf(await session.callTool("ye_ast_importers", { files: ["src/a.ts"] }));
   assert.doesNotMatch(plain, /^scope:/m);
   await session.close();
@@ -2670,15 +2658,8 @@ test("contract consequences full states a finding several answers share once, va
   } finally { await session.close(); }
 });
 
-test("the workspace parameter names its repositories by a nested path, accepts gateways, and refuses what it does not define", async () => {
+test("a workspace that holds a key it does not define is refused before any query", async () => {
   const { session, calls } = await setup();
-  const tools = await session.listTools();
-  for (const name of ["ye_ast_callers", "ye_ast_impact"]) {
-    const workspace = tools.find((tool) => tool.name === name)?.inputSchema.properties?.["workspace"] as { properties?: Record<string, { items?: { properties?: Record<string, unknown> } }> } | undefined;
-    assert.ok(workspace?.properties?.["repos"]?.items?.properties?.["path"] !== undefined, name);
-    assert.ok(workspace?.properties?.["gateways"] !== undefined, name);
-  }
-
   const refused = await session.callTool("ye_ast_impact", { base: "main", workspace: { repos: [{ path: "/work/shop-web" }], remote: "https://example.test/x.git" } }).catch((error: Error) => error);
 
   assert.equal(refused instanceof Error || (refused as { isError?: boolean }).isError === true, true);
@@ -2778,7 +2759,7 @@ test("an answer with names no local repository serves points to ye_ast_decisions
   const workspace = textOf(await session.callTool("ye_ast_workspace", {}));
   const impact = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "a", symbol: "f" }], workspace: WORKSPACE }));
 
-  for (const text of [workspace, impact]) assert.match(text, /^ye_ast_decisions lists the declarations that would resolve these gaps/m);
+  for (const text of [workspace, impact]) assert.match(text, /^next: ye_ast_decisions /m);
   await session.close();
 });
 
@@ -3134,24 +3115,21 @@ test("direct details for path-only importers keeps associations without invented
     const text = textOf(result);
     assert.match(text, /src\/OrderService\.java/);
     assert.match(text, /src\/OrderController\.java/);
-    assert.match(text, /path-only|paths only/i);
     assert.doesNotMatch(text, /src\/OrderController\.java:\d/);
   } finally { await session.close(); }
 });
 
-test("small resolved impact details identify association without forcing JSON navigation", async () => {
+test("impact details state the origin of a reached entrypoint by its seed number and place", async () => {
   const small = impactFact({ value: { ...IMPACT, changedEntrypoints: [], symbols: [], seeds: [IMPACT.seeds[0]!], entrypoints: [{ ...IMPACT.entrypoints[0]!, seeds: [0] }] } } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: small }) });
   try {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
     assert.match(text, /origins 0[^\n]*\n {6}evidence: src\/OrderService\.java:31/);
     assert.match(text, /0\. 31 OrderService\.find \(lines\)/);
-    assert.match(text, /association.*not.*(?:call chain|dependency chain)/i);
-    assert.doesNotMatch(text, /Investigation guide:|Full JSON navigation|ye_ast_callers/);
   } finally { await session.close(); }
 });
 
-test("workspace downstream links identify invoked destinations without calling them affected consumers", async () => {
+test("a workspace link states its direction and basis", async () => {
   const fact = workspaceImpactFact();
   if (fact.status === "unknown") throw new Error("expected workspace fact");
   const link = fact.value.links[0]!;
@@ -3159,9 +3137,7 @@ test("workspace downstream links identify invoked destinations without calling t
   const { session } = await setup({ workspaceOfChange: async () => ({ ok: true, value: { fact: withDownstream } }) });
   try {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE, mode: "details" }));
-    assert.match(text, /downstream/);
-    assert.match(text, /destination.*not.*(?:affected|change)/i);
-    assert.match(text, /route-overlap/);
+    assert.match(text, /-> shop GET \/orders\/\{id\} \(http, route-overlap, downstream, linkId "1"/);
   } finally { await session.close(); }
 });
 
@@ -3180,7 +3156,7 @@ test("entrypoint summary distinguishes known and unknown findings while preservi
   } finally { await session.close(); }
 });
 
-test("workspace details preserve same-path ownership and snapshots without unsupported foreign targeting", async () => {
+test("workspace details preserve same-path ownership and snapshots", async () => {
   const original = workspaceImpactFact();
   if (original.status === "unknown") throw new Error("expected workspace fact");
   const section = (repo: string, sha: string): Fact<RepoImpact> => ({
@@ -3198,8 +3174,6 @@ test("workspace details preserve same-path ownership and snapshots without unsup
     assert.match(text, /snapshot: shop-web @ c{40}/);
     assert.match(text, /shop:[\s\S]*src\/shared\.ts[\s\S]*shop\.seed/);
     assert.match(text, /shop-web:[\s\S]*src\/shared\.ts[\s\S]*shop-web\.seed/);
-    assert.match(text, /choose the recorded owner with repo/);
-    assert.match(text, /instance bound to that clone/);
   } finally { await session.close(); }
 });
 
@@ -3310,7 +3284,6 @@ test("UI route guard details preserve each route's own guards and summary offers
     assert.match(unknownContext, /guard \(inline\)/);
     assert.doesNotMatch(publicContext.split("\n").slice(1).join("\n"), /guard (?:SessionGuard|PartnerGuard)/);
     assert.match(details, /component unknown/);
-    assert.match(details, /inherited.*(?:not|unknown)/i);
     assert.doesNotMatch(details, /unguarded|unprotected/i);
     const full = textOf(await session.callFull("ye_ast_entrypoints", {}));
     assert.match(full, /value\.entrypoints\.value\[\]\.value\.guards/);
@@ -3374,15 +3347,11 @@ test("declared selector routes each local and workspace branch and preserves rel
   } finally { await session.close(); }
 });
 
-test("selector discovery, schema and runtime reject empty and unknown IDs without queries", async () => {
+test("an empty or unknown repository ID is refused without a query, and a declared one selects its clone", async () => {
   const { session, calls } = await setup({}, undefined, [{ path: "/work/z", repoId: "z" }, { path: "/work/a", repoId: "constructor" }, { path: "/work/proto", repoId: "__proto__" }]);
   try {
     assert.match(session.instructions!, /__proto__.*constructor.*shop.*z/s);
     for (const [name, args] of TOOL_CALLS) {
-      const schema = (await session.listTools()).find((tool) => tool.name === name)!.inputSchema;
-      const validate = validatorOf(schema);
-      assert.equal(validate({ ...args, repo: "" }).valid, false, name);
-      assert.equal(validate({ ...args, repo: "constructor" }).valid, true, name);
       for (const id of ["", "missing", "Shop", "/work/z"]) {
         const result = await session.callTool(name, { ...args, repo: id });
         assert.equal(result.isError, true, `${name} ${id}`);
@@ -3527,11 +3496,10 @@ test("workspace base modules navigate to the trigger merge base instead of head"
   fact.value.repositorySnapshots = [{ repo: "shop", snapshot: fact.snapshot }];
   const { session } = await setup({ workspaceOfChange: async () => ({ ok: true, value: { fact } }) });
   try {
-    for (const mode of ["summary", "details", "full"] as const) {
-      const text = textOf(await callPresented(session, "ye_ast_impact", { base: "main", workspace: {} }, mode));
-      assert.match(text, /Base module: repo "shop", revision "b{40}", file "src\/removed\.ts"/);
-      assert.doesNotMatch(text, /Base module:[^\n]*a{40}/);
-    }
+    const text = textOf(await callPresented(session, "ye_ast_impact", { base: "main", workspace: {} }, "full"));
+    assert.match(text, /Base module: repo "shop", revision "b{40}", file "src\/removed\.ts"/);
+    assert.doesNotMatch(text, /Base module:[^\n]*a{40}/);
+    assert.match(textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: {} })), /^merge base shop: b{40}$/m);
   } finally { await session.close(); }
 });
 
@@ -4091,7 +4059,7 @@ test("workspace callers accept mixed live selectors and forward them", async () 
   } finally { await session.close(); }
 });
 
-test("mixed workspace selector schemas and runtime agree before dispatch", async () => {
+test("mixed workspace selectors are refused before dispatch, and the listed schema refuses those outside an opaque field", async () => {
   const { session, calls } = await setup();
   try {
     for (const [name, baseArgs, key, memberKey] of [
@@ -4106,11 +4074,11 @@ test("mixed workspace selector schemas and runtime agree before dispatch", async
       const good = { ...baseArgs, ...container, live: true, offline: true };
       assert.equal(validate(good).valid, true, name);
       assert.notEqual((await session.callTool(name, good)).isError, true, name);
-      for (const bad of [ { ...baseArgs, ...container, [key]: "  " }, { ...good, [key]: "HEAD" }, { ...good, live: false }, { ...good, extra: 1 }, { ...baseArgs, ...(memberKey === "repos" ? { repos: [{ ...member, revision: "HEAD" }] } : { workspace: { repos: [{ ...member, revision: "HEAD" }] } }) },
-        ...[{ ...member, live: false }, { ...member, path: " " }, { ...member, id: " " }].map((badMember) => ({ ...baseArgs, ...(memberKey === "repos" ? { repos: [badMember] } : { workspace: { repos: [badMember] } }) })),
-      ]) {
+      const atRoot = [{ ...baseArgs, ...container, [key]: "  " }, { ...good, [key]: "HEAD" }, { ...good, live: false }, { ...good, extra: 1 }];
+      const inMember = [{ ...member, revision: "HEAD" }, { ...member, live: false }, { ...member, path: " " }, { ...member, id: " " }].map((badMember) => ({ ...baseArgs, ...(memberKey === "repos" ? { repos: [badMember] } : { workspace: { repos: [badMember] } }) }));
+      for (const bad of [...atRoot, ...inMember]) {
         const before = calls.workspaceReads.length + calls.decisions.length + calls.workspaceCallers.length + calls.workspaceOfChange.length;
-        assert.equal(validate(bad).valid, false, JSON.stringify(bad));
+        assert.equal(validate(bad).valid, memberKey === "workspace" && !atRoot.includes(bad), JSON.stringify(bad));
         assert.equal((await session.callTool(name, bad)).isError, true);
         assert.equal(calls.workspaceReads.length + calls.decisions.length + calls.workspaceCallers.length + calls.workspaceOfChange.length, before);
       }
@@ -4281,7 +4249,6 @@ test("selected SDK responses bind all categories and modes to actual public sche
 test("invalid selection controls and cursor bindings fail before querying", async () => {
   const {session,calls} = await setup();
   try {
-    const tools = await session.listTools();
     const valid = {select:{kind:"entrypoint-evidence",findingIndex:0},page:{limit:1}};
     const cases = [
       {name:"ye_ast_entrypoints",args:{select:valid.select}},
@@ -4292,11 +4259,7 @@ test("invalid selection controls and cursor bindings fail before querying", asyn
       {name:"ye_ast_impact",args:{base:"main",select:{kind:"workspace-link-evidence",linkId:"x"},page:{limit:1}}},
       {name:"ye_ast_importers",args:{files:["a"],...valid}},
     ];
-    for (const c of cases) {
-      const schema = tools.find((t)=>t.name===c.name)!.inputSchema;
-      assert.equal(validatorOf(schema)(c.args).valid, false);
-      assert.equal((await session.callTool(c.name,c.args)).isError,true);
-    }
+    for (const c of cases) assert.equal((await session.callTool(c.name,c.args)).isError,true);
     assert.equal(calls.map.length+calls.callers.length+calls.ofChange.length+calls.importers.length,0);
     const result = await session.callTool("ye_ast_entrypoints",{...valid,page:{limit:1,cursor:"bad"}});
     assert.equal(result.isError,true);
@@ -4490,22 +4453,24 @@ test("recovery recipes are in the result fields only, never in the reply text, a
   } finally { await session.close(); }
 });
 
-/** Every complete selector a text answer prints after "lookup example:" or "select example:", parsed as JSON. */
-function printedSelectors(text: string): Record<string, unknown>[] {
-  const selectors: Record<string, unknown>[] = [];
-  for (const match of text.matchAll(/(?:lookup|select) example: \{/g)) {
-    const start = match.index + match[0].length - 1;
-    for (let end = text.indexOf("}", start); end !== -1; end = text.indexOf("}", end + 1)) {
-      try {
-        selectors.push(JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>);
-        break;
-      } catch { /* not yet balanced */ }
+/** The selections the rows of a details reply address: each handler and module under its owner, each numbered cut under its list. */
+function printedSelections(text: string, tool: string): Record<string, unknown>[] {
+  return text.split(/^(?=\S.*:$)/m).flatMap((list): Record<string, unknown>[] => {
+    const title = list.split("\n")[0]!;
+    const cuts = /^(entrypoint )?cuts(?: for repository (\S+))?:$/.exec(title);
+    if (cuts !== null) {
+      const owner = cuts[2] !== undefined ? { kind: "section", repo: cuts[2] } : { kind: cuts[1] === undefined ? "fact" : "entrypoints" };
+      return [...list.matchAll(/^ {2}(\d+)\. /gm)].map(([, cutIndex]) => ({ kind: "cut-places", owner, cutIndex: Number(cutIndex) }));
     }
-  }
-  return selectors;
+    const answer = /^(?:(\S+) )?(reached entrypoints|module dependencies)/.exec(title);
+    if (answer === null) return [];
+    const owner = answer[1] === undefined ? { kind: "local" } : { kind: "section", repo: answer[1] };
+    if (answer[2] === "reached entrypoints") return [...list.matchAll(/^ {2}(?:[\w-]+:)?(\S+)\n {4}(\d+)(?:-\d+)? .* -> (\S+)/gm)].map(([, path, line, symbol]) => ({ kind: "handler-origins", owner, handler: { path, symbol, line: Number(line) } }));
+    return tool !== "ye_ast_impact" ? [] : [...list.matchAll(/^ {2}(?:[\w-]+:)?(\S+) (base|head)\b/gm)].map(([, file, snapshot]) => ({ kind: "module-origins", owner, module: { file, snapshot } }));
+  });
 }
 
-test("every printed selector example executes through its recovery recipe, and pages continue only while records remain", async () => {
+test("every selection the rows of a details reply address executes through its recovery recipe, and a page continues with its cursor", async () => {
   const replay = { version: 1 as const, declaration: `ws-r1:${"d".repeat(64)}`, snapshots: [{ repo: "shop", kind: "sha" as const, sha: "a".repeat(40) }] };
   const value: ImpactValue = { ...IMPACT, modules: { origins: [{ file: "old", change: "modified" }], modules: [{ file: "old", snapshot: "base", depth: 1, origins: [0] }], cost: { expansionsUsed: 1 } } };
   const cuts: [Cut, ...Cut[]] = [{ kind: "depth", at: ["src/OrderService.java::OrderService.find", "src/a.ts:3", "src/b.ts:4"], limit: 2, reason: "depth", reach: { kind: "anything" } }];
@@ -4533,11 +4498,11 @@ test("every printed selector example executes through its recovery recipe, and p
   ];
   let continued = 0;
   try {
-    for (const { name, args, kinds } of cases) for (const mode of ["summary", "details"] as const) {
-      const label = `${name} ${JSON.stringify(args)} ${mode}`;
-      const ordinary = resultFields(await session.callTool(name, { ...args, mode })) as { text: string; recovery: { status: string; resultIdentity: string; query: { name: string; arguments: Record<string, unknown> } } };
+    for (const { name, args, kinds } of cases) {
+      const label = `${name} ${JSON.stringify(args)}`;
+      const ordinary = resultFields(await session.callTool(name, { ...args, mode: "details" })) as { text: string; recovery: { status: string; resultIdentity: string; query: { name: string; arguments: Record<string, unknown> } } };
       assert.equal(ordinary.recovery.status, "available", label);
-      const selectors = printedSelectors(ordinary.text);
+      const selectors = printedSelections(ordinary.text, name);
       assert.deepEqual([...new Set(selectors.map((select) => select.kind as string))].toSorted(), kinds.toSorted(), label);
       for (const select of selectors) {
         const request = { ...ordinary.recovery.query.arguments, select, page: { limit: 1 }, expect: ordinary.recovery.resultIdentity };
@@ -4546,11 +4511,9 @@ test("every printed selector example executes through its recovery recipe, and p
         const page = resultFields(first) as { kind: string; availability: string; page: { total: number; nextCursor?: string } };
         assert.equal(page.kind, "projection-receipt", label);
         assert.equal(page.availability, "available", `${label} ${JSON.stringify(select)}`);
-        assert.equal(/^Next page: /m.test(textOf(first)), page.page.nextCursor !== undefined, `${label} ${JSON.stringify(select)}`);
         if (page.page.nextCursor === undefined) continue;
         const next = await session.callTool(ordinary.recovery.query.name, { ...request, page: { limit: 1, cursor: page.page.nextCursor } });
         assert.notEqual(next.isError, true, textOf(next));
-        assert.equal(/^Next page: /m.test(textOf(next)), (resultFields(next) as { page: { nextCursor?: string } }).page.nextCursor !== undefined, label);
         continued++;
       }
     }
