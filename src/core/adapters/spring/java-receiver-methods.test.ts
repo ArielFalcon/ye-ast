@@ -1092,12 +1092,33 @@ test("a method that shares only its name with one of Object is a member like any
   assert.deepEqual(await methodAt([plain, onPlain("plain.clone()")], "clone"), { kind: "unproven" });
 });
 
-test("a bare call names the type the only static import on demand names, which a single import of the name shadows", async () => {
+test("a bare call names the outside type of its only static import on demand, and none where two may offer the name", async () => {
   const importing = (...imports: string[]) => methodAt([java("Use.java", ["package app;", imports.map((name) => `import static ${name};`).join(" "), "class Use {", "  void go() { max(1, 2); }", "}"])], "max");
   const outside = { kind: "outside", type: "java.lang.Math", module: "java.lang", exact: true };
   assert.deepEqual(await importing("java.lang.Math.*"), outside);
-  assert.deepEqual(await importing("com.lib.Other.*", "java.lang.Math.max"), outside);
   assert.deepEqual(await importing("com.lib.Other.*", "java.lang.Math.*"), { kind: "unproven" });
+});
+
+test("a bare call binds to the one static import that may bring a static method of the name, a single one before those on demand", async () => {
+  const paths = java("Paths.java", ["package app;", "", "public class Paths extends Roots {", "  public static String separator(String a, String b) { return a; }", "}"]);
+  const roots = java("Roots.java", ["package app;", "", "public class Roots {", "  public static String root() { return \"\"; }", "  public String current() { return \"\"; }", "}"]);
+  const names = java("Names.java", ["package app;", "", "public class Names {", "  public static final String separator = \"/\";", "  static String own() { return \"\"; }", "}"]);
+  const types = jdkTypes();
+  types["java.io.File"] = { kind: "class", abstract: false, typeParameters: [], supertypes: ["java.lang.Object"], members: [member("root", [], "java.lang.String")], fields: [{ name: "separator", type: "java.lang.String", static: true }] };
+  types["java.io.Paths"] = { kind: "class", abstract: false, typeParameters: [], supertypes: ["java.lang.Object"], members: [member("separator", ["int"], "int", { static: true })] };
+  const labels = java("Labels.java", ["package app;", "", "public class Labels implements Marks { public static int separator; }", "interface Marks { static int separator(int at) { return at; } }"]);
+  const calling = (call: string, ...imports: string[]) => [paths, roots, names, labels, java("Use.java", ["package app;", imports.map((name) => `import static ${name};`).join(" "), "class Use {", `  void go() { ${call}; }`, "}"])];
+  const declared = (call: string, name: string, ...imports: string[]) => methodWith(librariesOf(types), calling(call, ...imports), name);
+  const pair = "separator(\"a\", \"b\")";
+  const unproven = { kind: "unproven" };
+  assert.deepEqual(await declared(pair, "separator", "app.Paths.*", "java.io.File.separator"), method(paths, 4), "the JDK states a field of the name, not a method");
+  assert.deepEqual(await methodAt(calling(pair, "app.Paths.*", "java.io.File.separator"), "separator"), unproven, "nothing states what the outside type declares");
+  assert.deepEqual(await declared(pair, "separator", "app.Paths.*", "app.Names.separator"), method(paths, 4), "a repository type that declares only a field of the name");
+  assert.deepEqual(await declared("root()", "root", "app.Paths.*", "java.io.File.*"), method(roots, 4), "an inherited static method, beside an instance method of the name");
+  const outside = { kind: "outside", type: "java.io.Paths", module: "java.io", exact: true };
+  assert.deepEqual(await declared("separator(1)", "separator", "app.Paths.*", "java.io.Paths.separator"), outside, "a single import of a method shadows the on-demand ones");
+  assert.deepEqual(await declared("separator(1)", "separator", "app.Paths.*", "java.io.Paths.*"), unproven, "two on-demand imports overload one another");
+  assert.deepEqual(await declared("separator(1)", "separator", "app.Labels.separator", "java.io.Paths.*"), outside, "a field beside a static method of its interface, which the class does not inherit");
 });
 
 test("a call on a value of a library class its class file states final runs exactly that class's member", async () => {

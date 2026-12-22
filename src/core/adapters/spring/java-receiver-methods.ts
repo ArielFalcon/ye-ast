@@ -13,6 +13,7 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
+import { importedStaticMethod } from "./java-ambiguous-names.ts";
 import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { functionalMember } from "./java-library-members.ts";
@@ -873,20 +874,33 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     generatedMember(type, project, name, argumentCount(invocation)) !== undefined;
 
   /**
-   * The one type the static imports of the file import `name` from, by its single-static-imports, which shadow the
-   * on-demand ones (JLS 6.4.1), else by the only on-demand one: a repository type, searched by its name,
-   * or a type outside the repository, which the sources declare neither under its qualified name nor under one of its
-   * qualifiers; `unproven` otherwise.
+   * The one type a static import of the file may bring a method of `name` from, which a bare call no type around it
+   * declares binds to under the repository-compiles assumption (JLS 7.5.3, 7.5.4, 15.12.1): a single import that brings
+   * one shadows every on-demand one (JLS 6.4.1), and otherwise each import that may bring one stands beside the others. A
+   * repository type, searched by its name, or a type outside the repository, which the sources declare neither under its
+   * qualified name nor under one of its qualifiers; `unproven` otherwise.
    */
   const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" => {
-    const single = file.staticImports.filter(({ member }) => member === name).map(({ className }) => className);
-    const classes = new Set(single.length > 0 ? single : file.staticOnDemandImports);
-    const [imported] = classes.size === 1 ? [...classes] : [];
-    if (imported === undefined) return "unproven";
-    const type = project.typesDeclaring(imported)[0];
-    if (type !== undefined) return type.kind === "class" || type.kind === "interface" ? { type, typeName: true } : "unproven";
-    const segments = imported.split(".");
-    return segments.some((_, end) => project.typesDeclaring(segments.slice(0, end).join(".")).length > 0) ? "unproven" : { outside: imported };
+    const offers = (classNames: readonly string[]) => classNames.map((className) => ({ className, brings: bringsStaticMethod(className, name, file) })).filter(({ brings }) => brings !== "no");
+    const single = offers(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
+    const offered = single.some(({ brings }) => brings === "yes") ? single : [...single, ...offers(file.staticOnDemandImports)];
+    const [only, ...others] = new Set(offered.map(({ className }) => className));
+    if (only === undefined || others.length > 0) return "unproven";
+    const types = project.typesDeclaring(only);
+    const [type] = types;
+    if (type !== undefined) return types.length === 1 && (type.kind === "class" || type.kind === "interface") ? { type, typeName: true } : "unproven";
+    const segments = only.split(".");
+    return segments.some((_, end) => project.typesDeclaring(segments.slice(0, end).join(".")).length > 0) ? "unproven" : { outside: only };
+  };
+
+  /** Whether a static import of the type brings a static method of the name, by its sources or its signatures; `maybe` where neither states its members. */
+  const bringsStaticMethod = (className: string, name: string, file: JavaFile): "yes" | "maybe" | "no" => {
+    const types = project.typesDeclaring(className);
+    if (types.length > 1) return "maybe";
+    if (types[0] !== undefined) return importedStaticMethod(types[0], name, file, project);
+    const closure = heldLibraryTypes(className, file);
+    if (closure === undefined) return "maybe";
+    return closure.some((type, index) => (index === 0 || type.kind !== "interface") && type.members.some((member) => member.static && member.name === name)) ? "yes" : "no";
   };
 
   /**

@@ -119,10 +119,20 @@ function decide(offers: readonly Offer[], certainBinds: boolean): Offered | unde
 function importedMember(type: TypeDecl, head: string, wanted: Wanted, imports: StaticImports, project: JavaProject): Obscuring {
   const key = `${type.fqn}\0${type.node.id}\0${wanted.member}\0${wanted.enumConstants}\0${head}`;
   if (imports.members.has(key)) return imports.members.get(key);
-  const from = type.file.packageName === imports.file.packageName ? "package" : "outside";
-  const has = membersOf(type.node, head, from, wanted) ?? inheritedMember(type, head, new Set([type]), project, wanted);
+  const has = memberImportedFrom(type, head, wanted, imports.file, project);
   imports.members.set(key, has);
   return has;
+}
+
+function memberImportedFrom(type: TypeDecl, head: string, wanted: Wanted, file: JavaFile, project: JavaProject): Obscuring {
+  const from = type.file.packageName === file.packageName ? "package" : "outside";
+  return membersOf(type.node, head, from, wanted) ?? inheritedMember(type, head, new Set([type]), project, wanted);
+}
+
+/** Whether a static import of the type brings a method of the name into the file: a static one it declares or inherits; `maybe` when a supertype the sources do not hold may declare it. */
+export function importedStaticMethod(type: TypeDecl, name: string, file: JavaFile, project: JavaProject): "yes" | "maybe" | "no" {
+  const has = memberImportedFrom(type, name, { member: "method", onlyStatic: true, enumConstants: false }, file, project);
+  return has === undefined ? "no" : has === "variable" ? "yes" : "maybe";
 }
 
 function strongest(readings: readonly Obscuring[]): Obscuring {
@@ -152,7 +162,7 @@ function throughSupertype(written: string, scope: { file: JavaFile; type: TypeDe
   const found = project.lookupType(written, scope);
   if (found === undefined) return externalNames(written, scope.file, false).every((fqn) => MEMBERLESS_PLATFORM_INTERFACES.has(fqn) || fqn === "java.lang.Object") ? undefined : "maybe";
   if (found === "ambiguous") return "maybe";
-  if (visited.has(found)) return undefined;
+  if (visited.has(found) || (found.kind === "interface" && wanted.member === "method" && wanted.onlyStatic)) return undefined;
   visited.add(found);
   return membersOf(found.node, head, found.file.packageName === from ? "package" : "outside", wanted) ?? inheritedMember(found, head, visited, project, wanted);
 }
@@ -160,6 +170,7 @@ function throughSupertype(written: string, scope: { file: JavaFile; type: TypeDe
 /** The member kind a name is looked up as: a field or a method, only a static one, and whether an enum constant counts. */
 interface Wanted {
   member: "field" | "method";
+  /** Set for a static import; a class inherits no static method of an interface (JLS 8.4.8). */
   onlyStatic: boolean;
   enumConstants: boolean;
 }
