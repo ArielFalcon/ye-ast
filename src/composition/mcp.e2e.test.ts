@@ -439,7 +439,7 @@ test("selected callers pages replay real pinned origins and reject a changed liv
   const handlers = entrypointBlock.split("\n").flatMap((row) => {
     const file = row.match(/^ {2}(\S.*)$/);
     if (file) rowPath = file[1];
-    const handler = row.match(/^ {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+) \(depth/);
+    const handler = row.match(/^ {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+)/);
     return handler === null ? [] : [{ path: rowPath, symbol: handler[2]!, line: Number(handler[1]) }];
   });
   const handler = handlers.find((item) => item.path === path && item.line === line && item.symbol === symbol);
