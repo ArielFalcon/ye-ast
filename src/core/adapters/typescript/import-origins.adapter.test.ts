@@ -891,3 +891,10 @@ test("an edited file derives its own facts again, and a resolution only when a p
   assert.equal(await everyAnswer(config, facts), await everyAnswer(config));
   assert.ok(facts.derived.includes("ts-module-resolution"));
 });
+
+test("a constructor and a `#name` implement nothing, and any other member of a structural language may stand for one of its name above", async () => {
+  const file = { path: "src/below.ts", content: ["class Below extends Above {", "  constructor() { super(); }", "  #own() {}", "  open() {}", "}", ""].join("\n") };
+  const answers = await createImportOrigins([file]).implementedDeclarations([[2, "constructor"], [3, "#own"], [4, "open"], [4, "constructor"]].map(([start, name]) => ({ file: file.path, start: start as number, name: name as string })));
+
+  assert.deepEqual(answers.map(({ kind }) => kind), ["declarations", "declarations", "unknown", "unknown"]);
+});

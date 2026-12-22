@@ -66,7 +66,7 @@ const JAVA_AMBIGUOUS: SourceFile = { path: "src/main/java/app/Ambiguous.java", c
 const JAVA_ENUM: SourceFile = { path: "src/main/java/app/Unit.java", content: ["package app;", "enum Unit {", "  ONE {", "    int area() { return 1; }", "  };", "  int area() { return 2; }", "}", ""].join("\n") };
 const JAVA_CHAINS: SourceFile = { path: "src/main/java/app/Chains.java", content: ["package app;", "class Parent { Parent() {} }", "class Child extends Parent {}", "class Plain {}", "class Sub extends Plain {}", "class Sized { Sized(int size) {} }", "class Big extends Sized {}", "class Orphan extends Missing {}", ""].join("\n") };
 const JAVA_COUNTS: SourceFile = { path: "src/main/java/app/Counts.java", content: ["package app;", "class Tool {", "  Tool(int size) {}", "  void use(String... names) {}", "  void use(int a, int b) {}", "}", "class User { void run(Tool tool) { tool.use(1, 2); new Tool(3); tool.use(\"a\").use(\"b\"); } }", ""].join("\n") };
-const JAVA_IMPLEMENTS: SourceFile = { path: "src/main/java/app/Implements.java", content: ["package app;", "interface Store {", "  void save(String value);", "}", "class Disk implements Store {", "  public void save(String value) {}", "  <T> void generic(T value) {}", "}", "class Tool {", "  void use() {}", "}", ""].join("\n") };
+const JAVA_IMPLEMENTS: SourceFile = { path: "src/main/java/app/Implements.java", content: ["package app;", "interface Store {", "  void save(String value);", "}", "class Disk implements Store {", "  public void save(String value) {}", "  <T> void generic(T value) {}", "}", "class Tool {", "  void use() {}", "}", "class Part extends Disk {", "  Part() {}", "  private void save(String value) {}", "}", ""].join("\n") };
 const JAVA_FITS: SourceFile = { path: "src/main/java/app/Fits.java", content: ["package app;", "interface Mapper<S, T> { T convert(S source); }", "class Tax {}", "class Rate {}", "class Cat {}", "class TaxMapper implements Mapper<Tax, Rate> {", "  public Rate convert(Tax source) { return null; }", "}", "class Other { Mapper<Cat, Rate> mapper; void run() { mapper.convert(null); } }", "class Same { Mapper<Tax, Rate> mapper; void run() { mapper.convert(null); } }", ""].join("\n") };
 /** Names two readings may tell apart: a member type after its type, a variable spelled as a type, a type two on-demand imports offer. */
 const JAVA_NAMES: SourceFile = { path: "src/main/java/app/Names.java", content: ["package app;", "import first.*;", "import second.*;", "class Names {", "  static class Lid extends Thread { static void shut() {} void lift() {} }", "  Lid lid;", "  void run(Lid Orders) { Names.Lid.shut(); Orders.lift(); lid.lift(1); Kit.go(); Orders.lift(2); }", "}", ""].join("\n") };
@@ -104,7 +104,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
   "java-receiver-holders": [1, "37356ffc8554cad6f60f4b41906e25996bc64865cd725fae890e6fe813f84354"],
-  "java-implemented-declarations": [3, "607b9daa5a8ed051ae4675e6d7f3cfde2ca8fe2ee5e09f396c9e9cba4e826288"],
+  "java-implemented-declarations": [4, "d25608168928efa99a3e1b28d205ba1acd9b2176c30bb9635a5811444f8bda09"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [2, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],
@@ -181,7 +181,7 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   await counting.acceptedCounts!([{ file: JAVA_COUNTS.path, start: 3, name: "Tool" }, { file: JAVA_COUNTS.path, start: 4, name: "use" }, { file: JAVA_COUNTS.path, start: 5, name: "use" }, { file: JAVA_COUNTS.path, start: 9, name: "none" }]);
   const implementSources = [...javaSources, JAVA_IMPLEMENTS];
   const implementFacts = recordingFacts((slot, value) => slot === "java-implemented-declarations" && record(slot, value));
-  await createJavaNameBindings(() => createJavaParser(holds), implementSources, implementSources.map(({ path }) => path), implementFacts, hold).implementedDeclarations!([[6, "save"], [7, "generic"], [10, "use"], [99, "none"]].map(([start, name]) => ({ file: JAVA_IMPLEMENTS.path, start: start as number, name: name as string })));
+  await createJavaNameBindings(() => createJavaParser(holds), implementSources, implementSources.map(({ path }) => path), implementFacts, hold).implementedDeclarations!([[6, "save"], [7, "generic"], [10, "use"], [13, "Part"], [14, "save"], [99, "none"]].map(([start, name]) => ({ file: JAVA_IMPLEMENTS.path, start: start as number, name: name as string })));
   const fitSources = [...javaSources, JAVA_FITS];
   const fitFacts = recordingFacts((slot, value) => slot === "java-receiver-fits" && record(slot, value));
   const fitCall = (line: number) => ({ file: JAVA_FITS.path, line, column: JAVA_FITS.content.split("\n")[line - 1]!.indexOf("mapper.convert") + 1, member: "convert", implementation: { file: JAVA_FITS.path, start: 7, name: "convert" } });

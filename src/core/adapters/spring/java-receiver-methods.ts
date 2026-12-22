@@ -272,7 +272,8 @@ function receiverMethodOf(invocation: Node, file: JavaFile, resolver: Resolver, 
 /**
  * `ImportOrigins.implementedDeclarations` for Java sources: a method implements or overrides the methods of the supertypes
  * in the repository that declare the same parameter types as members of its class (JLS 8.4.8.1, `inheritedMembers`), read
- * from the declared hierarchy. A signature the sources do not settle against a method of the name above answers `unknown`,
+ * from the declared hierarchy. A constructor, a private and a static method override none, whatever stands above their
+ * class (JLS 8.8, 8.4.8.2). A signature the sources do not settle against a method of the name above answers `unknown`,
  * so the by-name bridge keeps its reach: a type variable no clause states an argument for, an unread parameter type, a
  * source the reader does not place, and any supertype the sources do not declare exactly once (a
  * platform type aside), since such a supertype may declare the contract. `declarations`, possibly empty, is therefore
@@ -282,8 +283,9 @@ export function createJavaImplementedDeclarations(parser: () => Promise<JavaPars
   const unreadJvm = paths.some(isUncoveredJvmSource);
   const analyze = (sites: readonly ImplementingSite[], files: readonly JavaFile[], unparsed: readonly UnparsedSource[], project: JavaProject): readonly ImplementedDeclarations[] => {
     if (!provesBinding(files, project, unparsed, unreadJvm)) return sites.map(() => UNKNOWN_DECLARATIONS);
-    const methods = methodsByPlace(project);
-    return implementedAt(sites, (site) => methods.get(`${site.file}:${site.start}:${site.name}`) ?? [], project);
+    const [methods, constructors] = [methodsByPlace(project), methodsByPlace(project, "constructors")];
+    const at = ({ file, start, name }: ImplementingSite): string => `${file}:${start}:${name}`;
+    return implementedAt(sites, (site) => [...(methods.get(at(site)) ?? []), ...(constructors.get(at(site)) ?? [])], project);
   };
   return async (sites) => {
     if (sites.length === 0) return [];
@@ -291,7 +293,7 @@ export function createJavaImplementedDeclarations(parser: () => Promise<JavaPars
       return keptByFile(reads, { slot: IMPLEMENTED_DECLARATIONS_SLOT, parser, sources, build, over: "sources" }, sites, ({ start, name }) => `${start}:${name}`, UNKNOWN_DECLARATIONS, ({ project, files, asked }, places) => {
         const file = files.get(places[0]!.file);
         if (file === undefined || !provesFromIndex(project, asked, (at) => files.get(at))) return places.map(() => UNKNOWN_DECLARATIONS);
-        const methods = project.typesOf(file).flatMap((type) => type.methods);
+        const methods = project.typesOf(file).flatMap((type) => [...type.methods, ...type.constructors]);
         return implementedAt(places, (site) => methods.filter((method) => placeOf(method).start === site.start && method.name === site.name), project);
       });
     const read = await parser();
@@ -316,6 +318,7 @@ function implementedAt(sites: readonly ImplementingSite[], named: (site: Impleme
     const offered = named(site);
     const method = offered.length === 1 ? offered[0] : undefined;
     if (method === undefined) return UNKNOWN_DECLARATIONS;
+    if (method.owner.constructors.includes(method) || method.modifiers.some((modifier) => modifier === "private" || modifier === "static")) return { kind: "declarations", declarations: [] };
     const { types, gaps } = hierarchyOf(method.owner);
     if (gaps.length > 0) return UNKNOWN_DECLARATIONS;
     const found: MethodPlace[] = [];

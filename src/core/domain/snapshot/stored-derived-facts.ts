@@ -19,7 +19,7 @@ export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "java-callbacks": 2,
   "java-receiver-sites": 17,
   "java-declared-supertypes": 2,
-  "java-implemented-declarations": 3,
+  "java-implemented-declarations": 4,
   "java-receiver-fits": 1,
   "java-receiver-holders": 1,
   "java-implicit-chains": 1,

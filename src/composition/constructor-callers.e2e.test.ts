@@ -25,6 +25,9 @@ const FILES: Record<string, string> = Object.fromEntries([
   ["src/sub.ts", "import { Log } from './log';\nexport class PlainLog extends Log {}\nexport class DeepLog extends PlainLog {}\nexport class FileLog extends Log {\n  constructor(path: string) {\n    super(path);\n  }\n}\n"],
   ["src/use.ts", "import { Log } from './log';\nimport { DeepLog } from './sub';\nexport function make() {\n  return new Log('a');\n}\nexport function deep() {\n  return new DeepLog('c');\n}\n"],
   ["src/top.ts", "import { Log } from './log';\nnew Log('top');\nexport function other() {\n  return 1;\n}\n"],
+  java("Veh", ["public class Veh {", "  public static class Builder { public Builder() { } }", "}"]),
+  java("Car", ["public class Car extends Veh {", "  public static class Builder extends Veh.Builder {", "    public Builder() { }", "  }", "}"]),
+  java("Builders", ["public class Builders {", "  Object veh() { return new Veh.Builder(); }", "  Object car() { return new Car.Builder(); }", "}"]),
   ["src/app/child.component.ts", "import { Component } from '@angular/core';\n@Component({ selector: 'app-child', template: '<p></p>' })\nexport class ChildComponent {\n  constructor() {}\n}\n"],
   ["src/app/parent.component.ts", "import { Component } from '@angular/core';\n@Component({ selector: 'app-parent', templateUrl: './parent.component.html' })\nexport class ParentComponent {}\n"],
   ["src/app/parent.component.html", "<div>\n  <!-- <app-child></app-child> -->\n</div>\n"],
@@ -106,6 +109,11 @@ test("a TypeScript constructor is run by its constructions, by super(...) and by
   const fact = await ask({ file: "src/log.ts", symbol: "Log.constructor" });
 
   assert.deepEqual(runs(fact), ["sub.ts:constructor L6", "use.ts:make L4", "use.ts:deep L7"]);
+});
+
+test("a constructor overrides none: whoever constructs the class above runs no constructor of the class below, in Java nor in TypeScript", async () => {
+  assert.deepEqual(runs(await ask({ file: path("Car"), start: 4, end: 4 })), ["Builders.java:car L4"]);
+  assert.deepEqual(runs(await ask({ file: "src/sub.ts", symbol: "FileLog.constructor" })), []);
 });
 
 test("a component a template names only in a comment is not constructed there: the index's guess is no edge", async () => {

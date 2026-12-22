@@ -510,6 +510,15 @@ test("a method implements a declaration whose signature or its erasure is its ow
   assert.equal(await implemented("Port<T> { void put(T value); }", " implements app.other.Far", "public void put(Text value) {}", far), "unknown", "one spelling two files read from different unresolved contexts");
 });
 
+test("a constructor, a private and a static method implement nothing, below a supertype the sources do not hold too, which leaves any other method unknown", async () => {
+  const base = java("Base.java", ["package app;", "class Base extends Missing {", "  static class Part { Part() {} }", "  void put() {}", "}"]);
+  const impl = java("Impl.java", ["package app;", "class Impl extends Base {", "  static class Part extends Base.Part {", "    Part() {}", "  }", "  private void put() {}", "  static void put() {}", "  void put() {}", "}"]);
+  const answers = await createJavaNameBindings(createJavaParser, [base, impl]).implementedDeclarations([[4, "Part"], [6, "put"], [7, "put"], [8, "put"]].map(([start, name]) => ({ file: impl.path, start: start as number, name: name as string })));
+
+  const none = { kind: "declarations", declarations: [] };
+  assert.deepEqual(answers, [none, none, none, { kind: "unknown" }]);
+});
+
 test("a class type variable in a parameter is the type the receiver states for it, and stays undecided where it states none", async () => {
   const base = java("Base.java", ["package app;", "class Base<K, E> {", "  void save(E value) {}", "  void save(String value) {}", "}"]);
   const mid = java("Mid.java", ["package app;", "class Mid<T> extends Base<Long, T> {}"]);

@@ -112,8 +112,9 @@ export interface ImportOrigins {
   /**
    * One entry per site, in the order received: the declarations of the supertypes' methods the method at the site
    * implements or overrides, by the signature each has as a member of the method's class. A site whose class has no
-   * supertype in the repository names none. `unknown` when a signature the sources do not settle could be the same, or
-   * the method cannot be placed.
+   * supertype in the repository names none, and neither does a member no language lets another override: a constructor, or
+   * one no type below can see or replaces only by hiding it (a Java private or static method, a `#name`). `unknown` when a
+   * signature the sources do not settle could be the same, or the method cannot be placed.
    */
   implementedDeclarations(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly ImplementedDeclarations[]>;
   /**
