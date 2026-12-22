@@ -237,7 +237,8 @@ with `bound: true`, otherwise `type-variable`; `var` is `declaration-untyped`; a
 enclosingType, node, true)` answers `repository` for is that repository type; one it answers `platform` or `library`
 for is a library type, `declared-jdk` when the file's signatures hold it and `named` otherwise; a name the strict
 reading leaves unresolved is read through `importedTypeSources` under ADR-0064 as `libraryClassOf` and
-`singleImportedType` read it today (`java-library-calls.ts:69`, `:215`); anything else is `type-unresolved`. Type
+`singleImportedType` read it today (`java-library-calls.ts:69`, `:215`); a simple name none of these settles is the
+platform type `JavaProject.typeIdentity` answers for it (below); anything else is `type-unresolved`. Type
 arguments: one argument per declared type parameter, each a `writtenType`; a `? super X` or a bare `?` is
 `undefined`; a count that differs from the declaration's type parameters gives no `args`. A wildcard `? extends X`
 reads as `X` only when the type parameter it instantiates declares no bound: for a repository type, its
@@ -245,6 +246,21 @@ reads as `X` only when the type parameter it instantiates declares no bound: for
 `LibraryType.typeParameters` at that position is only its name (`typeParameterName`,
 `src/core/adapters/spring/java-library-type-text.ts:24`). Otherwise it is `undefined`: the capture of the wildcard is
 then below the declared bound too (JLS 5.1.10), a type the sources do not write.
+
+A simple name the declared signatures do not settle. `java.lang` is one of the compilation unit's on-demand imports
+(JLS 7.3), and a name two on-demand imports offer does not compile where it is used (JLS 6.4.1, 7.5.2). So a name that no
+type variable, member type, single import, compilation-unit type, package type or repository on-demand import binds, and
+that `java.lang` offers, is `java.lang`'s, whatever unread packages the file also imports (ADR-0070 decision 2). The
+names are `PLATFORM_TYPE_NAMES` (`java-platform-type-names.ts`: Java SE 8, 11, 17, 21 and 25). A name of another listed
+package is that package's where every on-demand import of the file is of a listed or a repository package. What stays
+`type-unresolved`:
+
+| Case | Why |
+|---|---|
+| A `java.lang` name some release from 8 to 25 does not declare (`Record`, `Module`), beside an unread on-demand import | On a release without it, the unread package offers it |
+| A `java.util` name beside an unread on-demand import | ADR-0070 decision 1 names the packages read this way, and `java.util` is not one |
+| A name below a supertype outside the repository, in a file without declared signatures | The supertype may declare a member type of the name; ADR-0064 assumes it does not only for a name the declared JDK holds or a single-type import binds |
+| A name beside a static on-demand import of a type the repository does not declare | ADR-0070 decision 2 keeps the identity open |
 
 Variable rules (`variableType`), by the declaration node `variableInScope` answers:
 

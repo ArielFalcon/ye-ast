@@ -107,6 +107,25 @@ async function selections(sources: readonly { path: string; content: string }[],
   });
 }
 
+test("overloads that differ in a java.lang type are told apart where both files import packages on demand", async () => {
+  const shelf = { path: "Shelf.java", content: `package app;
+import vendor.*;
+interface Shelf {
+ Book find(String code, Store store);
+ Book find(Long id, Store store);
+}` };
+  const use = { path: "Use.java", content: `package app;
+import vendor.*;
+class Use {
+ void run(Shelf shelf, Long id, String code, Store store) {
+  shelf.find(id, store);
+  shelf.find(code, store);
+ }
+}` };
+  const store = { path: "Store.java", content: "package app;\nclass Store {}" };
+  assert.deepEqual(await selections([shelf, use, store], "method_invocation"), [["selected", [5], 1], ["selected", [4], 1]]);
+});
+
 test("the only signature a call may name is selected without a proof of its arguments, while a proof against it still excludes it", async () => {
   const use = { path: "Use.java", content: `class Use<T> {
  void one(int x) {}

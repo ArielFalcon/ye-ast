@@ -45,3 +45,15 @@ test("a name java.lang offers keeps its identity under an on-demand import of an
   assert.equal(identities("import org.springframework.data.domain.*;", ["String"], ["package a;\nclass String {}"])[0], "a.String");
   assert.ok(identities("import static vendor.Holder.*;\nimport vendor.*;", ["String"])[0]?.startsWith("context:"));
 });
+
+test("beside an on-demand import of an unknown package, java.lang keeps only the names every release declares", async () => {
+  const parser = await createJavaParser();
+  const identity = (imports: string) => withJavaSources(parser, (parse) => {
+    const { files } = parse([{ path: "src/a/A.java", content: `package a;\n${imports}\nclass A {}\n` }]);
+    const project = createJavaProject(files);
+    return project.typeIdentity("Record", { file: files[0]!, type: project.types[0] });
+  });
+
+  assert.equal(identity("import java.util.*;"), "java.lang.Record");
+  assert.ok(identity("import vendor.*;")?.startsWith("context:"));
+});

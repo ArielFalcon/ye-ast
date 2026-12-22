@@ -173,7 +173,8 @@ function restOf(written: string): string[] {
 
 /**
  * The library type a simple name resolves to when the strict reading leaves it unsettled and no single-type import
- * binds it (ADR-0064): the one package whose declared JDK holds it, or `java.lang`'s when nothing else can offer it.
+ * binds it (ADR-0064): the one package whose declared JDK holds it, else the platform package the name's identity
+ * settles (`JavaProject.typeIdentity`), which a supertype outside the repository withholds.
  */
 function unimportedLibraryName(type: Node, head: string, rest: readonly string[], file: JavaFile, sources: ExpressionTypingSources): string | undefined {
   const scope = { file, type: enclosingType(type, file, sources.project), at: type };
@@ -184,7 +185,8 @@ function unimportedLibraryName(type: Node, head: string, rest: readonly string[]
   const named = [...new Set(origin.containers)].map((container) => [container, head, ...rest].join("."));
   const held = named.filter((fqn) => signaturesOf(sources, file)?.typeOf(fqn) !== undefined);
   if (held.length === 1) return held[0];
-  return sources.project.bindName(head, scope, "strict") !== "unsettled" && origin.containers.length === 1 && origin.containers[0] === "java.lang" && PLATFORM_TYPE_NAMES.get("java.lang")?.has(head) === true ? named[0] : undefined;
+  const identity = sources.project.typeIdentity(head, scope);
+  return origin.containers.some((container) => `${container}.${head}` === identity) ? [identity, ...rest].join(".") : undefined;
 }
 
 /** The type node a written name states, whatever its generic wrapper. */

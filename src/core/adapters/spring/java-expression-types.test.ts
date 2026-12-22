@@ -339,3 +339,14 @@ test("return typing drops only overloads proven inapplicable", async () => {
   assert.deepEqual(await typeAt([use], 'choose("x")'), { kind: "library", fqn: "java.lang.String", basis: "named" });
   assert.deepEqual(await typeAt([use], "choose(unknown())"), { kind: "unknown", cause: "member-unsettled" });
 });
+
+test("a simple name beside an on-demand import is the platform type that offers it, unless a nearer declaration or an unread supertype may bind it", async () => {
+  const use = (imported: string, header = "class Use") => java("Use.java", ["package app;", `import ${imported}.*;`, `${header} {`, "  void run(Long id, Map.Entry pair) { id.intValue(); pair.getKey(); }", "}"]);
+  const unresolved = { kind: "unknown", cause: "type-unresolved" };
+
+  assert.deepEqual(await typeAt([use("vendor")], "id"), { kind: "library", fqn: "java.lang.Long", basis: "named" });
+  assert.deepEqual(await typeAt([use("java.util")], "pair"), { kind: "library", fqn: "java.util.Map.Entry", basis: "named" });
+  assert.deepEqual(await typeAt([use("vendor")], "pair"), unresolved);
+  assert.deepEqual(await typeAt([use("vendor"), java("Long.java", ["package app;", "public class Long {}"])], "id"), { kind: "repository", type: "app.Long" });
+  assert.deepEqual(await typeAt([use("vendor", "class Use extends com.lib.Base")], "id"), unresolved);
+});

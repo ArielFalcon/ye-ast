@@ -99,7 +99,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],
   "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
-  "java-implemented-declarations": [1, "1548f363531649fe08135d3449aec499e77c24649017b3076b1f9e6beb097297"],
+  "java-implemented-declarations": [2, "1548f363531649fe08135d3449aec499e77c24649017b3076b1f9e6beb097297"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [1, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],

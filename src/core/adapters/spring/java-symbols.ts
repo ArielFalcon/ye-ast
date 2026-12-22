@@ -2,7 +2,7 @@ import { LIBRARY_ROOT } from "../../domain/topology/library-source.ts";
 import type { Node } from "web-tree-sitter";
 import { charLiteralValue, integerLiteralValue, stringLiteralValue, type LiteralValue } from "./java-literals.ts";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
-import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
+import { PLATFORM_TYPE_NAMES, RELEASE_DEPENDENT_LANG_NAMES } from "./java-platform-type-names.ts";
 import { REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { questions } from "./java-declaration-questions.ts";
 
@@ -135,7 +135,10 @@ export interface JavaProject {
   /** The files whose declarations could not be read; none of their types is in the project. */
   unreadable: readonly JavaFile[];
   lookupType(name: string, scope: Scope): TypeLookup;
-  /** Signature identity: a declaration name or an equal unresolved context; no target or external proof. */
+  /**
+   * Signature identity: a declaration name or an equal unresolved context; no target or external proof. A name every
+   * release of `java.lang` offers is that type beside on-demand packages the sources do not hold (ADR-0070 decision 2).
+   */
   typeIdentity(name: string, scope: Scope): string | undefined;
   /**
    * The type a simple name denotes in a scope, in Java's order (JLS 6.4): a local type an enclosing block declares before
@@ -455,7 +458,7 @@ export function createJavaProject(files: readonly JavaFile[], build: ProjectBuil
     const staticOffers = file.staticOnDemandImports.map((container) => demandIdentity(container, head, true));
     const offers = [...typeOffers, ...staticOffers];
     if (new Set(offers.filter((offer) => offer !== undefined && offer !== "")).size > 1) return undefined;
-    if (offers.includes(undefined) && !staticOffers.includes(undefined) && typeOffers[0] !== undefined && typeOffers[0] !== "") return extendIdentity(typeOffers[0], rest);
+    if (offers.includes(undefined) && !staticOffers.includes(undefined) && typeOffers[0] !== undefined && typeOffers[0] !== "" && !RELEASE_DEPENDENT_LANG_NAMES.has(head)) return extendIdentity(typeOffers[0], rest);
     if (offers.includes(undefined)) return rest.length === 0
       ? `context:${file.packageName}|${[...file.onDemandImports].sort().join(",")}|${[...file.staticOnDemandImports].sort().join(",")}|${head}`
       : undefined;
