@@ -20,19 +20,22 @@ export interface TypedPlace {
 }
 
 /**
- * What running a member call, or a call of a value, runs. `step`: the one declaration with a body that the receiver's own
- * type states. `outside`: the library code that runs, a package's or a global type's; `through` lists the declarations of
- * the repository the value called is read through, from the one the call names to the one that has the library make it,
- * whose maker `hands` it more than plain data. Neither where nothing proves one: the call may run any of `candidates`, the
- * declarations the sources show a value of the receiver's type to bring, or something no source shows. Absent when the
- * checker does not bound the receiver. A value an assertion or an `any` puts under a type it does not have, and a write
- * through an object whose type states no member, are outside what types prove.
+ * What running a member call, or a call of a value, runs. `step`: the one declaration with a body that the receiver's
+ * own type states. `outside`: the library code that runs, a package's or a global type's; `through` lists the
+ * declarations of the repository the value called is read through, from the one the call names to the one that has the
+ * library make it, each that `hands` it something a function of the repository may be in; under `ofReceiver` the value
+ * is the one whose member is called, and the library runs such a function when it decides, if at all. Neither where
+ * nothing proves one: the call may run any of `candidates`, the declarations the sources show a value of the receiver's
+ * type to bring, or something no source shows. Absent when the checker does not bound the receiver. A value an assertion
+ * or an `any` puts under a type it does not have, and a write through an object whose type states no member, are outside
+ * what types prove.
  */
 export interface TypedRuns {
   candidates: readonly TypedPlace[];
   step?: TypedPlace;
   outside?: { module: string } | { global: string };
   through?: readonly (TypedPlace & { hands?: true })[];
+  ofReceiver?: true;
 }
 
 /**

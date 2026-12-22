@@ -11,6 +11,12 @@ export interface Cell<T> { (): T; readonly [BRAND]: T }
 export declare function cell<T>(value: T): Cell<T>;
 export declare function derived<T>(read: () => T): Cell<T>;
 export declare function debounce(run: () => void): () => void;
+export interface Request<T> { value(): T; reload(): void; readonly [BRAND]: T }
+export declare function request<T>(read: () => T): Request<T>;
+export declare class Control { constructor(value: string, rules?: ((value: string) => boolean)[]); reset(): void }
+export declare const required: (value: string) => boolean;
+export declare class Client { get(path: string): string }
+export declare function inject<T>(token: new () => T): T;
 `;
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", dependencies: { kit: "1.0.0" } }),
@@ -38,6 +44,56 @@ const FILES: Record<string, string> = {
     "export const actions = { save: debounce(() => { one(); }) };",
     "export function saveAll(): void { actions.save(); }",
     "export function read(value: Cell<number>): number { return value(); }",
+    "",
+  ].join("\n"),
+  "src/requests.ts": [
+    "import { Client, Control, derived, inject, request, required } from 'kit';",
+    "import { one } from './lib';",
+    "const isLong = (value: string): boolean => value.length > one();",
+    "const counted = () => derived(() => one());",
+    "export class Requests {",
+    "  readonly all = request(() => { void fetch('/api/all'); return one(); });",
+    "  private readonly client = inject(Client);",
+    "  private readonly name = new Control('', [required]);",
+    "  private readonly long = new Control('', [isLong]);",
+    "  readonly count = counted();",
+    "  get fresh() { return derived(() => one()); }",
+    "}",
+    "export class Reader {",
+    "  private readonly requests = new Requests();",
+    "  readonly view = derived(() => this.requests.all.value());",
+    "  readAll(): number { return this.requests.all.value(); }",
+    "  readCount(): number { return this.requests.count(); }",
+    "  readFresh(): number { return this.requests.fresh(); }",
+    "}",
+    "export class Own extends Requests {",
+    "  reload(): void {",
+    "    this.all.reload();",
+    "    this.all.value();",
+    "  }",
+    "}",
+    "export class Form {",
+    "  private readonly client = inject(Client);",
+    "  private readonly name = new Control('', [required]);",
+    "  private readonly long = new Control('', [isLong]);",
+    "  load(): string { return this.client.get('a'); }",
+    "  clear(): void { this.name.reset(); }",
+    "  clearLong(): void { this.long.reset(); }",
+    "  clearLater(): void { [1].forEach(() => { this.long.reset(); }); }",
+    "}",
+    "",
+  ].join("\n"),
+  "shelf/Shelf.java": [
+    "package shelf;",
+    "public class Shelf {",
+    "  private static final long serialVersionUID = 1L;",
+    "  private final Object own = Maker.make();",
+    "  public Shelf() {}",
+    "}",
+    "class Maker {",
+    "  static Object make() { return null; }",
+    "  static Object build() { return new Shelf(); }",
+    "}",
     "",
   ].join("\n"),
   "src/returned.ts": [
@@ -137,6 +193,18 @@ test("a function of the repository a library was handed is shown or cut wherever
   assert.deepEqual((await traced("src/store.ts", "read")).map((line) => line.split(" ").slice(0, 2).join(" ")), ["CUT callee-unknown"]);
 });
 
+test("a call of a member of a value a library made shows what the library was handed, which it may run later, and nothing where it was handed none", async () => {
+  assert.deepEqual(await traced("src/requests.ts", "Reader.readAll"), ["all", "all > /api/all later", "all > one later"]);
+  assert.equal((await traced("src/requests.ts", "Form.clearLater"))[0], "long later");
+  assert.deepEqual(await traced("src/requests.ts", "Own.reload"), ["all", "all > /api/all later", "all > one later", "all"]);
+  assert.deepEqual(await traced("src/requests.ts", "Form.clearLong"), ["long", "long > isLong later", "long > isLong > one"]);
+  for (const symbol of ["Form.load", "Form.clear"]) assert.deepEqual(await traced("src/requests.ts", symbol), [], symbol);
+});
+
+test("a function of the repository a library was handed inside what a call or a getter returns is shown where the value is called", async () => {
+  for (const symbol of ["Reader.readCount", "Reader.readFresh"]) assert.ok(shows(await traced("src/requests.ts", symbol), "one"), symbol);
+});
+
 test("a value read from another object is a step at each declaration it is read through, down to the one that has the library make it", async () => {
   assert.deepEqual((await traced("src/store.ts", "View.readTotal")).slice(0, 2), ["total", "total > total"]);
   assert.deepEqual(await traced("src/store.ts", "View.readCount"), ["count"]);
@@ -153,8 +221,9 @@ test("a call of a member that holds a function runs what the function does, whos
   assert.deepEqual((await traced("src/page.ts", "Page.load")).filter((line) => line.includes("later")), ["two later"]);
 });
 
-test("building a class makes what its members hold: a value whose function runs later, and nothing of a member that is a function", async () => {
+test("building an object makes what its members hold: a value whose function runs later, and nothing of a member that is a function or a constant", async () => {
   assert.deepEqual(await traced("src/page.ts", "build"), ["constructor", "constructor > ready", "constructor > ready > /api/ready later", "constructor > ready > one later"]);
+  assert.deepEqual(await traced("shelf/Shelf.java", "Maker.build"), ["Shelf", "Shelf > own", "Shelf > own > make"]);
 });
 
 test("one trace that builds a member and calls it states both runs, with a request at the run that makes it", async () => {

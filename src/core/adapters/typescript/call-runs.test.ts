@@ -78,7 +78,7 @@ test("a member something writes is open for every value the write may reach, and
   assert.deepEqual(await runsOf("run", task("")), ["step :5"]);
   assert.deepEqual(await runsOf("run", task("Object.assign(this, { id: 2 });")), ["step :5"]);
   assert.deepEqual(await runsOf("run", task("", "class Other { title = ''; constructor(key: string) { (this as any)[key] = more.run; } }\n")), ["step :5"]);
-  assert.deepEqual(await runsOf("run", "class Task {\n  @Input() run = () => {};\n}\nexport const use = (task: Task) => task.run();\n"), ["open :3"]);
+  assert.deepEqual(await runsOf("run", "class Task { private id = 1;\n  @Input() run = () => {};\n}\nexport const use = (task: Task) => task.run();\n"), ["open :3"]);
 });
 
 test("a member call runs a library's code where the library declares it as code, brands the type or makes the receiver, never for the shape alone", async () => {
@@ -86,6 +86,7 @@ test("a member call runs a library's code where the library declares it as code,
     "a class": ["next", "export const use = (bus: Bus) => bus.next('a');\n", "code kit"],
     "a branded type": ["set", "export const use = (count: Cell<number>) => count.set(1);\n", "code kit"],
     "a type the language constructs": ["get", "export const use = (map: Map<string, string>) => map.get('a');\n", "code Map"],
+    "a member a type the language constructs hands down": ["map", "export const use = (found: RegExpMatchArray) => found.map((each) => each);\n", "code Array"],
     "a primitive": ["trim", "class Text { trim() {} }\nexport const use = (text: string) => text.trim();\n", "code String"],
     "a value its call returns": ["get", "const held = reader();\nexport const use = () => held.get('a');\n", "code kit"],
     "a value its class holds": ["get", "export const use = (client: Client) => client.reader.get('a');\n", "code kit"],
@@ -116,6 +117,8 @@ test("a value of the repository that a library's type admits leaves the call ope
 test("a call of a value only a library makes runs its code, read through the declarations that hold it, and a value of unknown origin states nothing", async () => {
   const panel = (value: string, more = "") => `class Store { readonly total = derived(() => 1); readonly count = cell(0); }\ndeclare const store: Store;\n${more}class Panel {\n  value = ${value};\n  run() { this.value(); }\n}\n`;
   assert.deepEqual(await runsOf("value", panel("cell(1)")), ["code kit :5"]);
+  assert.deepEqual(await runsOf("value", panel("cell(Client)")), ["code kit :5"]);
+  assert.deepEqual(await runsOf("value", panel("cell({ title: '', tags: [store.count()] })")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 hands"]);
   assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 hands"]);
   assert.deepEqual(await runsOf("value", panel("made()", "const made = () => cell(2);\n")), ["code kit :6"]);

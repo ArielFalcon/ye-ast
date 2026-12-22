@@ -340,13 +340,13 @@ function onePerPlace(found: readonly TypeBinding[]): TypeBinding[] {
 /** `runs` with its library code named by its package or its global type. */
 function placedRuns(runs: CallRuns | undefined, confined: ConfinedHost): TypedRuns | undefined {
   if (runs === undefined) return undefined;
-  const { candidates, step, through } = runs;
+  const { candidates, step, through, ofReceiver } = runs;
   if (runs.outside === undefined) return { candidates, ...(step === undefined ? {} : { step }) };
   const place = confined.declaredPlace(runs.outside.getSourceFile().fileName);
   const module = place === undefined ? undefined : moduleOf(place.path);
   const holder = runs.outside.parent;
   const outside = module !== undefined ? { module } : confined.isLibrary(runs.outside.getSourceFile().fileName) && ts.isInterfaceDeclaration(holder) ? { global: holder.name.text } : undefined;
-  return outside === undefined ? { candidates } : { candidates, outside, ...(through === undefined ? {} : { through }) };
+  return outside === undefined ? { candidates } : { candidates, outside, ...(through === undefined ? {} : { through }), ...(ofReceiver === undefined ? {} : { ofReceiver }) };
 }
 
 type CalleeName = ts.Identifier | ts.PrivateIdentifier | ts.StringLiteralLike;
