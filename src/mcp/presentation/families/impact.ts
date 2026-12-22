@@ -10,7 +10,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { messageText } from "../../presentation.ts";
 import type { Place, Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, gatewaySection, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
 
 function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo);
@@ -77,18 +77,19 @@ function servedContractRow(change: ChangedContract, repo: string | undefined, sa
 export function sections(value: ImpactValue, prefix = "value", repo?: string, snapshot?: SnapshotRef, mergeBase = value.mergeBase): Section[] {
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const symbols = value.symbols.map((symbol) => impactedRow(symbol, repo));
+  const changed = value.changedEntrypoints ?? [];
   const stated = new Set(symbols.map(({ key }) => key));
-  const headed = new Set([...value.symbols.map(({ file }) => file), ...(value.modules?.modules ?? []).map(({ file }) => file), ...(value.changedEntrypoints ?? []).map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
+  const headed = new Set([...value.symbols.map(({ file }) => file), ...(value.modules?.modules ?? []).map(({ file }) => file), ...changed.map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
   const origins = (value.modules?.origins ?? []).filter(({ file, change }) => change !== "modified" || !headed.has(file));
   const changedPaths = (value.changedPaths ?? []).filter(({ path, disposition, deleted, removed }) => disposition !== "walked" || deleted === true || removed !== undefined || !headed.has(path));
   return [
     { ...section("symbols", "impacted symbols", symbols), primary: true },
-    section("entrypoints", "reached entrypoints", value.entrypoints.map((entrypoint) => entrypointRow(entrypoint, repo, { seeds: value.seeds }))),
+    section("entrypoints", "reached entrypoints", entrypointRows(value.entrypoints, repo, { seeds: value.seeds })),
     section("modules.modules", "module dependencies (not symbol or entrypoint impact)", (value.modules?.modules ?? []).map((module) => moduleRow(module, value.modules!.origins, repo)), "answer", "list"),
     section("modules.origins", "module origins", origins.map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: origin.file }, label: origin.change })), "context", "list"),
     section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)).filter(({ key }) => !stated.has(key)), "context"),
     section("changedPaths", "changed paths", changedPaths.map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
-    section("changedEntrypoints", "changed entrypoints", (value.changedEntrypoints ?? []).map((change) => ({ ...entrypointRow({ ...change, seeds: [], depth: 0, confidence: 1 }, repo), qualifiers: [{ name: change.change }] }))),
+    section("changedEntrypoints", "changed entrypoints", entrypointRows(changed.map((change) => ({ ...change, seeds: [], depth: 0, confidence: 1 })), repo).map((row, index) => ({ ...row, qualifiers: [{ name: changed[index]!.change }] }))),
     section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => servedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
     section("settled", "settled changes", (value.settled ?? []).map(change => settledRow(change, repo)), "context", "list"),
   ];

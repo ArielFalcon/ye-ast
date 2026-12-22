@@ -67,6 +67,7 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^dependency$/, "a library is no repository to add, and the package manifest lists them"],
   [/^\w+ named as dependency$/, "the decision would be whether a library is a local repository; the ones that are have a candidate"],
   [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
+  [/^unknown entrypoint beside a known one of its file$/, "the known one already leads to the file, and the status states how many are undecided"],
   [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
 ];
 

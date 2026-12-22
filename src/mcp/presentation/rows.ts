@@ -244,6 +244,17 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
 
 const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
 
+/** What an unknown entrypoint is counted as where a known one of its file is a row: that one already leads there. */
+export const BESIDE_KNOWN = "unknown entrypoint beside a known one of its file";
+
+/** The rows of a list of entrypoints. */
+export function entrypointRows(sources: readonly (Finding<Entrypoint> | ReachedEntrypoint)[], repo?: string, options: ReachedOptions = {}): Row[] {
+  const isUnknown = (source: Finding<Entrypoint> | ReachedEntrypoint) => ("depth" in source ? source.kind : source.status) === "unknown";
+  const rows = sources.map((source) => entrypointRow(source, repo, options));
+  const known = new Set(rows.flatMap(({ place }, index) => place === undefined || isUnknown(sources[index]!) ? [] : [place.path]));
+  return rows.map((row, index) => isUnknown(sources[index]!) && row.place !== undefined && known.has(row.place.path) ? { ...row, counted: { as: BESIDE_KNOWN } } : row);
+}
+
 function repositoryRow(row: Row, repo: string): Row {
   return {
     ...row,

@@ -302,6 +302,21 @@ test("an unknown entrypoint reached from several declarations states its evidenc
   assert.match(block, /^.*\n(?: {6,}.*\n)*? {10}evidence: :1-90 via GeneratedApi, :40\n/);
 });
 
+test("an unknown entrypoint reached or found in a file with a known one is counted, and one alone in its file is a row", () => {
+  const callers = callersValue();
+  const finding = (path: string, line = 77) => ({ status: "unknown" as const, reason: "unresolved" as const, evidence: [{ path, line }] });
+  const unknown = (path: string, line: number): (typeof callers.entrypoints)[number] => ({ kind: "unknown", handler: { path, symbol: `At.l${line}`, line }, seeds: [0], depth: 1, confidence: 1, observations: [finding(path, line)] });
+  const entrypoints = entrypointsValue();
+  if (entrypoints.entrypoints.status === "unknown") throw new Error("fixture");
+  const known = "src/OrderController.java";
+  const value = { ...entrypoints, entrypoints: factOf([...entrypoints.entrypoints.value, finding(known), finding("src/Alone.java")]) };
+  const text = renderComposition(resultOf([sourceFixture("entrypoints", { value }), sourceFixture("callers-local", { value: { ...callers, entrypoints: [...callers.entrypoints, unknown(known, 60), unknown("src/Other.java", 5)] } })]), "details");
+  assert.deepEqual([...text.matchAll(/^ {2}\+1 unknown entrypoint beside a known one of its file: answer\.json (\S+)$/gm)].map(([, section]) => section), ["graph.entities", "graph.parts"], text);
+  assert.match(text, /src\/Other\.java[\s\S]*reached unknown/);
+  assert.match(text, /src\/Alone\.java\n {4}77 unknown entrypoint finding/);
+  assert.doesNotMatch(text, /77 unknown entrypoint finding[\s\S]*77 unknown entrypoint finding/);
+});
+
 test("the receipt contains verification and complete repeat requests without duplicating findings or coverage", () => {
   const { result } = realCase("seven-families");
   const receipt = composeReceipt(result, "summary");

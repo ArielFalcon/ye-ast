@@ -9,7 +9,7 @@ import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unr
 import { SESSION_SCOPE } from "../../presentation-context.ts";
 import { plainText } from "../file-names.ts";
 import type { Place, Presentation, Row, Section, Words } from "../model.ts";
-import { confidenceQualifiers, cutSection, listed, qualifiedEvidence, words } from "../rows.ts";
+import { BESIDE_KNOWN, confidenceQualifiers, cutSection, listed, qualifiedEvidence, words } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
@@ -86,6 +86,7 @@ class CompositionPresentation {
   private readonly partEntities;
   private readonly bindings;
   private readonly readNumbers;
+  private readonly entrypointFiles = new Set<FileId>();
   private readonly originsByRepo = new Map<string, Set<string>>();
   private readonly primaryOrigins = new Map<string, string>();
 
@@ -119,6 +120,10 @@ class CompositionPresentation {
     this.bindings = new Map(this.graph.bindings.map(item => [item.anchor, item.binding]));
     this.snapshotNumbers = new Map(this.graph.snapshots.map((item, index) => [item.id, index + 1]));
     this.readNumbers = new Map(this.graph.reads.map((item, index) => [item.id, index + 1]));
+    for (const part of this.graph.parts) {
+      const handler = part.kind === "entrypoint" ? part.entry.kind === "ui-route" ? part.entry.component : part.entry.handler : part.kind === "entrypoint-reach" && part.kindName !== "unknown" ? part.handler : "unknown";
+      if (handler !== "unknown") this.entrypointFiles.add(this.anchors.get(handler)!.file);
+    }
     const add = (repo: string, origin: string) => {
       const origins = this.originsByRepo.get(repo) ?? new Set<string>();
       origins.add(origin);
@@ -311,6 +316,13 @@ class CompositionPresentation {
     return this.partEntities.get(id) ?? (part.kind === "seed" ? this.subjectOf(part) : undefined);
   }
 
+  /** Whether an unknown entrypoint lies in a file that holds a known one. */
+  private isBesideKnown(part: Extract<Part, { kind: "entrypoint-reach" | "unknown-finding" }>): boolean {
+    if (part.kind === "entrypoint-reach") return part.kindName === "unknown" && this.entrypointFiles.has(this.anchors.get(part.handler)!.file);
+    const evidence = part.evidence[0] === undefined ? undefined : this.evidence.get(part.evidence[0]);
+    return evidence !== undefined && part.supports.every(({ source }) => this.sources.get(source)!.family === "entrypoints") && [...this.entrypointFiles].some(id => { const file = this.files.get(id)!; return file.repo === evidence.repo && file.path === evidence.value.path; });
+  }
+
   private supportOf(part: Part): string { return [...new Set(part.supports.map(item => this.read(item.read)))].join(", "); }
 
   /** The row of an observation; one printed under its subject does not name the subject again. */
@@ -329,16 +341,17 @@ class CompositionPresentation {
       case "entrypoint-reach": {
         const anchor = this.anchor(part.handler);
         const key = this.key([part.kind, anchor, part.kindName, part.name, part.depth, provenance]);
+        const counted = this.isBesideKnown(part) ? { counted: { as: BESIDE_KNOWN } } : {};
         const children: Row[] = part.kindName === "unknown" ? part.observations.map(observation => {
           const places = observation.evidence.map(id => this.evidencePlace(id));
           const said = this.key([observation.reason, observation.evidence]);
-          const repeats = !context && (places.length > 1 || places[0]?.via !== undefined);
+          const repeats = !context && counted.counted === undefined && (places.length > 1 || places[0]?.via !== undefined);
           const first = repeats ? this.statedUnknowns.get(said) : undefined;
           if (repeats && first === undefined) this.statedUnknowns.set(said, anchorReference(part.handler));
           const [place, ...evidence] = first === undefined ? places : places.slice(0, 1).map(({ via: _via, ...own }) => own);
           return { key: this.key([key, observation.reason, observation.evidence]), ...(place === undefined ? {} : { place }), label: `unknown (${observation.reason})${first === undefined ? "" : `; evidence as under ${first}`}`, evidence };
         }) : [];
-        return { key, label: words`reached ${part.kindName}${part.name === undefined ? "" : ` ${part.name}`}${handledBy(part.handler)}; seeds ${this.originText(part.seeds, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), { name: support }], children, childrenAreAnswer: true };
+        return { key, ...counted, label: words`reached ${part.kindName}${part.name === undefined ? "" : ` ${part.name}`}${handledBy(part.handler)}; seeds ${this.originText(part.seeds, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), { name: support }], children, childrenAreAnswer: true };
       }
       case "entrypoint-change": {
         const anchor = this.anchor(part.handler);
@@ -492,7 +505,7 @@ class CompositionPresentation {
         const [place, ...evidence] = part.evidence.map(id => this.evidencePlace(id));
         const families = new Set(part.supports.map(item => this.sources.get(item.source)!.family));
         const subject = families.size === 1 && families.has("contract_consequences") ? "consequence " : families.size === 1 && families.has("entrypoints") ? "entrypoint " : "";
-        return { key: this.key([part.kind, part.reason, place, evidence, provenance]), label: `unknown ${subject}finding (${part.reason})`, ...(place === undefined ? {} : { place }), evidence, qualifiers: [{ name: support }] };
+        return { key: this.key([part.kind, part.reason, place, evidence, provenance]), label: `unknown ${subject}finding (${part.reason})`, ...(this.isBesideKnown(part) ? { counted: { as: BESIDE_KNOWN } } : {}), ...(place === undefined ? {} : { place }), evidence, qualifiers: [{ name: support }] };
       }
       case "seed": {
         const anchor = this.anchor(part.anchor);
