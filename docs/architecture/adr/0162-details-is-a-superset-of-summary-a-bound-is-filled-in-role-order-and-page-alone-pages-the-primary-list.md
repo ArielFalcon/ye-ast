@@ -7,7 +7,8 @@
   today, restructuring what is needed). And: "reducir al maximo que se pueda el tamaño de las respuestas sin
   sacrificar calidad" (reduce the size of the answers as much as possible without sacrificing quality).
 - Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of
-  2026-12-22 to leave everything implemented
+  2026-12-22: "El objetivo es dejar todo complemtamente implementado, probado y funcional, con estado optimo y mergeado a
+  main" (the goal is to leave everything implemented, tested and working, in optimal state and merged to main)
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.5 to §3.7;
   amends [ADR-0113](0113-the-mcp-offers-no-full-mode-the-full-answer-is-the-answer-file.md) decisions 1 and 7 (what the
   two modes mean; `page` without `select`),

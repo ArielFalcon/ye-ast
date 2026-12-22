@@ -7,7 +7,8 @@
   case, find the structural problems and work from there with robust solutions, efficient algorithms and reusing all
   we already have). And: "reducir al maximo que se pueda el tamaño de las respuestas sin sacrificar calidad".
 - Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of
-  2026-12-22 to leave everything implemented
+  2026-12-22: "El objetivo es dejar todo complemtamente implementado, probado y funcional, con estado optimo y mergeado a
+  main" (the goal is to leave everything implemented, tested and working, in optimal state and merged to main)
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.9;
   amends [ADR-0022](0022-typed-query-replay-and-selective-evidence.md) decision 1 (how a selection is described) and the
   `duplicate-repository` rule of RFC-0029 (ADR-0051) for one case; RFC-0005
