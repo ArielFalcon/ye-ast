@@ -876,8 +876,9 @@ export class Walker {
    * tests; a test not read where no such return over a named parameter is written in place. An async function or a
    * generator returns an object whatever it computes, so it keeps everything.
    */
-  private keptBy(predicate: ts.Expression | undefined, t: Trail): Guard[] {
-    if (predicate === undefined) return [];
+  private keptBy(callback: ts.Expression | undefined, t: Trail): Guard[] {
+    if (callback === undefined) return [];
+    const predicate = unwrapped(callback);
     if (this.isTruthTest(predicate)) return [this.tested("condition", [], TRUTHY, true, predicate)];
     if (isFunctionNode(predicate) && isAsyncOrGenerator(predicate) !== undefined) return [];
     const returned = isFunctionNode(predicate) ? keepingReturn(predicate) : undefined;
