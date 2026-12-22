@@ -1033,6 +1033,12 @@ export function modifierWords(declaration: Node): string[] {
   return modifiers === undefined ? [] : modifiers.children.filter((child) => !child.isNamed).map((child) => child.text);
 }
 
+/** The annotations written among a declaration's modifiers. */
+export function annotationsOf(declaration: Node | null): Node[] {
+  const modifiers = declaration?.namedChildren.find((child) => child?.type === "modifiers");
+  return (modifiers?.namedChildren ?? []).filter((child): child is Node => child?.type === "marker_annotation" || child?.type === "annotation");
+}
+
 /**
  * A parameter type by what its erasure names: a type variable of a declaration around it, by its type parameter and the
  * type whose sources write the parameter, or the qualified name of the repository or platform type the strict reading

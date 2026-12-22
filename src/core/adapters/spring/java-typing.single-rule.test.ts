@@ -22,6 +22,7 @@ const RULES: readonly Rule[] = [
   { concept: "substituting library member type variables", pattern: /\bparseTypeText\(/, owners: ["spring/java-expression-types.ts", "spring/java-library-type-text.ts"], pending: [] },
   { concept: "comparing the signatures of two members of a type", pattern: /\bsameSignature\(/, owners: ["spring/java-inherited-members.ts", "spring/java-overloads.ts", "spring/java-symbols.ts"], pending: [] },
   { concept: "typing a call's arguments", pattern: /\breadArgumentSignature\b/, owners: [], pending: [] },
+  { concept: "listing the annotations of a declaration", pattern: /"modifiers"\)[^;]*;\s*return[^;]*"marker_annotation"/, owners: ["spring/java-symbols.ts"], pending: [] },
   { concept: "typing a method reference qualifier", pattern: /statedType\(local\)/, owners: ["tree-sitter/java-receiver-bindings.ts"], pending: [] },
 ];
 

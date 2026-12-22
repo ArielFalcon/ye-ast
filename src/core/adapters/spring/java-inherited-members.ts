@@ -20,7 +20,7 @@ interface Reached {
 }
 
 export interface InheritedMembers {
-  /** What the type variable `variable`, which `above` declares, stands for in `type`; none where the clauses between them do not state it. */
+  /** What the type variable `variable` stands for in `type`; none where `above` does not declare it itself, or the clauses between them do not state it. */
   bindingOf(type: TypeDecl, above: TypeDecl, variable: Node): VariableBinding | undefined;
   /** The parameter types `method` has as a member of `type`, a type variable nothing settles left as declared; none where the declaration's own are not read. */
   signatureIn(type: TypeDecl, method: MethodDecl): Signature | undefined;
@@ -62,12 +62,14 @@ export function inheritedMembers(project: JavaProject): InheritedMembers {
     return declared.get(method);
   };
 
-  const bindingOf: InheritedMembers["bindingOf"] = (type, above, variable) =>
-    type === above ? { variable, owner: type, dimensions: 0 } : supertypesOf(type).get(above)?.bindings.get(variable.id);
+  const bindingOf: InheritedMembers["bindingOf"] = (type, above, variable) => {
+    if (!declares(above, variable)) return undefined;
+    return type === above ? { variable, owner: type, dimensions: 0 } : supertypesOf(type).get(above)?.bindings.get(variable.id);
+  };
 
   const signatureIn: InheritedMembers["signatureIn"] = (type, method) =>
     declaredSignature(method)?.map((parameter) => {
-      const binding = "variable" in parameter && declares(method.owner, parameter.variable) ? bindingOf(type, method.owner, parameter.variable) : undefined;
+      const binding = "variable" in parameter ? bindingOf(type, method.owner, parameter.variable) : undefined;
       return (binding === undefined ? undefined : substituted(parameter, binding, project)) ?? parameter;
     });
 

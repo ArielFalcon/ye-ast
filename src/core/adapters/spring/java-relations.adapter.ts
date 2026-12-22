@@ -15,9 +15,8 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { javaAmbiguousNames, javaSimpleNames, javaTypeReferences, javaValueFieldReads } from "../tree-sitter/java-relations.adapter.ts";
 import { projectBuildIn } from "./api-delegates.ts";
 import { constantOfFieldRead, constantOfSimpleName, constantsOfQualifiedName, repositoryConstantNames, staticImportsOf, typeOfAmbiguousName, typesOfStaticImport, type ConstantRead, type DeclaredConstant } from "./java-ambiguous-names.ts";
-import { readAspects } from "./java-advice.ts";
+import { adviceReadingOf, isJoinPoint } from "./java-advice.ts";
 import { readHierarchy } from "./java-dispatch-targets.ts";
-import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import { javaDeclarationIndex } from "./java-declaration-index.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
@@ -56,18 +55,14 @@ interface Declared {
 class Aborted extends Error {}
 
 function advisedRelations(files: readonly JavaFile[], project: JavaProject): { relations: Finding<Relation>[]; cuts: Cut[] } {
-  const reading = readAspects(files, project, SPRING_INVOCATIONS.rows);
-  if (reading.advice.length === 0 && reading.unread.length === 0) return { relations: [], cuts: [] };
-  const hierarchy = readHierarchy(files, project);
+  const { aspects, hierarchy } = adviceReadingOf(files, project, readHierarchy);
   const relations: Finding<Relation>[] = [];
   for (const type of project.types) {
-    if (type.kind !== "class") continue;
     for (const method of type.methods) {
-      if (!method.hasBody) continue;
       const fromName = method.node.childForFieldName("name");
-      if (fromName === null) continue;
-      for (const advice of reading.advice) {
-        if (advice.select(method, hierarchy) === "no") continue;
+      const selecting = fromName === null ? [] : aspects.advice.filter((advice) => advice.select(method, hierarchy()) !== "no");
+      if (fromName === null || selecting.length === 0 || !isJoinPoint(method, hierarchy())) continue;
+      for (const advice of selecting) {
         const toName = advice.method.node.childForFieldName("name");
         if (toName === null) continue;
         const at = { path: advice.method.owner.file.path, line: advice.annotation.startPosition.row + 1 };
@@ -75,7 +70,7 @@ function advisedRelations(files: readonly JavaFile[], project: JavaProject): { r
       }
     }
   }
-  const cuts: Cut[] = reading.unread.map(({ place, method }) => ({ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "callers-of", declarations: [declarationAnchor(method.owner.file.path, method.name)] } }));
+  const cuts: Cut[] = aspects.unread.map(({ place, method }) => ({ kind: "unresolved-link", at: [place], reason: "advice-undecided", reach: { kind: "callers-of", declarations: [declarationAnchor(method.owner.file.path, method.name)] } }));
   return { relations, cuts };
 }
 

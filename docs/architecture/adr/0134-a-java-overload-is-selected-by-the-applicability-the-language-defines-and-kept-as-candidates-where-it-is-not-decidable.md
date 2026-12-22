@@ -53,7 +53,8 @@ Verified at commit `62a41b28a`:
    type the typed-expression owner answers `unknown` for, a parameter that is a type variable, and a subtype question
    over a hierarchy that is open or not held are `undecided`. A parameter that states type arguments is decided by its
    erasure only towards `no`: an argument whose erasure is not below the parameter's erasure is not applicable, and one
-   that is below it is `undecided`.
+   that is below it is `undecided`. An argument known only as at most a type, the bound of a type variable the receiver
+   does not state, is decided only towards `yes`: its static type may be below the parameter though the bound is not.
 3. **The phases are the language's.** Phase 1 allows no boxing and no variable arity (JLS 15.12.2.2), phase 2 adds
    boxing and unboxing (15.12.2.3), phase 3 adds variable arity (15.12.2.4). A phase is reached only when every
    candidate is proven not applicable in the phases before it.
@@ -62,7 +63,8 @@ Verified at commit `62a41b28a`:
    ones (JLS 15.12.2.5) is selected when each of its parameter types is proven below the corresponding one of every
    other applicable candidate. Declarations that state one signature are one candidate, and the member among them is
    the one the receiver reading already picks (the type's own, else the nearest up its class chain). One case needs no
-   verdict on the others: a candidate whose parameter types are the arguments' own types is selected in phase 1, since
+   verdict on the others: a candidate whose parameter types are the arguments' own types, none of them known only as at
+   most a type, is selected in phase 1, since
    any other candidate applicable in that phase takes each argument by a conversion from that same type and is
    therefore less specific. Decision 8 rests on it.
 5. **When nothing is selected.** The answer is the candidates that are not proven inapplicable in every phase. A

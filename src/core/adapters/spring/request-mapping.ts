@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { HttpMethod } from "../../domain/entrypoints/http-route.ts";
-import { externalNames, namedChildren, scopeOf, type Expr, type Gap, type GapReason, type JavaProject, type Scope, type TypeDecl } from "./java-symbols.ts";
+import { annotationsOf, externalNames, namedChildren, scopeOf, type Expr, type Gap, type GapReason, type JavaProject, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { invocationAnnotationNames, SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
 export type Attributes = ReadonlyMap<string, readonly Expr[]>;
@@ -136,11 +136,7 @@ const KNOWN: ReadonlySet<string> = new Set([
 const CONVENTION_ATTRIBUTES: readonly string[] = ["path", "method"];
 
 export function annotationUses(declaration: Node, scope: Scope): AnnotationUse[] {
-  const modifiers = declaration.namedChildren.find((child) => child.type === "modifiers");
-  if (modifiers === undefined) return [];
-  return namedChildren(modifiers)
-    .filter((node) => node.type === "annotation" || node.type === "marker_annotation")
-    .map((node) => annotationUseOf(node, scope));
+  return annotationsOf(declaration).map((node) => annotationUseOf(node, scope));
 }
 
 /** An annotation node, written on a declaration or nested in another annotation's attribute. */

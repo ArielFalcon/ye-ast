@@ -1,8 +1,8 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import { mayGenerateConstructors } from "./java-generated-members.ts";
-import type { InheritedMembers } from "./java-inherited-members.ts";
 import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { JAVA_BOXES, JAVA_PRIMITIVES } from "./java-expression-types.types.ts";
 import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, RepositoryJavaType, Subtyping } from "./java-expression-types.types.ts";
 
 /** The type a call searches for its member, with the type arguments the receiver states for it; `bound` when a type variable types the receiver. */
@@ -16,31 +16,48 @@ const WIDENS: Record<JavaPrimitive, readonly JavaPrimitive[]> = {
   boolean: [], byte: ["short", "int", "long", "float", "double"], short: ["int", "long", "float", "double"], char: ["int", "long", "float", "double"],
   int: ["long", "float", "double"], long: ["float", "double"], float: ["double"], double: [],
 };
-const BOXES: Record<JavaPrimitive, string> = { boolean: "java.lang.Boolean", byte: "java.lang.Byte", short: "java.lang.Short", char: "java.lang.Character", int: "java.lang.Integer", long: "java.lang.Long", float: "java.lang.Float", double: "java.lang.Double" };
 
 type Parameter = { type: JavaType; generic: boolean; variable: boolean; varargs: boolean };
 type Group = { methods: MethodDecl[]; parameters: Parameter[]; signature: Signature | undefined };
 
-/**
- * Whether a use of the receiver's type states what its members' type variables stand for: a generic type without
- * arguments is raw, or read inside its own declaration. A receiver a type variable types keeps its candidates, since a
- * reader takes the method a bound selects as unproven (ADR-0166).
- */
-function statesArguments({ type, args, bound }: OverloadReceiver): boolean {
-  return bound !== true && (args !== undefined || type.typeVariables.size === 0);
+/** Whether a use of the receiver's type states what its members' type variables stand for: a generic type without arguments is raw, or read inside its own declaration. */
+function statesArguments({ type, args }: OverloadReceiver): boolean {
+  return args !== undefined || type.typeVariables.size === 0;
 }
 
-/** The type a type variable of the class that declares `method` stands for in the receiver, or none where nothing states it. */
-function typeStatedFor(variable: Node, method: MethodDecl, receiver: OverloadReceiver, members: InheritedMembers, typing: ExpressionTyping): JavaType | undefined {
-  const binding = members.bindingOf(receiver.type, method.owner, variable);
+/**
+ * The type `written` states as the type of a member of `owner`, where it is a type variable of `owner` or an array of
+ * one: what the variable stands for in the receiver, by its own type arguments or by its hierarchy's clauses (ADR-0166).
+ * None for any other type, and where nothing states the variable.
+ */
+export function typeStatedFor(written: Node, owner: TypeDecl, receiver: OverloadReceiver, typing: ExpressionTyping): JavaType | undefined {
+  const element = written.type === "array_type" ? written.childForFieldName("element") : written;
+  const variable = element === null ? undefined : typeVariableAround(element);
+  const binding = variable === undefined || !statesArguments(receiver) ? undefined : typing.members.bindingOf(receiver.type, owner, variable);
   if (binding === undefined) return undefined;
   const stated = "variable" in binding ? receiver.args?.[[...receiver.type.typeVariables].indexOf(binding.variable.namedChildren[0]?.text ?? "")] : typing.writtenType(binding.written, binding.holder.file);
-  return stated === undefined || standsForBound(stated) ? undefined : arrayOf(stated, binding.dimensions);
+  return stated === undefined ? undefined : arrayOf(stated, binding.dimensions + dimensionsOf(written));
 }
 
 /** Whether a type argument is a type variable of the call's scope, which its bound stands for: the parameter takes the variable, not the bound. */
 function standsForBound(type: JavaType): boolean {
   return type.kind === "array" ? standsForBound(type.element) : (type.kind === "repository" || type.kind === "library") && type.bound === true;
+}
+
+/** The primitive type a type is, or unboxes to (JLS 5.1.8). */
+export function unboxedOf(type: JavaType): JavaPrimitive | undefined {
+  if (type.kind === "primitive") return type.name;
+  return type.kind === "library" ? JAVA_PRIMITIVES.find((name) => JAVA_BOXES[name] === type.fqn) : undefined;
+}
+
+/** Whether the static type may be one below the type read, which then proves neither identity nor that a type below it does not apply. */
+export function isAtMost(type: JavaExpressionType): boolean {
+  return type.kind === "array" ? isAtMost(type.element) : (type.kind === "repository" || type.kind === "library") && type.atMost === true;
+}
+
+/** Whether the static type may be below `b` though the type read is not: an array only below an array of what its elements may be below. */
+function mayStandBelow(a: JavaType, b: JavaType): boolean {
+  return a.kind === "array" ? b.kind === "array" && mayStandBelow(a.element, b.element) : isAtMost(a);
 }
 
 function arrayOf(element: JavaType, dimensions: number): JavaType {
@@ -49,7 +66,7 @@ function arrayOf(element: JavaType, dimensions: number): JavaType {
   return type;
 }
 
-function parameters(method: MethodDecl, typing: ExpressionTyping, receiver: OverloadReceiver | undefined, members: InheritedMembers): Parameter[] {
+function parameters(method: MethodDecl, typing: ExpressionTyping, receiver: OverloadReceiver | undefined): Parameter[] {
   const list = (method.node.type === "compact_constructor_declaration" ? method.owner.node : method.node).childForFieldName("parameters");
   return (list === null ? [] : namedChildren(list)).map((parameter) => {
     const node = parameter.childForFieldName("type") ?? parameter.namedChildren.find((child) => child !== null && child.type !== "modifiers");
@@ -58,8 +75,8 @@ function parameters(method: MethodDecl, typing: ExpressionTyping, receiver: Over
     if (node === null || node === undefined) return { type: arrayOf({ kind: "unknown", cause: "declaration-untyped" }, dimensions), variable: false, varargs, generic: false };
     const element = node.type === "array_type" ? node.childForFieldName("element") : node;
     const variable = element === null ? undefined : typeVariableAround(element);
-    const stated = variable === undefined || receiver === undefined ? undefined : typeStatedFor(variable, method, receiver, members, typing);
-    if (stated !== undefined) return { type: arrayOf(stated, dimensionsOf(node) + dimensions), variable: false, varargs, generic: statesTypeArguments(stated) };
+    const stated = receiver === undefined ? undefined : typeStatedFor(node, method.owner, receiver, typing);
+    if (stated !== undefined && !standsForBound(stated)) return { type: arrayOf(stated, dimensions), variable: false, varargs, generic: statesTypeArguments(stated) };
     return { type: arrayOf(typing.writtenType(node, method.owner.file), dimensions), variable: variable !== undefined, varargs, generic: node.type === "generic_type" || node.descendantsOfType("type_arguments").length > 0 };
   });
 }
@@ -93,16 +110,17 @@ function conversion(a: JavaExpressionType, p: Parameter, phase: OverloadPhase, f
   if (a.kind === "primitive" && b.kind === "primitive") return a.name === b.name || WIDENS[a.name].includes(b.name) ? "yes" : "no";
   if (a.kind === "primitive") {
     if (phase === 1 || b.kind === "array") return "no";
-    const s = typing.isSubtype({ kind: "library", fqn: BOXES[a.name], basis: "named" }, b, file);
+    const s = typing.isSubtype({ kind: "library", fqn: JAVA_BOXES[a.name], basis: "named" }, b, file);
     return s === "yes" && p.generic ? "undecided" : s;
   }
   if (b.kind === "primitive") {
     if (phase === 1 || a.kind !== "library") return "no";
-    const primitive = (Object.keys(BOXES) as JavaPrimitive[]).find((key) => BOXES[key] === a.fqn);
+    if (isAtMost(a)) return "undecided";
+    const primitive = unboxedOf(a);
     return primitive === undefined ? "no" : conversion({ kind: "primitive", name: primitive }, p, 1, file, typing);
   }
   const s = typing.isSubtype(a, b, file);
-  return s === "yes" && p.generic ? "undecided" : s;
+  return (s === "yes" && p.generic) || (s === "no" && mayStandBelow(a, b)) ? "undecided" : s;
 }
 
 function applicable(group: Group, args: readonly JavaExpressionType[], phase: OverloadPhase, file: JavaFile, typing: ExpressionTyping): Subtyping {
@@ -125,11 +143,12 @@ export function mayHaveUnwrittenConstructor({ node }: TypeDecl): boolean {
 
 /**
  * The declaration a call's arguments select among `candidates` (JLS 15.12.2). A class type variable in a parameter is the
- * type `receiver` states for it, by its own type arguments or by its hierarchy's clauses; without one it stays undecided.
+ * type `receiver` states for it, by its own type arguments or by its hierarchy's clauses; without one it stays undecided,
+ * and so does one of a receiver a type variable types, since a reader takes the method a bound selects as unproven.
  */
 export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, receiver?: OverloadReceiver): OverloadSelection {
   const { members } = typing;
-  const stating = receiver !== undefined && statesArguments(receiver) ? receiver : undefined;
+  const stating = receiver !== undefined && receiver.bound !== true && statesArguments(receiver) ? receiver : undefined;
   const argsNode = invocation.childForFieldName("arguments");
   const args = (argsNode === null ? [] : namedChildren(argsNode)).map((arg) => typing.typeOf(arg, file));
   const groups: Group[] = [];
@@ -138,9 +157,9 @@ export function selectOverload(candidates: readonly MethodDecl[], invocation: No
     const signature = members.signatureIn(stating?.type ?? method.owner, declaration);
     const group = signature === undefined ? undefined : groups.find((g) => g.signature !== undefined && sameSignature(signature, g.signature));
     if (group !== undefined) group.methods.push(method);
-    else groups.push({ methods: [method], parameters: parameters(method, typing, stating, members), signature });
+    else groups.push({ methods: [method], parameters: parameters(method, typing, stating), signature });
   }
-  const exact = groups.filter((g) => g.parameters.length === args.length && g.parameters.every((p, i) => !p.generic && !p.variable && identical(args[i]!, p.type)));
+  const exact = groups.filter((g) => g.parameters.length === args.length && g.parameters.every((p, i) => !p.generic && !p.variable && !isAtMost(args[i]!) && identical(args[i]!, p.type)));
   if (exact.length === 1) return { kind: "selected", methods: exact[0]!.methods, phase: 1 };
   for (const phase of [1, 2, 3] as const) {
     const statuses = groups.map((group) => applicable(group, args, phase, file, typing));

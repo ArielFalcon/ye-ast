@@ -88,6 +88,9 @@ Verified at commit `62a41b28a`:
     answers `unknown`.
 11. **The core does not change.** The owner lives behind `ImportOrigins`; no type of `src/core/domain`,
     `src/core/application` or `src/core/ports` names a Java construct (ADR-0075).
+12. **An answer depends on the sources alone.** A typing reads each expression, written type and variable once, what it is
+    read from first, and keeps the answer, which is the same whichever a reader asks first. A variable its own initializer
+    reads and a type variable its own bound names are `recursive` by their declarations (RFC-0043, "Soundness").
 
 ## Consequences
 

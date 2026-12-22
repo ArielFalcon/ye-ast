@@ -9,7 +9,7 @@ import { placeAt } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
 import { FUNCTION_VALUE_AWAITS_JDK, type CutCause, type DispatchUnknownReason } from "../../domain/shared/fact.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
-import { classHead } from "./java-library-type-text.ts";
+import { libraryClosure } from "./java-expression-types.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { questions } from "./java-declaration-questions.ts";
@@ -19,7 +19,7 @@ import { methodsByPlace, placeOf, provesBinding, provesFromIndex } from "./java-
 import { FUNCTION_VALUES, isAnonymous, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
-import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
+import { annotationsOf, createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const UNKNOWN: DispatchTargets = { kind: "unknown", reason: "dispatch not proven" };
 const UNKNOWN_OUTSIDE: OutsideSupertypes = { kind: "unknown" };
@@ -259,20 +259,8 @@ export function createJavaOutsideSupertypes(parser: () => Promise<JavaParser>, s
 function withLibraryClosure(answer: OutsideSupertypes, libraries: LibraryReading | undefined, path: string): OutsideSupertypes {
   const signatures = libraries?.of(path);
   if (answer.kind !== "types" || signatures === undefined) return answer;
-  const found = new Set<string>();
-  const pending = [...answer.types];
-  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
-    if (found.has(name)) continue;
-    const type = signatures.typeOf(name);
-    if (type === undefined) return answer;
-    found.add(name);
-    for (const supertype of type.supertypes) {
-      const head = classHead(supertype);
-      if (head === undefined) return answer;
-      pending.push(head);
-    }
-  }
-  return { ...answer, closure: [...found].sort() };
+  const closures = answer.types.map((type) => libraryClosure(type, signatures));
+  return closures.includes(undefined) ? answer : { ...answer, closure: sortedUnique(closures.flatMap((closure) => [...closure!])) };
 }
 
 /** The answer for the methods at one place, over the hierarchy `hierarchyOf` reads for the method's owner: `unknown` unless exactly one method stands there. */
@@ -653,9 +641,4 @@ function globalVeto(files: readonly JavaFile[], project: JavaProject): Veto | { 
 function advisedBy(method: MethodDecl, hierarchy: Hierarchy, advice: readonly Advice[], project: JavaProject): string[] {
   const call = advisedCallOf(method, hierarchy, project);
   return advice.filter((item) => item.mayJoin(call)).map(({ place }) => place);
-}
-
-function annotationsOf(declaration: Node | null): Node[] {
-  const modifiers = declaration?.namedChildren.find((child) => child?.type === "modifiers");
-  return (modifiers?.namedChildren ?? []).filter((child): child is Node => child?.type === "marker_annotation" || child?.type === "annotation");
 }

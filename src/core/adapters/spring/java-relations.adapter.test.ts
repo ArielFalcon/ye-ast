@@ -474,3 +474,16 @@ import org.aspectj.lang.annotation.*;
   assert.deepEqual(answer.relations.flatMap((finding) => finding.status === "complete" && finding.value.kind === "advised-by" ? [[finding.value.from.symbol, finding.value.to.symbol]] : []).sort(), [["check", "before"], ["run", "before"]]);
   assert.deepEqual(answer.cuts.filter(({ reason }) => reason === "advice-undecided"), [{ kind: "unresolved-link", at: ["app/Aspect.java:5 advice"], reason: "advice-undecided", reach: { kind: "callers-of", declarations: ["app/Aspect.java::unreadable"] } }]);
 });
+
+test("an advice reaches every join point it may select: a default method and an interface method only a run-time class implements, never one a class of the sources implements", async () => {
+  const answer = await createJavaRelations(createJavaParser).extract([
+    { path: "app/Remote.java", content: "package app;\npublic interface Remote {\n  String lookup(String name);\n  default String twice(String name) { return lookup(name); }\n}" },
+    { path: "app/Port.java", content: "package app;\npublic interface Port {\n  void save(String name);\n}" },
+    { path: "app/Stored.java", content: "package app;\nclass Stored implements Port {\n  public void save(String name) {}\n}" },
+    { path: "app/Size.java", content: "package app;\nenum Size {\n  S;\n  void grow() {}\n}" },
+    { path: "app/Audited.java", content: "package app;\n@interface Audited {\n  String value();\n}" },
+    { path: "app/Aspect.java", content: "package app;\nimport org.aspectj.lang.annotation.*;\n@Aspect class Aspect {\n  @Before(\"execution(* app.*.*(..)) && !execution(* app.Aspect.*(..))\") void before() {}\n}" },
+  ]);
+  const advised = answer.relations.flatMap((finding) => finding.status === "complete" && finding.value.kind === "advised-by" ? [`${finding.value.from.path}:${finding.value.from.line} ${finding.value.from.symbol}`] : []);
+  assert.deepEqual(advised.sort(), ["app/Remote.java:3 lookup", "app/Remote.java:4 twice", "app/Size.java:4 grow", "app/Stored.java:3 save"]);
+});

@@ -88,7 +88,7 @@ export const JAVA_TYPE_CAUSES = [
   "signatures-absent",  // a library type whose declared signatures are not held
   "inference-needed",   // a type only the compiler's inference gives (a method's own type variable, a diamond)
   "union-type",         // a multi-catch parameter, or conditional arms neither of which is below the other
-  "recursive",          // an initializer that reads the variable it initializes
+  "recursive",          // a variable its own initializer reads, or a type variable its own bound names
 ] as const;
 export type JavaTypeCause = (typeof JAVA_TYPE_CAUSES)[number];
 
@@ -98,10 +98,14 @@ export type JavaPrimitive = (typeof JAVA_PRIMITIVES)[number];
 /** A type argument: settled, or `undefined` where the sources or the signatures do not settle it. */
 export type TypeArgument = JavaType | undefined;
 
-/** `bound`: a type variable's one bound stands for it. `exact`: the value is an instance of exactly this class. */
-export interface RepositoryJavaType { kind: "repository"; type: TypeDecl; args?: readonly TypeArgument[]; bound?: true; exact?: true }
+/**
+ * `bound`: a type variable's one bound stands for it. `atMost`: the static type is this one or one below it the reading
+ * does not settle, as for a type variable that is not in scope where the value is read. `exact`: the value is an instance
+ * of exactly this class.
+ */
+export interface RepositoryJavaType { kind: "repository"; type: TypeDecl; args?: readonly TypeArgument[]; bound?: true; atMost?: true; exact?: true }
 /** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. */
-export interface LibraryJavaType { kind: "library"; fqn: string; basis: LibraryBasis["basis"] | "named"; args?: readonly TypeArgument[]; bound?: true; exact?: true }
+export interface LibraryJavaType { kind: "library"; fqn: string; basis: LibraryBasis["basis"] | "named"; args?: readonly TypeArgument[]; bound?: true; atMost?: true; exact?: true }
 
 export type JavaType =
   | RepositoryJavaType
@@ -219,7 +223,7 @@ its proof is missing; every such answer is `{ kind: "unknown", cause }`.
 | T9 | `object_creation_expression` with a class body, or `outer.new T()` | `form-not-read` | - | - |
 | T10 | `cast_expression` with one type | `writtenType` of it | JLS 15.16 | `union-type` for an intersection cast |
 | T11 | `parenthesized_expression` | the type of its one expression | JLS 15.8.5 | `form-not-read` when it has none |
-| T12 | `ternary_expression` | both arms the same type: it; one arm `null`: the other; one arm `isSubtype` `yes` of the other: the other; both primitive numeric: binary numeric promotion (JLS 5.6.2) | JLS 15.25 | `union-type` |
+| T12 | `ternary_expression` | both arms the same type: it; both a primitive or a wrapper: the primitive conditional rule below; one arm `null`: the other; one arm `isSubtype` `yes` of the other: the other | JLS 15.25 | `union-type` |
 | T13 | literals | `decimal_integer_literal`, `hex_integer_literal`, `octal_integer_literal`, `binary_integer_literal`: `long` with an `l`/`L` suffix, else `int`; `decimal_floating_point_literal`, `hex_floating_point_literal`: `float` with `f`/`F`, else `double`; `true`, `false`: `boolean`; `character_literal`: `char`; `string_literal`: library `java.lang.String`; `null_literal`: `null` | JLS 3.10, 15.8.1 | - |
 | T14 | `array_access` | the element of the array's type | JLS 15.10.3 | `form-not-read` when the array's type is not an array |
 | T15 | `array_creation_expression` | `array` of `writtenType(type)`, one `array` per dimension | JLS 15.10.1 | the cause of `writtenType` |
@@ -232,9 +236,21 @@ its proof is missing; every such answer is `{ kind: "unknown", cause }`.
 | T22 | `lambda_expression`, `method_reference` | `inference-needed` (a function value has no type of its own; its target is the function-value proof's) | JLS 15.13, 15.27 | - |
 | T23 | `switch_expression` and any other kind | `form-not-read` | - | - |
 
+The primitive conditional rule (JLS 15.25.1, 15.25.2), for two arms of different types, each unboxed: one primitive on both
+sides is it; `byte` and `short` give `short`; `byte`, `short` or `char` beside an `int` (never an `Integer`) that is a
+constant the narrower type holds gives the narrower type; otherwise binary numeric promotion (JLS 5.6.2). A constant is an
+integer literal, in parentheses or under `+`, `-` or `~`. An `int` is proven no constant when it is, or holds as an operand,
+a call, an array element, an assignment, a field read on a value, or a variable that is not `final` with an initializer. Two
+cases are `union-type`: an `int` that is neither, since its value would decide the type (a constant's name, `1 + 1`); and a
+wrapper that a call returns or a nested conditional has, since a generic method makes the conditional a reference one.
+
 `writtenType` rules: a primitive keyword is that primitive; `array_type` is `array` of its element, once per
 dimension; a name that is a type variable in scope (`typeVariableAround`) with exactly one bound is the bound's type
-with `bound: true`, otherwise `type-variable`; `var` is `declaration-untyped`; a name `resolve(node, file, project,
+with `bound: true` and `atMost: true`, otherwise `type-variable`; inside the bound of a type parameter that its own
+bound comes back to, it is `recursive`. A type written where the value is read (V1, V3, V4, V6 to V9, T8, T10) drops
+`atMost`: its variables are in scope there, and a variable is below exactly what its bound is below (JLS 4.10.2). A
+class nothing extends (a `final` class, a record, an enum, `String`, a wrapper) never takes `atMost`. `var` is
+`declaration-untyped`; a name `resolve(node, file, project,
 enclosingType, node, true)` answers `repository` for is that repository type; one it answers `platform` or `library`
 for is a library type, `declared-jdk` when the file's signatures hold it and `named` otherwise; a name the strict
 reading leaves unresolved is read through `importedTypeSources` under ADR-0064 as `libraryClassOf` and
@@ -267,7 +283,7 @@ Variable rules (`variableType`), by the declaration node `variableInScope` answe
 | # | Declaration | Type | Else |
 |---|---|---|---|
 | V1 | `variable_declarator` of a `local_variable_declaration` with a written type | `writtenType`, wrapped in `array` once per `dimensions` pair on the declarator | - |
-| V2 | the same with `var` and an initializer | `typeOf(initializer)` without `exact`; an initializer already on the trail of the current reading is `recursive` | `declaration-untyped` without an initializer or when the initializer is a `type-name` |
+| V2 | the same with `var` and an initializer | `typeOf(initializer)` without `exact`; a variable whose initializer reads it is `recursive` | `declaration-untyped` without an initializer or when the initializer is a `type-name` |
 | V3 | `formal_parameter` of a method or a constructor, or of a lambda that writes its type | `writtenType` | - |
 | V4 | `spread_parameter` | `array` of `writtenType` | - |
 | V5 | an `identifier` that is a lambda parameter without a type (`inferred_parameters`, or the lambda's single `parameters` identifier) | rule L1 | per L1 |
@@ -279,8 +295,10 @@ Variable rules (`variableType`), by the declaration node `variableInScope` answe
 Field rules. **F1**, a field `f` read on a value of repository type `R` (or on `this`, or by its bare name): walk
 `project.classChain(R)` from `R`; the first class whose body declares `f` exactly once (`fieldsOf`,
 `src/core/adapters/tree-sitter/java-function-value-calls.ts:92`, a record component included) gives
-`writtenType` of the declaration, read in the declaring file. A type that is a type variable of `R` itself, with
-`args` known on the receiver, is the argument at the variable's position. When no class of the chain declares it: the
+`writtenType` of the declaration, read in the declaring file. A type that is a type variable of the declaring type, or an
+array of one, is what the receiver states for it: `R`'s argument at its position, or the argument of a clause between
+`R` and the declaring type (ADR-0166); a variable of `R` nothing states is `type-variable`, and one of a type above it its
+bound. When no class of the chain declares it: the
 one interface of `ancestors(R)` that declares it gives the type; none, several, or `ancestors(R)` undefined is
 `member-unsettled`. For a bare name the search runs over `owner` and then each type around it, as `fieldReceiver`
 does today (`java-library-calls.ts:254`). **F2**, `T.f` on a `type-name`: a repository `T` whose body declares an
@@ -297,11 +315,13 @@ Method invocation rules, for `X.m(args)` with `n` arguments:
 | M3 | none, or `this` | the agreed return type of the declarations of `m` that `n` may select in the innermost enclosing type that has a member `m` (`unqualified`, `java-library-calls.ts:390`) | `member-unsettled` |
 | M4 | a library type the signatures hold, or its `type-name` | the agreed return type of every member of the name that `n` may select in the type and the types above it (`candidatesOf`, `java-library-calls.ts:112`), each type variable substituted from the receiver's `args` through the supertypes' arguments and from an argument passed as exactly that variable (`withMemberVariables`, `:146`); a `type-name` reads static members only | `signatures-absent` when a type of the closure is not held; `inference-needed` when the return type is an unsubstituted type variable; `member-unsettled` when the members disagree or there is none |
 | M5 | a library type with basis `named` | - | `signatures-absent` |
-| M6 | a repository type, or its `type-name` | when `sources.selected` answers a method: `writtenType` of its return type read in the declaring file (a type variable of the declaring type is the receiver's argument at its position when the declaring type is the receiver's own type); when it answers a generated `accessor`: `writtenType` of the field it reads; a generated `built`: the repository type it builds; otherwise the agreed return type of the declarations `n` may select over `ancestors` (`declared`, `java-library-calls.ts:375`) | `member-unsettled`; `type-variable` |
+| M6 | a repository type, or its `type-name` | when `sources.selected` answers a method: `writtenType` of its return type read in the declaring file (a type variable of the declaring type, or an array of one, is what the receiver states for it, as in F1; without a receiver, the type around the call); when it answers a generated `accessor`: the type of the field it reads, by the same rule; a generated `built`: the repository type it builds; otherwise the agreed return type of the declarations `n` may select over `ancestors` (`declared`, `java-library-calls.ts:375`) | `member-unsettled`; `type-variable` |
 | M7 | a primitive, an array, `null`, or `unknown` | - | the receiver's cause, or `member-unsettled` |
 
 "Agreed" is the rule `agreed` already implements (`java-library-calls.ts:222`): every candidate's return type is the
-same type; library types that differ only in their arguments agree on the raw type.
+same type, `atMost` when one of them is; library types that differ only in their arguments agree on the raw type. The type
+of a member read on an `atMost` receiver (F1, M6) is `atMost`: a type below the receiver's may declare the member again
+with a type below it.
 
 Lambda parameter rule **L1**. Let `p` be the identifier, `L` its `lambda_expression` with `k` parameters, `i` the
 position of `p`. Read `L`'s context through `parenthesized_expression`:
@@ -435,9 +455,11 @@ verdict(A, P, phase):                                              // one argume
        s == yes -> (generic ? undecided : yes);  s == no -> no;  else undecided
   if A reference, T primitive:
        phase 1 -> no
+       A is a library type atMost -> undecided                     // the type below it may be a box
        A is one of the eight box types -> verdict(unbox(A), T, 1);  A is null -> no;  else no
   s = typing.isSubtype(A, T)
-  s == yes -> (generic ? undecided : yes);  s == no -> no;  else undecided
+  s == yes -> (generic ? undecided : yes);  s == no -> (A is atMost ? undecided : no);  else undecided
+                                                                   // an array is atMost when its element is
 
 applicable(g, phase):                                              // "yes" | "no" | "undecided"
   if not arity ok(g, phase) -> no
@@ -445,7 +467,7 @@ applicable(g, phase):                                              // "yes" | "n
   any verdict no -> no;  else any undecided -> undecided;  else yes
   a group without a readable signature -> undecided when arity ok
 
-identical(g): arity ok(g, 1), and for every argument i: A_i is a repository, library, primitive or array type,
+identical(g): arity ok(g, 1), and for every argument i: A_i is a repository, library, primitive or array type not atMost,
               parameter i states no type arguments and is no type variable, and writtenType(parameter i) is A_i
               (same TypeDecl, same fqn, same primitive, arrays by their elements)
 if exactly one group g is identical -> return selected(g, 1)      // see "Soundness", row "Overloads, identity"
@@ -483,7 +505,9 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 |---|---|---|
 | T1 to T3 | The declaration is the one the language's scoping gives; a name is a type only when no variable or field can be it | A field an outside supertype declares under the name of an imported type: ADR-0064's stated assumption, scoped to names a single-type import binds or the declared JDK holds; a lowercase name only an outside supertype could declare is `name-unbound` |
 | T8 | A construction without a body creates an instance of exactly the class it names | `new T() { ... }` creates a subclass: rule T9 answers `form-not-read` |
-| T12 | The conditional's type is the least upper bound; when one arm's type is above the other's it is that type | Arms whose least upper bound is a third type: `union-type` |
+| T12 | The conditional's type is the least upper bound; when one arm's type is above the other's it is that type. Over primitives and wrappers it is the type of JLS 15.25.1 and 15.25.2 | Arms whose least upper bound is a third type: `union-type`. An `int` constant the reading does not evaluate, which the language may narrow: `union-type` |
+| Kept types | A typing reads each expression, written type and variable once and keeps the answer, and it reads what an expression is typed from before the expression, so no nesting takes stack and no repeated use takes a second reading. The answer is the same whichever is asked first: the scope of a local begins at its own declaration (JLS 6.3), so the only variable an initializer can reach again is the one it initializes, and that one is `recursive` for the inner read and for every reader after it, so an expression between the two meets one value | A read in progress that answered something the finished read does not: excluded by fixing the variable as `recursive` when the inner read finds it, not when the outer one ends |
+| Type variables | A variable's bound is read with its type arguments; one that names a variable whose bound comes back to it (`T extends Comparable<T>`) is `recursive`, by the declarations alone and not by the path the reading took | An argument typed one level deeper from one side of `<A extends Pair<B>, B extends Pair<A>>` than from the other: neither is read |
 | V2 | A `var` local has its initializer's type (JLS 14.4.1) | A capture or an anonymous class as initializer: `exact` is dropped, and T9 is unknown |
 | M4, L1 | The return and parameter types are the declared signatures' own, substituted only by arguments the sources write | A member the build's release has and the declared JDK's release lacks, or the reverse: ADR-0063 decision 3's stated residual; an inferred method type variable: `inference-needed` |
 | M6 | The selected member's declared return type bounds every override's (JLS 8.4.5) | A repository receiver whose hierarchy is open: `selected` answers nothing unless ADR-0086 selects, and `declared` requires `ancestors` |
@@ -495,7 +519,8 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | X6, E2 | No repository declaration of the name can run under the type (ADR-0079 decision 5, per declaration), no callable is hidden from the index, and no function value can be the receiver | A library interface that narrows another into a functional interface: ADR-0133 decision 4's stated assumption; a lambda the same source binds to the receiver: RFC-0013 R6's function-value row still makes it a cut, since `settleByName` is not reached and `holdsFunctionValue` is asked first (unit U8 step 4) |
 | Overloads | A member is selected only in the first phase where one is certainly applicable and no other is possibly applicable, and only when certainly most specific | An argument whose type is not proven, a generic parameter, an open hierarchy: all `undecided`, which keeps the candidates |
 | Overloads, substituted parameter | The members of a parameterized type take its arguments (JLS 4.5.2), which the clauses or the receiver write | A type variable of the call's scope as the argument, typed by its bound: marked `bound` and undecided |
-| Overloads, identity | A group whose parameter types are the arguments' own types is applicable in phase 1. Any other group applicable in phase 1 takes each argument by subtyping or primitive widening from that same type, so the identical group's parameters are below its parameters at every position and it is the most specific (JLS 15.12.2.5); two groups cannot both be identical, since they would state one signature | An argument whose static type is below the type the owner answers: only a wildcard capture under a declared bound, which `writtenType` answers `undefined` for. A type variable's bound (`bound: true`) is safe: the variable's supertypes are its bound's |
+| Overloads, identity | A group whose parameter types are the arguments' own types is applicable in phase 1. Any other group applicable in phase 1 takes each argument by subtyping or primitive widening from that same type, so the identical group's parameters are below its parameters at every position and it is the most specific (JLS 15.12.2.5); two groups cannot both be identical, since they would state one signature | An argument whose static type is below the type the owner answers: a wildcard capture under a declared bound, which `writtenType` answers `undefined` for, and a member typed by a type variable the receiver does not state, whose bound is `atMost` and identical to nothing. The bound of a variable in scope at the argument is safe: the variable's supertypes are its bound's |
+| Overloads, `atMost` | What is above a type is above every type below it, so a `yes` holds for the static type, while an identity and a `no` may not: `Box<T extends Animal>` read as `Animal` may hold a `Dog`. Both stay undecided | A type the reading narrows without the mark: `boundTypeOf` sets it on every bound, and only the forms written where the value is read drop it |
 | Overloads, one signature | Nothing is chosen between: the call compiles, so it names a declaration, and the candidates hold one signature (ADR-0134 decision 8: a call selected before the phases is selected the same way). It is no elimination: with two signatures an undecided one keeps both | A declaration the candidates leave out. A written constructor of a record may stand beside its canonical one, and that of a class with a constructor-generating annotation (`mayGenerateConstructors`) beside a generated one, so such a call keeps its candidates; the data-effect reading, whose interface inherits operations it does not list, takes the answer only for a name the vocabulary does not hold |
 
 ### Kept reads (ADR-0116 to ADR-0120)
@@ -745,8 +770,8 @@ need a case that is not a row of this RFC's tables.
      variableInScope(identifier.text, identifier, { stopAtType: true })`; `{ declaration }` gives
      `variableType(declaration, file)`; `{ unsettled }` gives `{ kind: "unknown", cause: "name-unbound" }`; `undefined`
      continues with the field lookup and the type-name reading as today.
-  3. Implement `variableType` by table V1 to V9. For V2, V6 and V7 pass a trail (a `Set` of declaration node ids) down
-     `typeOf`; a declaration already on the trail answers `recursive`. V5 answers
+  3. Implement `variableType` by table V1 to V9, each variable read once per typing and marked while its initializer is:
+     a declaration read while marked is `recursive` for good (see "Soundness", row "Kept types"). V5 answers
      `{ kind: "unknown", cause: "inference-needed" }` until U10.
   4. Delete `declarationsOf`, `localScope`, `written` and the constant `PATTERNS`.
 - **RED test** (`java-expression-types.test.ts`, "a local's type is its declaration's, and a var local's its

@@ -2,7 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { DataEffect } from "../../domain/trace/trace-fact.ts";
 import type { UnplacedCause } from "../../domain/trace/data-effect-site.ts";
 import { resolve } from "./java-declared-types.ts";
-import type { JavaProject, MethodDecl, TypeDecl } from "./java-symbols.ts";
+import { annotationsOf, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
 type Access = DataEffect["access"];
 interface Statement {
@@ -109,11 +109,6 @@ function sqlTable(sql: string): string | undefined {
     tables.set(name.toLowerCase(), name);
   }
   return tables.size === 1 ? [...tables.values()][0] : undefined;
-}
-
-function annotationsOf(declaration: Node): Node[] {
-  const modifiers = declaration.namedChildren.find((child) => child.type === "modifiers");
-  return (modifiers?.namedChildren ?? []).filter((node) => node.type === "annotation" || node.type === "marker_annotation");
 }
 
 function annotationName(annotation: Node, type: TypeDecl, project: JavaProject): string | undefined {

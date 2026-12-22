@@ -5,7 +5,7 @@ import { constantNamesOf } from "./java-ambiguous-names.ts";
 import type { JavaMarker } from "./java-declaration-questions.ts";
 import { CALL_REWRITING_ANNOTATIONS, DYNAMIC_IMPLEMENTATIONS, FUNCTION_VALUES, isAnonymous, isAspect, isIntroduction, supertypesOf } from "./java-declared-types.ts";
 import { withJavaSources } from "./java-project.ts";
-import { createJavaProject, isTypeDeclaration, modifierWords, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type TypeDecl, type TypeKind } from "./java-symbols.ts";
+import { annotationsOf, createJavaProject, isTypeDeclaration, modifierWords, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type TypeDecl, type TypeKind } from "./java-symbols.ts";
 
 /** How a source reads: its declarations and bodies, its declarations only (each syntax error lies in a member body), no syntax tree, or declarations that cannot be listed. */
 export type DeclarationState = { state: "read" } | { state: "declarations-only"; line: number } | { state: "unparsed"; line: number } | { state: "unreadable" };
@@ -107,8 +107,7 @@ export function declaredType(type: TypeDecl): DeclaredType {
 }
 
 function annotationNames(declaration: Node): string[] {
-  const modifiers = declaration.namedChildren.find((child) => child?.type === "modifiers");
-  return (modifiers?.namedChildren ?? []).flatMap((child) => (child?.type === "marker_annotation" || child?.type === "annotation" ? [writtenSimpleName(child.childForFieldName("name")?.text ?? "")] : []));
+  return annotationsOf(declaration).map((annotation) => writtenSimpleName(annotation.childForFieldName("name")?.text ?? ""));
 }
 
 

@@ -6,6 +6,7 @@ import { createJavaProject } from "./java-symbols.ts";
 import { createExpressionTyping } from "./java-expression-types.ts";
 import { readHierarchy, ancestorsOf } from "./java-dispatch-targets.ts";
 import { selectOverload } from "./java-overloads.ts";
+import { createResolver } from "./java-receiver-methods.ts";
 
 test("overloads use the first applicable phase and retain undecided candidates", async () => {
   const parser = await createJavaParser();
@@ -151,4 +152,56 @@ test("an unproven constructor call selects the only written constructor only whe
   assert.deepEqual(await selections([constructed("@Entity class Use")], "explicit_constructor_invocation"), [["selected", [2], undefined]]);
   assert.deepEqual(await selections([constructed("@AllArgsConstructor class Use")], "explicit_constructor_invocation"), [["candidates", [2]]]);
   assert.deepEqual(await selections([constructed("record Use(int size)")], "explicit_constructor_invocation"), [["candidates", [2]]]);
+});
+
+const ANIMALS = [
+  { path: "Animal.java", content: "class Animal {}" },
+  { path: "Dog.java", content: "class Dog extends Animal {}" },
+  { path: "Box.java", content: "class Box<T extends Animal> { T item; T[] many; T[] all() { return many; } T one() { return item; } }" },
+  { path: "DogBox.java", content: "class DogBox extends Box<Dog> {}" },
+];
+
+/** What each call of `sink`, `sinks` and `sunk` in `Use.java` selects, by the names of the parameter types it keeps. */
+async function sunk(statements: readonly string[], more: readonly { path: string; content: string }[] = []): Promise<unknown[]> {
+  const use = { path: "Use.java", content: `class Use {
+ void sink(Animal x) {}
+ void sink(Dog x) {}
+ void sinks(Animal[] x) {}
+ void sinks(Dog[] x) {}
+ void sinks(String x) {}
+ <T extends Animal> T[] fill(T x) { return null; }
+${statements.join("\n")}
+}` };
+  const parser = await createJavaParser();
+  return withJavaSources(parser, (parse) => {
+    const { files } = parse([use, ...ANIMALS, ...more]);
+    const project = createJavaProject(files);
+    const resolver = createResolver(project);
+    const owner = project.types.find((type) => type.name === "Use")!;
+    return files[0]!.root.descendantsOfType("method_invocation").filter((call) => /^s[iu]nks?$/.test(call?.childForFieldName("name")?.text ?? "")).map((call) => {
+      const result = selectOverload(owner.methods.filter((method) => method.name === call!.childForFieldName("name")!.text), call!, files[0]!, resolver.typing);
+      return result.kind === "none" ? result.kind : [result.kind, ...result.methods.map((method) => method.parameterTypes[0])];
+    });
+  });
+}
+
+test("an argument whose type the receiver or its hierarchy states selects by that type, through a field, an array, a call and a var", async () => {
+  assert.deepEqual(await sunk(["void run(DogBox dogs, Box<Dog> box) {", "sink(dogs.item);", "sink(dogs.one());", "sinks(box.many);", "sinks(box.all());", "sink(dogs.all()[0]);", "var kept = dogs.item; sink(kept);", "}"]),
+    [["selected", "Dog"], ["selected", "Dog"], ["selected", "Dog[]"], ["selected", "Dog[]"], ["selected", "Dog"], ["selected", "Dog"]]);
+});
+
+test("an argument known only through a type variable's bound proves neither identity with the bound nor that a type below it does not apply", async () => {
+  const open = [
+    { path: "OpenBox.java", content: "class OpenBox<T extends Animal> extends Box<T> { Animal[] pick(String x) { return null; } T[] pick(Integer x) { return null; } }" },
+    { path: "Cell.java", content: "class Cell<V extends Comparable> { V[] values; }" },
+  ];
+  const both = ["candidates", "Animal", "Dog"];
+  const arrays = ["candidates", "Animal[]", "Dog[]"];
+  assert.deepEqual(await sunk(["void sunk(int x) {}", "void sunk(Object... x) {}", "void run(OpenBox<?> open, Box<? extends Dog> narrowed, Cell<?> cell, Dog dog, boolean flag, Animal any) {", "sink(open.item);", "sinks(narrowed.many);", "sinks(fill(dog));", "sink(fill(dog)[0]);", "var kept = open.item; sink(kept);", "sinks(open.pick(unread()));", "sunk(cell.values[0]);", "sink(flag ? open.item : dog);", "sink(flag ? any : open.item);", "sink(flag ? open.item : any);", "}"], open),
+    [both, arrays, arrays, both, both, arrays, ["candidates", "int", "Object[]"], both, ["selected", "Animal"], ["selected", "Animal"]]);
+});
+
+test("a type variable in scope where the argument is written is decided by its bound", async () => {
+  assert.deepEqual(await sunk(["<T extends Animal> void run(T one, T[] many, Object any) {", "sink(one);", "sinks(many);", "sink((T) any);", "for (T each : many) sink(each);", "}"]),
+    [["selected", "Animal"], ["selected", "Animal[]"], ["selected", "Animal"], ["selected", "Animal"]]);
 });
