@@ -19,6 +19,9 @@ import { methodsByPlace, placeOf, provesBinding, provesFromIndex } from "./java-
 import { FUNCTION_VALUES, isAnonymous, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
+import { annotationTypeOf, declaresStatement, mapperContextOf, mapperDeclarations, type MapperContext, type MapperDeclarations } from "./mybatis-mappers.ts";
+import { suppliedByStatement } from "./mybatis-statement-runs.ts";
+import { SCANNED_STEREOTYPES } from "./request-mapping.ts";
 import { annotationsOf, createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const UNKNOWN: DispatchTargets = { kind: "unknown", reason: "dispatch not proven" };
@@ -56,23 +59,25 @@ export { ancestorsOf };
  * Unknown when a value the sources do not place may implement the owner: a source that does not parse, a JVM language
  * no extractor reads, an aspect whose `@Around` advice may select a body, or a JDK API that implements an interface at
  * run time anywhere; an annotation on the owner or the method other than the language's own (a generator or a proxy may
- * implement it); an owner whose
- * hierarchy reaches a type outside the repository; a supertype the strict reading leaves unsettled under the name of
- * the owner or a type below it; an anonymous or local class below it; a lambda or method reference while the owner is a
+ * implement it), save a Spring stereotype on an interface no scan may implement (ADR-0167) and MyBatis's own on a method
+ * a statement supplies, whose answer is `supplied` (ADR-0168); an owner whose hierarchy reaches a type outside the
+ * repository; a supertype the strict reading leaves unsettled under the name of the owner or a type below it; an anonymous or local class below it; a lambda or method reference while the owner is a
  * functional interface, unless every function value's context proves a type that is neither a functional interface of
  * the owner's closure nor below one; an enum below it; or a class whose chain reaches no single body of the method's signature.
  * The candidates and the closure verdict are read apart (`closureOf`), and the port's answer is derived from them.
  */
-export function createJavaDispatchTargets(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold?: ParseHold, build: ProjectBuild = {}, libraries?: LibraryReading): ImportOrigins["dispatchTargets"] {
+export function createJavaDispatchTargets(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold?: ParseHold, build: ProjectBuild = {}, libraries?: LibraryReading, context: readonly SourceFile[] = []): ImportOrigins["dispatchTargets"] {
   const unreadJvm = paths.some(isUncoveredJvmSource);
+  let mapped: MapperContext | undefined;
+  const mapping = (): MapperContext => (mapped ??= mapperContextOf([...sources, ...context], paths));
   return async (sites, signal) => {
     if (sites.length === 0) return [];
     const read = await parser();
     const held = hold === undefined ? undefined : await heldJavaProject(hold, () => Promise.resolve(read), sources, [], build);
-    if (held !== undefined) return dispatchAnswersOf(sites, held.files.map(({ file }) => file), held.project, held.unparsed, unreadJvm, signal, libraries);
+    if (held !== undefined) return dispatchAnswersOf(sites, held.files.map(({ file }) => file), held.project, held.unparsed, unreadJvm, mapping(), signal, libraries);
     return withJavaSources(read, (parse) => {
       const { files, unparsed } = parse(sources);
-      return dispatchAnswersOf(sites, files, createJavaProject(files, build), unparsed, unreadJvm, signal, libraries);
+      return dispatchAnswersOf(sites, files, createJavaProject(files, build), unparsed, unreadJvm, mapping(), signal, libraries);
     });
   };
 }
@@ -81,8 +86,8 @@ export function createJavaDispatchTargets(parser: () => Promise<JavaParser>, sou
  * What the port answers for one read's parsed files, every veto it applies included; the call-site flow reads this same
  * derivation for the proof of the body it would select, so the advice of an aspect and the closure cannot disagree.
  */
-export function dispatchAnswersOf(sites: readonly DispatchSite[], files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean, signal?: AbortSignal, libraries?: LibraryReading): DispatchTargets[] {
-  return dispatchReadingOf(files, project, unparsed, unreadJvm, libraries).of(sites, signal);
+export function dispatchAnswersOf(sites: readonly DispatchSite[], files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean, mapping: MapperContext, signal?: AbortSignal, libraries?: LibraryReading): DispatchTargets[] {
+  return dispatchReadingOf(files, project, unparsed, unreadJvm, mapping, libraries).of(sites, signal);
 }
 
 /** The port's answer over one read's parsed files, with the vetoes and hierarchy it reads once. */
@@ -96,13 +101,13 @@ interface PreparedDispatch {
   hierarchy?: Hierarchy;
 }
 
-export function dispatchReadingOf(files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean, libraries?: LibraryReading): DispatchReading {
+export function dispatchReadingOf(files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean, mapping: MapperContext, libraries?: LibraryReading): DispatchReading {
   const unread = (): boolean => unreadJvm || unparsed.length > 0 || project.unreadable.length > 0;
   let reading: PreparedDispatch | undefined;
   const read = (): PreparedDispatch => {
     if (reading !== undefined) return reading;
     const wide = globalVeto(files, project);
-    const held: PreparedDispatch = "reason" in wide ? { veto: wide } : { advice: wide.advice, hierarchy: readHierarchy(files, project, libraries) };
+    const held: PreparedDispatch = "reason" in wide ? { veto: wide } : { advice: wide.advice, hierarchy: readHierarchy(files, project, libraries, mapping) };
     reading = held;
     return held;
   };
@@ -119,7 +124,7 @@ export function dispatchReadingOf(files: readonly JavaFile[], project: JavaProje
         const method = project.types.flatMap((type) => (type.file.path === site.file ? type.methods : [])).find((candidate) => candidate.name === site.name && !candidate.hasBody && spansLine(candidate.node, site.line));
         if (method === undefined) continue;
         const targets = targetsOf(method, hierarchy);
-        const selecting = targets.kind === "bodies" ? advisedBy(method, hierarchy, advice, project) : [];
+        const selecting = targets.kind !== "unknown" ? advisedBy(method, hierarchy, advice, project) : [];
         results[index] = selecting.length > 0 ? { kind: "unknown", ...veto(ASPECT_REASON, selecting) } : targets;
       }
       return results;
@@ -171,7 +176,8 @@ function functionValuesImplementing(functional: readonly TypeDecl[], hierarchy: 
 
 /** The first veto `targetsOf` applies, in its order, with the places it rests on; none means every concrete class below the owner may be walked for a body. */
 function vetoOf(method: MethodDecl, hierarchy: Hierarchy, owner: TypeDecl): Veto | undefined {
-  const annotations = [...annotationsOfGenerators(owner.node).map((node) => causeAt(owner.file.path, node, "annotation")), ...annotationsOfGenerators(method.node).map((node) => causeAt(method.owner.file.path, node, "annotation"))];
+  const generators = (declaration: Node, file: JavaFile) => annotationsOfGenerators(declaration).filter((node) => !hierarchy.generatesNothing(node, method, owner)).map((node) => causeAt(file.path, node, "annotation"));
+  const annotations = [...generators(owner.node, owner.file), ...generators(method.node, method.owner.file)];
   if (annotations.length > 0) return veto("generated implementation", annotations);
   const outside = ancestorsOf(owner, hierarchy).filter((type) => hierarchy.outside.has(type));
   if (outside.length > 0) return veto("generated implementation", outside.map((type) => causeOfType(type, "outside-supertype")));
@@ -357,7 +363,7 @@ export function outsideSupertypesOf(method: MethodDecl, hierarchy: Hierarchy): r
 export function targetsOf(method: MethodDecl, hierarchy: Hierarchy, owner: TypeDecl = method.owner): DispatchTargets {
   const closure = closureOf(method, hierarchy, owner);
   if (closure.kind === "vetoed") return { kind: "unknown", reason: closure.reason, cause: closure.cause };
-  return { kind: "bodies", bodies: bodiesOf(closure.candidates) };
+  return closure.candidates.length === 0 && hierarchy.supplied(method) ? { kind: "supplied" } : { kind: "bodies", bodies: bodiesOf(closure.candidates) };
 }
 
 /** One candidate per concrete class of the owner and below it, resolved by the nearest declaration of the name and arity, without proving a body. */
@@ -566,8 +572,11 @@ function readDeclaration(parts: HierarchyParts, node: Node, file: JavaFile, proj
   for (const { name, place } of clauses) parts.unsettled.set(name, [...(parts.unsettled.get(name) ?? []), place]);
 }
 
-/** The hierarchy `parts` state, each supertype outside the repository held by every type below the one that writes it; `functionValues` reads the function values over it. */
-function completedHierarchy(parts: HierarchyParts, project: JavaProject, functionValues: (hierarchy: Hierarchy) => readonly ReadFunctionValue[]): Hierarchy {
+/**
+ * The hierarchy `parts` state, each supertype outside the repository held by every type below the one that writes it;
+ * `functionValues` reads the function values over it. Without `mapping`, every annotation may implement an interface.
+ */
+function completedHierarchy(parts: HierarchyParts, project: JavaProject, functionValues: (hierarchy: Hierarchy) => readonly ReadFunctionValue[], mapping: MapperContext = { scansInterfaces: true }): Hierarchy {
   const { subtypes, invokedSupertypes } = parts;
   for (const [fqn, types] of invokedSupertypes) {
     const all = new Set(types);
@@ -575,11 +584,17 @@ function completedHierarchy(parts: HierarchyParts, project: JavaProject, functio
     invokedSupertypes.set(fqn, [...all].sort(comparePlaces));
   }
   let read: readonly ReadFunctionValue[] | undefined;
-  const hierarchy: Hierarchy = { ...parts, members: inheritedMembers(project), functionValues: () => (read ??= functionValues(hierarchy)) };
+  let mappers: MapperDeclarations | undefined;
+  let settled: ((method: MethodDecl) => boolean) | undefined;
+  const { scansInterfaces, statements } = mapping;
+  const supplied = (method: MethodDecl): boolean => statements !== undefined && (settled ??= suppliedByStatement(project, hierarchy, statements))(method);
+  const registersOnly = (annotation: Node, type: TypeDecl): boolean => !scansInterfaces && type.kind === "interface" && SCANNED_STEREOTYPES.has(annotationTypeOf(annotation, type, project) ?? "") && !(mappers ??= mapperDeclarations(project)).mayScan(type);
+  const generatesNothing = (annotation: Node, method: MethodDecl, owner: TypeDecl): boolean => registersOnly(annotation, owner) || (declaresStatement(annotation, owner, project) && supplied(method));
+  const hierarchy: Hierarchy = { ...parts, members: inheritedMembers(project), generatesNothing, supplied, functionValues: () => (read ??= functionValues(hierarchy)) };
   return hierarchy;
 }
 
-export function readHierarchy(files: readonly JavaFile[], project: JavaProject, libraries?: LibraryReading): Hierarchy {
+export function readHierarchy(files: readonly JavaFile[], project: JavaProject, libraries?: LibraryReading, mapping?: MapperContext): Hierarchy {
   const placed = new Map(project.types.map((type) => [type.node.id, type]));
   const parts = noParts();
   const values: FunctionValue[] = [];
@@ -603,7 +618,7 @@ export function readHierarchy(files: readonly JavaFile[], project: JavaProject, 
       const targets = targetsOfFunctionValue(value, sources);
       return { targets, file: value.file.path, line: value.node.startPosition.row + 1, awaitsJdk: targets === "unsettled" && awaitsDeclaredJdk(value, sources) };
     });
-  });
+  }, mapping);
 }
 
 /** The annotations of a declaration other than the language's own, which a generator or a proxy may read to implement it. */

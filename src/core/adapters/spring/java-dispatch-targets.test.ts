@@ -219,6 +219,39 @@ test("global aspect veto reasons precede dynamic generators and owner annotation
   assert.deepEqual(await targetsOf([SENDER], service), { kind: "unknown", reason: "generated implementation" });
 });
 
+/** The bodies of a port annotated with Spring's `@Service` at line 6, beside the sources and context a case adds. */
+async function serviceBodies({ sources = [], context = [], paths = [] }: { sources?: readonly SourceFile[]; context?: readonly SourceFile[]; paths?: readonly string[] } = {}): Promise<DispatchTargets> {
+  const port = java("Port.java", ["package app;", "", "import org.springframework.stereotype.Service;", "", "@Service", "public interface Port {", "  void send(String message);", "  void close();", "}"]);
+  const all = [port, SENDER, ...sources];
+  const [targets] = await createJavaNameBindings(createJavaParser, all, [...all.map(({ path }) => path), ...paths], undefined, undefined, context).dispatchTargets([{ file: port.path, line: 7, name: "send" }]);
+  return withoutCause(targets!);
+}
+
+const scanning = (annotation: string) => java("Config.java", ["package app;", "import org.mybatis.spring.annotation.MapperScan;", "import org.apache.ibatis.annotations.Mapper;", "import org.springframework.stereotype.Service;", annotation, "class Config {}"]);
+
+test("a Spring stereotype on an interface registers the classes below it and implements nothing, whatever a mapper scan of other interfaces does", async () => {
+  const RUNS = { kind: "bodies", bodies: [body(SENDER, 4)] };
+  assert.deepEqual(await serviceBodies(), RUNS);
+  assert.deepEqual(await serviceBodies({ sources: [scanning('@MapperScan("app.mappers")')] }), RUNS, "a package that does not hold the port");
+  assert.deepEqual(await serviceBodies({ sources: [scanning('@MapperScan(basePackages = "app", annotationClass = Mapper.class)')] }), RUNS, "a marker the port does not carry");
+});
+
+test("a stereotype keeps its veto where a scan the sources configure may implement the interface, or the annotation is not Spring's", async () => {
+  const GENERATED = { kind: "unknown", reason: "generated implementation" };
+  for (const annotation of ['@MapperScan(basePackages = "app", annotationClass = Service.class)', '@MapperScan("app")', "@MapperScan", '@MapperScan("${mappers}")', "@MapperScan(basePackageClasses = Config.class)", '@tk.mybatis.spring.annotation.MapperScan("other")']) {
+    assert.deepEqual(await serviceBodies({ sources: [scanning(annotation)] }), GENERATED, annotation);
+  }
+  const configured = java("Config.java", ["package app;", "class Config { Object scanner() { return new org.mybatis.spring.mapper.MapperScannerConfigurer(); } }"]);
+  assert.deepEqual(await serviceBodies({ sources: [configured] }), GENERATED, "a scanner built in code");
+  const xml = { path: "src/main/resources/beans.xml", content: '<bean class="org.mybatis.spring.mapper.MapperScannerConfigurer"/>' };
+  assert.deepEqual(await serviceBodies({ context: [xml] }), GENERATED, "a scanner declared in XML");
+  assert.deepEqual(await serviceBodies({ paths: ["src/main/webapp/WEB-INF/beans.xml"] }), GENERATED, "an XML configuration the reading does not hold");
+
+  const own = java("own/Service.java", ["package app.own;", "public @interface Service {}"]);
+  const port = java("Port.java", ["package app;", "", "import app.own.Service;", "@Service public interface Port {", "  void send(String message);", "  void close();", "}"]);
+  assert.deepEqual(await targetsOf([SENDER, own], port, 5), GENERATED, "the repository's own annotation");
+});
+
 test("an annotation type in the sources is read like any type declaration: a class implementing it keeps other owners' bodies, and its elements name no body", async () => {
   const marker = java("Marker.java", ["package app;", "", "public @interface Marker {", "  String value();", "}"]);
   const tagged = java("Tagged.java", ["package app;", "", "public class Tagged extends Sender implements Marker {", "  public String value() { return \"\"; }", "  public Class<? extends java.lang.annotation.Annotation> annotationType() { return Marker.class; }", "}"]);

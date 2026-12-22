@@ -41,13 +41,13 @@ async function pipeline(files: readonly SourceFile[], libraries: readonly Librar
 test("a JVM source no extractor reads leaves the staged selection unproven", async () => {
   const kotlin = { path: "src/main/kotlin/app/Other.kt", content: "package app\nclass Other : Port { override fun send(s: Int) {} }" };
 
-  assert.deepEqual(await pipeline([PORT, kotlin]), { proofs: [{ unparsed: [], unreadJvm: true }], unproven: [true] });
+  assert.deepEqual(await pipeline([PORT, kotlin]), { proofs: [{ unparsed: [], unreadJvm: true, scansInterfaces: false }], unproven: [true] });
 });
 
 test("a library the parse left unread leaves the staged selection unproven", async () => {
   const library = (path: string, content: string): LibrarySource => ({ repo: "lib", path, content });
 
-  assert.deepEqual(await pipeline([PORT], [library("Bad.java", "class Bad { void broken( }")]), { proofs: [{ unparsed: [{ path: "(library)/lib/Bad.java", line: 1 }], unreadJvm: false }], unproven: [true] });
+  assert.deepEqual(await pipeline([PORT], [library("Bad.java", "class Bad { void broken( }")]), { proofs: [{ unparsed: [{ path: "(library)/lib/Bad.java", line: 1 }], unreadJvm: false, scansInterfaces: false }], unproven: [true] });
 });
 
 test("every reader of one pipeline walks the one reading of the project's calls", async () => {

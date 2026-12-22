@@ -310,7 +310,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
    * The method bodies the proof names, each the one method the index places there; none when one is not placed so.
    */
   const placedBodies = (targets: DispatchTargets): GraphSymbol[] | undefined => {
-    if (targets.kind === "unknown") return undefined;
+    if (targets.kind !== "bodies") return undefined;
     const placed = targets.bodies.map((body) => placedMethod(body));
     return placed.every((symbol) => symbol !== undefined) ? placed : undefined;
   };
@@ -327,9 +327,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
    * What dispatch may run instead of the body the walk reads, from the declaration's own syntax: a body-less callable
    * runs whatever implements it, so the sources' declared hierarchy names every body it may run (R7): one is expanded in
    * place, several are a cut listing them, and without that proof, or with no body, it is a cut listing every declaration
-   * of its name below its owners, or none; a static, private or final one with a body runs it; an overridable one with a body is a cut
-   * only when a type below its owner declares its name, listing those declarations. A declaration its syntax does not
-   * state is a cut when an interface owns it.
+   * of its name below its owners, or none; one a framework statement supplies holds that cut back for `placeEffects`; a
+   * static, private or final one with a body runs it; an overridable one with a body is a cut only when a type below its
+   * owner declares its name, listing those declarations. A declaration its syntax does not state is a cut when an
+   * interface owns it.
    */
   const unboundDispatch = async (symbol: GraphSymbol, receiver?: GraphSymbol): Promise<Dispatch | undefined> => {
     if (!CALLABLE_KINDS.includes(symbol.kind)) return undefined;
@@ -343,6 +344,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const [targets] = await origins.dispatchTargets([{ file: symbol.file, line: symbol.startLine, name: symbol.name }], signal);
       const placed = targets === undefined ? undefined : placedBodies(targets);
       const bodies = placed === undefined ? undefined : runnableBy(receiver, placed);
+      if (targets?.kind === "supplied") return { cut: dispatchCut(symbol, [], "generated implementation"), supplied: true };
       if (bodies === undefined || bodies.length === 0) return { cut: dispatchCut(symbol, runnableBy(receiver, await implementationsBelow(symbol, owners)), (targets?.kind === "unknown" ? targets.reason : undefined) ?? "unproven", targets?.kind === "unknown" ? targets.cause : undefined) };
       return bodies.length === 1 ? { to: bodies[0]!, alternatives: bodies } : { cut: dispatchCut(symbol, bodies, "several-bodies"), alternatives: bodies };
     }
@@ -992,7 +994,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if (exact !== undefined && symbol !== undefined && first === undefined) dispatchOwed.set(declaration.id, { step, depth });
     const dispatch = symbol === undefined || exact !== undefined ? undefined : await unboundDispatch(symbol, receiver);
     if (symbol !== undefined && exact === undefined) noteDispatchRead(declaration.id, receiver);
-    if (dispatch?.cut !== undefined) body.cuts.push(dispatch.cut);
+    if (dispatch?.supplied === true) step.supplied = dispatch.cut;
+    else if (dispatch?.cut !== undefined) body.cuts.push(dispatch.cut);
     if (dispatch?.alternatives !== undefined) step.alternatives = dispatch.alternatives.map(declarationOf);
     if (dispatch?.to !== undefined) body.children.push(childAt(dispatch.to, null, null, dispatch.to.name, "dispatch"));
     if (owesAdvice && symbol !== undefined && origins.advice !== undefined) {
@@ -1091,7 +1094,7 @@ function callCut(place: string, candidates: readonly string[], reason: CutReason
   return { kind: "unresolved-link", at: [place, ...candidates], reason, ...(subReason === undefined ? {} : { subReason }), ...(cause.length === 0 ? {} : { cause: sortedUnique(cause) }), reach: { kind: "call-at", place } };
 }
 
-type Dispatch = { to: GraphSymbol; alternatives: readonly GraphSymbol[]; cut?: undefined } | { to?: undefined; cut: Cut; alternatives?: readonly GraphSymbol[] };
+type Dispatch = { to: GraphSymbol; alternatives: readonly GraphSymbol[]; cut?: undefined; supplied?: undefined } | { to?: undefined; cut: Cut; alternatives?: readonly GraphSymbol[]; supplied?: true };
 
 interface SyntaxIndex {
   callables: ReadonlyMap<string, readonly DeclaredCallable[]>;
