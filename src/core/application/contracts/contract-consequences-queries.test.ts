@@ -693,6 +693,14 @@ test("call sites whose target could not be evaluated are listed even when others
   assert.deepEqual(listed.map((finding) => finding.evidence.map((place) => [place.path, place.line, place.via])), [[["src/x.service.ts", 4, "unresolved-call-site"]]]);
 });
 
+test("a call whose stated address the join linked to the operation is one doubt there, not two", async () => {
+  const linked = link({ basis: "suffix" });
+  const call = { repo: linked.from.repo, file: linked.from.file, line: linked.from.line, symbol: linked.from.symbol };
+
+  assert.deepEqual(verdictsOf(await setup({ links: [linked], unresolvedCalls: [{ ...call, addresses: [] }] }).ask()), ["link-basis:suffix"]);
+  assert.equal(verdictsOf(await setup({ links: [linked], unresolvedCalls: [call] }).ask()).length, 2, "one that does not state all it may call may call it otherwise");
+});
+
 test("a call site that may reach the operation in more than one repository is a frontier, never a link", async () => {
   const ambiguousCalls = [{ from: { repo: "web", file: "src/owner.service.ts", line: 10, symbol: "find" }, repos: ["api", "web"] }];
 

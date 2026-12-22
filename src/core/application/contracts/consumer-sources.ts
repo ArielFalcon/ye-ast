@@ -10,10 +10,10 @@ import { contradictedCallCuts } from "../../domain/impact/impact-cuts.ts";
 import { followedEdge } from "../../domain/impact/edge-policy.ts";
 import type { Result } from "../../domain/shared/result.ts";
 import { callPlaceOf, callSiteReach, compareCallPlaces, httpTargetOf, type CallSite, type CallSiteReadOptions, type PlacedCallSite, type PlacedCallSiteReader } from "../../domain/topology/call-site.ts";
-import { routeAfterUndecidedBase, type RequestUrlPart } from "../../domain/topology/request-url.ts";
+import type { RequestUrlPart } from "../../domain/topology/request-url.ts";
 import { compositeBase } from "../../domain/topology/composite-inputs.ts";
 import type { Link } from "../../domain/topology/link.ts";
-import { excludedFrom, inferHosts, matchDeclaredOperation, matchHttpCallSite, matchUndecidedAuthority, similarRoutes, type Gateway, type RepositoryEntrypoints } from "../../domain/topology/link-match.ts";
+import { excludedFrom, inferHosts, matchDeclaredOperation, matchHttpCallSite, similarRoutes, type Gateway, type RepositoryEntrypoints } from "../../domain/topology/link-match.ts";
 import type { AngularMetadataReader } from "../../ports/angular-metadata.port.ts";
 import type { CodeGraphReader, GraphSymbol } from "../../ports/code-graph.port.ts";
 import { buildOutputCuts, type DeclaredBuildOutput } from "../../domain/shared/build-outputs.ts";
@@ -360,8 +360,8 @@ function joinHttpCalls(repositories: readonly WorkspaceRepository[], entrypoints
     const target = httpTargetOf(site);
     const from = callPlaceOf(site);
     if (target === undefined && site.target.status === "unknown") {
-      const addresses = openAddresses(site, entrypoints, gateways);
-      if (addresses?.length !== 0) unresolvedCalls.push({ ...from, reach: callSiteReach(site), ...(addresses === undefined ? {} : { addresses }), evidence: site.target.evidence });
+      const addresses = statedAddresses(site);
+      unresolvedCalls.push({ ...from, reach: callSiteReach(site), ...(addresses === undefined ? {} : { addresses }), evidence: site.target.evidence });
     }
     const joined = matchHttpCallSite(site, entrypoints, gateways, hosts);
     if (joined === undefined) continue;
@@ -384,17 +384,9 @@ function joinHttpCalls(repositories: readonly WorkspaceRepository[], entrypoints
   };
 }
 
-/**
- * The addresses a call site may send its request to that the join linked to no route: a linked one is reported at the
- * operation it reaches. Undefined when what the call runs is what nobody could tell, so what it states is not all of it.
- */
-function openAddresses(site: CallSite, entrypoints: readonly RepositoryEntrypoints[], gateways: readonly Gateway[]): readonly (readonly RequestUrlPart[])[] | undefined {
-  const { stated, diagnostic } = site;
-  if (stated?.expressions === undefined || diagnostic?.cause !== "destination-undecidable") return undefined;
-  return stated.expressions.filter((address) => {
-    const path = routeAfterUndecidedBase(address);
-    return path === undefined || matchUndecidedAuthority(site, { method: stated.method, path }, entrypoints, gateways).links === undefined;
-  });
+/** The addresses a call site may send its request to, each as far as the code decides it; undefined when what the call runs is what nobody could tell, so what it states is not all of it. */
+function statedAddresses({ stated, diagnostic }: CallSite): readonly (readonly RequestUrlPart[])[] | undefined {
+  return diagnostic?.cause === "destination-undecidable" ? stated?.expressions : undefined;
 }
 
 function servingOperation(declared: { method: HttpMethod; path: string }, entrypoints: readonly RepositoryEntrypoints[]): ServingOperation {

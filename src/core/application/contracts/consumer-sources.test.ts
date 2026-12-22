@@ -190,7 +190,7 @@ test("a call site two routes of one repository take equally is ambiguous for the
   assert.deepEqual(answer, { ambiguous: ["3 api"], links: 0 });
 });
 
-test("a call site whose base is undecided is linked where its stated path lands, and is a doubt only for the addresses the join linked nowhere", async () => {
+test("a call site whose base is undecided is linked where its stated path lands, and stays a doubt wherever else what it states can be", async () => {
   const undecidedBase = (line: number, cause: SummaryCause, ...texts: string[]): CallSite => ({
     ...call("web", "/orders", line),
     target: { status: "unknown", reason: "unresolved", evidence: [] },
@@ -198,7 +198,7 @@ test("a call site whose base is undecided is linked where its stated path lands,
     stated: { method: "GET", expressions: texts.map((text) => [{ kind: "unknown", cause: "destination-undecidable", evidence: [] }, { kind: "text", text }]) },
   });
   const served = (path: string): Entrypoint => ({ ...route(`GET ${path}`, path), basePath: { status: "complete", value: { default: {}, profiles: {} }, evidence: [] } }) as Entrypoint;
-  const sites = [undecidedBase(3, "destination-undecidable", "/orders"), undecidedBase(4, "destination-undecidable", "/orders", "/elsewhere"), undecidedBase(5, "dispatch-disagreement", "/orders")];
+  const sites = [undecidedBase(3, "destination-undecidable", "/orders"), undecidedBase(4, "destination-undecidable", "/orders", "/elsewhere"), undecidedBase(5, "dispatch-disagreement", "/orders"), undecidedBase(6, "destination-undecidable", "/elsewhere", "/gw/items")];
   const bench = workbench({ routes: { api: [served("/orders"), served("/items")] }, calls: { web: sites } });
   const answer = await bench.withWorkspace(async (workspace) => {
     const asked = async (path: string) => {
@@ -210,7 +210,7 @@ test("a call site whose base is undecided is linked where its stated path lands,
     };
     return { orders: await asked("/orders"), items: await asked("/items") };
   });
-  assert.deepEqual(answer, { orders: { links: ["3 suffix undecided", "4 suffix undecided", "5 suffix undecided"], open: [5] }, items: { links: [], open: [5] } });
+  assert.deepEqual(answer, { orders: { links: ["3 suffix undecided", "4 suffix undecided", "5 suffix undecided"], open: [3, 4, 5] }, items: { links: ["6 suffix undecided"], open: [5, 6] } });
 });
 
 test("an operation a contract declares is served by the route the join links calls to: by path or by the context path, and no route or two repositories are answers of their own", async () => {

@@ -511,31 +511,43 @@ test("a call site is excluded only by positive route proof, keeping an unknown p
   assert.equal(excludes({ kind: "call-site", transport: "http", template: "/invoices" }), false);
 });
 
-test("a call whose address is stated only in part is excluded from the operations what it states cannot be, and from no other", () => {
-  const unknown: RequestUrlPart = { kind: "unknown", cause: "destination-undecidable", evidence: [] };
-  const address = (...parts: (string | RequestUrlPart)[]): RequestUrlPart[] => parts.map((part) => (typeof part === "string" ? { kind: "text", text: part } : part));
-  const id: RequestUrlPart = { kind: "runtime" };
-  const reaches = (served: HttpRoute, addresses: RequestUrlPart[][], gateways: Parameters<typeof excludedFrom>[2] = []) =>
-    !excludedFrom(served.name, repositories([served]), gateways)({ kind: "call-site", transport: "http", method: "GET" }, addresses);
-  const order = route("GET", "/shop/api/orders/{id}");
+const UNKNOWN: RequestUrlPart = { kind: "unknown", cause: "destination-undecidable", evidence: [] };
+const VALUE: RequestUrlPart = { kind: "runtime" };
+/** Whether a GET with this address may be the first route given, in a repository that serves them all. */
+function mayBe(address: readonly (string | RequestUrlPart)[], [asked, ...others]: readonly string[], gateways: Parameters<typeof excludedFrom>[2] = []): boolean {
+  const parts = address.map((part): RequestUrlPart => (typeof part === "string" ? { kind: "text", text: part } : part));
+  return !excludedFrom(`GET ${asked}`, repositories([asked!, ...others].map((path) => route("GET", path))), gateways)({ kind: "call-site", transport: "http", method: "GET" }, [parts]);
+}
 
-  assert.equal(reaches(order, [address(unknown, "/orders/", id)]), true);
-  assert.equal(reaches(order, [address(unknown, "/orders/", id, "/lines")]), false, "it ends in a segment the route does not end in");
-  assert.equal(reaches(order, [address(unknown, "/invoices/", id)]), false);
-  assert.equal(reaches(order, [address(unknown, "/invoices/", id), address(unknown, "/orders/", id)]), true, "one of its alternatives may be the operation");
-  assert.equal(reaches(order, [address(unknown, "s/", id)]), true, "a text glued to an undecided value is part of that value");
-  assert.equal(reaches(order, [address("/api/orders", unknown)]), true);
-  assert.equal(reaches(order, [address("/api/invoices", unknown)]), false);
-  assert.equal(reaches(route("GET", "/orders"), [address("/orders", unknown, "&next=/home")]), true, "an undecided value may open the query");
-  assert.equal(reaches(route("GET", "/orders"), [address("/api/", unknown)]), true, "a prefix the server does not serve may be a deployment's");
-  assert.equal(reaches(order, [address("https://pay.example.test/orders/", unknown)]), false, "a call that states its host states its path from the root");
-  assert.equal(reaches(order, [address("/api/session/", unknown, "/template/", unknown)]), false);
-  assert.equal(reaches(route("GET", "/files/**"), [address(unknown, "/orders/", id)]), true);
-  assert.equal(reaches(order, [address(unknown)]), true);
-  assert.equal(reaches(order, []), true, "an address nobody read excludes nothing");
-  const behind = [{ prefix: "gw", repo: "orders", basis: "gateway-prefix" as const }];
-  assert.equal(reaches(route("GET", "/{kind}/list"), [address("/gw/orders/", unknown)], behind), true);
-  assert.equal(reaches(route("GET", "/{kind}/list"), [address("/gw/orders/", unknown)], [{ ...behind[0]!, repo: "billing" }]), false);
+test("a call whose address is stated only in part is excluded from an operation when no value of its gaps writes a URL the operation answers", () => {
+  const served = ["/shop/api/orders/{id}", "/shop/api/invoices/{id}"];
+  assert.equal(mayBe([UNKNOWN, "/orders/", VALUE], served), true);
+  assert.equal(mayBe([UNKNOWN, "/invoices/", VALUE], served), false);
+  assert.equal(mayBe(["/api/invoices", UNKNOWN], served), false);
+  assert.equal(mayBe([UNKNOWN, "/orders/", VALUE, "/lines"], served), false, "it ends in a segment the route does not end in");
+  assert.equal(mayBe([UNKNOWN, "s/", VALUE], served), true, "a text glued to a gap is part of what the gap holds");
+
+  assert.equal(mayBe([UNKNOWN, "/api/", VALUE], ["/api/orders/list", "/api/invoices"]), true, "a value may be several segments");
+  assert.equal(mayBe([UNKNOWN, "/api/", VALUE, "/list"], ["/api/orders/list", "/api/invoices"]), true, "a value may be what the route writes");
+  assert.equal(mayBe(["/orders", UNKNOWN, "/a/b"], ["/orders"]), true, "a gap glued to a text may open the query");
+  assert.equal(mayBe([UNKNOWN, "/orders", VALUE], ["/orders"]), true);
+  assert.equal(mayBe([UNKNOWN, "/my%20orders"], ["/my orders"]), true, "an escape is not the character the server reads");
+  assert.equal(mayBe([UNKNOWN, "/v1/../orders"], ["/orders"]), true, "a dot segment rewrites the path before it is sent");
+  assert.equal(mayBe([UNKNOWN, "/orders;v=1/", VALUE], ["/orders/{id}"]), true, "a server drops the parameters of a segment");
+  assert.equal(mayBe([UNKNOWN, "/orders/", VALUE], ["/files/**"]), true);
+  assert.equal(mayBe([UNKNOWN], ["/orders"]), true);
+  assert.equal(excludedFrom("GET /orders", repositories([route("GET", "/orders")]), [])({ kind: "call-site", transport: "http", method: "GET" }, []), false, "an address nobody read excludes nothing");
+});
+
+test("a leading text the repository serves nowhere may be the prefix it is deployed under, and one it serves is where its path starts", () => {
+  assert.equal(mayBe(["/gw/shop", UNKNOWN, "/orders/", VALUE], ["/orders/{id}"]), true);
+  assert.equal(mayBe(["https://shop.example.test/gw", UNKNOWN, "/orders"], ["/orders"]), true);
+  assert.equal(mayBe([UNKNOWN, "/gw/", VALUE], ["/orders/{id}"]), true);
+  assert.equal(mayBe([UNKNOWN, "/gw/invoices/", VALUE], ["/orders/{id}", "/invoices/{id}"]), false, "it is deployed under gw, where invoices is another path");
+  const behind = { prefix: "orders", repo: "orders", basis: "gateway-prefix" as const };
+  assert.equal(mayBe(["/orders/", VALUE], ["/lines/{id}", "/orders/{id}"]), false);
+  assert.equal(mayBe(["/orders/", VALUE], ["/lines/{id}", "/orders/{id}"], [behind]), true, "a gateway removes a prefix the repository also serves");
+  assert.equal(mayBe(["/orders/", VALUE], ["/orders/{id}"], [{ ...behind, repo: "billing" }]), false, "a declared gateway sends it to another repository");
 });
 
 test("a possible competing route prevents attribution at every matching rung", () => {

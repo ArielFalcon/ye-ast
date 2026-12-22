@@ -74,7 +74,7 @@ export interface ConsumerSession {
   similar: readonly string[];
   /**
    * The HTTP call sites whose destination remains uncertain, with any independently established reach and causal evidence.
-   * `addresses` are the URLs the call may be sent to, each as far as the code decides it, but those the join linked;
+   * `addresses` are the URLs the call may be sent to, each as far as the code decides it, those the join linked included;
    * absent when the code does not state them all.
    */
   unresolvedCalls: readonly { repo: string; file: string; line: number; symbol: string; reach?: CallSiteReach; addresses?: readonly (readonly RequestUrlPart[])[]; evidence?: readonly Evidence[] }[];

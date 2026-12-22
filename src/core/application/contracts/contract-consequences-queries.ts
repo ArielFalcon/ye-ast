@@ -171,8 +171,10 @@ function selectCalls(session: ConsumerSession, operation: string): Result<CallSe
     open.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: `ambiguous:${repos.join("|")}`, hops: [] }, [], from.repo));
   }
 
+  const reported = new Set(sites.map(({ repo, path, line }) => `${repo}\0${path}\0${line}`));
   const unresolved = [...new Map(session.unresolvedCalls
     .filter((call) => call.reach === undefined || !session.excludes(call.reach, call.addresses))
+    .filter((call) => call.addresses === undefined || !reported.has(`${call.repo}\0${call.file}\0${call.line}`))
     .flatMap((call) => [
       located({ path: call.file, line: call.line, via: UNRESOLVED_CALL }, call.repo),
       ...(call.evidence ?? []).filter((place) => place.path !== call.file || place.line !== call.line).map((place) => located(place, call.repo)),

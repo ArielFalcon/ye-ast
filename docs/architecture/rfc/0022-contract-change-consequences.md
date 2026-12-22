@@ -704,17 +704,27 @@ as `ye_ast_contract_consequences` ([ADR-0034](../adr/0034-name-contract-conseque
 
 ### Requests that cannot be the operation
 
-A request whose address is not fully decided still states a part of it: its method, the text before, between and after
-the values nobody decided, and the run-time values that fill one segment. The topology matcher (`excludedFrom`) compares
-that part with the routes of the operation over the rungs of a decided call, with a gap for each undecided value that may
-hold any number of segments, none included. The call site is out of the question only when no filling of the gaps lands
-on the operation, for every address it may be sent to:
+A request whose address is not fully decided still states a part of it: its method, and the text around the values nobody
+decided. The topology matcher (`excludedFrom`) asks one question of that part: can some value of the gaps write a URL the
+operation answers? The call site is out of the question only when none can, for every address it may be sent to:
 
-- a text belongs to the path from the segment it starts; what it glues to an undecided value is part of that value;
-- a text with `&` or `=` after an undecided value may sit in the query that value opened, so it states no path;
-- a method the code does not state, an address with no text and a call whose callee is the undecided part exclude nothing;
-- an address the join linked (a stated path after an undecided base, ADR-0054) is reported at the operation it reaches
-  with its basis, and is no doubt at any other.
+- a value is any text, whether nobody decided it or the code fills it at run time: several segments, none, or the text a
+  route writes. It may open a query unless a slash the code writes closes it on both sides; the base an address starts with
+  opens none;
+- what is rewritten before a route is matched is not stated: a percent escape is a gap, the parameters of a segment
+  (`;v=1`) are left out, and an address with a dot segment states nothing;
+- a method the code does not state, an address with no text and a call whose callee is the undecided part exclude nothing.
+
+A deployment may serve a repository under a prefix its routes do not write, or have it write one the address leaves out,
+and one address reaches a repository in one way. Its own routes tell which: the shortest start of the address that leaves
+whole segments the repository serves is the prefix (`/gw/orders/` + a value, over `/orders/{id}`, is served under `/gw`). An
+address that leaves none of them may be the operation whatever it states; so may one whose first segment a gateway removes.
+A gateway the caller declared for that segment sends the request to its repository and to no other.
+
+A call the join linked by its stated path (ADR-0054) is reported at the operation it reaches with its basis, once, and stays
+a doubt at any other its address can be.
+
+Residual: an interceptor that rewrites the address of a request is not read, for a decided address either.
 
 ## Ownership
 
