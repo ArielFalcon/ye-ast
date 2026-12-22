@@ -4,7 +4,7 @@ import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts"
 import type { CallCause, Finding } from "../../domain/shared/fact.ts";
 import type { GraphNodeId, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredCallable } from "../../ports/declared-member-names.port.ts";
-import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverMethod, RootBinding } from "../../ports/import-origins.port.ts";
+import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, OutsideValue, ReceiverMethod, RootBinding } from "../../ports/import-origins.port.ts";
 import { createCallBinder, type ReceiverSyntax } from "./call-binder.ts";
 import { createCallBindings, causeOfBinding, causeOfProof, type SettledBinding } from "./call-binding.ts";
 import { fakeCodeGraph, fakeNode, type FakeEdge, type FakeNode } from "./fake-code-graph.testing.ts";
@@ -320,17 +320,17 @@ test("a call the index spells as a bare name whose outside receiver runs without
  * `mayRunUnder` for the declaration `Api.get` over a pack answering `answer`, asked `times` times; how often the pack was
  * asked. With `homonym`, the file also declares another `get` on line 7, for which the pack answers it.
  */
-async function mayRun(type: string, answer: OutsideSupertypes | undefined, times = 1, homonym?: OutsideSupertypes): Promise<{ runs: boolean; asked: number }> {
-  const store = fakeCodeGraph([fakeNode("Api.get", "method", `${JAVA}/Api.java`, 3, 3, "get"), ...(homonym === undefined ? [] : [fakeNode("Inner.get", "method", `${JAVA}/Api.java`, 7, 7, "get")])], []);
+async function mayRun(type: string, answer: OutsideSupertypes | undefined, times = 1, homonym?: OutsideSupertypes, file = `${JAVA}/Api.java`, holds?: OutsideValue): Promise<{ runs: boolean; asked: number }> {
+  const store = fakeCodeGraph([fakeNode("Api.get", "method", file, 3, 3, "get"), ...(homonym === undefined ? [] : [fakeNode("Inner.get", "method", file, 7, 7, "get")])], []);
   const navigation = createGraphNavigation(store, () => false);
   const declarations = createDeclarationModel({ store, declarationsIn: async () => [] });
   let asked = 0;
   const origins = (answer === undefined ? {} : { outsideSupertypes: async (sites: readonly { start: number }[]) => { asked += 1; return sites.map(({ start }) => (start === 7 ? homonym! : answer)); } }) as unknown as ImportOrigins;
   const binder = createCallBinder({ store, declarations, navigation, syntaxIn: async () => ({ receiverBindings: new Map(), callees: new Map() }), proofs: async () => ({ fields: [], locals: [] }), importedDeclarations: async () => new Map(), callablesIn: async () => [] });
   const bindings = createCallBindings({ store, navigation, origins, binder, declarations, importedDeclarations: async () => new Map() });
-  const declaration = store.symbolsInFiles([`${JAVA}/Api.java`]).find(({ startLine }) => startLine === 3);
+  const declaration = store.symbolsInFiles([file]).find(({ startLine }) => startLine === 3);
   let runs = false;
-  for (let index = 0; index < times; index += 1) runs = await bindings.mayRunUnder({ type }, declaration!);
+  for (let index = 0; index < times; index += 1) runs = await bindings.mayRunUnder({ type, ...(holds === undefined ? {} : { holds }) }, declaration!);
   return { runs, asked };
 }
 
@@ -344,6 +344,18 @@ test("a declaration may run under an outside type unless its pack proves it stat
   assert.equal((await mayRun(root, { ...types("java.util.HashMap"), static: true })).runs, false);
   assert.equal((await mayRun("java.util.Map", { kind: "unknown" })).runs, true);
   assert.equal((await mayRun("java.util.Map", undefined)).runs, true);
+});
+
+test("in a structural language no heritage excludes a declaration from an outside type: only what the receiver is proven to hold does (ADR-0079 decision 7)", async () => {
+  const none: OutsideSupertypes = { kind: "types", types: [] };
+  const listed: OutsideSupertypes = { kind: "types", types: ["net-kit#Base"] };
+  const under = async (answer: OutsideSupertypes, holds?: OutsideValue) => (await mayRun("net-kit#Client", answer, 1, undefined, API, holds)).runs;
+
+  assert.equal(await under(none), true);
+  assert.equal(await under({ ...none, static: true }), true);
+  assert.equal(await under(listed, "library"), false);
+  assert.equal(await under(none, "instance"), false);
+  assert.equal(await under(listed, "instance"), true);
 });
 
 test("a complete outside supertype closure excludes unrelated receiver types", async () => {

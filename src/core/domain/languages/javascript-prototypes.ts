@@ -24,3 +24,13 @@ export const STRING_PROTOTYPE = members(
 export const NUMBER_PROTOTYPE = members("constructor toExponential toFixed toLocaleString toPrecision toString valueOf");
 
 export const BOOLEAN_PROTOTYPE = members("constructor toString valueOf");
+
+/**
+ * Whether a write at `written`, a member path from the global it starts at, replaces what a call of `member` at `path`
+ * runs: it names the path or one above it, `*` for any name (`open` lets it lie below too), or it writes the member on
+ * any prototype, since no syntax proves a receiver's whole prototype chain.
+ */
+export function replacesMember(written: readonly string[], path: readonly string[], member: string, open = false): boolean {
+  const covers = path.length > 0 && (open || written.length <= path.length) && written.every((segment, index) => index >= path.length || segment === "*" || segment === path[index]);
+  return covers || ((written.at(-2) === "prototype" || written.at(-2) === "*") && (written.at(-1) === "*" || written.at(-1) === member));
+}

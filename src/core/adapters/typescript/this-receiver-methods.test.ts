@@ -64,7 +64,7 @@ test("a call on this or super reads the member through the extends chain of the 
     { kind: "method", file: "src/mid.ts", start: 3, nameLine: 3, exact: true },
     { kind: "method", file: "src/mid.ts", start: 4, nameLine: 4 },
     { kind: "method", file: "src/store.ts", start: 2, nameLine: 2 },
-    { kind: "outside", type: "base-kit#Base" },
+    { kind: "outside", type: "base-kit#Base", holds: "instance" },
     { kind: "outside", type: "base-kit#Base", exact: true },
     { kind: "unproven", candidates: [{ file: "src/fast.ts", start: 3, nameLine: 3 }] },
     { kind: "unproven" },

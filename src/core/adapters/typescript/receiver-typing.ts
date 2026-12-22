@@ -1,8 +1,8 @@
 import ts from "typescript";
-import type { DeclaredType, MethodPlace, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { DeclaredType, MethodPlace, OutsideValue, ReceiverCallSite, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
 import type { BoundFile } from "./lexical-bindings.ts";
-import { annotated, localReceivers } from "./function-value-calls.ts";
+import { annotated, isWritten, localReceivers, namesMember } from "./function-value-calls.ts";
 import { typeScopeOf } from "./syntax-names.ts";
 import { hasModifier, isStatic, lineOf, seenThrough, thisClass } from "./syntax.ts";
 
@@ -12,8 +12,8 @@ export type ReceiverTypeProof = "value" | "declared";
 export type ReceiverType =
   | { kind: "repository"; file: string; line: number; name: string; nominal: boolean; proof: ReceiverTypeProof }
   | { kind: "package"; module: string; name: string; proof: ReceiverTypeProof }
-  | { kind: "global"; name: string; proof: ReceiverTypeProof }
-  | { kind: "cell"; module: string; name: string; members: ReadonlySet<string> }
+  | { kind: "global"; name: string; primitive?: true; proof: ReceiverTypeProof }
+  | { kind: "cell"; module: string; name: string; members: ReadonlySet<string>; kept: boolean }
   | { kind: "unknown"; cause: ReceiverTypeCause };
 export interface ReceiverTypingDeps {
   cells?: FrameworkValueCells;
@@ -26,6 +26,8 @@ export interface ReceiverTypingDeps {
   candidatesOf(file: string, node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, member: string): Promise<readonly MethodPlace[] | undefined>;
   memberOf(file: string, node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, member: string): Promise<ts.Declaration | undefined>;
   keywordTypeOf(kind: ts.SyntaxKind): string | undefined;
+  /** Whether the repository declares the library type `global`, or may replace the member its values have by that name. */
+  replaces(global: string, member: string): boolean;
   nominal(node: ts.ClassLikeDeclaration | ts.InterfaceDeclaration): boolean;
 }
 /** This pack's value reading cannot return method, generated, supplied, bound, open or repositoryWide answers. */
@@ -36,6 +38,8 @@ export interface ReceiverTyping {
 const unknown = (cause: ReceiverTypeCause): ReceiverType => ({ kind: "unknown", cause });
 const UNKNOWN: ReceiverMethod = { kind: "unknown" };
 
+/** The library type of a literal or of a keyword annotation, which holds a primitive unless the language makes the value an object. */
+const library = (name: string, proof: ReceiverTypeProof): ReceiverType => ({ kind: "global", name, ...(name === "Array" || name === "RegExp" ? {} : { primitive: true }), proof });
 const declared = (type: ReceiverType): ReceiverType => type.kind === "unknown" || type.kind === "cell" ? type : { ...type, proof: "declared" };
 
 export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
@@ -65,7 +69,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
       else break;
     }
     const keyword = deps.keywordTypeOf(inner.kind);
-    if (keyword !== undefined || ts.isArrayTypeNode(inner)) return { kind: "global", name: keyword ?? "Array", proof: "declared" };
+    if (keyword !== undefined || ts.isArrayTypeNode(inner)) return library(keyword ?? "Array", "declared");
     return ts.isTypeReferenceNode(inner) ? named(file, inner.typeName, "declared") : unknown("structural-type");
   }
   async function declaration(file: string, node: ts.Declaration, site: ReceiverCallSite, depth: number): Promise<ReceiverType> {
@@ -77,7 +81,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
         if (type.kind === "unknown" && (type.cause === "untyped-declaration" || type.cause === "outside-call-result") && ts.isCallExpression(initializer)) {
           const factory = await deps.factoryOf?.(file, initializer.expression);
           const cell = factory === undefined ? undefined : deps.cells?.typeOf?.(factory);
-          if (cell !== undefined) return { kind: "cell", module: factory!.module, name: cell.name, members: cell.members };
+          if (cell !== undefined) return { kind: "cell", module: factory!.module, name: cell.name, members: cell.members, kept: keepsInitializer(node) };
         }
         return declared(type);
       }
@@ -92,7 +96,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
     if (value.kind === ts.SyntaxKind.ThisKeyword || value.kind === ts.SyntaxKind.SuperKeyword) return unknown("own-instance");
     if (ts.isNewExpression(value)) return named(file, value.expression, "value");
     const literal = ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) ? "String" : ts.isArrayLiteralExpression(value) ? "Array" : ts.isRegularExpressionLiteral(value) ? "RegExp" : ts.isNumericLiteral(value) ? "Number" : ts.isBigIntLiteral(value) ? "BigInt" : value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword ? "Boolean" : undefined;
-    if (literal !== undefined) return { kind: "global", name: literal, proof: "value" };
+    if (literal !== undefined) return library(literal, "value");
     if (value.kind === ts.SyntaxKind.NullKeyword || ts.isIdentifier(value) && value.text === "undefined") return unknown("untyped-declaration");
     if (ts.isObjectLiteralExpression(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isClassExpression(value)) return unknown("structural-type");
     if (ts.isIdentifier(value)) {
@@ -106,7 +110,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
       if (!ts.isVariableDeclaration(node) && !ts.isParameter(node)) return unknown("root-binding");
       const holds = localReceivers(deps.treeOf(file)!).receiverBindings.find((entry) => entry.line === site.line && entry.column === site.column && entry.receiver === value.text)?.holds;
       if (holds !== undefined && !writtenThrough(value, bound)) {
-        if (holds.kind === "literal") return { kind: "global", name: holds.type, proof: "value" };
+        if (holds.kind === "literal") return library(holds.type, "value");
         if (holds.kind === "constructed" || holds.kind === "declared") {
           const tree = deps.treeOf(file)!;
           const at = holds.kind === "constructed" ? tree.getPositionOfLineAndCharacter(holds.line - 1, holds.column - 1) : undefined;
@@ -175,8 +179,9 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
     async methodAt(site) {
       const type = await typeAt(site);
       const noFunctionValue = !["call", "apply", "bind"].includes(site.member);
-      if (type.kind === "global" || type.kind === "package") return { kind: "outside", type: type.kind === "global" ? type.name : `${type.module}#${type.name}`, ...(type.kind === "global" ? { global: true } : { module: type.module }), ...(noFunctionValue ? { noFunctionValue: true } : {}), ...(type.proof === "value" ? { exact: true } : {}) };
-      if (type.kind === "cell") return type.members.has(site.member) ? { kind: "outside", type: `${type.module}#${type.name}`, module: type.module, ...(noFunctionValue ? { noFunctionValue: true } : {}) } : UNKNOWN;
+      const holds: OutsideValue | undefined = (type.kind === "global" && type.primitive === true && !deps.replaces(type.name, site.member)) || (type.kind === "cell" && type.kept) ? "library" : undefined;
+      if (type.kind === "global" || type.kind === "package") return { kind: "outside", type: type.kind === "global" ? type.name : `${type.module}#${type.name}`, ...(type.kind === "global" ? { global: true } : { module: type.module }), ...(noFunctionValue ? { noFunctionValue: true } : {}), ...(type.proof === "value" ? { exact: true } : {}), ...(holds === undefined ? {} : { holds }) };
+      if (type.kind === "cell") return type.members.has(site.member) ? { kind: "outside", type: `${type.module}#${type.name}`, module: type.module, ...(noFunctionValue ? { noFunctionValue: true } : {}), ...(holds === undefined ? {} : { holds }) } : UNKNOWN;
       if (type.kind !== "repository" || !type.nominal) return UNKNOWN;
       const tree = deps.treeOf(type.file);
       const node = tree === undefined ? undefined : repositoryNode(tree, type);
@@ -184,6 +189,21 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
       return candidates === undefined || candidates.length === 0 ? UNKNOWN : { kind: "unproven", candidates };
     },
   };
+}
+
+/** Whether nothing stores another value in a declaration after its initializer: a `const`, or a `readonly`, `private` or `#` property its class stores nothing into. */
+function keepsInitializer(node: ts.Declaration): boolean {
+  if (ts.isVariableDeclaration(node)) return ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+  if (!ts.isPropertyDeclaration(node) || ts.isComputedPropertyName(node.name)) return false;
+  if (!ts.isPrivateIdentifier(node.name) && !hasModifier(node, ts.SyntaxKind.ReadonlyKeyword) && !hasModifier(node, ts.SyntaxKind.PrivateKeyword)) return false;
+  const name = node.name.text;
+  let kept = true;
+  const visit = (inner: ts.Node): void => {
+    if (namesMember(inner, name) && (ts.isCallExpression(inner) || (ts.isExpression(inner) && isWritten(inner)))) kept = false;
+    else inner.forEachChild(visit);
+  };
+  visit(node.parent);
+  return kept;
 }
 
 function writtenThrough(value: ts.Identifier, bound: BoundFile): boolean {

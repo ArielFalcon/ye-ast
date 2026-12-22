@@ -7,7 +7,7 @@ import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts"
 import { calleeOf, compactSpelling, ownMemberOf, receiverOf } from "../../domain/shared/call-place.ts";
 import { CAPABILITY_ABSENT, type CallCause, type Cut } from "../../domain/shared/fact.ts";
 import type { CodeGraphReader, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
-import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
+import type { AcceptedCounts, ArgumentCount, ImportOrigins, OutsideSupertypes, OutsideValue, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { CallBinder, CallPlace, ReceiverProof } from "./call-binder.ts";
 import { ownMembersOf, placedBetween, type GraphNavigation } from "./graph-navigation.ts";
 import { indexedDeclaration, type DeclarationModel, type ModelDeclaration } from "./declaration-model.ts";
@@ -71,11 +71,12 @@ export interface OutsideDispatch {
   module?: string;
   global?: true;
   noFunctionValue?: true;
+  holds?: OutsideValue;
 }
 
 /** The dispatch of an outside receiver answer. */
 export function outsideDispatchOf(answer: Extract<ReceiverMethod, { kind: "outside" }>): OutsideDispatch {
-  return { type: answer.type, ...(answer.exact === true ? { exact: true } : {}), ...(answer.module === undefined ? {} : { module: answer.module }), ...(answer.global === true ? { global: true } : {}), ...(answer.noFunctionValue === true ? { noFunctionValue: true } : {}) };
+  return { type: answer.type, ...(answer.exact === true ? { exact: true } : {}), ...(answer.module === undefined ? {} : { module: answer.module }), ...(answer.global === true ? { global: true } : {}), ...(answer.noFunctionValue === true ? { noFunctionValue: true } : {}), ...(answer.holds === undefined ? {} : { holds: answer.holds }) };
 }
 
 /** A binding no read is pending on. */
@@ -122,9 +123,11 @@ export interface CallBindings {
   memberOfReceiver(type: GraphSymbol, member: string, place: CallPlace): Promise<ReceiverMemberAnswer>;
   /**
    * Whether `declaration`, or a homonym of its file that shares its anchor, may run when a member of the outside type
-   * `dispatch.type` is called (ADR-0079 decision 5): one may unless its language pack proves it static, or lists no
-   * supertype outside the repository at or below its owner while the type is not the language's root type. Asked once
-   * per declaration for the read.
+   * `dispatch.type` is called (ADR-0079 decisions 5 and 7): none does on a value of the library's own; any may in a
+   * structural language, where any value of the type's shape fits it. In a nominal language, or on an instance of a
+   * class whose hierarchy reaches the type, one may unless its language pack proves it static, or lists no supertype
+   * outside the repository at or below its owner while the type is not the language's root type. Asked once per
+   * declaration for the read.
    */
   mayRunUnder(dispatch: OutsideDispatch, declaration: GraphSymbol, signal?: AbortSignal): Promise<boolean>;
   /**
@@ -414,7 +417,9 @@ export function createCallBindings({ store, navigation, origins, binder, declara
   }
 
   const outsideOf = new Map<string, Promise<OutsideSupertypes>>();
-  async function mayRunUnder({ type }: OutsideDispatch, declaration: GraphSymbol, signal?: AbortSignal): Promise<boolean> {
+  async function mayRunUnder({ type, holds }: OutsideDispatch, declaration: GraphSymbol, signal?: AbortSignal): Promise<boolean> {
+    if (holds === "library") return false;
+    if (holds === undefined && !hasTyping(declaration.file, "nominal")) return true;
     const runs = await Promise.all(homonymsOf(declaration).map(async (symbol) => {
       let answer = outsideOf.get(symbol.id);
       if (answer === undefined) {

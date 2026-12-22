@@ -5,6 +5,7 @@ import { moduleStatement } from "./import-bindings.ts";
 import { sourceTree } from "./source-tree.ts";
 import { bindFile, type BoundFile, type LexicalBinding } from "./lexical-bindings.ts";
 import { addWrittenRoots, GLOBAL_OBJECTS, type WrittenRoots } from "./written-roots.ts";
+import { replacesMember } from "../../domain/languages/javascript-prototypes.ts";
 import { isTypeScriptSource } from "../../domain/languages/typescript.ts";
 import type { ImportOrigin } from "../../domain/relations/resolved-reference.ts";
 import type { Evidence, Finding } from "../../domain/shared/fact.ts";
@@ -231,6 +232,7 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
       return typeof proven === "object" && node !== undefined && (ts.isClassLike(node) || ts.isInterfaceDeclaration(node)) ? { file: proven.file, node } : undefined;
     },
     keywordTypeOf: (kind) => KEYWORD_TYPES.get(kind),
+    replaces: (global, member) => replacedRoots().paths.some((written) => replacesMember(written, [global, "prototype", member], member)),
     nominal: (node) => ts.isClassLike(node) && declaresRestricted(node),
     candidatesOf: thisReceivers.candidatesOf,
     memberOf: thisReceivers.memberOf,
