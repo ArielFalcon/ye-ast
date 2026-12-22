@@ -21,7 +21,7 @@ const FILES: Record<string, string> = Object.fromEntries([
   java("Wild", ["import p.*;", "public class Wild {", "  int wild() { return Util.thrice(1); }", "}"], "r"),
   java("Torn", ["import p.*;", "import q.*;", "public class Torn {", "  int torn() { return Util.thrice(1); }", "}"], "s"),
   java("Util", ["public class Util {", "}"], "t"),
-  java("Point", ["public record Point(int x) {", "  static final int ZERO = Kind.A.ordinal();", "}"], "p"),
+  ["src/main/java/p/package-info.java", "@Marked(Kind.A)\npackage p;\n"],
 ]);
 
 let root: string;
@@ -79,7 +79,7 @@ test("a member called on an enum's constant and one the language supplies name t
 });
 
 test("a use the index holds no declaration around is a cut at the type, never silence", async () => {
-  assert.deepEqual(undecided(await ask("p/Kind.java", "Kind", 1)), ["Point.java:3 Kind"]);
+  assert.deepEqual(undecided(await ask("p/Kind.java", "Kind", 1)), ["package-info.java:1 Kind"]);
 });
 
 test("a caller of one member is no dependent of another: the type a member enters follows no qualified use (ADR-0017)", async () => {
