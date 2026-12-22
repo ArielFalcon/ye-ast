@@ -115,6 +115,18 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
+test("a type reached only because it contains a dependent is counted, and its dependent, a function that holds one and a type reached otherwise are rows", () => {
+  const symbol = (name: string, kind: string, line: number, basis: "contains" | "call") => ({ file: "src/a.ts", symbol: name, kind, line, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.used", basis } });
+  const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [symbol("A", "class", 1, "contains"), symbol("A.used", "method", 2, "call"), symbol("outer", "function", 9, "contains"), symbol("B", "class", 20, "call")] };
+  for (const mode of ["summary", "details"] as const) {
+    const text: string = renderImpact({ ...fact, value }, mode);
+    assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
+    assert.match(text, /^ {2}\+1 class that only contains a dependent: answer\.json value\.symbols$/m);
+  }
+  const seeded = renderImpact({ ...fact, value: { ...value, seeds: [{ file: "src/a.ts", symbol: "A", line: 1, basis: "requested" }] } }, "summary");
+  assert.match(seeded, /^seeds \(1\):\n {2}a\.ts\n {4}1 A \(requested\)$/m, "a seed that is only counted keeps its row");
+});
+
 test("rows name the seeds they start from and the full guide joins them to the recorded lists", () => {
   const value: ImpactValue = { ...impact, symbols: [{ file: "caller.ts", symbol: "use", kind: "function", line: 12, depth: 1, confidence: 1, fanIn: 0, via: { file: "first.ts", symbol: "first", lines: [15], basis: "reference" } }] };
   for (const detail of ["summary", "details"] as const) assert.match(renderImpact({ ...fact, value }, detail), /origins first, second/);

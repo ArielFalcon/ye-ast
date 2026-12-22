@@ -554,6 +554,7 @@ W6's, so it names the member of `answer.json` that holds the rows). The same tes
 | An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
 | An unknown entrypoint in a file where another row is a known one | That one already leads to the file; the status says how many are undecided. One with no known neighbour stays a row |
+| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |
 | The clone of a repository a composition read | A host path |

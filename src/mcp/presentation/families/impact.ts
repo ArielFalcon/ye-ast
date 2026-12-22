@@ -10,7 +10,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { messageText } from "../../presentation.ts";
 import type { Place, Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
 
 function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo);
@@ -21,7 +21,7 @@ function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const dependency = via.file === symbol.file ? via.symbol : words`${inRepo({ path: via.file })}:${via.symbol}`;
   const places = !via.lines?.length ? "" : words` at ${via.resource === undefined ? "" : words`${inRepo({ path: via.resource })} `}${via.lines.join(", ")}`;
   return {
-    ...row, tier,
+    ...row, tier, ...holderCount(symbol.kind, via.basis),
     qualifiers: [...(row.qualifiers ?? []), { name: "via", value: words`${dependency}${places} (${via.basis})` }],
     children: (via.substitutes ?? []).map((substitute) => ({
       key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
@@ -78,7 +78,7 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, sn
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const symbols = value.symbols.map((symbol) => impactedRow(symbol, repo));
   const changed = value.changedEntrypoints ?? [];
-  const stated = new Set(symbols.map(({ key }) => key));
+  const stated = new Set(symbols.filter(({ counted }) => counted === undefined).map(({ key }) => key));
   const headed = new Set([...value.symbols.map(({ file }) => file), ...(value.modules?.modules ?? []).map(({ file }) => file), ...changed.map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
   const origins = (value.modules?.origins ?? []).filter(({ file, change }) => change !== "modified" || !headed.has(file));
   const changedPaths = (value.changedPaths ?? []).filter(({ path, disposition, deleted, removed }) => disposition !== "walked" || deleted === true || removed !== undefined || !headed.has(path));

@@ -9,7 +9,7 @@ import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unr
 import { SESSION_SCOPE } from "../../presentation-context.ts";
 import { plainText } from "../file-names.ts";
 import type { Place, Presentation, Row, Section, Words } from "../model.ts";
-import { BESIDE_KNOWN, confidenceQualifiers, cutSection, listed, qualifiedEvidence, words } from "../rows.ts";
+import { BESIDE_KNOWN, confidenceQualifiers, cutSection, holderCount, listed, qualifiedEvidence, words } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
@@ -521,7 +521,7 @@ class CompositionPresentation {
         const target = relation?.value.kind === "symbol-dependence" ? this.entities.get(relation.value.to) : undefined;
         const named = via !== undefined && target?.kind === "declaration" && target.anchors.some(id => { const anchor = this.anchors.get(id)!; return anchor.file === via.target.file && anchor.symbol === via.target.symbol; }) ? this.entity(target.id) : undefined;
         const reachedBy = via === undefined ? [] : [{ name: "via", value: words`${named ?? words`${via.target.symbol} in ${this.file(via.target.file)}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }];
-        return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, { name: support }] };
+        return { key, ...holderCount(part.kindName, via?.basis), label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, { name: support }] };
       }
     }
   }

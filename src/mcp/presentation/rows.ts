@@ -3,7 +3,7 @@ import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
 import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
 import type { Handler } from "../../core/domain/entrypoints/http-route.ts";
-import type { ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
+import type { DependenceBasis, ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
 import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.ts";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
@@ -19,6 +19,11 @@ import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
 import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
 import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
+
+const HOLDER_KINDS: ReadonlySet<string> = new Set(["class", "component", "interface", "enum"]);
+
+/** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that only contains a dependent` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 

@@ -140,7 +140,7 @@ export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
   const rows = sections.flatMap((section) => section.rows.flatMap(withParts).map((row) => ({ row, role: section.role })));
   const counted = sections.flatMap((section) => section.rows.flatMap(withParts)).filter((row) => row.counted !== undefined).flatMap(withParts);
   return new Set([
-    ...counted.flatMap((row) => [...tokensOf(plainText(row.label)), ...(row.place === undefined ? [] : [placeToken(row.place)]), ...(row.evidence ?? []).flatMap(evidenceTokens)]),
+    ...counted.flatMap((row) => [...tokensOf(plainText(row.label)), ...(row.qualifiers ?? []).flatMap(({ name, value }) => [...tokensOf(`${name} ${plainText(value ?? "")}`)]), ...(row.place === undefined ? [] : [placeToken(row.place)]), ...(row.evidence ?? []).flatMap(evidenceTokens)]),
     ...rows.filter(({ role }) => role === "context").flatMap(({ row }) => [...(row.evidence ?? []), ...(row.place?.via === undefined ? [] : [row.place])].flatMap(evidenceTokens)),
   ]);
 }

@@ -68,6 +68,7 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^\w+ named as dependency$/, "the decision would be whether a library is a local repository; the ones that are have a candidate"],
   [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
   [/^unknown entrypoint beside a known one of its file$/, "the known one already leads to the file, and the status states how many are undecided"],
+  [/^\w+ that only contains a dependent$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
   [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
 ];
 
@@ -80,7 +81,7 @@ function countedWords({ sections }: Presentation): ReadonlySet<string> {
   const counted = sections.flatMap(({ rows }) => rows).flatMap(withParts).filter((row) => row.counted !== undefined);
   for (const { counted: { as } = { as: "" } } of counted) assert.ok(COUNTED_AS.some(([stated]) => stated.test(as)), `${as} is counted without a reason`);
   const context = sections.filter(({ role }) => role === "context").flatMap(({ rows }) => rows).flatMap(withParts);
-  return new Set([...counted.flatMap(withParts).flatMap((row) => [plainText(row.label), ...(row.qualifiers ?? []).map(({ name, value }) => `${name} ${plainText(value ?? "")}`), evidenceText(row)]), ...context.map(evidenceText)].flatMap(wordsOf));
+  return new Set([...counted.flatMap(withParts).flatMap((row) => [plainText(row.label), `${row.place?.line} ${row.place?.endLine}`, ...(row.qualifiers ?? []).map(({ name, value }) => `${name} ${plainText(value ?? "")}`), evidenceText(row)]), ...context.map(evidenceText)].flatMap(wordsOf));
 }
 
 function leaves(value: unknown, path = ""): [string, string | number | boolean][] {
