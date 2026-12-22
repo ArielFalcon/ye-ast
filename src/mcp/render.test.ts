@@ -378,6 +378,15 @@ test("a difference retains equal base and head coordinates from distinct snapsho
   assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
 });
 
+test("a compatible difference is counted and one that breaks is a row, in both modes", () => {
+  for (const mode of ["summary", "details"] as const) {
+    const differences = renderContractConsequences(consequences([]), mode).split(/^differences:$/m)[1]!.split(/^\S/m)[0]!;
+    assert.match(differences, /12 breaking response-property-became-nullable/);
+    assert.doesNotMatch(differences, /\d compatible [\w]+-/);
+    assert.match(differences, /^ {2}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
+  }
+});
+
 test("derivation frontier places retain the revision side", () => {
   const fact = consequences([]);
   if (fact.status === "unknown" || fact.value.change === undefined || fact.value.change.derivation.status === "unknown") throw new Error("fixture has no derivation");

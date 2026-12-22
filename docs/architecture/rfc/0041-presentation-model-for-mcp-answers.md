@@ -558,6 +558,8 @@ W6's, so it names the member of `answer.json` that holds the rows). The same tes
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
 | An unknown entrypoint in a file where another row is a known one | That one already leads to the file; the status says how many are undecided. One with no known neighbour stays a row |
 | A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
+| A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
+| An inherited gap, in `summary` only | The status counts the calls it leaves undecided. A call site without a link of its own stays a row in both modes |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |
 | The clone of a repository a composition read | A host path |

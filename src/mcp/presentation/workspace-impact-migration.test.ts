@@ -10,18 +10,19 @@ test("workspace impact maps links, owners, gateways and incomplete repository fa
   const model = presentWorkspace(workspaceImpactFixture);
   for (const mode of ["summary", "details"] as const) {
     const text = write(model, mode).text;
-    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing", "caller"]) assert.ok(text.includes(required), `${mode}: ${required}`);
+    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing"]) assert.ok(text.includes(required), `${mode}: ${required}`);
+    assert.match(text, mode === "details" ? /caller\.ts:33 caller/ : /^web inherited gaps: \+1 unresolved\/destination-undecidable: answer\.json value\.sections\.web\.value\.inherited$/m);
   }
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });
 
 test("workspace impact preserves frozen legacy identities in both modes", async () => {
   const { LEGACY } = await import("./families/workspace-impact.legacy.testing.ts");
-  const { assertNoFactLost } = await import("./migration.testing.ts");
+  const { assertNoFactLost, countedTokens } = await import("./migration.testing.ts");
   const clean = (text: string) => text.replace(/\b(?:web|api):(?=(?:src\/|openapi))/g, "").replace(/(^\s*\d+):\d+(?=\s)/gm, "$1").replace(/(\.[A-Za-z]+:\d+):\d+/g, "$1");
   const presentation = presentWorkspace(workspaceImpactFixture);
   const texts = { summary: clean(write(presentation, "summary").text), details: clean(write(presentation, "details").text) };
-  for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, LEGACY[mode], texts, { movedToDetails: new Set(LEGACY.summary.filter(token => token.startsWith("cut ") || token.startsWith("anchor "))) });
+  for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, LEGACY[mode], texts, { movedToDetails: new Set(LEGACY.summary.filter(token => token.startsWith("cut ") || token.startsWith("anchor "))), counted: countedTokens(presentation) });
 });
 
 test("workspace impact rows resolve to their owner's full projection", async () => {

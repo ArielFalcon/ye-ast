@@ -83,7 +83,10 @@ test("unresolved and inherited gaps retain cause, libraries, requests, causal ev
   assert.match(details, /status: complete \(3 undecided\)/);
   for (const token of ["source-not-read", "destination-undecidable", "Client", "GET /users", "1 place", "https://api.example"]) assert.ok(details.includes(token), token);
   assert.equal(details.split("cause.ts").length - 1, 1);
-  assert.match(renderWorkspace(fact(value), "summary"), /GET \/users/);
+  const summary = renderWorkspace(fact(value), "summary");
+  assert.match(summary, /status: complete \(3 undecided\)/);
+  assert.match(summary, /^inherited gaps in web: \+1 unresolved\/source-not-read: answer\.json value\.sections\.web\.value\.inherited$/m);
+  assert.match(summary, /9 send \(http\) POST \/unknown/, "a call site without a link stays a row");
 });
 
 test("cuts retain dependency ambiguity and candidates in both modes", () => {

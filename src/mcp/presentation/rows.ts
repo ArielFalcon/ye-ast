@@ -349,8 +349,10 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
   };
 }
 
+/** A gap whose cause lies in a declaration its callers inherit it from; a summary counts it, as the status counts the calls. */
 export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
   return {
+    counted: { as: `${gap.reason}/${gap.diagnostic.cause}`, in: "summary" },
     key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]),
     place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
     qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],

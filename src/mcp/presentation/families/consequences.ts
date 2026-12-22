@@ -88,7 +88,7 @@ function differenceRow(difference: ClassifiedDifference, snapshots: { base: stri
   const basePlace = places.base === undefined ? undefined : { ...qualifiedEvidence(places.base), origin: sameSnapshot ? "head" : "base" };
   const headPlace = places.head === undefined ? undefined : { ...qualifiedEvidence(places.head), origin: "head" };
   const place = headPlace ?? basePlace;
-  return { key: keyOf([difference, snapshots]), label: `${level} ${rule} ${operation}${property ? ` ${property}` : ""}${about}`, ...(place === undefined ? {} : { place }), evidence: [basePlace, headPlace].filter((item): item is NonNullable<typeof item> => item !== undefined) };
+  return { key: keyOf([difference, snapshots]), ...(level === "compatible" ? { counted: { as: "compatible difference" } } : {}), label: `${level} ${rule} ${operation}${property ? ` ${property}` : ""}${about}`, ...(place === undefined ? {} : { place }), evidence: [basePlace, headPlace].filter((item): item is NonNullable<typeof item> => item !== undefined) };
 }
 
 function frontierRow(frontier: ChangeFrontier, snapshots: { base: string; head: string }): Row {
