@@ -9,7 +9,7 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { annotationAt, COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { keptByFile, type KeptReads } from "./java-kept-reads.ts";
-import { invocationsOf, methodsByPlace, provesBinding, provesFromIndex, receiverBindingsOf, callKey } from "./java-receiver-methods.ts";
+import { invocationsOf, methodsByPlace, provesBinding, provesFromIndex, receiverBindingAt, receiverBindingsOf, callKey } from "./java-receiver-methods.ts";
 import { createJavaProject, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const UNKNOWN: ReceiverFit = { kind: "unknown" };
@@ -55,10 +55,8 @@ export function createJavaReceiverFits(parser: () => Promise<JavaParser>, source
       return one.arguments !== undefined && other.arguments !== undefined && one.arguments.length === other.arguments.length && one.arguments.some((argument, index) => differ(argument, firstFile, other.arguments![index]!, secondFile));
     };
     const heldType = (invocation: Node, file: JavaFile): { written: Node; type: TypeDecl } | undefined => {
-      const object = invocation.childForFieldName("object");
-      const receiver = object?.type === "identifier" ? object.text : object?.type === "field_access" ? object.childForFieldName("field")?.text : undefined;
-      const binding = readOf(file).bindings.get(callKey(invocation.startPosition.row + 1, invocation.startPosition.column + 1, invocation.childForFieldName("name")?.text ?? ""));
-      if (binding === undefined || binding.receiver !== receiver || binding.holds.kind !== "annotated") return undefined;
+      const binding = receiverBindingAt(readOf(file).bindings, invocation);
+      if (binding?.holds.kind !== "annotated") return undefined;
       const name = annotationAt(file.root, binding.holds.line, binding.holds.column, binding.holds.type);
       if (name === undefined || name.parent?.type !== "generic_type" || name.parent.namedChildren[0]?.id !== name.id) return undefined;
       const found = resolve(name, file, project, enclosingType(name, file, project), name);

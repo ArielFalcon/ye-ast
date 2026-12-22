@@ -1,12 +1,14 @@
 import type { Node } from "web-tree-sitter";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
+import { normalizedSpelling } from "../../domain/shared/call-place.ts";
+import { compareText } from "../../domain/shared/code-node.ts";
 import type { ReceiverBinding } from "../../ports/declared-member-names.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { LibraryReading, LibraryType } from "../../ports/library-signatures.port.ts";
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
-import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
+import { enclosingBody, fieldsOf, localBinding, thisField } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
@@ -98,7 +100,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
         if (signal?.aborted) break;
         const source = readFile(site.file);
         if (source === undefined) continue;
-        results[index] = receiverMethodAt(source.invocations.get(callKey(site.line, site.column, site.member)), source.file, resolver, causes) ?? UNKNOWN;
+        results[index] = receiverMethodAt(invocationsAt(source.invocations, placeOfSite(site)), source.file, resolver, causes) ?? UNKNOWN;
       }
       return results;
     };
@@ -121,9 +123,9 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
       if (signal?.aborted) throw new DeadlineCut(results);
       const content = index.answer(questions.file(path));
       if (content === "") continue;
-      const places = sortedPlaces(entries.map(([, site]) => site));
+      const places = sortedPlaces(entries.map(([, site]) => placeOfSite(site)));
       const subject = { path, content, sites: places, generatesInterfaces: build.generatesInterfaces === true, generated, unreadJvmPaths, signatures: signatureKey };
-      const placeIndex = new Map(places.map(([line, column, member], at) => [callKey(line, column, member), at]));
+      const placeIndex = new Map(places.map((place, at) => [place.join(":"), at]));
       const readings = await kept.ofReads(SITES_SLOT, subject, index, async (record) => {
         const { project, files } = await projectOf();
         const asked = (question: string): string => {
@@ -143,13 +145,13 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file);
           const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), libraries);
-          return places.map(([line, column, member]) => {
+          return places.map((place) => {
             if (signal?.aborted) throw new DeadlineCut(results);
-            return receiverMethodAt(source.invocations.get(callKey(line, column, member)), file, resolver, causes) ?? UNKNOWN;
+            return receiverMethodAt(invocationsAt(source.invocations, place), file, resolver, causes) ?? UNKNOWN;
           });
         });
       }, "request");
-      for (const [index, site] of entries) results[index] = readings[placeIndex.get(callKey(site.line, site.column, site.member))!]!;
+      for (const [index, site] of entries) results[index] = readings[placeIndex.get(placeOfSite(site).join(":"))!]!;
     }
     return results;
   };
@@ -181,18 +183,37 @@ function readFileOf(file: JavaFile): ReadFile {
   return { file, invocations: invocationsOf(file.root) };
 }
 
-/** The distinct places of the sites of one file, by line, column and member. */
-function sortedPlaces(sites: readonly ReceiverCallSite[]): [line: number, column: number, member: string][] {
-  const places = new Map(sites.map((site) => [callKey(site.line, site.column, site.member), [site.line, site.column, site.member] as [number, number, string]]));
-  return [...places.values()].sort(([lineA, columnA, memberA], [lineB, columnB, memberB]) => lineA - lineB || columnA - columnB || (memberA < memberB ? -1 : memberA > memberB ? 1 : 0));
+/** A call of a file by the place it starts, its member and its normalized callee, empty where the site states none. */
+type SitePlace = readonly [line: number, column: number, member: string, callee: string];
+
+function placeOfSite({ line, column, member, callee }: ReceiverCallSite): SitePlace {
+  return [line, column, member, callee === undefined ? "" : normalizedSpelling(callee)];
+}
+
+/** The distinct places of the sites of one file, in order. */
+function sortedPlaces(places: readonly SitePlace[]): SitePlace[] {
+  const distinct = new Map(places.map((place) => [place.join(":"), place]));
+  return [...distinct.values()].sort(([lineA, columnA, memberA, calleeA], [lineB, columnB, memberB, calleeB]) => lineA - lineB || columnA - columnB || compareText(memberA, memberB) || compareText(calleeA, calleeB));
+}
+
+/** The calls of the member that start at a place: the one the place spells where several do, and all of them where it spells none of them. */
+function invocationsAt(invocations: ReadonlyMap<string, readonly Node[]>, [line, column, member, callee]: SitePlace): readonly Node[] {
+  const starting = invocations.get(callKey(line, column, member)) ?? [];
+  const spelled = starting.length < 2 || callee === "" ? [] : starting.filter((invocation) => normalizedSpelling(calleeText(invocation)) === callee);
+  return spelled.length === 1 ? spelled : starting;
+}
+
+function calleeText(invocation: Node): string {
+  const passed = invocation.childForFieldName("arguments");
+  return passed === null ? invocation.text : invocation.text.slice(0, passed.startIndex - invocation.startIndex);
 }
 
 type Resolver = ReturnType<typeof createResolver>;
 
 /** What the invocations that start at a place read: their one reading, or unproven where they differ; none where no invocation starts there. */
-function receiverMethodAt(invocations: readonly Node[] | undefined, file: JavaFile, resolver: Resolver, causes: readonly UnprovenCause[]): ReceiverMethod | undefined {
+function receiverMethodAt(invocations: readonly Node[], file: JavaFile, resolver: Resolver, causes: readonly UnprovenCause[]): ReceiverMethod | undefined {
   const proves = causes.length === 0;
-  const readings = (invocations ?? []).map((invocation) => receiverMethodOf(invocation, file, resolver, proves));
+  const readings = invocations.map((invocation) => receiverMethodOf(invocation, file, resolver, proves));
   const [first] = readings;
   if (first === undefined) return undefined;
   const reading = readings.every((each) => sameReading(each, first)) ? first : UNPROVEN;
@@ -379,7 +400,7 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
       return file === undefined || !provesFromIndex(project, asked, (at) => files.get(at)) ? places.map(() => UNKNOWN_COUNT as A) : places.map((site) => answer(site, file, project));
     });
   const argumentAt = (site: ReceiverCallSite, invocations: ReadonlyMap<string, readonly Node[]>): ArgumentCount => {
-    const found = invocations.get(callKey(site.line, site.column, site.member)) ?? [];
+    const found = invocationsAt(invocations, placeOfSite(site));
     return found.length === 1 && (found[0]!.type === "method_invocation" || found[0]!.type === "object_creation_expression") ? { kind: "count", count: argumentCount(found[0]!) } : UNKNOWN_COUNT;
   };
   return {
@@ -396,7 +417,7 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
           return argumentAt(site, invocations);
         });
       const invocations = new WeakMap<JavaFile, ReadonlyMap<string, readonly Node[]>>();
-      return keptRead(ARGUMENT_COUNTS_SLOT, sites, ({ line, column, member }) => callKey(line, column, member), (site, file): ArgumentCount => {
+      return keptRead(ARGUMENT_COUNTS_SLOT, sites, (site) => placeOfSite(site).join(":"), (site, file): ArgumentCount => {
         if (!invocations.has(file)) invocations.set(file, invocationsOf(file.root));
         return argumentAt(site, invocations.get(file)!);
       });
@@ -1436,6 +1457,13 @@ export function receiverBindingsOf(file: JavaFile, source: SourceFile | undefine
   const derive = (): ReceiverBinding[] => javaReceiverBindings(file.root, options);
   const bindings = facts === undefined || source === undefined ? derive() : facts.ofFile(slot, source, derive);
   return new Map(bindings.map((binding) => [callKey(binding.line, binding.column, binding.member), binding]));
+}
+
+/** The binding of the variable or field `invocation` is called on; none for a call on what another returns, which starts where the first call of its chain does. */
+export function receiverBindingAt(bindings: ReadonlyMap<string, ReceiverBinding>, invocation: Node): ReceiverBinding | undefined {
+  const object = invocation.childForFieldName("object");
+  if (object === null || (object.type !== "identifier" && thisField(object) === undefined)) return undefined;
+  return bindings.get(callKey(invocation.startPosition.row + 1, invocation.startPosition.column + 1, invocation.childForFieldName("name")?.text ?? ""));
 }
 
 export function callKey(line: number, column: number, member: string): string {

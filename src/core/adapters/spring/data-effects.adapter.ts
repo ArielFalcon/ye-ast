@@ -12,7 +12,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import { unitsOf, type Units } from "../../domain/shared/work-units.ts";
 import { argumentsOf, typeNameOf } from "./java-members.ts";
 import { invocationsOf, type Invocation } from "./java-invocations.ts";
-import { callKey, createResolver, hasVarargs, receiverBindingsOf } from "./java-receiver-methods.ts";
+import { createResolver, hasVarargs, receiverBindingAt, receiverBindingsOf } from "./java-receiver-methods.ts";
 import { createJavaProject, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 import { selectOverload } from "./java-overloads.ts";
 import { mapperDeclarations, mapperEffect, mapperStatements, type MapperDeclarations, type MapperStatements } from "./mybatis-mappers.ts";
@@ -61,7 +61,7 @@ function effectAt(call: Invocation, project: JavaProject, bindings: ReadonlyMap<
   if (object === null) return undefined;
   const candidate = REPOSITORY_OPERATIONS.has(operation) || [...DATA_CLIENTS.values()].some((row) => row.has(operation));
   const receiverAt = (invocation: Node) => {
-    const binding = bindings.get(callKey(invocation.startPosition.row + 1, invocation.startPosition.column + 1, invocation.childForFieldName("name")?.text ?? ""));
+    const binding = receiverBindingAt(bindings, invocation);
     if (binding?.holds.kind !== "annotated") return undefined;
     let node = annotationAt(call.type.file.root, binding.holds.line, binding.holds.column, binding.holds.type);
     if (node === undefined) return undefined;

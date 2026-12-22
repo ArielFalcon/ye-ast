@@ -72,14 +72,15 @@ test("a call-rewriting annotation anywhere leaves every count unknown and derive
   assert.deepEqual(await readKept(facts, SOURCES, counts(), paths), await cold(SOURCES, counts(), paths));
 });
 
-test("a place several calls of the member start at counts nothing", async () => {
+test("a place several calls of the member start at counts nothing, but for the call its site spells", async () => {
   const facts = rememberingFacts();
-  const twice = java("Twice", ["package app;", "", "class Twice {", "  Object run(Tool tool) { return tool.use(1, 2).use(1, 2); }", "}"]);
+  const twice = java("Twice", ["package app;", "", "class Twice {", "  Object run(Tool tool) { return tool.use(1, 2).use(1); }", "}"]);
   const sources = [...SOURCES, twice];
-  const sites = [call(twice, "tool.use(1, 2).use", "use")];
+  const place = call(twice, "tool.use(1, 2).use", "use");
+  const sites = [place, { ...place, callee: "tool.use" }, { ...place, callee: "tool.use().use" }];
   const answers = await readKept(facts, sources, counts(sites));
   assert.deepEqual(answers, await cold(sources, counts(sites)));
-  assert.deepEqual(answers, [{ kind: "unknown" }]);
+  assert.deepEqual(answers, [{ kind: "unknown" }, { kind: "count", count: 2 }, { kind: "count", count: 1 }]);
 });
 
 test("the accepted counts kept per file answer the bytes of a read without facts: a constructor, a variable-arity method, a fixed one, and a place no method names", async () => {

@@ -183,6 +183,10 @@ export function selectOverload(candidates: readonly MethodDecl[], invocation: No
   | { kind: "outside"; type: string; exact?: true; noFunctionValue?: true; module?: string };
 ```
 
+`ReceiverCallSite` gains `callee?: string`, the callee as the call spells it: the calls of one member that start at one
+place, each on what the one before returns (`a.get().get()`), share file, line, column and member. The families pass a
+reference's own spelling (`memberSiteOf`, `call-binding.ts`); a site of an index edge has none.
+
 `OutsideSupertypes` (line 289) gains `closure`:
 
 ```ts
@@ -387,6 +391,7 @@ argument or a disagreement is `inference-needed` (`signatures-absent` when the o
 | R7 | a method reference `Q::m` (`referenceOf`, `:1045`) | the qualifier `Q` is typed by `typing.typeOf`; a repository type whose closed hierarchy declares no method `m` and for which `generatedOf` answers a member at arity 0 or at arity 1 answers `generated`; a library qualifier answers `outside` (rules X3, X4) |
 | R8 | `toString()`, `hashCode()` or `equals(e)` on a value of a repository class, enum or record of a closed hierarchy, on `this`, bare or on `super` | the declaration of that signature nearest up the class chain; none when the hierarchy states another method of the name and arity, when only an interface declares it, or when a class nearer to the receiver, or below it, carries a Lombok annotation that generates it (`mayGenerateObjectMethod`). A bare call in a class body the project does not place never searches the types around it: every class has the three |
 | R9 | a bare call in the body of an enum constant | the enum's member, and `unproven` when that body declares the name |
+| R10 | several calls of one member that start at one place | the call whose callee, by `normalizedSpelling`, is the one the site spells; where the site spells none of them, what every call there reads, and `unproven` when they differ. The argument counts read the same way and count nothing where the site spells none. A receiver binding of the file (`receiverBindingAt`) is the binding of the call on the named variable or field alone, never of a call on what that call returns |
 
 `sources.selected` is `methodNamed` (`:975`) of the same resolver, so the type of `a.f().g()`'s receiver is the return
 type of the member `f` the selection names, as today.
@@ -527,6 +532,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 | R5 | The run-time class is exactly `C`, so the member `C` has is what runs | The selection naming an abstract declaration: `exact` is set only when the selected member has a body |
 | R6 | An enum without bodied constants has no class below it (JLS 8.9: an enum is final unless a constant has a body) | A constant with a body: excluded by the rule; a `lombok.config`: the existing `generated` guard |
 | R8 | A class that declares or inherits the signature from its class chain has that one member for it, over `Object`'s and every abstract one an interface states (JLS 8.4.8, 8.4.8.1). What runs is dispatch's | An overload `equals(Own)`, which `Object`'s `equals(Object)` stands beside: the rule needs every method of the name and arity to have `Object`'s signature. An implementer of an interface that states `toString()`, which inherits `Object`'s: only a class chain answers. An override Lombok generates, which no declaration names: the annotations of the classes nearer and below withhold the answer |
+| R10 | Two callees that start at one place are one inside the other, so their spellings differ by at least one argument list, which `normalizedSpelling` keeps as `()` | A reader that spells a callee otherwise than the source: the spelling equals none, and the site answers as one that spells nothing |
 | X1, X1b | A call on `super` and a chained constructor run the direct superclass's (JLS 8.8.7.1, 15.12.4.4), and the clause names that class from the scope around the class (JLS 6.3) | A name a repository type, a type variable or a local class binds, or that two packages may offer: the clause reading settles none of them outside |
 | X2, X3 | A static member and a constructor are not virtual | A name that is a variable: T3 requires that no variable or field can be it |
 | X3, class body | The construction of an anonymous class runs its superclass's constructor, then its own field initializers and initializer blocks (JLS 12.5, 15.9.5), whose calls the enclosing body owns as its own (RFC-0013, "Initializer ownership") | A body that declares a method or a type: a library may run it later and no step of the trace states its calls, so an external construction would leave the answer complete without them. Such a construction keeps its cut |

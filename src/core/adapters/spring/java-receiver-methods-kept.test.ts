@@ -108,6 +108,17 @@ test("the receiver methods kept per file of sites answer the bytes of a read wit
   assert.deepEqual(turn(facts), { hits: SITE_FILES, misses: SITE_FILES });
 });
 
+test("the kept readings of one place are told apart by the callee each site spells", async () => {
+  const box = java("Box", ["package app;", "", "class Box {", "  Leaf get() { return null; }", "}"]);
+  const leaf = java("Leaf", ["package app;", "", "class Leaf {", "", "  void get() {}", "}"]);
+  const twice = java("Twice", ["package app;", "", "class Twice {", "  void run(Box box) { box.get().get(); }", "}"]);
+  const place = PLACE(twice, "get");
+  const sites = [{ ...place, callee: "box.get().get" }, place, { ...place, callee: "box.get" }];
+  const answers = await readKept(rememberingFacts(), [box, leaf, twice], sites);
+  assert.deepEqual(answers, await cold([box, leaf, twice], sites));
+  assert.deepEqual(answers.map((answer) => (answer.kind === "method" ? answer.start : answer.kind)), [5, "unproven", 4]);
+});
+
 test("an edit of a file with sites derives that file, and no other", async () => {
   const facts = rememberingFacts();
   await readKept(facts, SOURCES);

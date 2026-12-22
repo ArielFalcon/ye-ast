@@ -74,7 +74,7 @@ interface World {
   bindings?: Readonly<Record<string, RootBinding>>;
   /** What `rootOrigins` answers per name the site reaches; unknown otherwise. */
   roots?: Readonly<Record<string, ImportOrigin>>;
-  /** What `receiverMethods` answers per member; unknown otherwise. */
+  /** What `receiverMethods` answers per callee a site spells, else per member; unknown otherwise. */
   receivers?: Readonly<Record<string, ReceiverMethod>>;
   /** The declarations a file's imports bind, by local name. */
   imports?: Readonly<Record<string, string>>;
@@ -93,7 +93,7 @@ async function bound(world: World, body: string, calls: readonly Pick<GraphUnres
     origins: async (sites) => sites.map((site) => (site.fullName !== undefined && world.origins?.[site.fullName] !== undefined ? { status: "complete", value: world.origins[site.fullName]!, evidence: [], occurrence: true } : unknown)),
     rootOrigins: async (sites) => sites.map((site) => (world.roots?.[site.name] === undefined ? unknown : { status: "complete", value: world.roots[site.name]!, evidence: [] })),
     rootBindings: async (sites) => sites.map((site) => world.bindings?.[site.spelled] ?? { kind: "unknown" }),
-    receiverMethods: async (sites) => sites.map((site) => world.receivers?.[site.member] ?? { kind: "unknown" }),
+    receiverMethods: async (sites) => sites.map((site) => world.receivers?.[site.callee ?? site.member] ?? world.receivers?.[site.member] ?? { kind: "unknown" }),
   } as Pick<ImportOrigins, "origins" | "rootOrigins" | "rootBindings" | "receiverMethods"> as ImportOrigins;
   const imported = new Map(Object.entries(world.imports ?? {}).map(([local, id]) => [local, store.symbolsByIds([id as GraphNodeId])[0]!]));
   const importedDeclarations = async () => imported;
@@ -158,6 +158,15 @@ test("a member call on a callback parameter is attributed to none of its homonym
   const calls = [{ name: "item.save", line: 6, kind: "calls" }, { name: "Math.max", line: 7, kind: "calls" }];
 
   assert.deepEqual((await bound(world, "run", calls)).map(summary), [["unbound", "member", ["Repo.save"], []], ["outside"]]);
+});
+
+test("each call of one member that starts at one place is read by the callee it spells, and a call that spells none by its member", async () => {
+  const java = (name: string) => `src/main/java/p/${name}.java`;
+  const nodes = [fakeNode("run", "method", java("Use"), 5, 9), fakeNode("Box.get", "method", java("Box"), 2, 2, "get"), fakeNode("Leaf.get", "method", java("Leaf"), 3, 3, "get")];
+  const receivers: World["receivers"] = { "box.get": { kind: "method", file: java("Box"), start: 2, nameLine: 2 }, "box.get().get": { kind: "method", file: java("Leaf"), start: 3, nameLine: 3 }, get: { kind: "unproven" } };
+  const calls = ["box.get", "box.get().get", "get"].map((name) => ({ name, line: 6, kind: "calls" }));
+
+  assert.deepEqual((await bound({ nodes, receivers }, "run", calls)).map(({ kind, ...binding }) => ("target" in binding ? binding.target?.id : kind)), ["Box.get", "Leaf.get", "unbound"]);
 });
 
 test("super(...) binds the constructor the receiver reading names; several of its arity are attributed to the superclass's constructors, and a superclass declaring none is its implicit one", async () => {

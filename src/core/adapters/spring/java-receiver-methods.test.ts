@@ -1160,6 +1160,16 @@ test("a field argument selects the most specific reachable overload", async () =
   assert.deepEqual(await methodAt([sink, call], "put"), method(sink, 4));
 });
 
+test("each call of one member that starts at one place names its own method by the callee its site spells, and none where the site spells none of them", async () => {
+  const box = java("Box.java", ["package app;", "", "class Box {", "  Leaf get(String key) { return null; }", "}"]);
+  const leaf = java("Leaf.java", ["package app;", "", "class Leaf {", "", "  void get() {}", "}"]);
+  const call = use('box.get("(").get()', [], "Box box");
+  const at = { file: call.path, line: 4, column: call.content.split("\n")[3]!.indexOf("box.get") + 1, member: "get" };
+  const callees = ["box.get", "box.get().get", 'box.get("(")\n  .get', "box.get().get().get", undefined];
+  const answers = await createJavaNameBindings(createJavaParser, [box, leaf, call]).receiverMethods(callees.map((callee) => (callee === undefined ? at : { ...at, callee })));
+  assert.deepEqual(answers, [method(box, 4), method(leaf, 5), method(leaf, 5), { kind: "unproven" }, { kind: "unproven" }]);
+});
+
 test("the member each link of a call chain settles is read once, whatever the length of the chain", async () => {
   const parser = await createJavaParser();
   const read = (links: number): number => withJavaSources(parser, (parse) => {
