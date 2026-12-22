@@ -60,6 +60,12 @@ test("a primitive is a value of the library's own; the object type of its name, 
   assert.equal(await holds(3, "s.", "trim", [source("src/polyfill.ts", "String.prototype.at = function at() { return \"\"; };", "export {};")]), "library");
 });
 
+test("a variable its initializer alone types holds a primitive only while nothing else is stored into it", async () => {
+  const input = [...sources.slice(0, 2), source("src/use.ts", "function run(next: any) {", " let kept = 'a';", " let moved = 'a';", " moved = next;", " kept.trim();", " moved.trim();", "}")];
+  const answers = [await read(input, 5, "kept.", "trim"), await read(input, 6, "moved.", "trim")];
+  assert.deepEqual(answers.map((answer) => (answer?.kind === "outside" ? answer.holds : answer?.kind)), ["library", undefined]);
+});
+
 test("a framework value is the library's own only where nothing stores another into its declaration", async () => {
   const cells = { runOf: () => undefined, projections: new Set<string>(), typeOf: ({ module }: { module: string }) => module === "view-kit" ? { name: "Cell", members: new Set(["set"]), callable: true } : undefined };
   const lines = ['import { cell } from "view-kit";', "const top = cell(0);", "let loose = cell(0);", "class Panel {", " readonly fixed = cell(0);", " private own = cell(0);", " open = cell(0);", " readonly late = cell(0);", " private moved = cell(0);", " constructor(other: any) { this.late = other; }", " run(next: any) {", "  this.moved = next;", "  top.set(1);", "  loose.set(1);", "  this.fixed.set(1);", "  this.own.set(1);", "  this.open.set(1);", "  this.late.set(1);", "  this.moved.set(1);", " }", "}"];

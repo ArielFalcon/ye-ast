@@ -83,6 +83,7 @@ export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping {
           const cell = factory === undefined ? undefined : deps.cells?.typeOf?.(factory);
           if (cell !== undefined) return { kind: "cell", module: factory!.module, name: cell.name, members: cell.members, kept: keepsInitializer(node) };
         }
+        if (type.kind === "global" && type.primitive === true && !keepsInitializer(node)) return { kind: "global", name: type.name, proof: "declared" };
         return declared(type);
       }
     }
