@@ -2,7 +2,7 @@ import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import { mayGenerateConstructors } from "./java-generated-members.ts";
 import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
-import { JAVA_BOXES } from "./java-expression-types.types.ts";
+import { JAVA_BOXES, JAVA_PRIMITIVES } from "./java-expression-types.types.ts";
 import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, RepositoryJavaType, Subtyping } from "./java-expression-types.types.ts";
 
 /** The type a call searches for its member, with the type arguments the receiver states for it; `bound` when a type variable types the receiver. */
@@ -42,6 +42,12 @@ export function typeStatedFor(written: Node, owner: TypeDecl, receiver: Overload
 /** Whether a type argument is a type variable of the call's scope, which its bound stands for: the parameter takes the variable, not the bound. */
 function standsForBound(type: JavaType): boolean {
   return type.kind === "array" ? standsForBound(type.element) : (type.kind === "repository" || type.kind === "library") && type.bound === true;
+}
+
+/** The primitive type a type is, or unboxes to (JLS 5.1.8). */
+export function unboxedOf(type: JavaType): JavaPrimitive | undefined {
+  if (type.kind === "primitive") return type.name;
+  return type.kind === "library" ? JAVA_PRIMITIVES.find((name) => JAVA_BOXES[name] === type.fqn) : undefined;
 }
 
 /** Whether the static type may be one below the type read, which then proves neither identity nor that a type below it does not apply. */
@@ -110,7 +116,7 @@ function conversion(a: JavaExpressionType, p: Parameter, phase: OverloadPhase, f
   if (b.kind === "primitive") {
     if (phase === 1 || a.kind !== "library") return "no";
     if (isAtMost(a)) return "undecided";
-    const primitive = (Object.keys(JAVA_BOXES) as JavaPrimitive[]).find((key) => JAVA_BOXES[key] === a.fqn);
+    const primitive = unboxedOf(a);
     return primitive === undefined ? "no" : conversion({ kind: "primitive", name: primitive }, p, 1, file, typing);
   }
   const s = typing.isSubtype(a, b, file);

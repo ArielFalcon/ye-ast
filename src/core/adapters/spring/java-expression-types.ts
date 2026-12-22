@@ -6,7 +6,8 @@ import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
-import { isAtMost, selectOverload, typeStatedFor } from "./java-overloads.ts";
+import { integerLiteralValue } from "./java-literals.ts";
+import { isAtMost, selectOverload, typeStatedFor, unboxedOf } from "./java-overloads.ts";
 import { JAVA_BOXES, JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
 import { functionalMember } from "./java-library-members.ts";
@@ -85,6 +86,10 @@ const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
 /** Types nothing extends: a record and an enum (JLS 8.9, 8.10), the wrapper classes and `String`. */
 const FINAL_KINDS: ReadonlySet<string> = new Set([...RECORD_KINDS, "enum_declaration"]);
 const FINAL_LIBRARY_TYPES: ReadonlySet<string> = new Set([...Object.values(JAVA_BOXES), "java.lang.String"]);
+/** The values an int constant is narrowed to in a conditional (JLS 15.25.2). */
+const NARROW_RANGES: Partial<Record<JavaPrimitive, readonly [number, number]>> = { byte: [-128, 127], short: [-32768, 32767], char: [0, 65535] };
+/** Forms that are no constant expression, whatever they hold (JLS 15.29). */
+const NEVER_CONSTANT: ReadonlySet<string> = new Set(["method_invocation", "array_access", "assignment_expression", "update_expression"]);
 const EMPTY_TRAIL: ReadonlySet<number> = new Set();
 
 const unknown = (cause: JavaTypeCause): JavaType => ({ kind: "unknown", cause });
@@ -520,14 +525,18 @@ function componentOf(type: TypeDecl, name: string): Node | undefined {
   return components.find((component) => component?.childForFieldName("name")?.text === name)?.childForFieldName("type") ?? undefined;
 }
 
+/** The declarators of the fields of the name in a type's body. */
+function declaratorsOf(type: TypeDecl, name: string): Node[] {
+  const body = type.node.childForFieldName("body");
+  return body === null ? [] : fieldsOf(body).filter((field) => field.childForFieldName("name")?.text === name);
+}
+
 /** The written type of the field or record component a type declares under the name; `untyped` for a declaration that states none. */
 function declaredField(type: TypeDecl, name: string): Node | "untyped" | undefined {
-  const body = type.node.childForFieldName("body");
   const component = componentOf(type, name);
   if (component !== undefined) return component;
   if ((type.node.childForFieldName("parameters")?.namedChildren ?? []).some((candidate) => candidate?.childForFieldName("name")?.text === name)) return "untyped";
-  for (const field of body === null ? [] : fieldsOf(body)) {
-    if (field.childForFieldName("name")?.text !== name) continue;
+  for (const field of declaratorsOf(type, name)) {
     const written = field.parent?.childForFieldName("type");
     return written === null || written === undefined || field.childForFieldName("dimensions") !== null ? "untyped" : written;
   }
@@ -786,11 +795,13 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       const a = valueType(typeOfOf(sources, left, file, trail));
       const b = valueType(typeOfOf(sources, right, file, trail));
       if (identical(a, b)) return withoutExact(isAtMost(a) ? b : a);
+      const [first, second] = [unboxedOf(a), unboxedOf(b)];
+      if (first !== undefined && second !== undefined) return conditionalOfPrimitives(sources, [{ node: left, type: a, primitive: first }, { node: right, type: b, primitive: second }], file);
       if (a.kind === "null" && isReference(b)) return withoutExact(b);
       if (b.kind === "null" && isReference(a)) return withoutExact(a);
       if (createExpressionTyping(sources).isSubtype(a, b, file) === "yes") return withoutExact(b);
       if (createExpressionTyping(sources).isSubtype(b, a, file) === "yes") return withoutExact(a);
-      return promoted(a, b) ?? unknown("union-type");
+      return unknown("union-type");
     }
     case "array_access": {
       const array = expression.childForFieldName("array");
@@ -838,6 +849,75 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       if (FLOATING_LITERALS.has(expression.type)) return { kind: "primitive", name: /[fF]$/.test(expression.text) ? "float" : "double" };
       return unknown("form-not-read");
   }
+}
+
+/** An arm of a conditional whose type is a primitive or its wrapper. */
+interface PrimitiveArm {
+  node: Node;
+  type: JavaType;
+  primitive: JavaPrimitive;
+}
+
+/**
+ * The type of a conditional whose arms are two different types, each a primitive or a wrapper (JLS 15.25.1, 15.25.2).
+ * Unknown where the rule rests on what is not read: whether an int is a constant, and, for a wrapper a call returns or a
+ * conditional has, whether a type variable of the method called makes the conditional a reference one.
+ */
+function conditionalOfPrimitives(sources: ExpressionTypingSources, arms: readonly [PrimitiveArm, PrimitiveArm], file: JavaFile): JavaType {
+  if (arms.some(({ node, type }) => type.kind !== "primitive" && ["method_invocation", "ternary_expression"].includes(unwrapped(node).type))) return unknown("union-type");
+  const [first, second] = arms;
+  if (first.primitive === second.primitive) return { kind: "primitive", name: first.primitive };
+  const names = [first.primitive, second.primitive];
+  if (names.includes("byte") && names.includes("short")) return { kind: "primitive", name: "short" };
+  for (const [narrow, other] of [[first, second], [second, first]] as const) {
+    const range = NARROW_RANGES[narrow.primitive];
+    if (range === undefined || other.type.kind !== "primitive" || other.primitive !== "int") continue;
+    const constant = constantOf(sources, other.node, file);
+    if (constant === "unread") return unknown("union-type");
+    if (constant !== "none" && range[0] <= constant && constant <= range[1]) return { kind: "primitive", name: narrow.primitive };
+  }
+  return promoted({ kind: "primitive", name: first.primitive }, { kind: "primitive", name: second.primitive }) ?? unknown("union-type");
+}
+
+function unwrapped(expression: Node): Node {
+  let inner = expression;
+  while (inner.type === "parenthesized_expression" && inner.namedChildren[0] != null) inner = inner.namedChildren[0];
+  return inner;
+}
+
+/** The value of an int constant expression (JLS 15.29); `none` for one that is no constant, `unread` where a constant name or an operator leaves the value open. */
+function constantOf(sources: ExpressionTypingSources, written: Node, file: JavaFile): bigint | "none" | "unread" {
+  const expression = unwrapped(written);
+  if (NEVER_CONSTANT.has(expression.type)) return "none";
+  if (INTEGER_LITERALS.has(expression.type)) {
+    const literal = integerLiteralValue(expression.text);
+    return literal?.type === "int" ? literal.value : "unread";
+  }
+  if (expression.type === "identifier") return mayBeConstant(sources, expression, file) ? "unread" : "none";
+  if (expression.type === "field_access") {
+    const object = expression.childForFieldName("object");
+    const receiver = object === null ? undefined : typeOfOf(sources, object, file, EMPTY_TRAIL).kind;
+    return receiver === undefined || receiver === "type-name" || receiver === "unknown" ? "unread" : "none";
+  }
+  const operands = expression.namedChildren.flatMap((child) => child === null ? [] : [constantOf(sources, child, file)]);
+  if (operands.includes("none")) return "none";
+  const [operand] = operands;
+  if (expression.type !== "unary_expression" || typeof operand !== "bigint") return "unread";
+  const operator = expression.childForFieldName("operator")?.text;
+  return operator === "-" ? -operand : operator === "~" ? ~operand : operand;
+}
+
+/** Whether a simple name may denote a constant variable: a final one with an initializer (JLS 4.12.4). */
+function mayBeConstant(sources: ExpressionTypingSources, name: Node, file: JavaFile): boolean {
+  const isConstant = (declaration: Node): boolean => {
+    const holder = declaration.parent;
+    return declaration.type === "variable_declarator" && declaration.childForFieldName("value") !== null && holder !== null && (holder.type === "constant_declaration" || modifierWords(holder).includes("final"));
+  };
+  const local = variableInScope(name.text, name, { stopAtType: true });
+  if (local !== undefined) return !("declaration" in local) || isConstant(local.declaration);
+  const fields: Node[] = [];
+  for (let type = thisType(name, file, sources.project); type !== undefined; type = type.outer) fields.push(...sources.above(type).flatMap((owner) => declaratorsOf(owner, name.text)));
+  return fields.length === 0 || fields.some(isConstant);
 }
 
 function valueType(type: JavaExpressionType): JavaType {

@@ -223,7 +223,7 @@ its proof is missing; every such answer is `{ kind: "unknown", cause }`.
 | T9 | `object_creation_expression` with a class body, or `outer.new T()` | `form-not-read` | - | - |
 | T10 | `cast_expression` with one type | `writtenType` of it | JLS 15.16 | `union-type` for an intersection cast |
 | T11 | `parenthesized_expression` | the type of its one expression | JLS 15.8.5 | `form-not-read` when it has none |
-| T12 | `ternary_expression` | both arms the same type: it; one arm `null`: the other; one arm `isSubtype` `yes` of the other: the other; both primitive numeric: binary numeric promotion (JLS 5.6.2) | JLS 15.25 | `union-type` |
+| T12 | `ternary_expression` | both arms the same type: it; both a primitive or a wrapper: the primitive conditional rule below; one arm `null`: the other; one arm `isSubtype` `yes` of the other: the other | JLS 15.25 | `union-type` |
 | T13 | literals | `decimal_integer_literal`, `hex_integer_literal`, `octal_integer_literal`, `binary_integer_literal`: `long` with an `l`/`L` suffix, else `int`; `decimal_floating_point_literal`, `hex_floating_point_literal`: `float` with `f`/`F`, else `double`; `true`, `false`: `boolean`; `character_literal`: `char`; `string_literal`: library `java.lang.String`; `null_literal`: `null` | JLS 3.10, 15.8.1 | - |
 | T14 | `array_access` | the element of the array's type | JLS 15.10.3 | `form-not-read` when the array's type is not an array |
 | T15 | `array_creation_expression` | `array` of `writtenType(type)`, one `array` per dimension | JLS 15.10.1 | the cause of `writtenType` |
@@ -235,6 +235,14 @@ its proof is missing; every such answer is `{ kind: "unknown", cause }`.
 | T21 | `update_expression` | the type of its operand | JLS 15.14, 15.15 | the cause of the operand |
 | T22 | `lambda_expression`, `method_reference` | `inference-needed` (a function value has no type of its own; its target is the function-value proof's) | JLS 15.13, 15.27 | - |
 | T23 | `switch_expression` and any other kind | `form-not-read` | - | - |
+
+The primitive conditional rule (JLS 15.25.1, 15.25.2), for two arms of different types, each unboxed: one primitive on both
+sides is it; `byte` and `short` give `short`; `byte`, `short` or `char` beside an `int` (never an `Integer`) that is a
+constant the narrower type holds gives the narrower type; otherwise binary numeric promotion (JLS 5.6.2). A constant is an
+integer literal, in parentheses or under `+`, `-` or `~`. An `int` is proven no constant when it is, or holds as an operand,
+a call, an array element, an assignment, a field read on a value, or a variable that is not `final` with an initializer. Two
+cases are `union-type`: an `int` that is neither, since its value would decide the type (a constant's name, `1 + 1`); and a
+wrapper that a call returns or a nested conditional has, since a generic method makes the conditional a reference one.
 
 `writtenType` rules: a primitive keyword is that primitive; `array_type` is `array` of its element, once per
 dimension; a name that is a type variable in scope (`typeVariableAround`) with exactly one bound is the bound's type
@@ -495,7 +503,7 @@ hierarchy keeps `named.some(hasVarargs)` (`:1102`, `:1144`).
 |---|---|---|
 | T1 to T3 | The declaration is the one the language's scoping gives; a name is a type only when no variable or field can be it | A field an outside supertype declares under the name of an imported type: ADR-0064's stated assumption, scoped to names a single-type import binds or the declared JDK holds; a lowercase name only an outside supertype could declare is `name-unbound` |
 | T8 | A construction without a body creates an instance of exactly the class it names | `new T() { ... }` creates a subclass: rule T9 answers `form-not-read` |
-| T12 | The conditional's type is the least upper bound; when one arm's type is above the other's it is that type | Arms whose least upper bound is a third type: `union-type` |
+| T12 | The conditional's type is the least upper bound; when one arm's type is above the other's it is that type. Over primitives and wrappers it is the type of JLS 15.25.1 and 15.25.2 | Arms whose least upper bound is a third type: `union-type`. An `int` constant the reading does not evaluate, which the language may narrow: `union-type` |
 | V2 | A `var` local has its initializer's type (JLS 14.4.1) | A capture or an anonymous class as initializer: `exact` is dropped, and T9 is unknown |
 | M4, L1 | The return and parameter types are the declared signatures' own, substituted only by arguments the sources write | A member the build's release has and the declared JDK's release lacks, or the reverse: ADR-0063 decision 3's stated residual; an inferred method type variable: `inference-needed` |
 | M6 | The selected member's declared return type bounds every override's (JLS 8.4.5) | A repository receiver whose hierarchy is open: `selected` answers nothing unless ADR-0086 selects, and `declared` requires `ancestors` |

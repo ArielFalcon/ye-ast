@@ -358,6 +358,23 @@ test("numeric, boolean, array and wrapper expressions follow their language rule
   assert.deepEqual(await typeAt([ORDER, use], "new Order[2][]"), { kind: "array", element: { kind: "array", element: { kind: "repository", type: "app.Order" } } });
 });
 
+test("a conditional over primitives and wrappers has the type the language gives it, and none where a constant or an inference it rests on is not read", async () => {
+  /** Each conditional with the type javac 25 gives it; `undefined` where the reading leaves it open. */
+  const conditionals: readonly (readonly [string, string | undefined])[] = [
+    ["b ? s : y", "short"], ["b ? c : s", "int"], ["b ? c : y", "int"], ["b ? s : i", "int"], ["b ? c : 0L", "long"],
+    ["b ? c : 0", "char"], ["b ? 65535 : c", "char"], ["b ? c : 65536", "int"], ["b ? c : -1", "int"], ["b ? y : -128", "byte"], ["b ? y : 128", "int"], ["b ? s : (32767)", "short"], ["b ? c : ~0", "int"],
+    ["b ? c : call()", "int"], ["b ? c : count", "int"], ["b ? c : late", "int"], ["b ? c : this.count", "int"], ["b ? c : i + 1", "int"], ["b ? c : local", "int"],
+    ["b ? c : ZERO", undefined], ["b ? c : Use.ZERO", undefined], ["b ? c : fixed", undefined], ["b ? c : 1 + 1", undefined],
+    ["b ? i : I", "int"], ["b ? S : Y", "short"], ["b ? C : 0", "char"], ["b ? C : I", "int"], ["b ? c : I", "int"], ["b ? c : boxed", "int"], ["b ? I : L", "long"], ["b ? true : B", "boolean"],
+    ["b ? id(I) : 0", undefined], ["b ? true : i", undefined],
+  ];
+  const use = java("Use.java", ["package app;", "class Use {", " static final int ZERO = 0; int count; final int late; Use() { late = 1; }", " int call() { return 1; }", " Integer id(Integer x) { return x; }",
+    " void run(boolean b, byte y, short s, char c, int i, Byte Y, Short S, Character C, Integer I, Long L, Boolean B) {", "  int local = 0; final int fixed = 3; final Integer boxed = 3;", ...conditionals.map(([text]) => `  use(${text});`), " }", "}"]);
+  await overSources([use], undefined, ({ typeOf }) => {
+    assert.deepEqual(conditionals.map(([text]) => [text, ((type) => type.kind === "primitive" ? type.name : undefined)(typeOf(text))]), conditionals);
+  });
+});
+
 test("return typing drops only overloads proven inapplicable", async () => {
   const use = java("Use.java", ["package app;", "class Use {", " String choose(String x) { return x; }", " int choose(int x) { return x; }", " void run() { choose(\"x\"); choose(unknown()); }", "}"]);
   assert.deepEqual(await typeAt([use], 'choose("x")'), { kind: "library", fqn: "java.lang.String", basis: "named" });
