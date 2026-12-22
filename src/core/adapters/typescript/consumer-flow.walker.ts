@@ -943,7 +943,7 @@ export class Walker {
   /** A member of the platform's `console`, not of a name the code declares or imports. */
   private isConsole(callee: ts.Expression): boolean {
     const receiver = ts.isPropertyAccessExpression(callee) ? unwrapped(callee.expression) : undefined;
-    return receiver !== undefined && ts.isIdentifier(receiver) && receiver.text === "console" && isUndeclaredName(receiver) && !this.unit.imports.has("console");
+    return receiver !== undefined && ts.isIdentifier(receiver) && receiver.text === "console" && isUndeclaredName(receiver);
   }
 
   private bind(name: ts.BindingName, scope: ts.Node, t: Trail, from?: ts.Node): void {
