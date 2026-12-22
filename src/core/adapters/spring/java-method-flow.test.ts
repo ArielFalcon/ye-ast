@@ -85,6 +85,15 @@ class Caller { void run(Port<Object> port) { port.find("7"); } }`;
   assert.deepEqual((await staged(unresolvedInherited, "find")).map(([name]) => name), ["Port.find(T)"]);
 });
 
+test("the only body of the name is no candidate of a call that names another declaration", async () => {
+  const selected = async (types: string, call: string, port = "Port") => (await staged(`${types}
+class Order {} class Invoice {}
+class Caller { void run(${port} port, Invoice invoice) { ${call}; } }`, "send")).map(([name]) => name);
+  assert.deepEqual(await selected("interface Port { default void send(Invoice value) {} } class Impl implements Port { public void send(Order value) {} }", "port.send(invoice)"), [], "a default method the class overloads");
+  assert.deepEqual(await selected("interface Port { static void send(Invoice value) {} } class Impl implements Port { public void send(Invoice value) {} }", "Port.send(invoice)"), [], "a static method takes part in no override");
+  assert.deepEqual(await selected("interface Port<T> { default void send(T value) {} } class Base<T extends Order> { public void send(T value) {} } class Impl extends Base<Order> implements Port<Invoice> {}", "port.send(invoice)", "Port<Invoice>"), [], "one written type variable stands for two types");
+});
+
 test("a body a nearer class overrides through the type arguments its hierarchy states is no candidate, and one it may only overload stays", async () => {
   const selected = async (hierarchy: string) => (await staged(`${hierarchy}
 class Order {} class Invoice {}

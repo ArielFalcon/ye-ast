@@ -230,7 +230,7 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   const name = call.node.childForFieldName("name")?.text;
   const arity = argumentsOf(call.node).length;
   const reading = readingOf(project);
-  const binding = reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading));
+  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading)) : undefined;
   const bound = binding !== undefined && "method" in binding ? binding.method : undefined;
   return candidates.flatMap((receiver) => {
     const possible: MethodDecl[] = [];
@@ -247,4 +247,17 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
     }
     return possible.map((method) => ({ method, receiver }));
   });
+}
+
+/**
+ * Whether the declaration a call names can change which bodies of that name `receiver` may run. It cannot when the class
+ * chain holds one body at most and every declaration of the name above the receiver writes the same parameter types,
+ * none of them a type variable and none on a method that takes part in no override.
+ */
+function bindingDecides(receiver: TypeDecl, name: string, project: JavaProject): boolean {
+  const bodies = project.classChain(receiver).flatMap((type) => type.methods.filter((method) => method.name === name && method.hasBody));
+  if (bodies.length !== 1) return bodies.length > 1;
+  const declared = project.hierarchy(receiver).types.flatMap((type) => type.methods.filter((method) => method.name === name));
+  return new Set(declared.map(({ parameterTypes }) => parameterTypes.join())).size > 1
+    || declared.some(({ modifiers, parameterTypes, typeVariables }) => modifiers.includes("static") || modifiers.includes("private") || parameterTypes.some((type) => typeVariables.has(type.replace(/(\[\])+$/, ""))));
 }
