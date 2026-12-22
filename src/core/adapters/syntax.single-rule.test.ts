@@ -25,9 +25,9 @@ const RULES: readonly Rule[] = [
     pending: [],
   },
   {
-    concept: "a program: one file's lexical bindings, a snapshot's type bindings over declared build outputs, or the assignability of a class to a written object's type (ADR-0111)",
+    concept: "a program: one file's lexical bindings, a snapshot's type bindings over declared build outputs, the assignability of a class to a written object's type (ADR-0111), or the uses of a member (ADR-0176)",
     pattern: /\bts\.createProgram\(/,
-    owners: ["typescript/lexical-bindings.ts", "typescript/receiver-types.ts", "typescript/type-bindings.adapter.ts"],
+    owners: ["typescript/lexical-bindings.ts", "typescript/member-uses.ts", "typescript/receiver-types.ts", "typescript/type-bindings.adapter.ts"],
     pending: [],
   },
   {
@@ -78,7 +78,7 @@ const RULES: readonly Rule[] = [
     concept: "parsing Java sources into files of a project",
     pattern: /(?<!JSON)\.parse\(\s*(?:source|file)\s*(?:,[^)]*)?\)/,
     /* The tree-sitter readers parse one file at a time for a per-file answer and build no project. */
-    owners: ["spring/java-project.ts", "tree-sitter/java-member-names.adapter.ts", "tree-sitter/java-records.adapter.ts", "tree-sitter/java-tokens.adapter.ts"],
+    owners: ["spring/java-project.ts", "tree-sitter/java-member-names.adapter.ts", "tree-sitter/java-tokens.adapter.ts"],
     pending: [],
   },
   {

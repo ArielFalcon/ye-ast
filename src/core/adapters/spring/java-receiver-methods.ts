@@ -47,6 +47,8 @@ const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
 const NO_CHAIN: ImplicitChain = { kind: "none" };
 const PROXIED: GeneratedMember = { kind: "proxied" };
 const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
+/** Whether the members a record or a Lombok annotation adds keep the names the annotation gives them: no `lombok.config` may rename them. */
+export const generatesSettledMembers = (paths: readonly string[]): boolean => !paths.some((path) => LOMBOK_CONFIG.test(path));
 const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
@@ -72,7 +74,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const unreadJvmPaths = paths.filter(isUncoveredJvmSource).toSorted();
   const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
-  const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
+  const generated = generatesSettledMembers(paths);
   const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
     const basis = libraries.of(path)?.basis;
     return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
@@ -437,9 +439,9 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
   };
 }
 
-/** The counts a method accepts, from the parameters its declaration states; `unknown` when one is neither a formal nor a variable-arity parameter. */
+/** The counts a method accepts, from the parameters its declaration states, the record's components for a compact constructor; `unknown` when one is neither a formal nor a variable-arity parameter. */
 function acceptedCountsOf(method: MethodDecl): AcceptedCounts {
-  const list = method.node.childForFieldName("parameters");
+  const list = (method.node.type === "compact_constructor_declaration" ? method.owner.node : method.node).childForFieldName("parameters");
   const parameters = list === null ? [] : namedChildren(list);
   if (list === null || parameters.some((parameter) => parameter.type !== "formal_parameter" && parameter.type !== "spread_parameter")) return UNKNOWN_COUNT;
   return hasVarargs(method) ? { kind: "counts", count: parameters.length - 1, upward: true } : { kind: "counts", count: parameters.length };

@@ -52,7 +52,7 @@ function setup(nodes: readonly FakeNode[], edges: readonly FakeEdge[], written: 
   const files = [...new Set(nodes.map(({ file }) => file))];
   const sources = files.map((path) => ({ path, content: text[path] ?? written.filter((call) => nodes.find(({ id }) => id === call.body)?.file === path).map(({ name }) => `${name}();`).join("\n") }));
   const importedDeclarations = async (file: string) => new Map(Object.entries(imports[file] ?? {}).map(([local, id]) => [local, store.symbolsByIds([id as GraphNodeId])[0]!]));
-  const reverse = createReverseCalls({ store, navigation, reconciled, bindings, origins: { receiverMethods: async () => receiverMethods }, importedDeclarations, sources, constructs: async () => false, ...(retained === undefined ? {} : { retained }) });
+  const reverse = createReverseCalls({ store, navigation, reconciled, bindings, origins: { receiverMethods: async () => receiverMethods }, importedDeclarations, sources, ...(retained === undefined ? {} : { retained }) });
   const symbol = (id: string): GraphSymbol => store.symbolsByIds([id as GraphNodeId])[0]!;
   return { reverse, symbol, read, bound, counted };
 }

@@ -59,8 +59,6 @@ export interface ReverseCallsDeps {
   importedDeclarations: (file: string) => Promise<ReadonlyMap<string, GraphSymbol>>;
   /** The read's sources a syntax reader parses, with their text. */
   sources: readonly SourceFile[];
-  /** Whether a declaration's syntax states it is a constructor, for one the index holds outside any class (a record's). */
-  constructs: (node: GraphSymbol) => Promise<boolean>;
   /** Where a read keeps each source's alignment, under the digest of the index it aligned with; none keeps nothing. */
   retained?: { facts: DerivedFacts; index: string };
 }
@@ -110,7 +108,7 @@ function isUnproven(binding: SettledBinding): binding is Extract<SettledBinding,
   return binding.kind === "unbound" || (binding.kind === "receiver" && binding.target === undefined && (!binding.outside || binding.dispatch !== undefined));
 }
 
-export function createReverseCalls({ store, navigation, reconciled, bindings, origins, importedDeclarations, sources, constructs, retained }: ReverseCallsDeps): ReverseCalls {
+export function createReverseCalls({ store, navigation, reconciled, bindings, origins, importedDeclarations, sources, retained }: ReverseCallsDeps): ReverseCalls {
   const contents = new Map<string, string>();
   const byName = new Map<string, UnboundCall[]>();
   const aligned = new Set<string>();
@@ -225,9 +223,6 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
         const subclasses = store.symbolsByIds(store.incomingEdges([type.id], ["extends"]).map((edge) => edge.source));
         keys.push({ name: chaining.inherited, files: new Set(subclasses.map((subclass) => subclass.file)) }, { name: chaining.own, files: new Set([type.file]) });
       }
-    } else {
-      const own = profileOf(node.file)?.chaining?.own;
-      if (own !== undefined && node.kind === "function" && navigation.ownersOf(node).length === 0 && (await constructs(node))) keys.push({ name: own, files: new Set([node.file]) });
     }
     return keys;
   }

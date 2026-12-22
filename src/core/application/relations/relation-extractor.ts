@@ -9,7 +9,7 @@ import type { Relation, SymbolRef } from "../../domain/relations/relation.ts";
 import type { LanguageProfile } from "../../domain/languages/profiles.ts";
 import type { Cut, Evidence, Finding } from "../../domain/shared/fact.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import type { TemplateEventCall, TemplateHandlerCall, TemplateSupply } from "../../ports/template-usage.port.ts";
+import type { TemplateEventCall, TemplateHandlerCall, TemplatePropertyUse, TemplateSupply } from "../../ports/template-usage.port.ts";
 import { keptOverReadSources } from "../snapshot/kept-over-read-sources.ts";
 
 /** The slot the framework relations are kept under by the contents they read (ADR-0153). */
@@ -56,6 +56,8 @@ export interface ComponentTemplate {
   handlers: readonly TemplateHandlerCall[];
   eventCalls: readonly TemplateEventCall[];
   supplies?: readonly TemplateSupply[];
+  /** The properties its template names; absent when it names none. */
+  properties?: readonly TemplatePropertyUse[];
   /** The declarations the template uses, in the order they first appear in its text. */
   uses: readonly SymbolRef[];
   /** Where no template can be read: one that does not parse or cannot be found, or a component that names none. */

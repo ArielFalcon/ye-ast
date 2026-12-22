@@ -10,7 +10,7 @@ import type { ImplementedDeclarations } from "../../ports/import-origins.port.ts
 import { createGraphNavigation, isInside } from "../navigation/graph-navigation.ts";
 import type { Construction } from "../navigation/constructions.ts";
 import { edgeKey, type FollowedEdge } from "../navigation/edge-targets.ts";
-import type { HeldUse } from "../navigation/written-uses.ts";
+import type { HeldMemberUse } from "../navigation/member-uses.ts";
 
 /**
  * A symbol that depends on another, and how sure the store is of the dependence: 0 to 1. `bridge` says the dependence
@@ -24,6 +24,8 @@ export interface InboundEdge {
   bridge?: "up" | "down";
   /** Locations of the selected confidence and category, in line order; empty when the store places none. */
   lines: readonly number[];
+  /** Those of `lines` that give the symbol a value; absent when none does. */
+  writes?: readonly number[];
   /** The file `lines` are in when it is not `from`'s own: the template of a component. */
   resource?: string;
   /** The category of the selected evidence; observed call existence is kept separately for fan-in. */
@@ -71,7 +73,7 @@ export interface InboundEdges {
    * of them is not a caller (ADR-0104).
    */
   callersOf(node: GraphSymbol, contractChanged: boolean, reach?: OwnerReach, origins?: readonly GraphSymbol[]): readonly InboundEdge[];
-  /** The type that declares a method, which a reached method stands for at the same depth; none for any other symbol. */
+  /** The type that declares a method, which a reached method stands for at the same depth; none for a member whose uses `EdgeCorrections.members` states, nor for any other symbol. */
   ownersOf(node: GraphSymbol): readonly GraphSymbol[];
   /** Candidate-specific settlements, restricted to admitted expansions and reached sources when sets are supplied. */
   settledUses(expanded?: ReadonlySet<GraphNodeId>, reached?: ReadonlySet<GraphNodeId>): ReadonlySet<string>;
@@ -99,6 +101,8 @@ export interface EdgeCorrections {
   overloads?: ReadonlyMap<GraphNodeId, GraphNodeId>;
   /** What the sources write of reached declarations the index records no edge for (`WrittenUses`). */
   written?: WrittenUseCorrections;
+  /** By member that holds a value, every place that reads or writes it, where its language pack read them: nothing else depends on it. */
+  members?: ReadonlyMap<GraphNodeId, readonly HeldMemberUse[]>;
   /** By `receiverFitKey`: the calls whose receiver the sources prove cannot hold a value of the implementation's class (ADR-0104). */
   disjoint?: ReadonlySet<string>;
 }
@@ -111,7 +115,7 @@ export function receiverFitKey(origin: GraphNodeId, edge: GraphEdge): string {
 /** By node: the files whose uses of it were read from the sources, and the declarations that hold those uses. */
 export interface WrittenUseCorrections {
   read: ReadonlyMap<GraphNodeId, ReadonlySet<string>>;
-  held: ReadonlyMap<GraphNodeId, readonly HeldUse[]>;
+  held: ReadonlyMap<GraphNodeId, readonly HeldMemberUse[]>;
 }
 
 const NO_CORRECTIONS: EdgeCorrections = { dropped: new Set(), into: new Map() };
@@ -381,13 +385,16 @@ export function createInboundEdges(
   /** The declarations the sources prove write a use of `node` that no other dependence of `found` already names. */
   function writtenUsesOf(node: GraphSymbol, found: readonly InboundEdge[]): InboundEdge[] {
     const named = new Set(found.map(({ from }) => from.id));
-    return (corrections.written?.held.get(node.id) ?? [])
-      .filter(({ from }) => !named.has(from.id) && !isTestFile(from.file))
-      .map(({ from, line }) => ({ from, confidence: EDGE_POLICY.relations.confidence, basis: "reference" as const, derivation: "proven" as const, lines: [line] }));
+    return memberUsesOf((corrections.written?.held.get(node.id) ?? []).filter(({ from }) => !named.has(from.id)));
   }
+
+  const memberUsesOf = (uses: readonly HeldMemberUse[]): InboundEdge[] =>
+    uses.filter(({ from }) => !isTestFile(from.file)).map(({ from, line, calls, writes, resource }) => ({ from, confidence: EDGE_POLICY.relations.confidence, basis: calls === true ? "call" : "reference", derivation: "proven", lines: [line], ...(resource === undefined ? {} : { resource }), ...(writes === true ? { writes: [line] } : {}) }));
 
   type Gathered = InboundEdge & { provenance?: GraphEdge["provenance"] };
   function gather(node: GraphSymbol, contractChanged: boolean, reach?: OwnerReach, origins?: readonly GraphSymbol[]): Gathered[] {
+    const members = corrections.members?.get(node.id);
+    if (members !== undefined) return memberUsesOf(members);
     const rows = reach === undefined ? undefined : ownerRows(reach);
     const unreachable = (edge: GraphEdge): boolean => origins !== undefined && origins.every((origin) => corrections.disjoint?.has(receiverFitKey(origin.id, edge)) === true);
     const followed = followedEdgesInto(node).filter(({ edge, source }) => !isTestFile(source.file) && followsEdge({ kind: edge.kind, sourceKind: source.kind, targetKind: node.kind }) && !(edge.kind === "calls" && unreachable(edge)));
@@ -444,7 +451,7 @@ export function createInboundEdges(
   return {
     callersOf,
     occurrencesOf,
-    ownersOf,
+    ownersOf: (node) => (corrections.members?.has(node.id) === true ? [] : ownersOf(node)),
     settledUses: (expanded, reached) => new Set(settledUses
       .filter((use) => (expanded === undefined || expanded.has(use.target)) && (use.source === undefined || reached === undefined || reached.has(use.source)))
       .map((use) => use.key)),
@@ -479,7 +486,8 @@ function strongestPerSymbol(edges: readonly InboundEdge[]): InboundEdge[] {
     let selected = held?.edge;
     if (selected === undefined || edge.confidence > selected.confidence) selected = edge;
     else if (edge.confidence === selected.confidence && edge.basis === selected.basis && edge.derivation === selected.derivation && edge.bridge === selected.bridge && edge.resource === selected.resource && edge.substitutes === selected.substitutes) {
-      selected = { ...selected, lines: [...new Set([...selected.lines, ...edge.lines])].sort((a, b) => a - b) };
+      const writes = [...new Set([...selected.writes ?? [], ...edge.writes ?? []])].sort((a, b) => a - b);
+      selected = { ...selected, lines: [...new Set([...selected.lines, ...edge.lines])].sort((a, b) => a - b), ...(writes.length === 0 ? {} : { writes }) };
     }
     gathered.set(edge.from.id, {
       edge: selected,

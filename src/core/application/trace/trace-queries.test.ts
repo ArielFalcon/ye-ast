@@ -487,14 +487,6 @@ test("the member names are read once per query from each source, however many me
   assert.deepEqual(valueOf(fact).steps[0]?.external, [{ kind: "unnamed", names: ["items.map"] }]);
 });
 
-test("when no member call reaches the syntax rule, only the sources of the methods the walk expands are read", async () => {
-  const read: string[] = [];
-
-  await factOf({ nodes: [SVC, RUN, fakeNode("Repo.setErrors", "method", B, 3, 5, "setErrors")], edges: CONTAINS, unresolved: [MEMBER_CALLS[1]!], sources: SOURCES, onMemberNames: (path) => read.push(path) });
-
-  assert.deepEqual(read, [A]);
-});
-
 test("a source outside the declared scope is not read for member names and keeps no member call in the repository", async () => {
   const read: string[] = [];
 

@@ -214,7 +214,7 @@ function methodsIn(members: readonly (Node | null)[], interfaceLike: boolean): D
   });
 }
 
-/** A `static final` field a class, an enum or a record declares: the index's kind `constant`, which `callers` can be asked for. */
+/** A `static final` field: one a class, an enum or a record declares with both words, and every field of an interface or an annotation type (JLS 9.3). */
 export interface DeclaredConstant {
   type: TypeDecl;
   name: Node;
@@ -246,7 +246,8 @@ const isField = (owner: FieldOwner): owner is DeclaredField => typeof owner === 
 export function constantNamesOf(type: TypeDecl): Node[] {
   const body = type.node.childForFieldName("body");
   const members = body === null ? [] : body.namedChildren.flatMap((child) => (child?.type === "enum_body_declarations" ? child.namedChildren : [child]));
-  return members.flatMap((member) => (member?.type !== "field_declaration" || !["static", "final"].every((word) => modifierWords(member).includes(word)) ? [] : member.childrenForFieldName("declarator").flatMap((declarator) => declarator?.childForFieldName("name") ?? [])));
+  const isConstant = (member: Node): boolean => member.type === "constant_declaration" || (member.type === "field_declaration" && ["static", "final"].every((word) => modifierWords(member).includes(word)));
+  return members.flatMap((member) => (member === null || !isConstant(member) ? [] : member.childrenForFieldName("declarator").flatMap((declarator) => declarator?.childForFieldName("name") ?? [])));
 }
 
 function declaredConstant(type: TypeDecl, head: string): DeclaredConstant | undefined {
@@ -262,6 +263,18 @@ function fieldOwner(type: TypeDecl, head: string, readerPackage: string, own: bo
   const from = own ? "own" : type.file.packageName === readerPackage ? "package" : "outside";
   if (membersOf(type.node, head, from, VARIABLE) === "variable") return declaredConstant(type, head) ?? { type, declaration: fieldDeclaration(type, head) };
   return fieldThroughSupertypes(supertypeClauses(type).map(({ node }) => node), { file: type.file, type: type.outer }, head, readerPackage, visited, project);
+}
+
+/** The repository type whose field of the name `type` has where `file` reads it; `maybe` when a supertype the sources do not settle may declare it. */
+export function fieldTypeOf(type: TypeDecl, name: string, file: JavaFile, project: JavaProject): TypeDecl | "maybe" | undefined {
+  const owner = fieldOwner(type, name, file.packageName, type.file === file, new Set([type]), project);
+  return typeof owner === "object" ? owner.type : owner;
+}
+
+/** The repository type whose field a simple name reads through the types around it, no local or parameter of the name being in scope; `open` when a nearer body may declare it. */
+export function fieldTypeInScope(node: Node, file: JavaFile, owner: TypeDecl | undefined, project: JavaProject): { type: TypeDecl | undefined; declared: boolean; open: boolean } {
+  const { found, open } = fieldInScope(node, node.text, file, owner, project);
+  return { type: typeof found === "object" ? found.type : undefined, declared: found !== undefined, open };
 }
 
 function fieldThroughSupertypes(written: readonly Node[], scope: { file: JavaFile; type: TypeDecl | undefined }, head: string, readerPackage: string, visited: Set<TypeDecl>, project: JavaProject): FieldOwner {

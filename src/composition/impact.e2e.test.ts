@@ -603,15 +603,16 @@ test("a source file deleted whole leaves no seed, and the caller that still name
   assert.deepEqual(result.fact.cuts, [{ kind: "unresolved-link", at: ["src/main/java/shop/Util.java::fmt", "src/main/java/shop/OrderServiceImpl.java:8"], reason: "removed-declaration", reach: { kind: "callers-of", declarations: ["src/main/java/shop/Util.java::fmt"] } }]);
 });
 
-test("a changed Java record, which the index gives no symbol, seeds nothing and cuts the answer at its file", async () => {
-  commit({ ...SHOP, "src/main/java/shop/Money.java": "package shop;\n\npublic record Money(int cents) {}\n" }, "base");
+test("a changed Java record, which the index gives no symbol, seeds the record and reaches who builds it", async () => {
+  commit({ ...SHOP, "src/main/java/shop/Money.java": "package shop;\n\npublic record Money(int cents) {}\n", "src/main/java/shop/Till.java": "package shop;\n\npublic class Till {\n  Object empty() { return new Money(0); }\n}\n" }, "base");
   commit({ "src/main/java/shop/Money.java": "package shop;\n\npublic record Money(int cents, String currency) {}\n" });
 
   const result = await impact("--base", "HEAD~1");
 
   assert.equal(result.code, EXIT_CODE.ok, result.stderr);
-  assert.deepEqual(result.fact.value.seeds, []);
-  assert.deepEqual(result.fact.cuts, [{ kind: "no-extractor", at: ["src/main/java/shop/Money.java"], reason: "no-symbols", reach: { kind: "anything", runtime: "java" } }]);
+  assert.deepEqual(result.fact.value.seeds.map(({ symbol, line }) => [symbol, line]), [["Money", 3]]);
+  assert.ok(result.fact.value.symbols.some(({ symbol, depth, via }) => symbol === "empty" && depth === 1 && via?.symbol === "Money"), JSON.stringify(result.fact.value.symbols));
+  assert.equal(result.fact.status, "complete");
 });
 
 test("a change to a JVM source no extractor reads is a cut at that file, and one in a language no framework reads is not", async () => {

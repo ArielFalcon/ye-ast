@@ -40,12 +40,19 @@ export const EDGE_POLICY = {
    * `ownerThroughMember`.
    */
   constantReferences: { from: [...CODE_KINDS, ...FIELD_KINDS], to: ["constant"] },
+  /** An annotation that states an element of its type: from the annotated declaration to the element, which the language makes a method. */
+  elementReferences: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: ["method"] },
   /**
    * A place that names a type of a nominal language as the qualifier of a member (`X.m()`, `X.VALUE.name()`): from the
    * innermost declaration that writes it, code, a field's initializer or a type, to the type. It joins a type that is a
    * seed or is reached whole; one entered through a member keeps `ownerThroughMember` (ADR-0169).
    */
   qualifiedUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: TYPE_KINDS },
+  /**
+   * A place that reads or writes a member that holds a value, asked by its name (ADR-0176): from the innermost declaration
+   * that writes it to the member. No walk opens it: a member reached or changed stands for its type.
+   */
+  memberUses: { from: [...CODE_KINDS, ...FIELD_KINDS, "interface", "enum"], to: [...FIELD_KINDS, "enum_member"] },
   /**
    * Relations ye-ast reads from Angular sources (RFC-0007 rows A2 and A4): a class injects another, or uses it in its
    * template or as a host directive. The source depends on the target, as with a reference. They are read, not guessed,
@@ -130,9 +137,15 @@ export function isFileDependent(kind: string): boolean {
   return kind === EDGE_POLICY.fileKind;
 }
 
-/** The rows a `references` relation into a declaration of `targetKind` follows: into a constant, the constant row; otherwise the type row. */
+/** Whether a declaration is a member that holds a value: a field, a property, an enum constant. */
+export function isValueMember({ kind }: { kind: string }): boolean {
+  return (EDGE_POLICY.memberUses.to as readonly string[]).includes(kind);
+}
+
+/** The rows a `references` relation into a declaration of `targetKind` follows: the one whose targets hold the kind, otherwise the type row. */
 export function referenceRow(targetKind: string): { from: readonly string[]; to: readonly string[] } {
-  return (EDGE_POLICY.constantReferences.to as readonly string[]).includes(targetKind) ? EDGE_POLICY.constantReferences : EDGE_POLICY.typeReferences;
+  const rows: readonly { from: readonly string[]; to: readonly string[] }[] = [EDGE_POLICY.constantReferences, EDGE_POLICY.elementReferences];
+  return rows.find(({ to }) => to.includes(targetKind)) ?? EDGE_POLICY.typeReferences;
 }
 
 export function followsRelation({ kind, sourceKind, targetKind }: PolicyEdge): boolean {

@@ -121,8 +121,9 @@ function runsOf(start: number, end: number, selects: (line: number) => boolean):
 
 /**
  * The declarations a request starts from: each requested symbol selects every declaration its name or dotted path
- * names in its file, and the changes select what their lines, resources or top-level code touch. A requested symbol
- * that names nothing, or an `uncovered` range, makes it `missing`, and nothing is selected.
+ * names in its file that `isRoot` holds of, and where it names no such one, those `isAsked` holds of; and the changes
+ * select what their lines, resources or top-level code touch. A requested symbol that names nothing, or an `uncovered`
+ * range, makes it `missing`, and nothing is selected.
  */
 export async function selectRoots(
   declarations: DeclarationModel,
@@ -133,18 +134,20 @@ export async function selectRoots(
   isRoot: (symbol: GraphSymbol) => boolean = isSeedable,
   settled: RawUnknownEntry[] = [],
   tokens: ReadonlyMap<string, FileTokens> = new Map(),
+  isAsked: (symbol: GraphSymbol) => boolean = isRoot,
 ): Promise<RootSelection> {
   const sourceChanges = changes.filter((file) => kindOfChangedFile(file.path) === "source" && !file.deleted).map((file) => file.path);
   const componentFiles = changes.flatMap((file) => (componentsByResource.get(file.path) ?? []).map((component) => component.file));
   const files = [...new Set([...sourceChanges, ...componentFiles, ...requested.map(({ file }) => file)])];
   const symbolsByFile = new Map(await Promise.all(files.map(async (file) => [file, await declarations.list(file)] as const)));
-  const missing = [...await missingTargets(declarations, requested, isRoot), ...uncovered];
+  const missing = [...await missingTargets(declarations, requested, isRoot, isAsked), ...uncovered];
   if (missing.length > 0) return { seeds: [], syntaxSeeds: [], withoutSymbols: [], removed: [], removalHolders: [], missing, settled };
 
-  const selection = selectSeeds({ files: changes }, symbolsByFile, componentsByResource, (declaration) => isModelRoot(declaration, isRoot), tokens);
-  const matched = await Promise.all(requested.map(async (target) => (await declarations.select(target.file, target.symbol)).filter((declaration) => isModelRoot(declaration, isRoot))));
+  const { members, rest } = memberRanges(changes, symbolsByFile, isRoot, isAsked);
+  const selection = selectSeeds({ files: rest }, symbolsByFile, componentsByResource, (declaration) => isModelRoot(declaration, isRoot), tokens);
+  const matched = await Promise.all(requested.map((target) => requestedRoots(declarations, target, isRoot, isAsked)));
   const requestedSymbols = new Map(matched.flat().map((declaration) => [declaration.id, declaration]));
-  const chosen = [...[...requestedSymbols.values()].map((symbol): SelectedSeed<ModelDeclaration> => ({ symbol, basis: "requested" })), ...selection.seeds.filter(({ symbol }) => !requestedSymbols.has(symbol.id))];
+  const chosen = [...[...requestedSymbols.values()].map((symbol): SelectedSeed<ModelDeclaration> => ({ symbol, basis: "requested" })), ...[...members.map((symbol): SelectedSeed<ModelDeclaration> => ({ symbol, basis: "lines" })), ...selection.seeds].filter(({ symbol }) => !requestedSymbols.has(symbol.id))];
   const ordered = chosen.toSorted((a, b) => comparePosition(a.symbol, b.symbol));
   return { ...selection,
     seeds: ordered.flatMap(({ symbol, basis }) => symbol.symbol === undefined ? [] : [{ symbol: symbol.symbol, basis }]),
@@ -155,13 +158,38 @@ export async function selectRoots(
 }
 
 /**
+ * The declarations only a question may name that hold a whole asked range on lines of their own, where no root starts, and
+ * the changes without those ranges: a record's header or a constructor's stays the type's or the constructor's.
+ */
+function memberRanges(changes: readonly FileChange[], symbolsByFile: ReadonlyMap<string, readonly ModelDeclaration[]>, isRoot: (symbol: GraphSymbol) => boolean, isAsked: (symbol: GraphSymbol) => boolean): { members: readonly ModelDeclaration[]; rest: readonly FileChange[] } {
+  const members = new Map<string, ModelDeclaration>();
+  const rest = changes.map((change): FileChange => {
+    const symbols = symbolsByFile.get(change.path) ?? [];
+    const roots = symbols.filter((declaration) => isModelRoot(declaration, isRoot));
+    const asked = symbols.filter((declaration) => !roots.includes(declaration) && isModelRoot(declaration, isAsked));
+    return asked.length === 0 ? change : { ...change, added: change.added.filter(({ start, end }) => {
+      const holding = roots.some(({ startLine }) => start <= startLine && startLine <= end) ? [] : asked.filter(({ startLine, endLine }) => startLine <= start && end <= endLine);
+      for (const declaration of holding) members.set(declaration.id, declaration);
+      return holding.length === 0;
+    }) };
+  });
+  return { members: [...members.values()], rest };
+}
+
+/**
  * The requested symbols that name no declaration root, with proven paths from the shared population as candidates.
  */
-export async function missingTargets(declarations: DeclarationModel, requested: readonly { file: string; symbol: string }[], isRoot: (symbol: GraphSymbol) => boolean = isSeedable): Promise<RawUnknownEntry[]> {
+export async function missingTargets(declarations: DeclarationModel, requested: readonly { file: string; symbol: string }[], isRoot: (symbol: GraphSymbol) => boolean = isSeedable, isAsked: (symbol: GraphSymbol) => boolean = isRoot): Promise<RawUnknownEntry[]> {
   const files = [...new Set(requested.map(({ file }) => file))];
   const trees = new Map(await Promise.all(files.map(async (file) => [file, await declarations.tree(file)] as const)));
-  const matched = await Promise.all(requested.map(async (target) => (await declarations.select(target.file, target.symbol)).some((declaration) => isModelRoot(declaration, isRoot))));
-  return requested.filter((_, index) => !matched[index]).map((target) => ({ ...target, candidates: candidatesOf(trees.get(target.file) ?? [], isRoot) }));
+  const matched = await Promise.all(requested.map(async (target) => (await requestedRoots(declarations, target, isRoot, isAsked)).length > 0));
+  return requested.filter((_, index) => !matched[index]).map((target) => ({ ...target, candidates: candidatesOf(trees.get(target.file) ?? [], isAsked) }));
+}
+
+async function requestedRoots(declarations: DeclarationModel, target: { file: string; symbol: string }, isRoot: (symbol: GraphSymbol) => boolean, isAsked: (symbol: GraphSymbol) => boolean): Promise<readonly ModelDeclaration[]> {
+  const named = await declarations.select(target.file, target.symbol);
+  const roots = named.filter((declaration) => isModelRoot(declaration, isRoot));
+  return roots.length > 0 ? roots : named.filter((declaration) => isModelRoot(declaration, isAsked));
 }
 
 /** The dotted paths of what a file declares that a request can seed, so a symbol that names no node tells the caller what does. */
