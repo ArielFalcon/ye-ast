@@ -380,6 +380,12 @@ test("the trigger walk uses the snapshot resolved by workspace discovery", async
   assert.equal(walks[0]?.revision, OTHER_SHA);
 });
 
+test("discovery receives an omitted trigger revision without a synthetic HEAD", async () => {
+  const { queries, asks } = setup({ repositories: { orders: ORDERS } });
+  await queries.callers({ ...ASK, repo: { path: "/work/orders" }, repos: [{ path: "/work/orders", revision: "release" }] });
+  assert.equal(asks[0]?.repo.revision, undefined);
+});
+
 test("composite identity distinguishes changed selection and walk bounds", async () => {
   const { queries } = setup({ repositories: { orders: ORDERS, "shop-web": {} } });
   const ask = { repo: { path: "/work/orders" }, base: "main", changed: ["src/a.ts"], budget: { depth: 1 } };
