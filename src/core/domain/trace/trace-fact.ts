@@ -28,8 +28,8 @@ export type DataEffect = { kind: "data"; line: number; column?: number; operatio
 /**
  * A call the RFC-0011 call-site extraction proves leaves the process through a declared client (an HTTP request, a
  * published message) with the target it resolves, or a declared framework data operation, at its 1-based line and
- * optional start column in the step's file. `deferred` marks one a function value makes that a registered combinator takes:
- * it runs later, if at all.
+ * optional start column in the step's file. `deferred` marks one a function value makes: it
+ * runs later, if at all.
  */
 export type TraceEffect = DataEffect | { kind: "http"; line: number; column?: number; target: HttpTarget; authority?: "undecided"; deferred?: true } | { kind: "message"; line: number; column?: number; target: EventTarget; deferred?: true };
 

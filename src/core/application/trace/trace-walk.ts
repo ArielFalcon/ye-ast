@@ -20,7 +20,7 @@ import { containmentTree } from "../navigation/containment-tree.ts";
 import { MEMBER_KINDS, type EdgeTarget, type EdgeTargets, type FollowedEdge } from "../navigation/edge-targets.ts";
 import type { CallPlace, ReceiverProof } from "../navigation/call-binder.ts";
 import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
-import { callEdgesOf, valueEdgesOf, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
+import { callEdgesOf, placeKey, valueEdgesOf, type OwnedCall, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { causeOfBinding, causeOfProof, causeOfReading, memberSiteOf, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
 
@@ -144,6 +144,13 @@ function leafOf(outside: OutsideDispatch | undefined, name: string, spelled: str
   if (outside?.global === true) return { call: { kind: "global", name: spelled }, root: instanceOf(outside.type, name) };
   if (outside?.module !== undefined) return { call: { kind: "import", module: outside.module, name: spelled }, root: { module: outside.module } };
   return { call: { kind: "unnamed", name: spelled }, root: { path: [], member: name } };
+}
+
+/** The leaf of a call whose receiver a proof states to hold a value from outside the repository that no provider may replace; none for any other proof. */
+function provenLeafOf(proof: ReceiverProof, name: string, spelled: string): { call: ExternalCall; root: LeafRoot } | undefined {
+  if (proof.link === "syntax") return proof.holds.kind === "literal" ? { call: { kind: "global", name: spelled }, root: instanceOf(proof.holds.type, name) } : undefined;
+  const holds = proof.link === "external" ? proof.holds : (proof.link === "field" || proof.link === "local") && proof.replaceable !== true && "external" in proof.holds ? proof.holds.external : undefined;
+  return holds === undefined ? undefined : { call: externalOf(holds, spelled), root: rootOfHolds(holds, name) };
 }
 
 type JoinPoint = "unproven" | "none";
@@ -752,17 +759,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const unsettled = unsettledBy([...indexed, ...missing.filter((reference) => reference.kind !== "references")], called);
     const bound = await bindings.bindCalls(unsettled.map((reference) => ({ body: node, reference })), signal);
     for (const [index, reference] of unsettled.entries()) await settleBinding(reference, bound[index]!);
-    /**
-     * A call inside a function value the body does not run that no record matches runs later, if at all (R8): a deferred
-     * step where the base binds it to a declaration, and otherwise left out, as an unrecorded call is today.
-     */
-    const deferredCalls = deferredOnly.filter((reference) => reference.kind !== "references");
-    const later = await bindings.boundCalls(deferredCalls.map((reference) => ({ body: node, reference })), signal);
-    for (const [index, reference] of deferredCalls.entries()) {
-      const binding = later[index]!;
-      const target = (binding.kind === "declaration" && binding.link !== "bound-receiver") || binding.kind === "receiver" ? binding.target : undefined;
-      if (target !== undefined && !(reference.kind === "instantiates" && isClassKind(target.kind))) children.push(childAt(target, reference.line, reference.column, reference.name, binding.kind === "declaration" && binding.link === "own-member" ? "own-member" : "call", true));
-    }
+    /** A call inside a function value the body does not run that no record matches (R8): what leaves the repository there is no call this body makes. */
+    const later = await writtenBody(node, deferredOnly.filter((reference) => reference.kind !== "references").map((reference) => ({ kind: reference.kind as OwnedCall["kind"], name: reference.name, line: reference.line, column: reference.column + 1, owners: [], deferred: true })));
+    children.push(...later.children);
+    cuts.push(...later.cuts);
     /** A reference only its declared type settles, such as `T::new`, runs nothing in the repository when the reading answers generated code. */
     const referencedRead = await bindings.bindCalls(references.map((reference) => ({ body: node, reference })), signal);
     const pendingReferences = referencedRead.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
@@ -876,35 +876,56 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       if (method !== undefined) children.push(thisMarked(exactly(childAt(method, reference.line, reference.column, reference.name, "call"), receiver), isThisCall(reference.name) || (receiver?.kind === "method" && receiver.exact === true)));
       else await settleByName(reference, name, named, false, cause);
     }
-    const sorted = children.sort((a, b) => compareOccurrence(a.place, b.place));
+    const sorted = children
+      .map((child) => (child.deferred === undefined && (child.via === "call" || child.via === "own-member") && calls.deferredPlaces.has(placeKey(child.place.line, child.place.column)) ? { ...child, deferred: true as const } : child))
+      .sort((a, b) => compareOccurrence(a.place, b.place));
     if (construction === undefined) return { children: sorted, external, cuts };
     const lines = [...values.map((edge) => edge.line), ...called.map(({ edge }) => edge.line), ...[...indexed, ...missing, ...ambiguous, ...deferredOnly].map((reference) => reference.line), ...contradicted.map(({ record }) => record.line)];
     return { children: sorted, external, cuts, runs: [...new Set(lines.filter((line) => line !== null))].sort((a, b) => a - b) };
   }
 
   async function syntaxBody(declaration: ModelDeclaration): Promise<Body> {
-    const owned = ((await reconciled.ownedIn(declaration.file)).get(declaration.id) ?? []).filter((call) => !declaration.deferredFactory || call.deferred);
-    const calls = owned.map((call) => ({ body: declaration, reference: { file: declaration.file, line: call.line, column: call.column - 1, kind: call.kind, name: call.name, candidates: [] } }));
-    const bound = await bindings.boundCalls(calls, signal);
+    return writtenBody(declaration, ((await reconciled.heldIn(declaration.file)).get(declaration.id) ?? []).filter((call) => !declaration.deferredFactory || call.deferred));
+  }
+
+  /** What the class a `new` names runs as the one constructor its arguments select, or as the construction the language supplies; none when that runs no code of the repository. */
+  const constructedBy = async (type: GraphSymbol, file: string, call: OwnedCall): Promise<Child | "unsettled" | undefined> => {
+    const constructors = await acceptingArguments(await constructorsOf(type), { file, line: call.line, column: call.column - 1, name: type.name });
+    if (constructors.length > 1) return "unsettled";
+    return constructors.length === 1 ? childAt(constructors[0]!, call.line, call.column - 1, call.name, "call") : suppliedConstruction(type, call.line, call.column - 1, call.name, "call");
+  };
+
+  /** What calls only the syntax states run in `declaration`: a step where the base binds one, a leaf where it leaves the repository, and a cut where nothing settles it. */
+  async function writtenBody(declaration: TraceNode, written: readonly OwnedCall[]): Promise<Body> {
+    const calls = written.map((call) => ({ body: declaration, reference: { file: declaration.file, line: call.line, column: call.column - 1, kind: call.kind, name: call.name, candidates: [] } }));
+    const bound = calls.length === 0 ? [] : await bindings.boundCalls(calls, signal);
     const body: Body = { children: [], external: [], cuts: [] };
     for (const [index, binding] of bound.entries()) {
-      const call = owned[index]!;
-      const target = binding.kind === "declaration" ? binding.target : binding.kind === "receiver" ? binding.declaration ?? binding.target : undefined;
-      const place = { line: call.line, column: call.column - 1, spelling: call.name, target: target?.id ?? declaration.id };
+      const call = written[index]!;
+      const deferred = call.kind === "references" || call.deferred ? true : undefined;
+      const cut = (candidates: readonly GraphSymbol[], reason?: CutReason, subReason?: CutSubReason): void => void body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), sortedUnique(candidates.map(candidateOf)), reason, subReason));
+      const target = binding.kind === "declaration" ? (binding.link === "bound-receiver" ? undefined : binding.target) : binding.kind === "receiver" ? binding.declaration ?? binding.target : undefined;
       if (target !== undefined && !(binding.kind === "receiver" && "replaceable" in binding.proof && binding.proof.replaceable)) {
         const symbol = indexedDeclaration(target);
-        const via = call.kind === "references" ? "reference" : "call";
-        const deferred = call.kind === "references" || call.deferred;
-        body.children.push(symbol === undefined ? { declaration: target as ModelDeclaration, place, via, ...(deferred ? { deferred: true } : {}) } : childAt(symbol, call.line, call.column - 1, call.name, via, deferred));
+        const via = call.kind === "references" ? "reference" : binding.kind === "declaration" && binding.link === "own-member" ? "own-member" : "call";
+        const place = { line: call.line, column: call.column - 1, spelling: call.name, target: target.id };
+        const child = symbol === undefined ? { declaration: target as ModelDeclaration, place, via } as const
+          : call.kind === "instantiates" && isClassKind(symbol.kind) ? await constructedBy(symbol, declaration.file, call)
+          : childAt(symbol, call.line, call.column - 1, call.name, via);
+        if (child === "unsettled") cut(await constructorsOf(symbol!), "constructor-unsettled");
+        else if (child !== undefined) body.children.push(deferred === undefined ? child : { ...child, deferred });
       } else if (binding.kind === "outside") {
         const root: LeafRoot = binding.origin.kind === "external" ? { module: binding.origin.module } : { path: [binding.origin.name], member: call.callee ?? call.name, open: true };
-        if (await isReplaced(root)) body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), [], undefined, "unproven"));
+        if (await isReplaced(root)) cut([], undefined, "unproven");
         else body.external.push(binding.origin.kind === "external" ? { kind: "import", module: binding.origin.module, name: call.name } : { kind: "global", name: call.name });
-      } else if (!call.deferred || call.kind === "references") {
-        const name = call.callee ?? call.name;
-        const leaf = leafOf(binding.kind === "receiver" ? binding.dispatch : undefined, name, call.name);
-        if ((await closedWorld(calls[index]!.reference, name, membersNamed(name, declaration.file))).proven && !(await isReplaced(leaf.root))) body.external.push(leaf.call);
-        else body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
+      } else {
+        const callee = calleeOf(call.name);
+        const name = call.callee ?? (callee.form === "computed" ? call.name : callee.name);
+        const proven = binding.kind === "receiver" ? provenLeafOf(binding.proof, name, call.name) : undefined;
+        const leaf = proven ?? leafOf(binding.kind === "receiver" ? binding.dispatch : undefined, name, call.name);
+        if ((proven !== undefined || (await closedWorld({ file: declaration.file, line: call.line, name: call.name }, name, membersNamed(name, declaration.file))).proven) && !(await isReplaced(leaf.root))) body.external.push(leaf.call);
+        else if (binding.kind === "declaration") cut([binding.target], undefined, "unproven");
+        else cut(binding.candidates, binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : causeOfBinding(binding));
       }
     }
     return body;

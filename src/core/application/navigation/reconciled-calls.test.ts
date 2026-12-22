@@ -15,6 +15,19 @@ test("a call within a syntax-only member belongs to that member instead of its h
   const owned = callsByOwner(calls, await model.list(file), [], store.symbolsInFiles([file]).find(({ kind }) => kind === "file"));
   assert.deepEqual([...owned].map(([key, values]) => [key, values.map(({ name }) => name)]), [[`syntax:${file}:3:2`, ["work"]], ["D", ["initialize"]], ["file", ["top"]]]);
 });
+
+test("a literal's member holds its calls, and so does, deferred, each body around it up to the innermost the index holds", async () => {
+  const file = "src/store.ts";
+  const store = fakeCodeGraph([fakeNode("file", "file", file, 1, 20), fakeNode("Store", "constant", file, 1, 18), fakeNode("make", "function", file, 2, 16)], []);
+  const member = (name: string, start: number, end: number) => ({ name, kind: "method" as const, invoked: true, span: { start: { line: start, column: 2 }, end: { line: end, column: 3 } } });
+  const declarationsIn = async () => [member("load", 4, 12), member("next", 6, 8)];
+  const syntax: DeclaredMemberNames = { ...NOTHING_DECLARED, calls: [{ kind: "calls", name: "done", callee: "done", line: 7, column: 5, owners: [] }] };
+  const reconciled = createReconciledCalls({ store, uses: createDeclarationUses(store, createGraphNavigation(store, () => false)), declarations: createDeclarationModel({ store, declarationsIn }), syntaxOf: async () => syntax, lineOf: () => undefined });
+  const held = await reconciled.heldIn(file);
+  assert.deepEqual([...held].map(([key, calls]) => [key, calls.map(({ name, deferred }) => [name, deferred])]), [[`syntax:${file}:6:2`, [["done", undefined]]], [`syntax:${file}:4:2`, [["done", true]]], ["make", [["done", true]]]]);
+  const [make] = store.symbolsByIds(["make" as GraphNodeId]);
+  assert.deepEqual((await reconciled.callsOf(make!)).deferredOnly.map(({ name, line }) => [name, line]), [["done", 7]]);
+});
 import { createGraphNavigation } from "./graph-navigation.ts";
 import { callsByOwner, createReconciledCalls, type BodyCalls } from "./reconciled-calls.ts";
 

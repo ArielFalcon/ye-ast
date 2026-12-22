@@ -409,6 +409,8 @@ walk continues to the advised method's callers and entrypoints.
 
 #### R8 — Function-argument rows and value cells (TypeScript)
 
+Superseded by ADR-0169: a trace places a request inside any function value without reading these rows.
+
 `createDeferredValueReader(invocations, cells)` spans, for each call whose callee is a package export
 (`packageExportOf`, unchanged):
 

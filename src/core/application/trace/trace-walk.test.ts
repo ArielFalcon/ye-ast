@@ -33,7 +33,7 @@ test("an outside receiver leaves by the closed world or by its name closure, and
       receiverMethods: async (sites: readonly { line: number }[]) => sites.map(({ line }) => line === 3 ? { kind: "outside", type: "java.util.Map", module: "java.util", noFunctionValue: true } : line === 4 ? { kind: "outside", type: "java.lang.Runnable", module: "java.lang" } : { kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file", exact: true }),
     },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => open ? new Map([["get", [port]], ["run", [port]]]) : new Map(),
     syntaxOf: async (file: string) => ({ callables: open && file === port ? [{ name: "get", start: 4, nameLine: 4 }, { name: "get", start: 9, nameLine: 9 }] : [], functionValueCalls: functionValue && file === use ? [{ line: 3, receiver: "map", member: "get" }, { line: 4, receiver: "task", member: "run" }] : [] }), budget: {},
   } as unknown as TraceWalkInput;
@@ -78,7 +78,7 @@ test("an outside resolved call becomes a leaf and an outside method reference is
     targets: { verdictsOf: async () => [{ kind: "keep" }] },
     bindings: { bindCalls: async (calls: readonly unknown[]) => calls.map((call) => ({ kind: "declared", member: "get", form: "member", call })), boundCalls: async () => [], namedDeclarations: () => [get], mayRunUnder: async () => false, receiverMethods: async (sites: readonly { line: number }[]) => sites.map(({ line }) => (reads.push(line), line === 3 && functionReceiver ? { kind: "outside", type: "java.util.Map", module: "java.util", noFunctionValue: true } : line === 4 && virtualReference ? { kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file" } : outside)) },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target: get }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? [reference] : [] }), ownedIn: async () => new Map(functionReceiver ? [[run.id, [{ line: 3, column: 5, name: "callback.get", kind: "calls" }]]] : []) },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target: get }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? [reference] : [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map(functionReceiver ? [[run.id, [{ line: 3, column: 5, name: "callback.get", kind: "calls" }]]] : []) },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: functionReceiver ? [{ line: 3, receiver: "callback", member: "get" }] : [] }), budget: {},
   } as unknown as TraceWalkInput;
   const result = await walkTrace([run], input);
@@ -113,7 +113,7 @@ test("an indexed name match reads its outside receiver and keeps the written spe
     targets: { verdictsOf: async () => [{ kind: "keep", receiver: "map", derivation: "name-match" }], binder: { receiverOf: async () => ({ link: "none" }) } },
     bindings: { ofReceiver: async () => ({ kind: "receiver", proof: { link: "none" }, candidates: [target], attributed: [] }), receiverMethods: async () => [{ kind: "outside", type: "Map", global: true, noFunctionValue: true }], namedDeclarations: () => [target], mayRunUnder: async () => false, bindCalls: async () => [], boundCalls: async () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "map.get", owners: [] }]]]) },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "map.get", owners: [] }]]]) },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: functionValue ? [{ line: 3, receiver: "map", member: "get" }] : [] }), budget: {},
   } as unknown as TraceWalkInput;
   const first = await walkTrace([run], input);
@@ -135,7 +135,7 @@ test("an outside dispatch carried by a receiver binding uses the shared outside 
     targets: { verdictsOf: async () => [] },
     bindings: { bindCalls: async () => [{ kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], outside: true, dispatch: { type: "kit#Client", module: "kit", noFunctionValue: true } }], boundCalls: async () => [], namedDeclarations: () => [], mayRunUnder: async () => false },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "kit.client(options).send", owners: [] }]]]) },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "kit.client(options).send", owners: [] }]]]) },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const result = await walkTrace([run], input);
@@ -183,7 +183,7 @@ test("a Java receiver is settled by the binding, not by a second rule in the wal
       boundCalls: async () => [], namedDeclarations: () => [siblingMethod],
     },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: NonNullable<typeof run>) => ({ edges: [], references: node.id === run!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: NonNullable<typeof run>) => ({ edges: [], references: node.id === run!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
     syntaxOf: async () => ({ callables: [{ name: "load", start: 4, nameLine: 4, body: true, overridable: false }], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
@@ -215,7 +215,7 @@ test("a written reference is deferred and an unresolved reference remains a cut"
     targets: { verdictsOf: async () => [] },
     bindings: { bindCalls: async (calls: readonly unknown[]) => calls.length === 0 ? [] : [{ kind: "declaration", target, link: "declared-receiver" }, { kind: "unbound", form: "bare", candidates: [target], attributed: [target], cause: "unproven" }], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? written : [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? written : [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const result = await walkTrace([run], input);
@@ -225,6 +225,30 @@ test("a written reference is deferred and an unresolved reference remains a cut"
   assert.equal(result.roots[0]!.children[0]!.deferred, true);
   assert.equal(result.cuts.length, 1);
   assert.equal(dispatched, 0);
+});
+
+test("a call the index records nothing of inside a function value is a deferred step, no call of the body where it leaves the repository, and a cut where nothing settles it", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12), fakeNode("save", "function", port, 4, 6)], []);
+  const run = store.symbolsInFiles([use])[0]!;
+  const target = store.symbolsInFiles([port])[0]!;
+  const written = ["save", "patch", "unknown", "[1].filter"].map((name, index) => ({ from: run.id, file: use, name, kind: "calls", line: 3 + index, column: 4, candidates: [] }));
+  const bound = [{ kind: "declaration", target, link: "import" }, { kind: "outside", form: "bare", origin: { kind: "external", module: "kit" } }, { kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "callee-unbound" }, { kind: "receiver", proof: { link: "syntax", holds: { kind: "literal", type: "Array" } }, outside: true, candidates: [target], attributed: [] }];
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }) },
+    targets: { verdictsOf: async () => [] },
+    bindings: { bindCalls: async () => [], boundCalls: async () => bound, namedDeclarations: (name: string) => (name === "filter" ? [target] : []) },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: node.id === run.id ? written : [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const result = await walkTrace([run], input);
+  assert.notEqual(result, "aborted");
+  if (result === "aborted") return;
+  const [step] = result.roots;
+  assert.deepEqual(step!.children.map(({ declaration, deferred, at }) => [declaration.symbol, deferred, at]), [["save", true, { line: 3, column: 5 }]]);
+  assert.deepEqual(step!.external, []);
+  assert.deepEqual(result.cuts.map(({ at, reason, subReason }) => [at[0], reason, subReason]), [[`${use}:5 unknown`, "callee-unknown", "callee-unbound"]]);
 });
 
 test("a construction the index left unresolved that the receiver reading answers supplied walks the class at the place it names, and a place holding no class is a cut", async () => {
@@ -252,7 +276,7 @@ test("a construction the index left unresolved that the receiver reading answers
     },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: {
-      callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? [construction] : node.id === type.id ? [block] : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }),
+      callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? [construction] : node.id === type.id ? [block] : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }),
       ownedIn: async () => new Map(),
     },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
@@ -302,7 +326,7 @@ test("a call cut states the cause its binding states, never one its candidate co
       boundCalls: async () => [], namedDeclarations: () => [siblingMethod],
     },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: NonNullable<typeof run>) => ({ edges: [], references: node.id === run!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: NonNullable<typeof run>) => ({ edges: [], references: node.id === run!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
     syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
@@ -343,7 +367,7 @@ test("a member call on an unproven receiver leaves the repository when nothing d
       boundCalls: async () => [], namedDeclarations: () => named,
     },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const read = async () => {
@@ -378,7 +402,7 @@ test("a declaration only the syntax states asks the closed world before it cuts 
       namedDeclarations: () => named,
     },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { ownedIn: async () => new Map([[declaration.id, owned]]) },
+    reconciled: { heldIn: async () => new Map([[declaration.id, owned]]) },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const read = async () => {
@@ -405,7 +429,7 @@ test("a resolved edge on a parameter receiver is cut as untyped", async () => {
     targets: { verdictsOf: async () => [{ kind: "drop", root: { kind: "lexical", name: "p" } }] },
     bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: node.id === run.id ? [{ edge, target }] : [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
     syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
@@ -425,7 +449,7 @@ test("a binding conflict is cut as a conflict", async () => {
     targets: { verdictsOf: async () => [] },
     bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), heldIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
     syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
@@ -445,7 +469,7 @@ test("an entrypoint does not prove proxy entry and reports all possible advice",
     origins: { advice: async () => [{ kind: "read", undecided: [`${aspect}:5 advice`, `${aspect}:7 advice`, `${aspect}:9 advice`], unread: [`${aspect}:11 advice`] }] },
     targets: { verdictsOf: async () => [] }, bindings: { receiverMethods: async () => [{ kind: "unknown" }], bindCalls: async () => [], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async () => ({ edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {}, entered: new Set([place.id]),
   } as unknown as TraceWalkInput;
   const { entered: _entered, ...unenteredInput } = input;
@@ -470,7 +494,7 @@ test("self invocation cannot prove advice runs and records the join point", asyn
     origins: { advice: async () => [{ kind: "read", undecided: [`${aspect}:3 advice`], unread: [] }] },
     targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async () => [{ kind: "declaration", target: save, link: "own-member" }], boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? [reference] : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? [reference] : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const result = await walkTrace([entry!], input);
@@ -492,7 +516,7 @@ test("a constructor and a declaration no language states are no join points; a s
     origins: { dispatchTargets: async () => [{ kind: "unknown" }], advice: async ([site]: readonly { name: string }[]) => { asked.push(site!.name); return [{ kind: "read", undecided: [], unread: [], causes: [{ kind: "unparsed-source", path: "src/Broken.java", line: 3 }] }]; } },
     targets: { verdictsOf: async () => [] }, bindings: { bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map(({ reference }) => ({ kind: "declaration", target: called.find(({ name }) => name === reference.name), link: "own-member" })), boundCalls: async () => [], namedDeclarations: () => [] },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof entry) => ({ edges: [], references: node?.id === entry!.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set<string>() }), ownedIn: async () => new Map() },
     inScope: () => true, memberDeclarations: async () => new Map(),
     syntaxOf: async (file: string) => ({ callables: file === port ? [{ name: "Port", start: 2, nameLine: 2, body: true, overridable: false, construction: true }, { name: "save", start: 5, nameLine: 5, body: true, overridable: false }, { name: "load", start: 8, nameLine: 8, body: true, overridable: false }] : [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;

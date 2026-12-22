@@ -73,8 +73,6 @@ interface Options {
   reading?: (file: { path: string; content: string }) => TokenReading;
   /** The function values each source's syntax states (arrows, function expressions, lambdas, method references, anonymous class bodies), by path. */
   functionValues?: Readonly<Record<string, readonly SourceSpan[]>>;
-  /** The function values a registered combinator takes, by source; none by default. */
-  deferredValues?: Readonly<Record<string, readonly SourceSpan[]>>;
   /** The member names each source declares in value positions, by path. */
   memberNames?: Readonly<Record<string, readonly string[]>>;
   /** Runs each time the walk reads a source's member names. */
@@ -163,7 +161,6 @@ function setup(options: Options) {
     }),
     relations: { language: TYPESCRIPT_PROFILE, extract: async () => ({ relations: [], fields: [], locals: [], ...options.proofs, ...options.relations }) },
     ...(options.imports === undefined ? {} : { moduleReader: { extract: async () => ({ dependencies: Object.entries(options.imports!).flatMap(([file, bound]) => bound.map(({ local, from }, index) => ({ file, line: index + 1, endLine: index + 1, specifier: from, kind: "import", typeOnly: false, target: { kind: "repository", file: from }, bindings: [{ local, imported: local, line: index + 1, column: 10, typeOnly: false, exportedAs: local }] }))) }) } }),
-    ...(options.deferredValues === undefined ? {} : { deferredValues: () => ({ of: async (file: string) => options.deferredValues![file] ?? [] }) }),
     callSites: { placed: async () => (options.onCallSites?.(), options.placedSites ?? (options.callSites ?? []).map((site) => ({ site, column: 0 }))) },
     engines: {},
     ...(options.typed && { typeBindings: { of: async () => options.typed }, checkerInputs: { filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) }, declaredOutputs: () => DECLARED }),
@@ -1586,7 +1583,7 @@ test("each shape's call sites are effects of the body that owns their exact plac
       options: { nodes: [PLACED_API, method("a", 5, 1, 5, 29), method("b", 5, 30, 5, 58)], edges: [member("a"), member("b")], unresolved: [globalCall("a", 5, 7), globalCall("b", 5, 36)], placedSites: [at(5, 7, "/a"), at(5, 36, "/b")] } },
     { shape: "an arrow function the body calls", target: "run", effects: [["dead", "/dead"]], cuts: [],
       options: { nodes: [PLACED_API, method("run", 6, 1, 6, 71), method("dead", 6, 22, 6, 50, "function")], edges: [member("run"), call("run", "dead", 6, 52)], unresolved: [globalCall("dead", 6, 34)], placedSites: [at(6, 34, "/dead")] } },
-    { shape: "a lambda or callback passed and invoked, which the index holds as no declaration", target: "run", effects: [], cuts: ["src/a.ts:6 http effect"],
+    { shape: "a lambda or callback passed and invoked, which the index holds as no declaration", target: "run", effects: [["run", "/cb"]], cuts: [],
       options: { nodes: [PLACED_API, method("run", 6, 1, 6, 71)], edges: [member("run")], unresolved: [globalCall("run", 6, 40)], functionValues: { [A]: [valueSpan(6, 30, 60)] }, placedSites: [at(6, 40, "/cb")] } },
     { shape: "a class field initializer", target: "field", effects: [["field", "/field"]], cuts: [],
       options: { nodes: [PLACED_API, method("field", 4, 1, 4, 34, "property"), method("run", 6, 1, 6, 30)], edges: [member("field"), member("run")], unresolved: [globalCall("field", 4, 16), globalCall("run", 6, 10)], placedSites: [at(4, 16, "/field"), at(6, 10, "/run")] } },
@@ -1611,31 +1608,31 @@ test("each shape's call sites are effects of the body that owns their exact plac
 });
 
 
-test("a call site inside function values that a registered combinator takes is a deferred effect, and one inside an unlisted value around it stays a cut", async () => {
+test("a call site inside a function value of the expanded body is its deferred effect, however many values stand around it, and a cut where the body makes no call on its line", async () => {
   const run = placedNode("run", "method", 6, 1, 6, 71);
-  const base: Options = { nodes: [PLACED_API, run], edges: [{ from: "Api", to: "run", kind: "contains" }], unresolved: [globalCall("run", 6, 40)], roots: MATH, sources: HELD_A, placedSites: [at(6, 40, "/cb")] };
-  const listed = await factOf({ ...base, functionValues: { [A]: [valueSpan(6, 30, 60)] }, deferredValues: { [A]: [valueSpan(6, 30, 60)] } }, [{ file: A, symbol: "run" }]);
-  const nested = await factOf({ ...base, functionValues: { [A]: [valueSpan(6, 20, 65), valueSpan(6, 30, 60)] }, deferredValues: { [A]: [valueSpan(6, 30, 60)] } }, [{ file: A, symbol: "run" }]);
-  const unlisted = await factOf({ ...base, functionValues: { [A]: [valueSpan(6, 30, 60)] }, deferredValues: { [A]: [valueSpan(6, 31, 60)] } }, [{ file: A, symbol: "run" }]);
-  assert.deepEqual(valueOf(listed).steps.flatMap((step) => step.effects ?? []).map((effect) => ("deferred" in effect ? effect.deferred : undefined)), [true]);
-  assert.deepEqual(effectCuts(listed), []);
-  for (const fact of [nested, unlisted]) {
-    assert.deepEqual(effectPaths(fact), []);
-    assert.deepEqual(effectCuts(fact).map(([, place]) => (place as readonly string[])[0]), ["src/a.ts:6 http effect"]);
+  const base: Options = { nodes: [PLACED_API, run], edges: [{ from: "Api", to: "run", kind: "contains" }], unresolved: [globalCall("run", 6, 40)], roots: MATH, sources: HELD_A, placedSites: [at(6, 40, "/cb")], functionValues: { [A]: [valueSpan(6, 20, 65), valueSpan(6, 30, 60)] } };
+  const held = await factOf(base, [{ file: A, symbol: "run" }]);
+  const written = await factOf({ ...base, unresolved: [], syntaxCalls: { [A]: [{ kind: "calls", line: 6, column: 41, name: "Math.max", callee: "max", owners: [{ name: "", start: 6, startColumn: 30, nameLine: 6, nameColumn: 30, endLine: 6, endColumn: 60 }] }] } }, [{ file: A, symbol: "run" }]);
+  const uncalled = await factOf({ ...base, unresolved: [] }, [{ file: A, symbol: "run" }]);
+  for (const fact of [held, written]) {
+    assert.deepEqual(valueOf(fact).steps.flatMap((step) => step.effects ?? []).map((effect) => ("deferred" in effect ? effect.deferred : undefined)), [true]);
+    assert.deepEqual(effectCuts(fact), []);
   }
+  assert.deepEqual(effectPaths(uncalled), []);
+  assert.deepEqual(effectCuts(uncalled).map(([, place]) => (place as readonly string[])[0]), ["src/a.ts:6 http effect"]);
 });
 
-test("each function-value shape keeps its call sites from the body around it unless the index declares the value and the walk expands it", async () => {
+test("a call site in each function-value shape is the deferred effect of the body around it, unless the index declares the value and the walk expands it", async () => {
   const run = placedNode("run", "method", 6, 1, 9, 2);
   const member = { from: "Api", to: "run", kind: "contains" };
   const rows: { shape: string; options: Options; effects: (readonly string[])[]; cuts: readonly string[] }[] = [
-    { shape: "an arrow assigned and never called", effects: [], cuts: ["src/a.ts:7 http effect"],
+    { shape: "an arrow assigned and never called", effects: [["run", "/arrow"]], cuts: [],
       options: { nodes: [PLACED_API, run], functionValues: { [A]: [valueSpan(7, 15, 45)] }, placedSites: [at(7, 21, "/arrow")] } },
-    { shape: "a callback passed to a function nothing places", effects: [], cuts: ["src/a.ts:7 http effect"],
+    { shape: "a callback passed to a function nothing places", effects: [["run", "/callback"]], cuts: [],
       options: { nodes: [PLACED_API, run], functionValues: { [A]: [valueSpan(7, 14, 40)] }, placedSites: [at(7, 20, "/callback")] } },
     { shape: "an anonymous class body", effects: [], cuts: ["src/a.ts:8 http effect"],
       options: { nodes: [PLACED_API, run], functionValues: { [A]: [valueSpan(7, 30, 2, 9)] }, placedSites: [at(8, 6, "/anonymous")] } },
-    { shape: "a method reference", effects: [], cuts: ["src/a.ts:7 http effect"],
+    { shape: "a method reference", effects: [["run", "/reference"]], cuts: [],
       options: { nodes: [PLACED_API, run], functionValues: { [A]: [valueSpan(7, 20, 33)] }, placedSites: [at(7, 20, "/reference")] } },
     { shape: "a body whose source the snapshot does not hold, so no function value can be told apart", effects: [], cuts: ["src/a.ts:7 http effect"],
       options: { nodes: [PLACED_API, run], sources: [], placedSites: [at(7, 21, "/plain")] } },
@@ -1749,7 +1746,7 @@ test("a workspace trace keeps the in-process event links of its own repository a
   assert.deepEqual((result.value.value as TraceValue).links?.map(({ id }) => id), ["event"]);
 });
 
-test("a workspace trace marks a link reached only by a deferred effect, never one at a deferred step", async () => {
+test("a workspace trace marks a link reached only by a deferred effect, never one an executed effect reaches", async () => {
   const snapshots = [{ repo: "shop", snapshot: { repo: "shop", kind: "sha" as const, sha: SHA } }, { repo: "orders", snapshot: { repo: "orders", kind: "sha" as const, sha: "b".repeat(40) } }];
   const link = { id: "later", from: { repo: "shop", file: A, line: 6, column: 41, symbol: "Api.run" }, to: { repo: "orders", kind: "http-route" as const, name: "GET /cb", handler: { path: "Orders.java", symbol: "cb", line: 12 } }, transport: "http" as const, basis: "exact" as const, confidence: 1 };
   const nodes = [PLACED_API, placedNode("run", "method", 6, 1, 6, 71)];
@@ -1762,14 +1759,14 @@ test("a workspace trace marks a link reached only by a deferred effect, never on
     } as never);
     return answer.ok ? { ok: true, value: { value: answer.value } } : answer;
   } } as NonNullable<TraceQueriesDeps["workspace"]>;
-  const linked = async (deferredValues?: Options["deferredValues"]) => {
-    const { queries } = setup({ ...body, workspace, ...(deferredValues === undefined ? {} : { deferredValues }) });
+  const linked = async (options: Options) => {
+    const { queries } = setup({ ...options, workspace });
     const result = await queries.walk({ repo: "/work/shop", repoId: "shop", revision: SHA, workspace: {}, targets: [{ file: A, symbol: "run" }] });
     assert.ok(result.ok && result.value.status !== "unknown");
     return (result.value.value as TraceValue).links;
   };
-  assert.deepEqual(await linked({ [A]: [valueSpan(6, 30, 60)] }), [{ ...link, deferred: true }]);
-  assert.deepEqual(await linked(), []);
+  assert.deepEqual(await linked(body), [{ ...link, deferred: true }]);
+  assert.deepEqual(await linked({ ...body, functionValues: {} }), [link]);
 });
 
 test("a dispatch veto projects its fixed reason onto the existing cut as its sub-reason", async () => {
