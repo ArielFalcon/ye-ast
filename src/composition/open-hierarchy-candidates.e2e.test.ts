@@ -168,8 +168,7 @@ test("a class the project does not place below the receiver's type, or a receive
 test("a call without arguments the class chain selects under the open hierarchy keeps its step", async () => {
   const fact = await trace(closed, "described");
 
-  assert.equal(fact.status, "partial", JSON.stringify(fact.cuts));
-  assert.deepEqual(fact.cuts?.map(({ reason, at }) => [reason, at[0]]), [["receiver-unproven", `${JAVA}/Problem.java:9 System.out.println`]]);
+  assert.equal(fact.status, "complete", JSON.stringify(fact.cuts));
   assert.deepEqual(fact.value.steps!.filter((step) => step.depth > 0).map((step) => `${step.file}:${step.line} ${step.symbol}`), [`${JAVA}/Problem.java:8 describe`]);
 });
 

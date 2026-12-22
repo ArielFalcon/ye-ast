@@ -92,11 +92,11 @@ async function callers(target: string): Promise<readonly string[]> {
 }
 
 test("a call without a receiver that no type around it has a member for binds its single-static-import, never a superinterface's static method", async () => {
-  assert.deepEqual(await trace("Imported.java:run"), { status: "partial", steps: ["Util.java:ping@7"], cuts: [`receiver-unproven ${JAVA}/Util.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Imported.java:run"), { status: "complete", steps: ["Util.java:ping@7"], cuts: [] });
 });
 
 test("a call without a receiver in a nested class binds the member of the class around it, before a static import and past a superinterface's static method", async () => {
-  assert.deepEqual(await trace("Nest.java:12-12"), { status: "partial", steps: ["Nest.java:ping@12"], cuts: [`receiver-unproven ${JAVA}/Nest.java:7 System.out.println`] });
+  assert.deepEqual(await trace("Nest.java:12-12"), { status: "complete", steps: ["Nest.java:ping@12"], cuts: [] });
 });
 
 test("callers of the imported method list the call, and callers of the superinterface's static method do not", async () => {
@@ -105,5 +105,5 @@ test("callers of the imported method list the call, and callers of the superinte
 });
 
 test("an inherited member shadows a static import of its name", async () => {
-  assert.deepEqual(await trace("Shadowed.java:run"), { status: "partial", steps: ["Base.java:ping@7"], cuts: [`receiver-unproven ${JAVA}/Base.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Shadowed.java:run"), { status: "complete", steps: ["Base.java:ping@7"], cuts: [] });
 });

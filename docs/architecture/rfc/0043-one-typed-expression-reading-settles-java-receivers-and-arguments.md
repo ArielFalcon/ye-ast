@@ -365,12 +365,13 @@ What `trace` does with an `outside` answer (language-agnostic, `trace-walk.ts`):
 
 | # | Answer | Outcome |
 |---|---|---|
+| E0 | any, for a member call RFC-0013 R6 proves away: nothing in scope declares the name, no source states it in a value position, its source binds the receiver to no function value | an external call (ADR-0133 decisions 9 and 10); R6 is asked before E2 to E5 |
 | E1 | `exact` | an external call |
 | E2 | not `exact`, `noFunctionValue`, and the name closure keeps no declaration | an external call |
 | E3 | not `exact`, and the name closure keeps declarations | a cut listing those declarations |
-| E4 | not `exact`, no `noFunctionValue`, the name closure keeps none | a cut with no candidate |
+| E4 | not `exact`, no `noFunctionValue`, the name declared and the name closure keeps none | a cut with no candidate |
 | E5 | the name closure is open | a cut listing the declarations of the name in scope, as today |
-| E6 | a method reference with outcome E1 or E2 | nothing: no step, no external call, no cut |
+| E6 | a method reference with outcome E1 or E2 | nothing: no step, no external call, no cut. E0 does not decide a reference: its record states no receiver, so R6's function-value condition cannot be read |
 
 The external call is `{ kind: "import", module, name: <the call's spelling> }`, or `{ kind: "unnamed", name }` without
 a `module`; it goes through `leafUnlessReplaced` like every other leaf.
@@ -1010,16 +1011,22 @@ need a case that is not a row of this RFC's tables.
 
      ```ts
      const settleOutside = async (reference: GraphUnresolvedReference, name: string, outside: Extract<ReceiverMethod, { kind: "outside" }>, referenced = false): Promise<void> => {
-       const kept = outside.exact === true ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
+       const leaves = outside.exact === true || (await closedWorld(reference, name, membersNamed(name, reference.file))).proven;
+       const kept = leaves ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
        if (kept === "open") return void cuts.push(unresolvedAt(reference, membersNamed(name, reference.file)));
        const receiver = receiverOf(reference.name);
-       const held = outside.exact !== true && receiver !== undefined && (await holdsFunctionValue(reference, receiver, name));
-       if (kept.length > 0 || held || (outside.exact !== true && outside.noFunctionValue !== true)) return void cuts.push(unresolvedAt(reference, kept));
+       const held = !leaves && receiver !== undefined && (await holdsFunctionValue(reference, receiver, name));
+       if (kept.length > 0 || held || (!leaves && outside.noFunctionValue !== true)) return void cuts.push(unresolvedAt(reference, kept));
        if (referenced) return;
-       const leaf: ExternalCall = outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
-       await leafUnlessReplaced(leaf, outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cuts.push(unresolvedAt(reference, [])));
+       const { call, root } = leafOf(outside, name, reference.name);
+       await leafUnlessReplaced(call, root, () => cuts.push(unresolvedAt(reference, [])));
      };
      ```
+
+     `closedWorld(reference, name, named)` is the one owner of RFC-0013 R6, which `settleByName` asks too: `proven` when
+     the call is spelled as a member call, `named` is empty, no source states the name in a value position, the call's
+     source binds its receiver to no function value, and the repository writes the member on no prototype. `leafOf` gives
+     the leaf the best shape the answer states (ADR-0133 decision 6) and what the repository must not replace.
   4. Call it at the three places an answer of the receiver reading is consumed, before any other use of the answer:
      in the loop over `references` (the answers of `pendingReferences`), `if (answer?.kind === "outside") { await
      settleOutside(reference, read.kind === "declared" ? read.member : reference.name, answer, true); continue; }`; in
@@ -1038,14 +1045,14 @@ need a case that is not a row of this RFC's tables.
   `{ kind: "outside", type: "java.util.Map", module: "java.util", noFunctionValue: true }`,
   `{ kind: "outside", type: "java.lang.Runnable", module: "java.lang" }`,
   `{ kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file", exact: true }`;
-  `bindings.namedDeclarations` answers `[Shelf.get]` for `get` and `[]` otherwise; `bindings.mayRunUnder` answers a
-  variable `runs`; `memberDeclarations` answers an empty map; `syntaxOf` answers no function-value call.
-  - With `runs = false`: `result.roots[0]!.external` is
-    `[{ kind: "import", module: "java.util", name: "map.get" }, { kind: "import", module: "java.nio.file", name: "Paths.get" }]`
-    and `result.cuts` holds one cut, at `` `${use}:4 task.run` ``, with no candidate. Today: three cuts and no
-    external call.
-  - With `runs = true`: the external calls are `[{ kind: "import", module: "java.nio.file", name: "Paths.get" }]` and
-    the cuts are at `map.get` (candidates: the anchor of `Shelf.get`) and `task.run`.
+  `bindings.namedDeclarations` answers `[Shelf.get]` for `get` and a variable `namesakes`, empty at first, for `run`;
+  `bindings.mayRunUnder` answers a variable `runs`; `memberDeclarations` answers an empty map; `syntaxOf` answers no
+  function-value call.
+  - With `runs = false`: `result.roots[0]!.external` holds `map.get` under `java.util` (E2), `task.run` under
+    `java.lang` (E0: nothing declares `run`) and `Paths.get` under `java.nio.file` (E1), and `result.cuts` is empty.
+  - With `runs = false` and a declaration in `namesakes`: `task.run` is a cut with no candidate (E4).
+  - With `runs = true`: `map.get` is a cut whose candidate is the anchor of `Shelf.get` (E3), and the other two stay
+    external calls.
   - With `runs = false` and `memberDeclarations` answering `new Map([["get", [shelf]]])` while `syntaxOf(shelf)`
     states two callables named `get` (lines 4 and 9) and the graph places one: `map.get` is a cut listing
     `Shelf.get`.
@@ -1286,7 +1293,7 @@ need a case that is not a row of this RFC's tables.
 | `T.super.m()`, `Outer.this.m()`, `outer.new T()` | `unproven` (ADR-0087 decision 4) | Unchanged |
 | A lambda or a method reference as an argument of an overloaded call | `undecided`, so the candidates | Potential compatibility (JLS 15.12.2.1) is read only for lambda parameters (L1) |
 | Members an annotation processor adds other than the record and Lombok members ADR-0067 and ADR-0068 read | `unproven` | No reader of other processors |
-| A receiver typed with a library functional interface whose own method is called (`supplier.get()`) | a cut with no candidate (E4), or RFC-0013 R6's external leaf where no reading answers `outside` | A function value may run; R6's limitation is not changed here |
+| A receiver typed with a library functional interface whose own method is called (`supplier.get()`) | RFC-0013 R6's external leaf where nothing in scope declares the name (E0), else a cut (E3 to E5) | A function value may run; R6's limitation is not changed here |
 | A switch expression as a receiver or an argument | `form-not-read` | Its type is the least upper bound of its arms |
 | `--jdk` on `callers` and `impact` | They refuse it (`src/cli/main.ts:95`), so rules M4, L1, X5, X6 and U9's closure move only `trace` | ADR-0079 decision 8 and its unit U3 already decide and design it; scheduling it is not part of this RFC. The rules that need no signatures (U4, U7's X2 and X3, U11, U13) move the reverse families |
 

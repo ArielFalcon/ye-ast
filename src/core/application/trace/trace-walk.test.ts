@@ -8,7 +8,7 @@ import type { ModelDeclaration } from "../navigation/declaration-model.ts";
 const use = "src/main/java/p/Use.java";
 const port = "src/main/java/p/Port.java";
 
-test("outside receivers leave only when their name closure and function values permit it", async () => {
+test("an outside receiver leaves by the closed world or by its name closure, and otherwise stays a cut", async () => {
   const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12), fakeNode("Shelf", "class", port, 1, 12), fakeNode("Shelf.get", "method", port, 4, 4, "get")], [{ from: "Shelf", to: "Shelf.get", kind: "contains" }], [
     { from: "run", file: use, name: "map.get", kind: "calls", line: 3, column: 4 },
     { from: "run", file: use, name: "task.run", kind: "calls", line: 4, column: 4 },
@@ -21,20 +21,21 @@ test("outside receivers leave only when their name closure and function values p
   let open = false;
   let functionValue = false;
   let replaced = false;
+  let namesakes: typeof get[] = [];
   const input = {
     store, unresolvedIn: () => [],
-    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set(replaced ? ["java.util"] : []) }), dispatchTargets: async () => [{ kind: "unknown" }] },
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set(replaced ? ["java.util", "java.lang"] : []) }), dispatchTargets: async () => [{ kind: "unknown" }] },
     targets: { verdictsOf: async () => [] },
     bindings: {
       bindCalls: async (calls: readonly { reference: { name: string } }[]) => calls.map((call) => ({ kind: "declared", member: call.reference.name.split(".").at(-1), form: "member", call })),
-      boundCalls: async () => [], namedDeclarations: (name: string) => name === "get" ? [get] : [], mayRunUnder: async () => runs,
+      boundCalls: async () => [], namedDeclarations: (name: string) => name === "get" ? [get] : namesakes, mayRunUnder: async () => runs,
       settleDeclared: () => ({ kind: "unbound", form: "member", candidates: [get], attributed: [], cause: "unproven" }),
       receiverMethods: async (sites: readonly { line: number }[]) => sites.map(({ line }) => line === 3 ? { kind: "outside", type: "java.util.Map", module: "java.util", noFunctionValue: true } : line === 4 ? { kind: "outside", type: "java.lang.Runnable", module: "java.lang" } : { kind: "outside", type: "java.nio.file.Paths", module: "java.nio.file", exact: true }),
     },
     uses: { followed: () => [], referencesFrom: () => [] },
     reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
-    inScope: () => true, memberDeclarations: async () => open ? new Map([["get", [port]]]) : new Map(),
-    syntaxOf: async (file: string) => ({ callables: open && file === port ? [{ name: "get", start: 4, nameLine: 4 }, { name: "get", start: 9, nameLine: 9 }] : [], functionValueCalls: functionValue && file === use ? [{ line: 3, receiver: "map", member: "get" }] : [] }), budget: {},
+    inScope: () => true, memberDeclarations: async () => open ? new Map([["get", [port]], ["run", [port]]]) : new Map(),
+    syntaxOf: async (file: string) => ({ callables: open && file === port ? [{ name: "get", start: 4, nameLine: 4 }, { name: "get", start: 9, nameLine: 9 }] : [], functionValueCalls: functionValue && file === use ? [{ line: 3, receiver: "map", member: "get" }, { line: 4, receiver: "task", member: "run" }] : [] }), budget: {},
   } as unknown as TraceWalkInput;
   const read = async () => {
     const result = await walkTrace([run], input);
@@ -43,20 +44,22 @@ test("outside receivers leave only when their name closure and function values p
     assert.ok(result.cuts.every((cut) => cut.subReason === "receiver-outside"));
     return result;
   };
+  const task = { kind: "import", module: "java.lang", name: "task.run" };
   const first = await read();
-  assert.deepEqual(first.roots[0]!.external, [{ kind: "import", module: "java.util", name: "map.get" }, { kind: "import", module: "java.nio.file", name: "Paths.get" }]);
-  assert.deepEqual(first.cuts.map(({ at }) => at[0]), [`${use}:4 task.run`]);
+  assert.deepEqual(first.roots[0]!.external, [{ kind: "import", module: "java.util", name: "map.get" }, task, { kind: "import", module: "java.nio.file", name: "Paths.get" }]);
+  assert.deepEqual(first.cuts, []);
   runs = true;
   const overrides = await read();
-  assert.deepEqual(overrides.roots[0]!.external, [{ kind: "import", module: "java.nio.file", name: "Paths.get" }]);
-  assert.ok(overrides.cuts.some(({ at }) => at.includes(`${port}::Shelf.get`)));
-  runs = false; open = true;
-  const unplaced = await read();
-  assert.ok(unplaced.cuts.some(({ at }) => at.includes(`${port}::Shelf.get`)));
+  assert.deepEqual(overrides.roots[0]!.external, [task, { kind: "import", module: "java.nio.file", name: "Paths.get" }]);
+  assert.deepEqual(overrides.cuts.map(({ at }) => at), [[`${use}:3 map.get`, `${port}::Shelf.get`]]);
+  runs = false; namesakes = [get];
+  assert.deepEqual((await read()).cuts.map(({ at }) => at), [[`${use}:4 task.run`]]);
+  namesakes = []; open = true;
+  assert.deepEqual((await read()).cuts.map(({ at }) => at), [[`${use}:3 map.get`, `${port}::Shelf.get`], [`${use}:4 task.run`]]);
   open = false; functionValue = true;
-  assert.ok((await read()).cuts.some(({ at }) => at[0] === `${use}:3 map.get` && at.includes(`${use}::map`)));
+  assert.deepEqual((await read()).cuts.map(({ at }) => at), [[`${use}:3 map.get`, `${use}::map`], [`${use}:4 task.run`, `${use}::task`]]);
   functionValue = false; replaced = true;
-  assert.ok((await read()).cuts.some(({ at }) => at[0] === `${use}:3 map.get`));
+  assert.deepEqual((await read()).cuts.map(({ at }) => at), [[`${use}:3 map.get`], [`${use}:4 task.run`]]);
 });
 
 test("an outside resolved call becomes a leaf and an outside method reference is not executed", async () => {
@@ -123,8 +126,8 @@ test("an indexed name match reads its outside receiver and keeps the written spe
   if (held !== "aborted") assert.deepEqual(held.cuts.map(({ at }) => at[0]), [`${use}:3 map.get`]);
 });
 
-test("an outside dispatch carried by a receiver binding uses the shared outside settlement", async () => {
-  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12)], [], [{ from: "run", file: use, name: "client.send", kind: "calls", line: 3, column: 4 }]);
+test("an outside dispatch carried by a receiver binding uses the shared outside settlement and keeps the spelling the index states", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12)], [], [{ from: "run", file: use, name: "kit.client().send", kind: "calls", line: 3, column: 4 }]);
   const run = store.symbolsInFiles([use])[0]!;
   const references = store.unresolvedReferences([use]);
   const input = {
@@ -132,13 +135,13 @@ test("an outside dispatch carried by a receiver binding uses the shared outside 
     targets: { verdictsOf: async () => [] },
     bindings: { bindCalls: async () => [{ kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], outside: true, dispatch: { type: "kit#Client", module: "kit", noFunctionValue: true } }], boundCalls: async () => [], namedDeclarations: () => [], mayRunUnder: async () => false },
     uses: { followed: () => [], referencesFrom: () => [] },
-    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map([[run.id, [{ kind: "calls", line: 3, column: 5, name: "kit.client(options).send", owners: [] }]]]) },
     inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
   } as unknown as TraceWalkInput;
   const result = await walkTrace([run], input);
   assert.notEqual(result, "aborted");
   if (result === "aborted") return;
-  assert.deepEqual(result.roots[0]!.external, [{ kind: "import", module: "kit", name: "client.send" }]);
+  assert.deepEqual(result.roots[0]!.external, [{ kind: "import", module: "kit", name: "kit.client().send" }]);
   assert.deepEqual(result.cuts, []);
 });
 
@@ -315,6 +318,80 @@ test("a call cut states the cause its binding states, never one its candidate co
     [`${use}:6 run`, "callee-unknown", "callee-unbound"],
     [`${use}:7 c.load`, "receiver-unproven", "unproven"],
   ]);
+});
+
+test("a member call on an unproven receiver leaves the repository when nothing declares its name, and otherwise is cut without a by-name list", async () => {
+  const store = fakeCodeGraph([fakeNode("run", "method", use, 1, 12), fakeNode("load", "method", port, 4, 4, "load")], [], [
+    { from: "run", file: use, name: "a.load", kind: "calls", line: 3, column: 4 },
+    { from: "run", file: use, name: "b.load", kind: "calls", line: 4, column: 4 },
+    { from: "run", file: use, name: "load", kind: "calls", line: 5, column: 4 },
+  ]);
+  const run = store.symbolsInFiles([use])[0]!;
+  const load = store.symbolsInFiles([port])[0]!;
+  const references = store.unresolvedReferences([use]);
+  let named: typeof load[] = [];
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }) },
+    targets: { verdictsOf: async () => [] },
+    bindings: {
+      bindCalls: async (): Promise<CallBinding[]> => [
+        { kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven", unproven: true },
+        { kind: "receiver", proof: { link: "none" }, candidates: [], attributed: [], unproven: true },
+        { kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "unproven", unproven: true },
+      ],
+      boundCalls: async () => [], namedDeclarations: () => named,
+    },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { callsOf: async (node: typeof run) => ({ edges: [], references: node.id === run.id ? references : [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] }), ownedIn: async () => new Map() },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const read = async () => {
+    const result = await walkTrace([run], input);
+    if (result === "aborted") throw new Error("aborted");
+    return { external: result.roots[0]!.external, cuts: result.cuts.map(({ reason, at }) => [reason, at]) };
+  };
+
+  assert.deepEqual(await read(), { external: [{ kind: "unnamed", name: "a.load" }, { kind: "unnamed", name: "b.load" }], cuts: [["receiver-unproven", [`${use}:5 load`]]] });
+  named = [load];
+  assert.deepEqual(await read(), { external: [], cuts: ["3 a.load", "4 b.load", "5 load"].map((place) => ["receiver-unproven", [`${use}:${place}`]]) });
+});
+
+test("a declaration only the syntax states asks the closed world before it cuts a call", async () => {
+  const handler = "src/handler.ts";
+  const store = fakeCodeGraph([fakeNode("load", "method", "src/store.ts", 4, 4, "load")], []);
+  const load = store.symbolsInFiles(["src/store.ts"])[0]!;
+  const declaration: ModelDeclaration = { id: "syntax:src/handler.ts:3:handler", file: handler, name: "handler", kind: "function", startLine: 3, endLine: 9, startColumn: 0, endColumn: 9 };
+  const owned = [{ kind: "calls", name: "a.load", callee: "load", line: 4, column: 3 }, { kind: "calls", name: "b.load", callee: "load", line: 5, column: 3 }, { kind: "calls", name: "load", callee: "load", line: 6, column: 3 }];
+  let named: typeof load[] = [];
+  let packages: string[] = [];
+  const input = {
+    store, unresolvedIn: () => [],
+    origins: { replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set(packages) }) },
+    targets: { verdictsOf: async () => [] },
+    bindings: {
+      boundCalls: async (): Promise<CallBinding[]> => [
+        { kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven", unproven: true },
+        { kind: "receiver", proof: { link: "none" }, outside: true, dispatch: { type: "kit#Client", module: "kit" }, candidates: [], attributed: [] },
+        { kind: "unbound", form: "bare", candidates: [], attributed: [], cause: "callee-unbound" },
+      ],
+      namedDeclarations: () => named,
+    },
+    uses: { followed: () => [], referencesFrom: () => [] },
+    reconciled: { ownedIn: async () => new Map([[declaration.id, owned]]) },
+    inScope: () => true, memberDeclarations: async () => new Map(), syntaxOf: async () => ({ callables: [], functionValueCalls: [] }), budget: {},
+  } as unknown as TraceWalkInput;
+  const read = async () => {
+    const result = await walkTrace([declaration], input);
+    if (result === "aborted") throw new Error("aborted");
+    return { external: result.roots[0]!.external, cuts: result.cuts.map(({ at }) => at[0]) };
+  };
+
+  assert.deepEqual(await read(), { external: [{ kind: "unnamed", name: "a.load" }, { kind: "import", module: "kit", name: "b.load" }], cuts: [`${handler}:6 load`] });
+  packages = ["kit"];
+  assert.deepEqual(await read(), { external: [{ kind: "unnamed", name: "a.load" }], cuts: [`${handler}:5 b.load`, `${handler}:6 load`] });
+  packages = []; named = [load];
+  assert.deepEqual(await read(), { external: [], cuts: [`${handler}:4 a.load`, `${handler}:5 b.load`, `${handler}:6 load`] });
 });
 
 test("a resolved edge on a parameter receiver is cut as untyped", async () => {
