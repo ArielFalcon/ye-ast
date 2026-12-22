@@ -55,7 +55,8 @@ export function createReceiverTypes(sources: readonly SourceFile[], paths: reado
   };
 }
 
-function unbounded(type: ts.Type): boolean {
+/** Whether a type, or a member of its union or intersection, says nothing of the value: an `any`, an unresolved type, a type parameter. */
+export function unbounded(type: ts.Type): boolean {
   return (type.flags & UNBOUNDED) !== 0 || (type.isUnionOrIntersection() && type.types.some(unbounded));
 }
 
@@ -66,11 +67,12 @@ function declaredTypeOf(checker: ts.TypeChecker, node: ts.Expression): ts.Type {
   return symbol !== undefined && symbol.flags & ts.SymbolFlags.Variable ? checker.getTypeOfSymbol(symbol) : checker.getTypeAtLocation(node);
 }
 
-function basesResolved(checker: ts.TypeChecker, type: ts.Type): boolean {
+/** Whether every class above a class type is read; one above it the checker cannot resolve may bring any member. */
+export function basesResolved(checker: ts.TypeChecker, type: ts.Type): boolean {
   const extended = (type.symbol?.declarations ?? []).some((declaration) => ts.isClassLike(declaration) && declaration.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword));
   if (!extended) return true;
   const bases = checker.getBaseTypes(type as ts.InterfaceType);
-  return bases.length > 0 && bases.every((base) => basesResolved(checker, base));
+  return bases.length > 0 && bases.every((base) => !unbounded(base) && basesResolved(checker, base));
 }
 
 /** The instance type of a class declared at the top level of its file without type parameters, when every class above it is read in full. */

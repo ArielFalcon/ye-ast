@@ -9,11 +9,13 @@ import type { DeclaredEntry, DeclaredTrees } from "../../ports/declared-tree.por
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { Digest } from "../../ports/digest.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import type { TypeBinding, TypeBindings, TypeBindingsAnswer, TypeBindingsFault, TypeTarget, UnownedSource, UnusedOutput } from "../../ports/type-bindings.port.ts";
+import type { TypeBinding, TypeBindings, TypeBindingsAnswer, TypeBindingsFault, TypeTarget, TypedRuns, UnownedSource, UnusedOutput } from "../../ports/type-bindings.port.ts";
 import type { BuildOutputInput } from "../../domain/shared/fact.ts";
 import { REPOSITORY_ROOT, createConfinedHost, type ConfinedHost, type DeclaredRead, type DirectoryEntries } from "./confined-compiler-host.ts";
+import { createCallRuns, createSuppliedMembers, type CallRuns } from "./call-runs.ts";
 import { installPathOf, lockedVersions } from "./installed-packages.ts";
 import { packageOf } from "./module-resolver.ts";
+import { sourceTree } from "./source-tree.ts";
 
 /** The compiler's own `include`/`exclude` matcher; internal in 6.0.3 (ADR-0008 pins that version, a test holds the call). */
 type MatchFiles = (
@@ -50,7 +52,7 @@ interface Derivation {
   asked: readonly AskedPath[];
 }
 
-const SLOT = "ts-type-bindings";
+const SLOT = "ts-type-bindings-runs";
 
 /** A derivation that could not complete; thrown so no derived fact keeps it, and answered as a `fault`. */
 class DerivationFault extends Error {
@@ -112,9 +114,20 @@ export function createTypeBindings({ trees, digest, shutdown }: { trees: Declare
     }
     return { answer: unused.length > 0 ? { status: "unused", outputs: unused } : { ...answer, outputs: used }, asked: [...asked.values()] };
   };
+  /** Whether every asked path answers the same. The listing of a directory answers for all the paths it lacks, which are most of what a resolution asks. */
   const unchanged = (outputs: readonly DeclaredBuildOutput[], asked: readonly AskedPath[]): boolean => {
     const opened = outputs.map((output) => trees.open(output));
-    return asked.every(({ output, path, found }) => opened[output] !== undefined && tagOf(opened[output].entry(path)) === found);
+    const listings = new Map<string, ReadonlySet<string> | undefined>();
+    const stillLacks = (output: number, path: string): boolean => {
+      const parent = posix.dirname(path) === "." ? "" : posix.dirname(path);
+      const key = `${output}\0${parent}`;
+      if (!listings.has(key)) {
+        const entry = opened[output]!.entry(parent);
+        listings.set(key, entry.kind === "absent" ? new Set() : entry.kind === "directory" ? new Set(entry.names.map((name) => name.toLowerCase())) : undefined);
+      }
+      return listings.get(key)?.has(posix.basename(path).toLowerCase()) === false;
+    };
+    return asked.every(({ output, path, found }) => opened[output] !== undefined && ((found === "absent" && path !== "" && stillLacks(output, path)) || tagOf(opened[output].entry(path)) === found));
   };
   return {
     async of(sources, outputs, signal, facts) {
@@ -197,15 +210,25 @@ function versionOf(manifest: string): string | undefined {
 function bindAll(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], trees: DeclaredTrees, signal?: AbortSignal): { answer: Omit<Extract<TypeBindingsAnswer, { status: "bound" }>, "outputs">; reads: readonly DeclaredRead[] } {
   const confined = createConfinedHost(sources, outputs, trees);
   const { groups, unowned } = projectsOf(sources, confined);
-  const bindings: TypeBinding[] = [];
-  for (const group of groups) {
+  const isOutside = (file: ts.SourceFile): boolean => confined.isLibrary(file.fileName) || confined.declaredPlace(file.fileName) !== undefined;
+  const fileOf = (file: ts.SourceFile): string | undefined => (isOutside(file) || !file.fileName.startsWith(`${REPOSITORY_ROOT}/`) ? undefined : file.fileName.slice(REPOSITORY_ROOT.length + 1));
+  const supplied = createSuppliedMembers(fileOf);
+  const programs = groups.map((group) => {
     signal?.throwIfAborted();
     const program = ts.createProgram({ rootNames: [...group.roots].toSorted(compareText), options: group.options, host: confined.host });
     const checker = program.getTypeChecker();
-    for (const file of group.owned) {
+    const owned = group.owned.flatMap((file) => program.getSourceFile(`${REPOSITORY_ROOT}/${file}`) ?? []);
+    supplied.read(owned, checker);
+    return { checker, owned };
+  });
+  const contents = new Map(sources.map((source) => [source.path, source]));
+  supplied.read(unowned.map(({ file }) => sourceTree({ ...contents.get(file)!, path: `${REPOSITORY_ROOT}/${file}` }, ts.ScriptTarget.Latest)));
+  const bindings: TypeBinding[] = [];
+  for (const { checker, owned } of programs) {
+    const runsOf = createCallRuns(checker, supplied, isOutside, fileOf);
+    for (const tree of owned) {
       signal?.throwIfAborted();
-      const tree = program.getSourceFile(`${REPOSITORY_ROOT}/${file}`);
-      if (tree !== undefined) bindings.push(...bindingsIn(tree, file, checker, confined));
+      bindings.push(...bindingsIn(tree, fileOf(tree)!, checker, confined, runsOf));
     }
   }
   bindings.sort((a, b) => compareText(a.file, b.file) || a.line - b.line || a.column - b.column || compareText(a.name, b.name));
@@ -270,7 +293,7 @@ function nearestConfig(path: string, present: ReadonlySet<string>): string | und
   }
 }
 
-function bindingsIn(tree: ts.SourceFile, file: string, checker: ts.TypeChecker, confined: ConfinedHost): TypeBinding[] {
+function bindingsIn(tree: ts.SourceFile, file: string, checker: ts.TypeChecker, confined: ConfinedHost, runsOf: (call: ts.CallExpression) => CallRuns | undefined): TypeBinding[] {
   const found: TypeBinding[] = [];
   const visit = (node: ts.Node): void => {
     if ((ts.isCallExpression(node) && node.expression.kind !== ts.SyntaxKind.ImportKeyword) || ts.isNewExpression(node)) {
@@ -278,13 +301,26 @@ function bindingsIn(tree: ts.SourceFile, file: string, checker: ts.TypeChecker, 
       const target = name === undefined ? undefined : targetOf(node, name, checker, confined);
       if (name !== undefined && target !== undefined) {
         const start = tree.getLineAndCharacterOfPosition(node.getStart(tree));
-        found.push({ file, line: start.line + 1, column: start.character + 1, name: name.text, target });
+        const runs = ts.isCallExpression(node) ? placedRuns(runsOf(node), confined) : undefined;
+        found.push({ file, line: start.line + 1, column: start.character + 1, name: name.text, target: runs === undefined ? target : { ...target, runs } });
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  return found;
+  return [...Map.groupBy(found, ({ line, column, name }) => `${line}:${column}:${name}`).values()].flatMap((same) => (new Set(same.map(({ target }) => canonicalJson(target))).size === 1 ? same.slice(0, 1) : same));
+}
+
+/** `runs` with its library code named by its package or its global type. */
+function placedRuns(runs: CallRuns | undefined, confined: ConfinedHost): TypedRuns | undefined {
+  if (runs === undefined) return undefined;
+  const { declarations } = runs;
+  if (runs.outside === undefined) return { declarations };
+  const place = confined.declaredPlace(runs.outside.getSourceFile().fileName);
+  const module = place === undefined ? undefined : moduleOf(place.path);
+  const holder = runs.outside.parent;
+  const outside = module !== undefined ? { module } : confined.isLibrary(runs.outside.getSourceFile().fileName) && ts.isInterfaceDeclaration(holder) ? { global: holder.name.text } : undefined;
+  return outside === undefined ? undefined : { declarations, outside };
 }
 
 type CalleeName = ts.Identifier | ts.PrivateIdentifier | ts.StringLiteralLike;
@@ -317,6 +353,12 @@ function targetOf(call: ts.CallExpression | ts.NewExpression, name: CalleeName, 
   return placeOf(declaration, symbol, confined);
 }
 
+/** The package a path under a declared directory belongs to. */
+function moduleOf(path: string): string | undefined {
+  const nested = path.lastIndexOf("node_modules/");
+  return packageOf(nested === -1 ? path : path.slice(nested + "node_modules/".length));
+}
+
 function placeOf(declaration: ts.Declaration, symbol: ts.Symbol | undefined, confined: ConfinedHost): TypeTarget | undefined {
   const source = declaration.getSourceFile();
   const named = ts.getNameOfDeclaration(declaration);
@@ -325,8 +367,7 @@ function placeOf(declaration: ts.Declaration, symbol: ts.Symbol | undefined, con
   if (confined.isLibrary(source.fileName)) return { kind: "ambient", name };
   const declared = confined.declaredPlace(source.fileName);
   if (declared !== undefined) {
-    const nested = declared.path.lastIndexOf("node_modules/");
-    const module = packageOf(nested === -1 ? declared.path : declared.path.slice(nested + "node_modules/".length));
+    const module = moduleOf(declared.path);
     return module === undefined ? undefined : { kind: "external", module, name };
   }
   if (!source.fileName.startsWith(`${REPOSITORY_ROOT}/`)) return undefined;

@@ -108,7 +108,7 @@ test("a call, placed where it starts, binds the declaration its callee's name bi
     [OUTPUT],
   );
   assert.deepEqual(
-    bound(answer).bindings.filter(({ file, name }) => file === "src/page.ts" && (name === "get" || name === "term")).map(({ line, column, target }) => ({ line, column, target })),
+    bound(answer).bindings.filter(({ file, name }) => file === "src/page.ts" && (name === "get" || name === "term")).map(({ line, column, target: { runs: _runs, ...target } }) => ({ line, column, target })),
     [
       { line: 7, column: 5, target: { kind: "external", module: "router-kit", name: "get" } },
       { line: 8, column: 5, target: { kind: "repository", file: "src/crud.ts", line: 2, name: "get" } },
@@ -183,6 +183,28 @@ test("a kept answer is used only while every declared path it read answers the s
   files["kit/index.d.ts"] = "export {};";
   assert.equal(await made(), 0);
   assert.equal(facts.derivations, 1);
+});
+
+test("a kept answer is not used once a path the declared directory lacked appears, and the paths one directory lacks are checked by one listing", async () => {
+  const files: Record<string, string> = { "kit/package.json": KIT["kit/package.json"] };
+  const read: string[] = [];
+  const trees: DeclaredTrees = { open: () => ({ entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
+  const kept = memo();
+  /** Without the directories the derivation listed, only the check of the lacked paths can tell that one appeared. */
+  const facts: DerivedFacts = { ...kept, ofInputs: async (slot, inputs, derive) => {
+    const value = await kept.ofInputs(slot, inputs, derive);
+    const { asked } = value as { asked?: { found: string }[] };
+    return asked === undefined ? value : { ...value, asked: asked.filter(({ found }) => !found.startsWith("directory:")) };
+  } };
+  const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees }), facts);
+  const made = async () => bound(await bindings.of(sources(USE_KIT), [OUTPUT])).bindings.length;
+  assert.equal(await made(), 0);
+  const lacked = new Set(read.filter((path) => path.startsWith("kit/") && files[path] === undefined));
+  read.length = 0;
+  assert.equal(await made(), 0);
+  assert.deepEqual([lacked.size > 1, read.filter((path) => lacked.has(path)), read.filter((path) => path === "kit")], [true, [], ["kit"]]);
+  Object.assign(files, KIT);
+  assert.equal(await made(), 1);
 });
 
 test("requests for one key share one derivation", async () => {

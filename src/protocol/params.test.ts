@@ -40,14 +40,15 @@ test("a java-sources declaration reaches callers with the directory it stands fo
   }
 });
 
-test("a jdk declaration reaches a trace with an absolute path, and the methods that read no library signatures refuse it", () => {
+test("a jdk and a node_modules declaration reach a trace with an absolute path, a java-sources one does not, and the methods that read no library signatures refuse a jdk", () => {
   const trace = { repo: "/r", repoId: "r", revision: "HEAD", targets: [{ file: "A.java", symbol: "f" }] };
   const output = { kind: "jdk", at: "svc", path: "/host/jdk" };
 
   assert.deepEqual(readTrace({ ...trace, buildOutputs: [output] }).buildOutputs, [output]);
   assert.deepEqual(readTrace({ ...trace, buildOutputs: [{ kind: "jdk", path: "/host/jdk" }] }).buildOutputs, [{ kind: "jdk", at: "", path: "/host/jdk" }]);
+  assert.deepEqual(readTrace({ ...trace, buildOutputs: [{ ...output, kind: "node-modules" }] }).buildOutputs, [{ ...output, kind: "node-modules" }]);
   assert.equal("buildOutputs" in readTrace(trace), false);
-  for (const wrong of [{ ...output, path: "jdk" }, { ...output, at: "../up" }, { ...output, kind: "node-modules" }]) {
+  for (const wrong of [{ ...output, path: "jdk" }, { ...output, at: "../up" }, { ...output, kind: "java-sources" }]) {
     assert.throws(() => readTrace({ ...trace, buildOutputs: [wrong] }), InvalidParamsError, JSON.stringify(wrong));
   }
   assert.throws(() => readCallers({ repo: "/r", repoId: "r", revision: "HEAD", targets: [{ file: "a.ts", symbol: "f" }], buildOutputs: [output] }), InvalidParamsError);

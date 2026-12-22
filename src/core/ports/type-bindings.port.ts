@@ -4,14 +4,27 @@ import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 
 /** The declaration a call's callee binds by type: one of the repository's (`line` is where its name stands), a package's, or the language's own libraries'. */
-export type TypeTarget =
+export type TypeTarget = (
   | { kind: "repository"; file: string; line: number; name: string }
   | { kind: "external"; module: string; name: string }
-  | { kind: "ambient"; name: string };
+  | { kind: "ambient"; name: string }
+) & { runs?: TypedRuns };
+
+/**
+ * What running a member call, or a call of a value, can run: every declaration of the repository a value of the declared
+ * type can bring (`line` is where its name stands), and the library code that runs when it is none of them, a package's
+ * or a global type's. Absent when the checker does not bound the receiver. A value an assertion or an `any` puts under a
+ * type it does not have is outside what types prove.
+ */
+export interface TypedRuns {
+  declarations: readonly { file: string; line: number; name: string }[];
+  outside?: { module: string } | { global: string };
+}
 
 /**
  * A call or `new` the checker bound; `line` and `column` are where the call starts, 1-based, as the index places its
- * edges. Calls of a chain start at one place and are told apart by `name`; two of one name there are ambiguous.
+ * edges. Calls of a chain start at one place and are told apart by `name`; two of one name there that bind
+ * alike are one binding, and two that bind apart are ambiguous.
  */
 export interface TypeBinding {
   file: string;

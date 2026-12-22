@@ -203,7 +203,7 @@ export function readTrace(params: unknown): Unsignaled<Extract<TraceRequest, { l
   const workspace = p.workspace === undefined ? undefined : membershipOf(only(p.workspace, ["repos", "gateways"]));
   const targets = list(p, "targets", traceTargetOf);
   if (mixesTargetKinds(targets)) throw new InvalidParamsError("targets are declarations or entrypoints, not both");
-  return { repo: text(p, "repo"), repoId: text(p, "repoId"), revision: text(p, "revision"), targets, ...(workspace === undefined ? {} : { workspace }), ...(p.offline === undefined ? {} : { offline: flag(p, "offline") }), ...scopeOf(p), ...budgetOf(p, TRACE_BOUND_FIELDS), ...buildOutputsOf(p, ["jdk"]) };
+  return { repo: text(p, "repo"), repoId: text(p, "repoId"), revision: text(p, "revision"), targets, ...(workspace === undefined ? {} : { workspace }), ...(p.offline === undefined ? {} : { offline: flag(p, "offline") }), ...scopeOf(p), ...budgetOf(p, TRACE_BOUND_FIELDS), ...buildOutputsOf(p, ["jdk", "node-modules"]) };
 }
 
 /** A declaration target, or an entrypoint of the map by its kind and name. */

@@ -77,7 +77,7 @@ const USAGE = [
   "       ye-ast importers [--revision <rev> | --live] [--repo-id <id>] [scope] <repo> <file> ...",
   "       ye-ast outline [--revision <rev> | --live] [--repo-id <id>] [scope] <repo> <file> ...",
   "       ye-ast outline [--revision <rev> | --live] [--repo-id <id>] [scope] --focus <file>:<symbol> | --focus <file>:<line> ... <repo>",
-  "       ye-ast trace [--revision <rev> | --live] [--repo-id <id>] [--workspace <file>] [--offline] [scope] [--depth <n>] [--expansions <n>] [--jdk [<at>=]<path>]... [--entrypoint <kind>:<name>]... <repo> [<file>:<symbol> | <file>:<start>-<end>] ...   (declarations or entrypoints, not both: what they execute, in source order, with a reading plan)",
+  "       ye-ast trace [--revision <rev> | --live] [--repo-id <id>] [--workspace <file>] [--offline] [scope] [--depth <n>] [--expansions <n>] [--node-modules [<at>=]<path>]... [--jdk [<at>=]<path>]... [--entrypoint <kind>:<name>]... <repo> [<file>:<symbol> | <file>:<start>-<end>] ...   (declarations or entrypoints, not both: what they execute, in source order, with a reading plan)",
   "       ye-ast workspace [--revision <rev>] [--repo-id <id>] [--offline] [scope] <repo>",
   "       ye-ast decisions [--revision <rev>] [--repo-id <id>] [--offline] [scope] <repo>",
   "       ye-ast contract-consequences --hypothesis <json> [--hypothesis <json>]... [--revision <rev>] [--repo-id <id>] [scope] <repo>",
@@ -427,7 +427,7 @@ interface ParsedInit extends Omit<InstallRequest, "signal" | "workspace"> {
 
 async function parseInitRequest(args: readonly string[], deps: RepositoryNaming): Promise<ParsedInit | undefined> {
   try {
-    const { values, positionals, tokens } = parseArgs({ args: [...args], options: { trust: { type: "string" }, workspace: { type: "string" }, "answer-bytes": { type: "string" }, ...NODE_MODULES_OPTION, ...JDK_OPTION }, allowPositionals: true, tokens: true });
+    const { values, positionals, tokens } = parseArgs({ args: [...args], options: { trust: { type: "string" }, workspace: { type: "string" }, "answer-bytes": { type: "string" }, ...OUTPUT_OPTIONS, ...JDK_OPTION }, allowPositionals: true, tokens: true });
     if (tokens.filter((token) => token.kind === "option" && token.name === "answer-bytes").length > 1) return undefined;
     const [path = ".", ...extra] = positionals;
     const outputs = parseBuildOutputs(values);
@@ -448,7 +448,8 @@ function atRevision(values: { revision?: string | undefined; live?: boolean | un
 const SCOPE_OPTIONS = { include: { type: "string", multiple: true }, exclude: { type: "string", multiple: true } } as const;
 
 const CHANGED_OPTION = { changed: { type: "string", multiple: true } } as const;
-const NODE_MODULES_OPTION = { "node-modules": { type: "string", multiple: true }, "java-sources": { type: "string", multiple: true } } as const;
+const NODE_MODULES_OPTION = { "node-modules": { type: "string", multiple: true } } as const;
+const OUTPUT_OPTIONS = { ...NODE_MODULES_OPTION, "java-sources": { type: "string", multiple: true } } as const;
 
 /** Only the commands that read the closure take it (ADR-0063 decision 7): the others refuse the flag as unknown. */
 const JDK_OPTION = { jdk: { type: "string", multiple: true } } as const;
@@ -513,7 +514,7 @@ async function parseImpactRequest(args: readonly string[], deps: RepositoryNamin
   try {
     const { values, positionals } = parseArgs({
       args: [...args],
-      options: { base: { type: "string" }, head: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, ...SCOPE_OPTIONS, ...CHANGED_OPTION, ...BUDGET_OPTIONS, ...NODE_MODULES_OPTION },
+      options: { base: { type: "string" }, head: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, ...SCOPE_OPTIONS, ...CHANGED_OPTION, ...BUDGET_OPTIONS, ...OUTPUT_OPTIONS },
       allowPositionals: true,
     });
     const [path, ...extra] = positionals;
@@ -533,7 +534,7 @@ async function parseCallersRequest(args: readonly string[], deps: RepositoryNami
   try {
     const { values, positionals } = parseArgs({
       args: [...args],
-      options: { revision: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, ...SCOPE_OPTIONS, ...budgetOptions, ...NODE_MODULES_OPTION },
+      options: { revision: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, ...SCOPE_OPTIONS, ...budgetOptions, ...OUTPUT_OPTIONS },
       allowPositionals: true,
     }) as { values: { revision?: string; live?: boolean; "repo-id"?: string; "node-modules"?: string[]; "java-sources"?: string[] } & ScopeValues & BudgetValues; positionals: string[] };
     const [path, ...specs] = positionals;
@@ -553,7 +554,7 @@ async function parseTraceRequest(args: readonly string[], deps: RepositoryNaming
   try {
     const { values, positionals } = parseArgs({
       args: [...args],
-      options: { workspace: { type: "string" }, offline: { type: "boolean" }, revision: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, entrypoint: { type: "string", multiple: true }, ...SCOPE_OPTIONS, ...TRACE_BUDGET_OPTIONS, ...JDK_OPTION },
+      options: { workspace: { type: "string" }, offline: { type: "boolean" }, revision: { type: "string" }, live: { type: "boolean" }, "repo-id": { type: "string" }, entrypoint: { type: "string", multiple: true }, ...SCOPE_OPTIONS, ...TRACE_BUDGET_OPTIONS, ...NODE_MODULES_OPTION, ...JDK_OPTION },
       allowPositionals: true,
     });
     const [path, ...specs] = positionals;
