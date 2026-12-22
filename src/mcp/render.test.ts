@@ -267,14 +267,14 @@ function requestsFact(placed: boolean): Fact<TraceValue> {
 test("a trace of only unplaced requests states no effects section and each request's place, spelling and destination", () => {
   const text = renderTrace(requestsFact(false));
   assert.equal(text.includes("effects:"), false);
-  assert.ok(text.includes('unresolved requests:\n  src/api.service.ts\n    20 get (http) GET /orders unknown (unresolved, step #3)\n    30 get (http) POST; URL expression: runtime + "/x" (destination unresolved) unknown (unresolved, deferred, step #3)'), text);
+  assert.ok(text.includes('unresolved requests (each unresolved, step #3):\n  src/api.service.ts\n    20 get (http) GET /orders unknown\n    30 get (http) POST; URL expression: runtime + "/x" (destination unresolved) unknown (deferred)'), text);
 });
 
 test("a mixed trace lists its effects before its unplaced requests", () => {
   const text = renderTrace(requestsFact(true));
   assert.ok(text.includes("effects:"), text);
-  assert.ok(text.includes("unresolved requests:"), text);
-  assert.ok(text.indexOf("effects:") < text.indexOf("unresolved requests:"), text);
+  assert.ok(text.includes("unresolved requests ("), text);
+  assert.ok(text.indexOf("effects:") < text.indexOf("unresolved requests ("), text);
 });
 
 test("the links of a trace are named for placed requests, never executed effects", () => {
@@ -485,12 +485,12 @@ test("a call site the join linked through a path stated after an undecided base 
   assert.ok(lines.some((line) => /^\s*9 /.test(line) && line.endsWith("-> unknown")));
 });
 
-test("the access source note appears once under the entrypoint heading for two routes", () => {
+test("the access source note appears once, before the entrypoints, for two routes", () => {
   const finding = { status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler: { path: "A.java", symbol: "A.get", line: 1 }, basePath: { status: "complete", evidence: [], value: { default: {}, profiles: {} } }, access: { read: ["handler-annotations"], unread: ["request-filters"], rules: [] } } } as const;
   const fact = { ...base, status: "complete", value: { entrypoints: { ...base, status: "complete", value: [finding, finding] } } } as unknown as Fact<EntrypointMap>;
   for (const mode of ["summary", "details"] as const) {
     const text = renderEntrypointMap(fact, mode);
     assert.equal(text.split("request filters are not read").length - 1, 1);
-    assert.match(text, /entrypoints:\naccess rules are read from handler and class annotations; request filters are not read\n/);
+    assert.match(text, /request filters are not read\nentrypoints/);
   }
 });

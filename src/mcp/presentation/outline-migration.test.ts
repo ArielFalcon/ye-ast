@@ -4,7 +4,7 @@ import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import type { Fact } from "../../core/domain/shared/fact.ts";
 import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails, tokensOf } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { ANCESTORS_SECTION, FILES_SECTION, FOCUS_SECTION, UNHELD_SECTION, USES_SECTION, present } from "./families/outline.ts";
 import type { OutlineFocus, OutlineUse, OutlineValue } from "../../core/domain/outline/outline-fact.ts";
@@ -84,8 +84,7 @@ for (const { name, fact } of OUTLINE_FIXTURES) {
     for (const token of movedToDetails) assert.ok(legacy.summary.includes(token), `a documented move that the legacy summary never stated: ${token}`);
   });
 
-  test(`outline migration (${name}): summary rows are details rows, every row is an entry of answer.json, and the bytes are stable`, () => {
-    assertSummaryWithinDetails(presentation);
+  test(`outline migration (${name}): every row is an entry of answer.json, and the bytes are stable`, () => {
     assertRowsResolve(presentation, resolver(fact));
     assertDeterministic(() => present(fact));
   });

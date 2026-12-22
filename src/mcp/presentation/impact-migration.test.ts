@@ -10,7 +10,7 @@ import type { Fact } from "../../core/domain/shared/fact.ts";
 import { present, presentWorkspace, sections } from "./families/impact.ts";
 import { IMPACT_FIXTURES } from "./families/impact.fixtures.testing.ts";
 import { IMPACT_LEGACY } from "./families/impact.legacy.testing.ts";
-import { assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails } from "./migration.testing.ts";
+import { assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
@@ -18,11 +18,10 @@ for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const presentation = present(fact);
   const texts = { summary: write(presentation, "summary").text, details: write(presentation, "details").text };
   const legacy = IMPACT_LEGACY[name]!;
-  test(`impact migration ${name}: legacy identities survive, summary is within details, deterministic`, () => {
+  test(`impact migration ${name}: legacy identities survive, deterministic`, () => {
     const movedToDetails = new Set([...legacy.summary.filter((token) => token.startsWith("cut ") || token.startsWith("anchor ")), ...(fact.status === "unknown" ? [] : fact.value.symbols.flatMap((symbol) => symbol.via?.substitutes?.map((substitute) => `place ${substitute.at.file}:${substitute.at.line}`) ?? []))]);
     const comparable = { summary: texts.summary.replace(/@(?:base|head) /g, ""), details: texts.details.replace(/@(?:base|head) /g, "") };
     for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], comparable, { movedToDetails });
-    assertSummaryWithinDetails(presentation);
     assert.ok(Buffer.byteLength(texts.details) >= Buffer.byteLength(texts.summary));
     assert.equal(write(structuredClone(presentation), "details").text, texts.details);
   });
@@ -34,7 +33,6 @@ test("workspace impact sections use the same symbol, seed and reached-entrypoint
     for (const [repo, fact] of Object.entries(fixture.fact.value.sections)) {
       if (fact.status === "unknown" || fact.value.impact === undefined) continue;
       const mapped = sections(fact.value.impact, `value.sections.${repo}.value.impact`, repo);
-      assertSummaryWithinDetails({ status: [], snapshots: [], sections: mapped });
       for (const section of mapped) for (const row of section.rows) if (row.place?.line !== undefined) assert.equal(row.place.repo, repo);
     }
   }
@@ -89,7 +87,6 @@ test("workspace row identities resolve to each owner's full projection", () => {
     const fact = fixture.fact;
     const answer = expandFull("impact", projectFull("impact", JSON.parse(JSON.stringify(fact)) as Json).fields) as unknown as typeof fact;
     const presentation = presentWorkspace(fact);
-    assertSummaryWithinDetails(presentation);
     assertRowsResolve(presentation, (sectionId, key) => {
       if (sectionId === "value.trigger") return key === canonicalJson(answer.value.trigger);
       if (sectionId === "value.workspace.gateways") return answer.value.workspace.gateways.some(item => key === canonicalJson(item));

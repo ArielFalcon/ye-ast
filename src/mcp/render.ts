@@ -1,7 +1,7 @@
 import { canSelect, literalSelection, sharedLookup } from "./presentation-guidance.ts";
 import type { ImpactOwner } from "./select-evidence.ts";
 import type { CutOwner } from "../core/domain/composition/source-read.ts";
-import type { RenderDetail, RenderContext } from "./presentation.ts";
+import type { RenderDetail, RenderContext, ReplyParts, ResponseMode, ResponseRenderer } from "./presentation.ts";
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { ImportedFile, ImportersValue } from "../core/domain/impact/importers-fact.ts";
 import type { OutlineValue } from "../core/domain/outline/outline-fact.ts";
@@ -28,6 +28,20 @@ export { ROOT_PATH_TEXT };
 const ROW_NUMBER_NOTE = "select entrypoint-evidence: findingIndex is the row number";
 const GUARD_NOTE = "Only each route's own guards are recorded; inherited or runtime restrictions are not established here.";
 const DECISIONS_HINT = "ye_ast_decisions lists the declarations that would resolve these gaps, with evidence-backed options.";
+
+/** A family's renderer: the guide of its answer file, and the parts the writer turns into the text of a mode. */
+function renderer<T>(guide: (fact: Fact<T>, context?: RenderContext) => string, parts: ResponseRenderer<T>["parts"]): ResponseRenderer<T> {
+  const render = (fact: Fact<T>, detail: RenderDetail = "summary", context?: RenderContext): string => {
+    if (detail === "full") return guide(fact, context);
+    const { presentation, guidance } = parts(fact, detail, context);
+    return write(presentation, detail, { guidance }).text;
+  };
+  return Object.assign(render, { parts });
+}
+const NO_VALUE_GUIDE = "Inspect reason and evidence; the result has no value.";
+/** The guide of an answer file whose fact may be unknown: how to read its value, when it has one. */
+const guideOf = <T>(guide: string | ((fact: Fact<T> & { status: "complete" | "partial" }) => string)) => (fact: Fact<T>): string =>
+  fact.status === "unknown" ? NO_VALUE_GUIDE : typeof guide === "string" ? guide : guide(fact as Fact<T> & { status: "complete" | "partial" });
 
 function cutsOf(fact: Fact<unknown>): readonly Cut[] {
   return fact.status === "partial" ? fact.cuts : [];
@@ -61,26 +75,28 @@ function cutCoordinates(cuts: readonly Cut[], owner: CutOwner, detail: RenderDet
   return size(shared) < size(literal) ? shared : literal;
 }
 
-export function renderEntrypointMap(fact: Fact<EntrypointMap>, detail: RenderDetail = "summary", context?: RenderContext): string {
-  if (detail === "full") {
-    if (fact.status === "unknown") return "Inspect reason and evidence; the result has no value.";
-    const section = fact.value.entrypoints;
-    return section.status === "unknown"
-      ? "Check value.entrypoints.status, reason and evidence; this section has no value."
-      : `${context?.recovery?.status === "unavailable" ? `Recovery unavailable (${context.recovery.reason}); recorded coordinates` : "Selection lookup"}: findingIndex is the zero-based position in value.entrypoints.value. Check value.entrypoints.status; match each complete finding (value.entrypoints.value[].value) by kind/name and handler or component coordinates. HTTP routes: inspect basePath status and evidence. Unknown findings carry reason and evidence; partial sections carry cuts.${section.value.some((item) => item.status === "complete" && item.value.kind === "ui-route") ? " UI routes: inspect value.entrypoints.value[].value.guards; they are the route's own, not inherited or runtime restrictions." : ""}`;
-  }
-  const unreadFilters = fact.status !== "unknown" && fact.value.entrypoints.status !== "unknown" && fact.value.entrypoints.value.some((finding) => finding.status === "complete" && finding.value.kind === "http-route" && finding.value.access?.unread.includes("request-filters"));
-  const text = write(presentEntrypoints(fact), detail).text;
-  const lines = [unreadFilters ? text.replace("entrypoints:\n", "entrypoints:\naccess rules are read from handler and class annotations; request filters are not read\n") : text];
-  if (fact.status === "unknown") return lines.join("\n");
+function entrypointsGuide(fact: Fact<EntrypointMap>, context?: RenderContext): string {
+  if (fact.status === "unknown") return NO_VALUE_GUIDE;
   const section = fact.value.entrypoints;
-  if (section.status !== "unknown") {
-    lines.push(...(section.value.length === 0 ? ["entrypoints: none"] : [ROW_NUMBER_NOTE]));
-    if (section.value.some((item) => item.status === "complete" && item.value.kind === "ui-route")) lines.push(GUARD_NOTE);
-  }
-  lines.push(...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...cutCoordinates(cutsOf(section), { kind: "entrypoints" }, detail, context));
-  return lines.join("\n");
+  return section.status === "unknown"
+    ? "Check value.entrypoints.status, reason and evidence; this section has no value."
+    : `${context?.recovery?.status === "unavailable" ? `Recovery unavailable (${context.recovery.reason}); recorded coordinates` : "Selection lookup"}: findingIndex is the zero-based position in value.entrypoints.value. Check value.entrypoints.status; match each complete finding (value.entrypoints.value[].value) by kind/name and handler or component coordinates. HTTP routes: inspect basePath status and evidence. Unknown findings carry reason and evidence; partial sections carry cuts.${section.value.some((item) => item.status === "complete" && item.value.kind === "ui-route") ? " UI routes: inspect value.entrypoints.value[].value.guards; they are the route's own, not inherited or runtime restrictions." : ""}`;
 }
+
+function entrypointsGuidance(fact: Fact<EntrypointMap>, mode: ResponseMode, context?: RenderContext): string[] {
+  if (fact.status === "unknown") return [];
+  const section = fact.value.entrypoints;
+  const findings = section.status === "unknown" ? [] : section.value;
+  return [
+    ...(findings.length > 0 ? [ROW_NUMBER_NOTE] : []),
+    ...(findings.some((item) => item.status === "complete" && item.value.kind === "ui-route") ? [GUARD_NOTE] : []),
+    ...cutCoordinates(cutsOf(fact), { kind: "fact" }, mode, context),
+    ...cutCoordinates(cutsOf(section), { kind: "entrypoints" }, mode, context),
+  ];
+}
+
+export const renderEntrypointMap = renderer<EntrypointMap>(entrypointsGuide, (fact, mode, context) => ({ presentation: presentEntrypoints(fact), guidance: entrypointsGuidance(fact, mode, context) }));
+
 function literalHandlers(value: ImpactValue, owner: ImpactOwner, context?: RenderContext): boolean {
   const handler = value.entrypoints[0]?.handler;
   if (handler === undefined || !value.entrypoints.some((entrypoint) => /\s/.test(entrypoint.handler.symbol))) return false;
@@ -241,69 +257,90 @@ function textModeGuide(coordinates: readonly string[]): string[] {
   return ["Investigation guide:", ...coordinates];
 }
 
-export function renderImpact(fact: Fact<ImpactValue>, detail: RenderDetail = "summary", context?: RenderContext): string {
-  if (detail === "full") return (fact.status === "unknown" ? unknownImpactGuide(fact, detail, context) : localImpactGuide(fact, context)).join("\n");
-  const lines = [write(presentImpact(fact, fact.status !== "unknown" && literalHandlers(fact.value, { kind: "local" }, context)), detail).text];
-  if (fact.status === "unknown") return [...lines, ...unknownImpactGuide(fact, detail, context)].join("\n");
-  lines.push(...impactGuidance(fact.value, { kind: "local" }, context), ...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...walkBoundRemedies(cutsOf(fact), fact.inputs.declaredConfig.walk), ...(fact.status === "partial" || fact.value.modules !== undefined || fact.value.entrypoints.some((entrypoint) => entrypoint.seeds.length > 1) || fact.value.symbols.some((symbol) => symbol.depth > 1 || symbol.via?.basis === "contains" || symbol.via?.basis === "dispatch") ? textModeGuide(localQueryCoordinates(fact, context, detail)) : []));
-  return lines.join("\n");
+function impactReplyGuidance(fact: Fact<ImpactValue>, mode: ResponseMode, context?: RenderContext): string[] {
+  if (fact.status === "unknown") return unknownImpactGuide(fact, mode, context);
+  const { value } = fact;
+  const investigated = fact.status === "partial" || value.modules !== undefined || value.entrypoints.some((entrypoint) => entrypoint.seeds.length > 1) || value.symbols.some((symbol) => symbol.depth > 1 || symbol.via?.basis === "contains" || symbol.via?.basis === "dispatch");
+  return [
+    ...impactGuidance(value, { kind: "local" }, context),
+    ...cutCoordinates(cutsOf(fact), { kind: "fact" }, mode, context),
+    ...walkBoundRemedies(cutsOf(fact), fact.inputs.declaredConfig.walk),
+    ...(investigated ? textModeGuide(localQueryCoordinates(fact, context, mode)) : []),
+  ];
 }
 
-export function renderImporters(fact: Fact<ImportersValue>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : "Select value.files by file; inspect importers and users for recorded links and unresolvedNamers for unconfirmed matches. Inspect places for recorded relationship lines; related files without a place have no recorded line. Inspect cuts for partial results.";
-  const lines = [write(presentImporters(fact), detail).text];
-  if (fact.status === "unknown") return lines.join("\n");
-  const related = fact.value.files.some((entry) => [...entry.importers, ...(entry.reexporters ?? []), ...(entry.dynamicImporters ?? []), ...(entry.typeImporters ?? []), ...entry.users, ...entry.unresolvedNamers].length > 0);
-  if (related) lines.push("  Indices are zero-based positions in each original category; additional users have no module category.");
-  if (fact.value.files.some((entry) => entry.unresolvedNamers.length > 0)) lines.push("    Unresolved name matches do not establish additional dependencies.");
+export const renderImpact = renderer<ImpactValue>(
+  (fact, context) => (fact.status === "unknown" ? unknownImpactGuide(fact, "full", context) : localImpactGuide(fact, context)).join("\n"),
+  (fact, mode, context) => ({ presentation: presentImpact(fact, fact.status !== "unknown" && literalHandlers(fact.value, { kind: "local" }, context)), guidance: impactReplyGuidance(fact, mode, context) }),
+);
+
+function importersGuidance(fact: Fact<ImportersValue>): string[] {
+  if (fact.status === "unknown") return [];
   const entries = fact.value.files;
-  const hasPlaces = entries.some((entry) => (entry.places?.length ?? 0) > 0);
   const paths = (entry: ImportedFile): string[] => [...entry.importers, ...(entry.reexporters ?? []), ...(entry.dynamicImporters ?? []), ...(entry.typeImporters ?? []), ...entry.users, ...entry.unresolvedNamers];
-  if (!hasPlaces && entries.some((entry) => paths(entry).length > 0)) lines.push("  These relationships are paths only; no relationship line locations were recorded.");
-  else if (hasPlaces && entries.some((entry) => paths(entry).some((path) => !entry.places?.some((place) => place.file === path)))) lines.push("  Relationship lines are recorded where a place was read; a related file without one names no recorded line.");
-  return lines.join("\n");
+  const related = entries.some((entry) => paths(entry).length > 0);
+  const hasPlaces = entries.some((entry) => (entry.places?.length ?? 0) > 0);
+  return [
+    ...(related ? ["  Indices are zero-based positions in each original category; additional users have no module category."] : []),
+    ...(entries.some((entry) => entry.unresolvedNamers.length > 0) ? ["    Unresolved name matches do not establish additional dependencies."] : []),
+    ...(!hasPlaces && related ? ["  These relationships are paths only; no relationship line locations were recorded."] : []),
+    ...(hasPlaces && entries.some((entry) => paths(entry).some((path) => !entry.places?.some((place) => place.file === path))) ? ["  Relationship lines are recorded where a place was read; a related file without one names no recorded line."] : []),
+  ];
 }
 
-export function renderOutline(fact: Fact<OutlineValue>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : fact.value.focus !== undefined ? "Select value.focus: one entry per matched declaration with file, selector, path when its binding is proven (a dotted declaration path), ancestors outermost first (kind, name, line, endLine), declaration (kind, name, line, endLine and children of the same shape), omitted, how many of the file's declarations were left out, and uses, what the declaration's own body uses outside itself in order of first use: a declaration (file, name, kind, line, endLine), a module (package) or a global, each with relations (edge kinds) and at (use lines and columns); a member on a local value is not a use. Imports are not listed. Inspect value.unheld for unavailable files and cuts when partial: an unresolved-link cut at[0] \"file::path\" names the focused declaration, then each place \"file:line spelling\" of a use no binding proves." : "Select value.files by file; declarations are the top-level ones and contain name, kind, line, endLine and, when a contains edge places declarations inside one, children of the same shape; imports list each module statement or runtime reference with line, endLine, specifier, kind, form, typeOnly, target (repository file, external module, or unresolved with reason) and bindings (local, imported, typeOnly, and the declaration reached with file, name, kind, line, endLine when proven). Inspect value.unheld for unavailable files and cuts when partial: an unresolved-link cut names a binding whose declaration is not proven.";
-  return write(presentOutline(fact), detail).text;
-}
+export const renderImporters = renderer<ImportersValue>(
+  guideOf("Select value.files by file; inspect importers and users for recorded links and unresolvedNamers for unconfirmed matches. Inspect places for recorded relationship lines; related files without a place have no recorded line. Inspect cuts for partial results."),
+  (fact) => ({ presentation: presentImporters(fact), guidance: importersGuidance(fact) }),
+);
+
+const OUTLINE_FOCUS_GUIDE = "Select value.focus: one entry per matched declaration with file, selector, path when its binding is proven (a dotted declaration path), ancestors outermost first (kind, name, line, endLine), declaration (kind, name, line, endLine and children of the same shape), omitted, how many of the file's declarations were left out, and uses, what the declaration's own body uses outside itself in order of first use: a declaration (file, name, kind, line, endLine), a module (package) or a global, each with relations (edge kinds) and at (use lines and columns); a member on a local value is not a use. Imports are not listed. Inspect value.unheld for unavailable files and cuts when partial: an unresolved-link cut at[0] \"file::path\" names the focused declaration, then each place \"file:line spelling\" of a use no binding proves.";
+const OUTLINE_FILES_GUIDE = "Select value.files by file; declarations are the top-level ones and contain name, kind, line, endLine and, when a contains edge places declarations inside one, children of the same shape; imports list each module statement or runtime reference with line, endLine, specifier, kind, form, typeOnly, target (repository file, external module, or unresolved with reason) and bindings (local, imported, typeOnly, and the declaration reached with file, name, kind, line, endLine when proven). Inspect value.unheld for unavailable files and cuts when partial: an unresolved-link cut names a binding whose declaration is not proven.";
+
+export const renderOutline = renderer<OutlineValue>(
+  guideOf((fact) => fact.value.focus !== undefined ? OUTLINE_FOCUS_GUIDE : OUTLINE_FILES_GUIDE),
+  (fact) => ({ presentation: presentOutline(fact), guidance: [] }),
+);
 
 const TRACE_FULL_GUIDE = "Select value.steps in pre-order: id, parent, depth, file, symbol, kind, line, endLine, at (the call in the parent), via, deferred, seen (the id that expanded it), leaves (folded terminal declarations with file, start, end) and external (calls leaving the repository by module), alternatives (every body a body-less method may run, when proven; one expands below it via dispatch) and effects (each HTTP request, published message or data operation a declared client makes in its body: kind http with target method, path and base, kind message with target protocol and destination, or kind data with operation, access and optional proven target, at its line). With workspace, value.links and value.unlinked retain matches at executed effects, and at effects marked deferred (a request inside a function value that a combinator such as defer or switchMap takes, which runs later, if at all; the match then carries deferred: true; a match the workspace sites at an outer caller is also retained when the trace reaches the leaf calls that issue its request, listed in issuedAt), and value.repositorySnapshots pins both endpoints; match basis does not prove host ownership. value.roots lists the root step ids per target; value.readingPlan.ranges lists file, start, end and the step ids each range covers, with the total lines. When partial, an unresolved-link cut is at[0] \"file:line spelling\" followed by its candidates, each \"file::Owner.member\" by containment path.";
 
 const TRACE_BRANCHES = "branches are not evaluated: every call in a body is listed, whichever branch makes it";
 
-export function renderTrace(fact: Fact<TraceValue>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : TRACE_FULL_GUIDE;
-  const text = write(presentTrace(fact), detail).text;
-  return fact.status === "unknown" ? text : `${text}\n${TRACE_BRANCHES}`;
-}
+export const renderTrace = renderer<TraceValue>(guideOf(TRACE_FULL_GUIDE), (fact) => ({ presentation: presentTrace(fact), guidance: fact.status === "unknown" ? [] : [TRACE_BRANCHES] }));
 
 /** What a line says of a request whose path the snapshot states after a base URL it does not decide (ADR-0054). */
 export { BASE_UNDECIDED } from "./presentation/rows.ts";
 
-export function renderWorkspaceImpact(fact: Fact<WorkspaceImpactValue>, detail: RenderDetail = "summary", context?: RenderContext): string {
-  if (detail === "full") return (fact.status === "unknown" ? unknownImpactGuide(fact, detail, context) : [...workspaceImpactGuide(fact, context), REQUEST_SITE_GUIDE]).join("\n");
-  const literalOwners = new Set(fact.status === "unknown" ? [] : Object.entries(fact.value.sections).flatMap(([repo, section]) => section.status !== "unknown" && section.value.impact !== undefined && literalHandlers(section.value.impact, { kind: "section", repo }, context) ? [repo] : []));
-  const presentation = presentWorkspaceImpact(fact, literalOwners);
-  const lines = [write(presentation, detail).text];
-  if (fact.status === "unknown") return [...lines, ...unknownImpactGuide(fact, detail, context)].join("\n");
+function workspaceImpactGuidance(fact: Fact<WorkspaceImpactValue>, mode: ResponseMode, context?: RenderContext): string[] {
+  if (fact.status === "unknown") return unknownImpactGuide(fact, mode, context);
   const { value } = fact;
-  if (context?.recovery?.status === "unavailable") lines.push(`Recovery unavailable (${context.recovery.reason}); recorded coordinates do not establish an executable replay.`);
-  const stale = value.workspace.unmatchedGateways;
-  if (value.workspace.unserved.length > 0 || stale.length > 0) lines.push(DECISIONS_HINT);
-  lines.push(...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...walkBoundRemedies(cutsOf(fact), fact.inputs.declaredConfig.walk));
-  for (const repo of value.workspace.repos) {
+  const sections = value.workspace.repos.flatMap((repo) => {
     const section = value.sections[repo];
-    if (section === undefined || section.status === "unknown") continue;
-    if (section.value.impact !== undefined) lines.push(...impactGuidance(section.value.impact, { kind: "section", repo }, context));
-    lines.push(...cutCoordinates(cutsOf(section), { kind: "section", repo }, detail, context), ...walkBoundRemedies(cutsOf(section), section.inputs.declaredConfig.walk));
-  }
-
+    if (section === undefined || section.status === "unknown") return [];
+    return [
+      ...(section.value.impact === undefined ? [] : impactGuidance(section.value.impact, { kind: "section", repo }, context)),
+      ...cutCoordinates(cutsOf(section), { kind: "section", repo }, mode, context),
+      ...walkBoundRemedies(cutsOf(section), section.inputs.declaredConfig.walk),
+    ];
+  });
   const recorded = value.links.length > 0 || Object.values(value.sections).some((section) => section.status !== "unknown" && section.value.impact !== undefined && impactHasRecords(section.value.impact));
-  if (fact.status === "partial" || recorded) lines.push(...textModeGuide([...(crossRepository(value) ? [workspaceOwnerGuide(detail)] : []), ...workspaceBaseModuleGuides(value, detail), workspaceSnapshotGuide(fact, context)]));
-  return lines.join("\n");
+  return [
+    ...(context?.recovery?.status === "unavailable" ? [`Recovery unavailable (${context.recovery.reason}); recorded coordinates do not establish an executable replay.`] : []),
+    ...(value.workspace.unserved.length > 0 || value.workspace.unmatchedGateways.length > 0 ? [DECISIONS_HINT] : []),
+    ...cutCoordinates(cutsOf(fact), { kind: "fact" }, mode, context),
+    ...walkBoundRemedies(cutsOf(fact), fact.inputs.declaredConfig.walk),
+    ...sections,
+    ...(fact.status === "partial" || recorded ? textModeGuide([...(crossRepository(value) ? [workspaceOwnerGuide(mode)] : []), ...workspaceBaseModuleGuides(value, mode), workspaceSnapshotGuide(fact, context)]) : []),
+  ];
 }
+
+function literalOwners(fact: Fact<WorkspaceImpactValue>, context?: RenderContext): ReadonlySet<string> {
+  return new Set(fact.status === "unknown" ? [] : Object.entries(fact.value.sections).flatMap(([repo, section]) => section.status !== "unknown" && section.value.impact !== undefined && literalHandlers(section.value.impact, { kind: "section", repo }, context) ? [repo] : []));
+}
+
+export const renderWorkspaceImpact = renderer<WorkspaceImpactValue>(
+  (fact, context) => (fact.status === "unknown" ? unknownImpactGuide(fact, "full", context) : [...workspaceImpactGuide(fact, context), REQUEST_SITE_GUIDE]).join("\n"),
+  (fact, mode, context) => ({ presentation: presentWorkspaceImpact(fact, literalOwners(fact, context)), guidance: workspaceImpactGuidance(fact, mode, context) }),
+);
 
 /** The line that opens the text of a live answer the working tree has moved past. */
 export function renderStale(notice: LiveStaleNotice): string {
@@ -332,19 +369,16 @@ export function renderRefresh(refresh: WorkspaceRefresh): string[] {
 
 const REQUEST_SITE_GUIDE = "A wrapper request is sited at the call supplying its parameters; the stated request names the path written in code. For a suffix-only match, inspect the gateway prefix or server configuration that would declare the full path.";
 
-export function renderWorkspace(fact: Fact<Omit<WorkspaceValue, "repositories">>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : "Match value.sections by repository and check each section status, reason and cuts; value.repositorySnapshots identifies each revision. Inspect value.candidates by name and repo for basis and evidence, value.unserved for unmatched names, value.undecidedBase for the names written only after an undecided base, value.links for the links between repositories, value.internalLinks for those inside one repository and value.unlinked for the call sites without one. " + REQUEST_SITE_GUIDE;
-  return [write(presentWorkspace(fact), detail).text, ...(fact.status === "unknown" ? [] : [...(fact.value.unserved.length === 0 ? [] : [DECISIONS_HINT]), REQUEST_SITE_GUIDE])].join("\n");
-}
+export const renderWorkspace = renderer<Omit<WorkspaceValue, "repositories">>(
+  guideOf("Match value.sections by repository and check each section status, reason and cuts; value.repositorySnapshots identifies each revision. Inspect value.candidates by name and repo for basis and evidence, value.unserved for unmatched names, value.undecidedBase for the names written only after an undecided base, value.links for the links between repositories, value.internalLinks for those inside one repository and value.unlinked for the call sites without one. " + REQUEST_SITE_GUIDE),
+  (fact) => ({ presentation: presentWorkspace(fact), guidance: fact.status === "unknown" ? [] : [...(fact.value.unserved.length === 0 ? [] : [DECISIONS_HINT]), REQUEST_SITE_GUIDE] }),
+);
 
-export function renderDecisions(fact: Fact<DecisionValue>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : "Select value.decisions by kind and subject; inspect evidence, options[].basis and options[].recommended; value.undecidedBase lists the names written only after an undecided base, which raise no decision. Match evidence repositories to value.repositories snapshots.";
-  return write(presentDecisions(fact), detail).text;
-}
+export const renderDecisions = renderer<DecisionValue>(
+  guideOf("Select value.decisions by kind and subject; inspect evidence, options[].basis and options[].recommended; value.undecidedBase lists the names written only after an undecided base, which raise no decision. Match evidence repositories to value.repositories snapshots."),
+  (fact) => ({ presentation: presentDecisions(fact), guidance: [] }),
+);
 
 const CONSEQUENCES_FULL_GUIDE = "Match value.answers by index (the order asked, or sorted by operation and property for a change) and check each answer's status, reason and cuts; findings[].value.chain and verdict.witness hold the chains and witnesses, and an unknown finding carries its reason and places. A change's value.change.derivation holds every classified difference (rule, level, operation, property, places) and the derivation frontiers; answers[].derivedFrom.rules names the rules a derived answer follows; value.repositorySnapshots names the snapshot of every repository read.";
 
-export function renderContractConsequences(fact: Fact<ConsequencesValue>, detail: RenderDetail = "summary"): string {
-  if (detail === "full") return fact.status === "unknown" ? "Inspect reason and evidence; the result has no value." : CONSEQUENCES_FULL_GUIDE;
-  return write(presentConsequences(fact), detail).text;
-}
+export const renderContractConsequences = renderer<ConsequencesValue>(guideOf(CONSEQUENCES_FULL_GUIDE), (fact) => ({ presentation: presentConsequences(fact), guidance: [] }));

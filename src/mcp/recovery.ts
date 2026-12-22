@@ -10,11 +10,19 @@ import type { WorkspaceImpactValue } from "../core/ports/workspace-impact-querie
 import type { CallersTarget } from "../core/ports/impact-queries.port.ts";
 import type { Redaction } from "../core/ports/redaction.port.ts";
 
+/** What asserts a public answer when its query runs again: the digest of its context and fact, or why there is none. */
+export type ResultIdentity =
+  | { version: 1; status: "available"; resultIdentity: string }
+  | { version: 1; status: "unavailable"; reason: "deadline" | "unresolved-context" | "redacted-context" };
+type Unavailable = Extract<ResultIdentity, { status: "unavailable" }>;
 type Arguments = { repo: string; revision?: string; live?: true; scope?: ScopeRequest };
+/** An identity with the pinned query that reproduces the answer, for the tools whose answers publish one. */
 export type Recovery =
   | { version: 1; status: "available"; resultIdentity: string; query: { name: "ye_ast_entrypoints"; arguments: Arguments } }
   | { version: 1; status: "available"; resultIdentity: string; query: { name: "ye_ast_callers" | "ye_ast_impact"; arguments: Record<string, unknown> } }
-  | { version: 1; status: "unavailable"; reason: "deadline" | "unresolved-context" | "redacted-context" };
+  | Unavailable;
+
+const identityOf = (digest: Digest, name: string, context: object, fact: Fact<unknown>): string => `mcp-r1:${digest.of(canonicalJson(["mcp-recovery-v1", name, context, fact]))}`;
 
 function holds(value: unknown, test: (record: Record<string, unknown>) => boolean): boolean {
   if (Array.isArray(value)) return value.some((member) => holds(member, test));
@@ -47,7 +55,7 @@ export function entrypointRecovery(fact: Fact<unknown>, original: Fact<unknown>,
   if (canonicalJson(redaction.redactValue({ selected, requestedScope, args })) !== canonicalJson({ selected, requestedScope, args })) return unavailable("redacted-context");
   if (!validate(args)) return unavailable("unresolved-context");
   const context = recoveryContext(fact, selected);
-  return { version: 1, status: "available", resultIdentity: `mcp-r1:${digest.of(canonicalJson(["mcp-recovery-v1", "ye_ast_entrypoints", context, fact]))}`, query: { name: "ye_ast_entrypoints", arguments: args } };
+  return { version: 1, status: "available", resultIdentity: identityOf(digest, "ye_ast_entrypoints", context, fact), query: { name: "ye_ast_entrypoints", arguments: args } };
 }
 
 type RecoveryOptions = {
@@ -56,10 +64,11 @@ type RecoveryOptions = {
   workspace: unknown; offline: boolean | undefined; replay: WorkspaceReplayContext | undefined;
   digest: Digest; redaction: Redaction; validate: (args: unknown) => boolean;
 };
-type Unavailable = Extract<Recovery, { status: "unavailable" }>;
 const unavailable = (reason: Unavailable["reason"]): Unavailable => ({ version: 1, status: "unavailable", reason });
 
-function prepare(options: RecoveryOptions) {
+type IdentifiedRead = Pick<RecoveryOptions, "fact" | "original" | "selected" | "live" | "workspace" | "replay" | "offline">;
+
+function prepare(options: IdentifiedRead) {
   const { fact, original, selected, live, workspace, replay } = options;
   if (hasDeadline(original) || hasDeadline(fact)) return { failure: unavailable("deadline") } as const;
   const snap = fact.snapshot;
@@ -76,13 +85,25 @@ function prepare(options: RecoveryOptions) {
   return { snap, config, common, context } as const;
 }
 
+/**
+ * The identity of an answer that publishes no recipe, under the same conditions and over the same digest as the ones
+ * that do, so a cursor over any answer fails when the answer changes.
+ */
+export function resultIdentity(options: Omit<IdentifiedRead, "workspace"> & { name: string; arguments: object; digest: Digest; redaction: Redaction }): ResultIdentity {
+  const { fact, selected, name, digest, redaction, replay } = options;
+  const prepared = prepare({ ...options, workspace: replay });
+  if ("failure" in prepared) return prepared.failure;
+  const inputs = { selected, arguments: options.arguments, replay };
+  if (canonicalJson(redaction.redactValue(inputs)) !== canonicalJson(inputs)) return unavailable("redacted-context");
+  return { version: 1, status: "available", resultIdentity: identityOf(digest, name, prepared.context, fact) };
+}
+
 function complete(options: RecoveryOptions, name: "ye_ast_callers" | "ye_ast_impact", args: Record<string, unknown>, context: object, sensitive: object): Recovery {
   const { selected, requestedScope, requestedBudget, workspace, replay, redaction, validate, digest, fact } = options;
   const inputs = { selected, requestedScope, requestedBudget, workspace, replay, ...sensitive, args };
   if (canonicalJson(redaction.redactValue(inputs)) !== canonicalJson(inputs)) return unavailable("redacted-context");
   if (!validate(args)) return unavailable("unresolved-context");
-  const resultIdentity = `mcp-r1:${digest.of(canonicalJson(["mcp-recovery-v1", name, context, fact]))}`;
-  return { version: 1, status: "available", resultIdentity, query: { name, arguments: args } };
+  return { version: 1, status: "available", resultIdentity: identityOf(digest, name, context, fact), query: { name, arguments: args } };
 }
 
 export function callersRecovery(options: RecoveryOptions & { targets: readonly CallersTarget[] }): Recovery {

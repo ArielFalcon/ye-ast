@@ -11,6 +11,8 @@ import { cutSection, entrypointRow, evidencePlace } from "../rows.ts";
 export const ENTRYPOINTS_SECTION = "value.entrypoints.value";
 export const BASE_PATHS_SECTION = "value.entrypoints.value[].value.basePath";
 
+const UNREAD_FILTERS = "access rules are read from handler and class annotations; request filters are not read";
+
 type BaseFinding = Finding<BasePath>;
 
 const baseOf = (finding: Finding<Entrypoint>): BaseFinding | undefined =>
@@ -53,11 +55,12 @@ export function present(fact: Fact<EntrypointMap>): Presentation {
     const reference = baseOf(finding);
     return reference === undefined ? row : { ...row, children: [...(row.children ?? []), { key: `${row.key}\0base`, label: `base ${positions.get(canonicalJson(reference))}` }] };
   });
+  const unreadFilters = findings.some((finding) => finding.status === "complete" && finding.value.kind === "http-route" && finding.value.access?.unread.includes("request-filters") === true);
   const cuts = [...(fact.status === "partial" ? fact.cuts : []), ...(section?.status === "partial" ? section.cuts : [])].filter((cut) => cut.kind !== "section");
   return {
-    status: [...status, ...(unknownSection === undefined ? [] : renderFactStatus(unknownSection).slice(1))],
+    status: [...status, ...(unknownSection === undefined ? [] : renderFactStatus(unknownSection).slice(1)), ...(section === undefined || unknownSection !== undefined || findings.length > 0 ? [] : ["entrypoints: none"])],
     snapshots: [fact.snapshot],
-    narrowing: renderFactNarrowing(fact),
+    narrowing: [...renderFactNarrowing(fact), ...(unreadFilters ? [UNREAD_FILTERS] : [])],
     sections: [
       { id: ENTRYPOINTS_SECTION, title: "entrypoints", role: "answer", layout: "by-file", numbered: true, primary: true, rows },
       base,

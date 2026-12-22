@@ -44,7 +44,7 @@ test("catalogue advertises useful guides within budget", async () => {
     const outputs = tools.reduce((sum, tool) => sum + (tool.outputSchema === undefined ? 0 : Buffer.byteLength(JSON.stringify(tool.outputSchema))), 0);
     console.log(`discovery bytes: ${bytes}; input schema bytes: ${Buffer.byteLength(JSON.stringify(tools.map(tool => tool.inputSchema)))}; output schema bytes: ${outputs}; instructions chars: ${session.instructions?.length}`);
     assert.ok((session.instructions?.length ?? Infinity) <= 4200);
-    assert.match(session.instructions!, /supply select and page together/);
+    assert.match(session.instructions!, /page \{limit, cursor\?\} alone pages/);
     for (const rule of [
       /answer: answers\/<tool>\/<key>\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/,
       /unknown never means no impact/,
@@ -56,7 +56,7 @@ test("catalogue advertises useful guides within budget", async () => {
     ]) assert.match(session.instructions!, rule);
 
     const originals = tools.filter(tool => tool.name !== "ye_ast_compose");
-    assert.ok(bytes <= 36_100);
+    assert.ok(bytes <= 36_800);
     assert.equal(outputs, 0);
     const compose = tools.find(tool => tool.name === "ye_ast_compose");
     assert.ok(compose);
@@ -98,7 +98,9 @@ test("listed input schemas reject exactly the cross-field combinations the runti
     const cases: [QueryFamily, Record<string, unknown>, boolean][] = [
       ["callers", { targets, select: cut({ kind: "fact" }), page }, true],
       ["callers", { targets, select: cut({ kind: "fact" }) }, false],
-      ["callers", { targets, page }, false],
+      ["callers", { targets, page }, true],
+      ["trace", { targets, page: { limit: 0 } }, false],
+      ["trace", { targets, page }, true],
       ["callers", { targets, select: cut({ kind: "section", repo: "r" }), page }, false],
       ["callers", { targets, workspace: {}, select: cut({ kind: "section", repo: "r" }), page }, true],
       ["callers", { targets, select: { kind: "workspace-link-evidence", linkId: "l" }, page }, false],
@@ -161,15 +163,15 @@ test("input guide publishes declared cross-field constraints on a plain root and
 });
 
 const INPUT_CONSTRAINTS: Record<string, string> = {
-  ye_ast_entrypoints: "33b34a7a826fa2f3ca5f38b84d2cdfb76509a2f0344c38f8ad2999565bef612f",
-  ye_ast_impact: "1c5ae9d4dec7b34997df66c2b8ccbc419bd66df019b11582ae5718820f88c66e",
-  ye_ast_callers: "535000aeb939ffdc853abd55c652c5b51b8d5b91d20966ac4924073ee7b17c61",
-  ye_ast_importers: "402e01b8be549c7dfb26e6ad5aa77fef1883c372654ea058c304eed3c926a492",
-  ye_ast_outline: "c5b6184ef1743939d7c30e868ec8eb12c15b721213c06db553b6ae1ffa8f301b",
-  ye_ast_trace: "5f4c78c25f795246dac4c44a9963578deab7a7112784f8ee00cd975353ca272c",
-  ye_ast_workspace: "2da810ef72c54bb1573eb0d5b0a4906bc4dffd34af1609d7234547a12b472856",
-  ye_ast_decisions: "2da810ef72c54bb1573eb0d5b0a4906bc4dffd34af1609d7234547a12b472856",
-  ye_ast_contract_consequences: "cff0d21b8985ec9dc116d336f33142358e21f2fcb890010ac695627095077eaf",
+  ye_ast_entrypoints: "103a3165e39698042abe754af835b667b0b8abc96cb82cc0ebdd4e12363ab8e9",
+  ye_ast_impact: "0c3e03b7ffe8e2ef60eeeededaddc769a104c83e6f81bdbe74c1a27a22c14211",
+  ye_ast_callers: "708d8f568041c373ac1f593e13ec799cfdec49adb979d654646f39c08633339b",
+  ye_ast_importers: "55f2e94b8bcf7b138d207fdd12f94d12e33aeed1260284ff1351a424118b3355",
+  ye_ast_outline: "d61b170b1659205df832badb0144a27928067260a6c5b27ea881234244badafa",
+  ye_ast_trace: "0e838097ff546b1a71fc4bdc5e0c6a419d870649db15482f16ebfc2d2b07c53c",
+  ye_ast_workspace: "d6a3407f76a3c809a1ffc26636dbad19b6e90a5a0e3e32c34d6bb2bee2ccee03",
+  ye_ast_decisions: "d6a3407f76a3c809a1ffc26636dbad19b6e90a5a0e3e32c34d6bb2bee2ccee03",
+  ye_ast_contract_consequences: "ec82e97b1732b8dfea239e2234442ef9b8816224b384c87237b383248654a849",
 };
 const COMPOSE_CONSTRAINTS = "70f447d146774397f06a740ba550fa8c12569a9469f8f9f1f43ecaaa1367244f";
 function canonicalConstraints(value: unknown): unknown {

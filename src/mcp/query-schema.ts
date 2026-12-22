@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { recoveryControlShapeFor, recoveryControlIssues, recoveryControlConstraintsFor } from "./evidence-schema.ts";
+import { pageShape, recoveryControlShapeFor, recoveryControlIssues, recoveryControlConstraintsFor } from "./evidence-schema.ts";
 import { crossField, type CrossField } from "./compact-schema.ts";
 import { responseModeSchema } from "./presentation.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
@@ -309,12 +309,12 @@ export const TOOL_INPUTS = {
     .superRefine(reportIssues((value) => controlIssues("impact", value)))
     .superRefine(reportIssues(traversalIssues))
     .meta(crossField(liveExclusion("head"), traversalConstraints("head"), recoveryControlConstraintsFor("impact"))),
-  importers: liveSchema({ ...fileFields, mode, answerBytes }, ["revision"]),
-  outline: liveSchema({ ...outlineFields, mode, answerBytes }, ["revision"]).refine(exactlyOneSubject, ONE_SUBJECT).meta(crossField(liveExclusion("revision"), subjectConstraint)),
-  trace: liveSchema({ ...traceFields, mode, answerBytes }, ["revision"]).superRefine(reportIssues(traversalIssues)).meta(crossField(liveExclusion("revision"), traversalConstraints("revision"))),
-  workspace: liveSchema({ ...workspaceFields, mode, answerBytes }, ["revision"]),
-  decisions: liveSchema({ ...workspaceFields, mode, answerBytes }, ["revision"]),
-  contract_consequences: consequencesInput({ mode, answerBytes }),
+  importers: liveSchema({ ...fileFields, mode, answerBytes, ...pageShape }, ["revision"]),
+  outline: liveSchema({ ...outlineFields, mode, answerBytes, ...pageShape }, ["revision"]).refine(exactlyOneSubject, ONE_SUBJECT).meta(crossField(liveExclusion("revision"), subjectConstraint)),
+  trace: liveSchema({ ...traceFields, mode, answerBytes, ...pageShape }, ["revision"]).superRefine(reportIssues(traversalIssues)).meta(crossField(liveExclusion("revision"), traversalConstraints("revision"))),
+  workspace: liveSchema({ ...workspaceFields, mode, answerBytes, ...pageShape }, ["revision"]),
+  decisions: liveSchema({ ...workspaceFields, mode, answerBytes, ...pageShape }, ["revision"]),
+  contract_consequences: consequencesInput({ mode, answerBytes, ...pageShape }),
 } satisfies Record<QueryFamily, z.ZodType>;
 
 export type QueryName = `ye_ast_${QueryFamily}`;
