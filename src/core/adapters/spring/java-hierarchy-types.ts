@@ -30,6 +30,8 @@ export interface Hierarchy {
   unplaced: readonly { file: JavaFile; node: Node; types: readonly TypeDecl[]; names: readonly string[]; fqns: readonly string[] }[];
   /** What each lambda and method reference of the sources may implement: a functional interface no declaration names (ADR-0044 decision 5). */
   functionValues(): readonly ReadFunctionValue[];
+  /** Whether an annotation of a type only registers beans of the classes below it: a stereotype on an interface no scan of the sources may implement (ADR-0167). */
+  registersOnly(annotation: Node, type: TypeDecl): boolean;
   /** What a type's supertypes give it, with their type variables replaced by the arguments the clauses state. */
   members: InheritedMembers;
 }

@@ -18,6 +18,7 @@ import { createResolver, provesBinding } from "./java-receiver-methods.ts";
 import { mayHaveUnwrittenConstructor, selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
 import type { UnparsedSource } from "./java-project.ts";
+import { configuresInterfaceScan } from "./mybatis-mappers.ts";
 import { annotationUses, isAnnotation } from "./request-mapping.ts";
 import { BEAN, NAMED_COMPONENTS, PRIMARY, QUALIFIER } from "./java-value-vocabulary.ts";
 
@@ -37,19 +38,21 @@ export interface StagedSelection {
 export interface CallSiteProof {
   unparsed: readonly UnparsedSource[];
   unreadJvm: boolean;
+  /** Whether a scan its declarations do not state may implement an annotated interface (`configuresInterfaceScan`). */
+  scansInterfaces: boolean;
   /** The signatures of the JDKs the host declared, which the dispatch proof reads as `dispatchTargets` does (ADR-0044 decision 7). */
   libraries?: LibraryReading;
 }
 
 /** The proof of a read that handed the flow only its parsed sources. */
-export const NO_PROOF: CallSiteProof = { unparsed: [], unreadJvm: false };
+export const NO_PROOF: CallSiteProof = { unparsed: [], unreadJvm: false, scansInterfaces: true };
 
 /**
  * The owner's proof over the call-site flow's own inputs: every source the parse left unread, its own and the libraries
  * it reads, and every JVM source no extractor reads in the universe it was handed.
  */
 export function callSiteProofOf(files: readonly SourceFile[], libraries: readonly LibrarySource[], unparsed: readonly UnparsedSource[], unreadableLibraries: readonly UnparsedSource[], jdks?: LibraryReading): CallSiteProof {
-  return { unparsed: [...unparsed, ...unreadableLibraries], unreadJvm: [...files, ...libraries].some(({ path }) => isUncoveredJvmSource(path)), ...(jdks === undefined ? {} : { libraries: jdks }) };
+  return { unparsed: [...unparsed, ...unreadableLibraries], unreadJvm: [...files, ...libraries].some(({ path }) => isUncoveredJvmSource(path)), scansInterfaces: configuresInterfaceScan([...files, ...libraries], files.map(({ path }) => path)), ...(jdks === undefined ? {} : { libraries: jdks }) };
 }
 
 interface ProjectReading {
@@ -120,7 +123,7 @@ function ownerProofOf(project: JavaProject, proof: CallSiteProof): OwnerProof {
   if (held === undefined) {
     const files = readingOf(project).files;
     const proves = provesBinding(files, project, proof.unparsed, proof.unreadJvm);
-    held = { proves, dispatch: proves ? dispatchReadingOf(files, project, proof.unparsed, proof.unreadJvm, proof.libraries) : undefined, answers: new Map() };
+    held = { proves, dispatch: proves ? dispatchReadingOf(files, project, proof.unparsed, proof.unreadJvm, proof.scansInterfaces, proof.libraries) : undefined, answers: new Map() };
     byProof.set(proof, held);
   }
   return held;

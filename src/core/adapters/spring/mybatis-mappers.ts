@@ -15,6 +15,8 @@ export type MapperStatements = ReadonlyMap<string, readonly Statement[]>;
 
 const MAPPER = "org.apache.ibatis.annotations.Mapper";
 const MAPPER_SCAN = "org.mybatis.spring.annotation.MapperScan";
+/** The simple names of the annotation that scans for mappers and of the one that holds several. */
+const MAPPER_SCANS: ReadonlySet<string> = new Set(["MapperScan", "MapperScans"]);
 const SQL_ANNOTATIONS: ReadonlyMap<string, Access> = new Map([
   ["org.apache.ibatis.annotations.Select", "read"], ["org.apache.ibatis.annotations.Insert", "write"],
   ["org.apache.ibatis.annotations.Update", "write"], ["org.apache.ibatis.annotations.Delete", "write"],
@@ -25,15 +27,40 @@ const MAX_INCLUDE_DEPTH = 8;
 /** The result of a mapper call: the effect, or the cause the call cannot be placed as one. */
 export type MapperOutcome = DataEffect | { unplaced: UnplacedCause };
 
+/** Code and XML that implement interfaces by a scan or a factory whose selection no annotation of the sources states. */
+const CONFIGURED_SCAN = /\b(?:MapperScannerConfigurer|ClassPathMapperScanner|MapperFactoryBean|ClassPathScanningCandidateComponentProvider|ClassPathBeanDefinitionScanner)\b|mybatis\.org\/schema\/mybatis-spring/;
+/** Spring XML configuration a web application keeps beside its pages, which no reader brings into the sources. */
+const UNREAD_CONFIGURATION = /(^|\/)src\/main\/webapp\/.+\.xml$/;
+/** A package a scan names in full: no placeholder, no pattern, no list in one text. */
+const SETTLED_PACKAGE = /^[\w.]+$/;
+
+/** Whether the sources may register implementations of interfaces by a scan `MapperDeclarations` does not read. */
+export function configuresInterfaceScan(sources: readonly { content: string }[], paths: readonly string[]): boolean {
+  return paths.some((path) => UNREAD_CONFIGURATION.test(path)) || sources.some(({ content }) => CONFIGURED_SCAN.test(content));
+}
+
 /** The interfaces a snapshot declares as MyBatis mappers: those annotated `@Mapper`, and those below a `@MapperScan` package. */
 export interface MapperDeclarations {
   isMapper(type: TypeDecl): boolean;
+  /** Whether a mapper scan may implement the interface: none does whose packages all leave it out or whose marker it does not carry. */
+  mayScan(type: TypeDecl): boolean;
 }
 
 export function mapperDeclarations(project: JavaProject): MapperDeclarations {
-  const packages = project.types.flatMap((type) => annotationsOf(type.node).flatMap((annotation) => annotationName(annotation, type, project) === MAPPER_SCAN ? scanPackages(annotation) : []));
+  const scans = project.types.flatMap((type) => annotationsOf(type.node).filter((annotation) => MAPPER_SCANS.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? "")).map((annotation) => ({ annotation, type })));
+  const packages = scans.flatMap(({ annotation, type }) => annotationTypeOf(annotation, type, project) === MAPPER_SCAN ? scanPackages(annotation) : []);
+  const isIn = (type: TypeDecl, scanned: string) => packageOf(type) === scanned || packageOf(type).startsWith(`${scanned}.`);
   return {
-    isMapper: (type) => type.kind === "interface" && (annotationsOf(type.node).some((annotation) => annotationName(annotation, type, project) === MAPPER) || (type.outer === undefined && packages.some((scanned) => packageOf(type) === scanned || packageOf(type).startsWith(`${scanned}.`)))),
+    isMapper: (type) => type.kind === "interface" && (annotationsOf(type.node).some((annotation) => annotationTypeOf(annotation, type, project) === MAPPER) || (type.outer === undefined && packages.some((scanned) => isIn(type, scanned)))),
+    mayScan: (type) => scans.some(({ annotation, type: configuration }) => {
+      if (annotationTypeOf(annotation, configuration, project) !== MAPPER_SCAN) return true;
+      const pairs = argumentPairs(annotation);
+      const marker = pairs.find(({ key }) => key === "annotationClass")?.value;
+      const marked = marker?.type === "class_literal" && marker.namedChildren[0] !== undefined ? libraryTypeOf(marker.namedChildren[0]!, configuration, project) : undefined;
+      if (marked !== undefined && !annotationsOf(type.node).some((own) => annotationTypeOf(own, type, project) === marked)) return false;
+      const named = pairs.filter(({ key }) => key === "value" || key === "basePackages").flatMap(({ value }) => literalsOf(value) ?? [""]);
+      return named.length === 0 || pairs.some(({ key }) => key === "basePackageClasses") || named.some((scanned) => !SETTLED_PACKAGE.test(scanned) || isIn(type, scanned));
+    }),
   };
 }
 
@@ -54,7 +81,7 @@ export function mapperEffect(line: number, operation: string, type: TypeDecl, pr
 
 function annotatedStatements(method: MethodDecl, project: JavaProject): Statement[] {
   return annotationsOf(method.node).flatMap((annotation) => {
-    const access = SQL_ANNOTATIONS.get(annotationName(annotation, method.owner, project) ?? "");
+    const access = SQL_ANNOTATIONS.get(annotationTypeOf(annotation, method.owner, project) ?? "");
     if (access === undefined) return [];
     const sql = stringValues(annotation, "value");
     const table = sql === undefined ? undefined : sqlTable(sql.join(" "));
@@ -111,9 +138,13 @@ function sqlTable(sql: string): string | undefined {
   return tables.size === 1 ? [...tables.values()][0] : undefined;
 }
 
-function annotationName(annotation: Node, type: TypeDecl, project: JavaProject): string | undefined {
+/** The qualified name of the type outside the repository an annotation on `type`, or on a member of it, names; none for one the repository declares. */
+export function annotationTypeOf(annotation: Node, type: TypeDecl, project: JavaProject): string | undefined {
   const name = annotation.childForFieldName("name");
-  if (name === null) return undefined;
+  return name === null ? undefined : libraryTypeOf(name, type, project);
+}
+
+function libraryTypeOf(name: Node, type: TypeDecl, project: JavaProject): string | undefined {
   const found = resolve(name, type.file, project, type.outer, name, true);
   return found?.kind === "platform" || found?.kind === "library" ? found.fqn : undefined;
 }
