@@ -90,8 +90,9 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, sn
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const symbols = value.symbols.map((symbol) => impactedRow(symbol, repo));
   const changed = value.changedEntrypoints ?? [];
-  const stated = new Set(symbols.filter(({ counted }) => counted === undefined).map(({ key }) => key));
-  const headed = new Set([...value.symbols.map(({ file }) => file), ...(value.modules?.modules ?? []).map(({ file }) => file), ...changed.map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
+  const statedSymbols = symbols.filter(({ counted }) => counted === undefined);
+  const stated = new Set(statedSymbols.map(({ key }) => key));
+  const headed = new Set([...statedSymbols.map(({ place }) => place!.path), ...(value.modules?.modules ?? []).map(({ file }) => file), ...changed.map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
   const origins = (value.modules?.origins ?? []).filter(({ file, change }) => change !== "modified" || !headed.has(file));
   const changedPaths = (value.changedPaths ?? []).filter(({ path, disposition, deleted, removed }) => disposition !== "walked" || deleted === true || removed !== undefined || !headed.has(path));
   return [

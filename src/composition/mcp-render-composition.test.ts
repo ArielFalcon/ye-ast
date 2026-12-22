@@ -317,6 +317,22 @@ test("an unknown entrypoint reached or found in a file with a known one is count
   assert.doesNotMatch(text, /77 unknown entrypoint finding[\s\S]*77 unknown entrypoint finding/);
 });
 
+test("a composition counts a type that only contains a dependent, and names a trace target only when it selected no step", () => {
+  const callers = callersValue();
+  const holder: (typeof callers.symbols)[number] = { file: "src/Holder.java", symbol: "Holder", kind: "class", line: 3, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/Holder.java", symbol: "Holder.find", lines: [], basis: "contains" } };
+  const steps = [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10 }];
+  const roots = [{ target: "src/api.ts:get", steps: [0] }, { target: "src/api.ts:gone", steps: [] }];
+  const text = renderComposition(resultOf([
+    sourceFixture("callers-local", { value: { ...callers, symbols: [...callers.symbols, holder, { ...holder, symbol: "Holder.find", kind: "method", line: 8, via: { ...holder.via!, basis: "call" } }] } }),
+    sourceFixture("trace", { value: { roots, steps, readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } } }),
+  ]), "details");
+  assert.match(text, /\+1 class that only contains a dependent/);
+  assert.match(text, /reached \[method\]/);
+  assert.doesNotMatch(text, /reached[^\n]* \[class\]/);
+  assert.match(text, /src\/api\.ts:gone/);
+  assert.doesNotMatch(text, /src\/api\.ts:get/);
+});
+
 test("the receipt contains verification and complete repeat requests without duplicating findings or coverage", () => {
   const { result } = realCase("seven-families");
   const receipt = composeReceipt(result, "summary");

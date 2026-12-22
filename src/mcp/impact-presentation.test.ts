@@ -293,3 +293,16 @@ test("a summary says when no dependent is recorded, with or without containment 
   }
   assert.doesNotMatch(renderImpact({ ...fact, value: { ...impact, entrypoints: [], symbols: [dependent(0, 1)] } as ImpactValue }), /no dependent recorded/);
 });
+
+test("a changed path that heads rows is not repeated, and one that heads none or was not simply walked is a row", () => {
+  const holder = { file: "src/holder.ts", symbol: "Holder", kind: "class", line: 1, depth: 0, confidence: 1, fanIn: 0, via: { file: "src/holder.ts", symbol: "Holder.find", lines: [], basis: "contains" as const } };
+  const symbols = [dependent(0, 1), dependent(1, 1), dependent(2, 1), dependent(3, 1), holder];
+  const changedPaths: ImpactValue["changedPaths"] = [
+    { path: "src/dep-0.ts", disposition: "walked" }, { path: "src/dep-1.ts", disposition: "walked", deleted: true }, { path: "src/dep-2.ts", disposition: "walked", removed: ["Gone"] },
+    { path: "src/dep-3.ts", disposition: "settled" }, { path: "src/holder.ts", disposition: "walked" }, { path: "src/quiet.ts", disposition: "walked" },
+  ];
+  for (const mode of ["summary", "details"] as const) {
+    const text: string = renderImpact({ ...fact, value: { ...impact, seeds: [], entrypoints: [], symbols, changedPaths } as ImpactValue }, mode);
+    assert.deepEqual(/^changed paths \((\d+)\):\n((?: {2}.*\n?)+)/m.exec(text)!.slice(1), ["5", "  dep-1.ts walked, deleted\n  dep-2.ts walked; removed Gone\n  dep-3.ts settled\n  src/holder.ts walked\n  src/quiet.ts walked"], text);
+  }
+});
