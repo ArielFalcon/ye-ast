@@ -1140,7 +1140,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const { memberWrites, declarations } = await syntaxOf(node.file);
     if (input.memberWrites === undefined || memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
     const owner = symbol === undefined ? undefined : typeOf(symbol);
-    const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, span, placement }) => name === node.name && span.start.line === node.startLine && placement?.kind === "nested");
+    const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, kind, span }) => kind === "method" && name === node.name && span.start.line === node.startLine);
     const reaches = (write: PlacedWrite): boolean => {
       if (write.on.kind === "top-level") return !isMember && write.file === node.file;
       if (write.on.kind === "any") return isMember;

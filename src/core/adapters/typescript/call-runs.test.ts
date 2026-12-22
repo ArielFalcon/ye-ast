@@ -127,9 +127,10 @@ test("a call of a value only a library makes runs its code, read through the dec
   assert.deepEqual(await runsOf("value", panel("cell(1)", "export const write = (panel: Panel, value: Cell<number>) => { panel.value = value; };\n")), ["open :6 :4"]);
 });
 
-test("a call of a value a plain function type or an unbranded shape bounds is a step at the member that holds it, never a library's code", async () => {
+test("a value under a type any function fits is the library's where it is read to the call that makes it, and a step at the member that holds a function", async () => {
   const use = (value: string) => `class Panel {\n  save = ${value};\n  run() { this.save(); }\n}\n`;
-  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["step :3"]);
+  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["code kit :3 hands"]);
+  assert.deepEqual(await runsOf("run", "export const use = (run: Debounced) => run();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("save", use("() => {}")), ["step :3"]);
 });
 
@@ -137,6 +138,7 @@ test("a member the repository states as data and a call finds callable is the li
   const use = (model: string, held = "tree(model)") => `interface Pet { name: string; run: () => void }\nconst model = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
   assert.deepEqual(await runsOf("name", use("{ name: '' }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: { first: '' } }")), ["code kit"]);
+  assert.deepEqual(await runsOf("name", use("{ name: {} as { [key: string]: string } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: () => '' }")), ["open :3"]);
   assert.deepEqual(await runsOf("name", use("{ name: '' as string | (() => void) }")), ["open :3"]);
   assert.deepEqual(await runsOf("name", use("{ name: '' }"), { "src/other.ts": "export const other = { name: () => '' };\n" }), ["open src/other.ts:1"]);

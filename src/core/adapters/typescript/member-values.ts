@@ -57,7 +57,7 @@ function isData(expression: ts.Expression): boolean {
 /**
  * The writes of a source that may give a member, or a variable of its top level, another function than its declaration
  * states: what `writesIn` reads, but for the data it stores, and each decorated field, which whoever reads the decorator
- * writes. An unnamed write on an object no annotation, construction or `this` types is left out: it says nothing of what it writes.
+ * writes. An unnamed write on an object no class types is left out: it says nothing of what it writes.
  */
 export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   const writes: MemberWrite[] = [];
@@ -69,7 +69,7 @@ export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   }));
   const add = (object: ts.Expression, member: string | undefined, at: ts.Node): void => {
     const on = holderOf(object, tree, stored);
-    if (member !== undefined || on.kind !== "any") writes.push({ ...(member === undefined ? {} : { member }), line: lineOf(tree, at), on });
+    if (member !== undefined || (on.kind !== "any" && on.kind !== "literal")) writes.push({ ...(member === undefined ? {} : { member }), line: lineOf(tree, at), on });
   };
   for (const { expression, value, members } of found) {
     if (value !== undefined && isData(value)) continue;

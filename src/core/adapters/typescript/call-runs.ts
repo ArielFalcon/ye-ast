@@ -72,7 +72,7 @@ const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFla
 const isData = (checker: ts.TypeChecker, type: ts.Type): boolean => {
   if (type.isUnion()) return type.types.every((each) => isData(checker, each));
   if ((type.flags & (PRIMITIVE | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0) return true;
-  return (type.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(type).length > 0 && checker.getPropertyOfType(type, "apply") === undefined;
+  return (type.flags & ts.TypeFlags.Object) !== 0 && (checker.getPropertiesOfType(type).length > 0 || checker.getIndexInfosOfType(type).length > 0) && checker.getPropertyOfType(type, "apply") === undefined;
 };
 
 /** A member's name without the symbol id a program gives a unique symbol or a private name, so two programs name it alike. */
@@ -271,7 +271,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const next = new Set([...seen, type]);
     if (type.isUnion()) return type.types.every((each) => isPlain(each, next));
     if (checker.isArrayType(type) || checker.isTupleType(type)) return checker.getTypeArguments(type as ts.TypeReference).every((each) => isPlain(each, next));
-    return (type.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(type).length > 0 && checker.getPropertyOfType(type, "apply") === undefined && checker.getPropertiesOfType(type).every((property) => isPlain(checker.getTypeOfSymbol(property), next));
+    return (type.flags & ts.TypeFlags.Object) !== 0 && isData(checker, type) && checker.getPropertiesOfType(type).every((property) => isPlain(checker.getTypeOfSymbol(property), next)) && checker.getIndexInfosOfType(type).every((index) => isPlain(index.type, next));
   };
   /** Whether no function of the repository can be in a value: data, what a library declares, or what a library makes of nothing else. */
   const holdsNone = (expression: ts.Expression, seen: ReadonlySet<ts.Node>): boolean => {
@@ -404,11 +404,13 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const chosen = signature !== undefined && !ts.isJSDocSignature(signature) ? signature : undefined;
     const callsOutside = chosen !== undefined && outside(chosen);
     if (callsOutside && ts.isIdentifier(callee) && symbolAt(callee)?.declarations?.every(outside) === true) return { candidates: [], outside: chosen };
-    if (callsOutside && !unbounded(value) && isBranded(value) && !ts.isCallExpression(callee)) {
+    if (callsOutside && !unbounded(value) && !ts.isCallExpression(callee)) {
       const shape = shapeOf(checker, value);
-      const filled = constituentsOf(value).flatMap((each) => brandsOf(each, outside)).some((brand) => supplied.named(brand).some((supplier) => shape === undefined || fits(supplier.shape, shape)));
+      const isUnique = isBranded(value);
+      const filled = isUnique && constituentsOf(value).flatMap((each) => brandsOf(each, outside)).some((brand) => supplied.named(brand).some((supplier) => shape === undefined || fits(supplier.shape, shape)));
       const through = filled ? undefined : madeOutside(callee);
-      if (through !== undefined) return { candidates: [], outside: chosen, ...(through.length === 0 ? {} : { through }) };
+      /** A type any function fits is the library's where a declaration of the repository is read to the call that makes it. */
+      if (through !== undefined && (isUnique || through.length > 0)) return { candidates: [], outside: chosen, ...(through.length === 0 ? {} : { through }) };
     }
     if (!ts.isPropertyAccessExpression(callee) || RUNS_RECEIVER.includes(callee.name.text) || callee.expression.kind === ts.SyntaxKind.SuperKeyword) return undefined;
     const held = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
