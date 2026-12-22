@@ -26,6 +26,23 @@ export interface DeclaredMemberNames {
    * runs only when something runs the value. Direct synchronous non-generator IIFEs execute in their enclosing body.
    */
   functionValues: readonly SourceSpan[];
+  /** What the declarations that hold a value hold, in source order; absent for a language whose calls run no value a member holds. */
+  heldValues?: readonly HeldValue[];
+}
+
+/**
+ * What a call of a property, a variable or an accessor runs beside the declaration itself. `function`: the function it is
+ * written as. `made`: whatever a call or a construction, at `maker`, returned. `returned`: whatever its getter returns.
+ * `other`: the value of any other expression. Plain data is not listed.
+ */
+export interface HeldValue {
+  name: string;
+  /** The whole declaration. */
+  span: SourceSpan;
+  holds: "function" | "made" | "returned" | "other";
+  /** The function values a call of it runs: the ones it is, or the ones its maker is handed directly. */
+  runs: readonly SourceSpan[];
+  maker?: SourcePosition;
 }
 
 export interface DeclaredDeclaration {

@@ -39,9 +39,9 @@ const FILES: Record<string, string> = {
 
 const MODULES: Record<string, string> = {
   "@angular/core/package.json": JSON.stringify({ name: "@angular/core", version: "20.0.0", types: "index.d.ts" }),
-  "@angular/core/index.d.ts": "export declare function Component(options: unknown): ClassDecorator;\nexport declare function Input(): PropertyDecorator;\nexport interface WritableSignal<T> {\n  (): T;\n  set(value: T): void;\n}\nexport declare function signal<T>(value: T): WritableSignal<T>;\n",
+  "@angular/core/index.d.ts": "export declare function Component(options: unknown): ClassDecorator;\nexport declare function Input(): PropertyDecorator;\nexport declare const SIGNAL: unique symbol;\nexport interface WritableSignal<T> {\n  (): T;\n  readonly [SIGNAL]: T;\n  set(value: T): void;\n}\nexport declare function signal<T>(value: T): WritableSignal<T>;\n",
   "@angular/forms/package.json": JSON.stringify({ name: "@angular/forms", version: "20.0.0", types: "index.d.ts" }),
-  "@angular/forms/index.d.ts": "export declare class AbstractControl {\n  hasError(code: string): boolean;\n  get<P extends string>(path: P): AbstractControl | null;\n  has(name: string): boolean;\n}\nexport declare class FormGroup extends AbstractControl {\n  rows(): FormGroup[];\n}\nexport interface Kept {\n  load(): string;\n  count(): number;\n}\n",
+  "@angular/forms/index.d.ts": "export declare class AbstractControl {\n  hasError(code: string): boolean;\n  get<P extends string>(path: P): AbstractControl | null;\n  has(name: string): boolean;\n}\nexport declare class FormGroup extends AbstractControl {\n  rows(): FormGroup[];\n}\nexport declare class Kept {\n  load(): string;\n  count(): number;\n}\n",
 };
 
 let root: string;
@@ -82,7 +82,7 @@ async function pageOf(route: string, typed = true): Promise<{ steps: string[]; e
   return {
     steps: value.steps.slice(1).map(({ symbol, via }) => `${via} ${symbol}`),
     external: (value.steps[0]!.external ?? []).map((call) => `${call.kind === "import" ? call.module : call.kind} ${call.names.join(", ")}`),
-    cuts: cuts.filter(({ reason }) => reason === "page-unplanned").map(({ at, subReason }) => `${at[0]!.replace(/^.*:/, "")}${subReason === undefined ? "" : ` (${subReason})`}`),
+    cuts: cuts.filter(({ reason }) => reason === "page-unplanned" || reason === "function-value").map(({ at, subReason }) => `${at[0]!.replace(/^.*:/, "")}${subReason === undefined ? "" : ` (${subReason})`}`),
   };
 }
 
@@ -105,8 +105,8 @@ test("a call that needs a name only the template holds is a cut that says so, wh
   });
 });
 
-test("a call of a field that holds a function of the repository is a cut, and one of a field that is the function runs it", async () => {
-  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "member arrow"], external: ["@angular/core Component"], cuts: ["1 hook"] });
+test("a call of a field that holds what a function of the repository returned is a step at the field with a cut, and one of a field that is the function runs it", async () => {
+  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "template hook", "member arrow"], external: ["@angular/core Component"], cuts: ["7 hook"] });
 });
 
 test("a member an object of a template supplies is not the library's where a value of its type is called", async () => {

@@ -1235,9 +1235,9 @@ test("a call of a property that holds a library's value is a step at the propert
   const options: Options = { nodes: [SVC, RUN, count], edges: [...CONTAINS, { from: "Svc", to: "count", kind: "contains" }, call("run", "count", 9, 4)] };
   const target: TypeTarget = { kind: "repository", file: A, line: 3, name: "count" };
 
-  const signal = await factOf({ ...options, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" } } }) });
+  const signal = await factOf({ ...options, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" }, through: [{ file: A, line: 3, name: "count" }] } }) });
   const unknown = await factOf({ ...options, typed: typedAt("count", target) });
-  const inCallback = await factOf({ ...options, edges: options.edges!.slice(0, -1), memberNames: { [A]: ["count"] }, sources: [{ path: A, content: "" }], functionValues: { [A]: [{ start: { line: 9, column: 2 }, end: { line: 9, column: 30 } }] }, syntaxCalls: { [A]: [{ kind: "calls", line: 9, column: 5, name: "this.panel.count", callee: "count", owners: [{ name: "", start: 9, startColumn: 2, nameLine: 9, nameColumn: 2, endLine: 9, endColumn: 30 }] }] }, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" } } }) });
+  const inCallback = await factOf({ ...options, edges: options.edges!.slice(0, -1), memberNames: { [A]: ["count"] }, sources: [{ path: A, content: "" }], functionValues: { [A]: [{ start: { line: 9, column: 2 }, end: { line: 9, column: 30 } }] }, syntaxCalls: { [A]: [{ kind: "calls", line: 9, column: 5, name: "this.panel.count", callee: "count", owners: [{ name: "", start: 9, startColumn: 2, nameLine: 9, nameColumn: 2, endLine: 9, endColumn: 30 }] }] }, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" }, through: [{ file: A, line: 3, name: "count" }] } }) });
 
   assert.deepEqual([inCallback.status, valueOf(inCallback).steps.map(({ symbol, deferred, external }) => [symbol, deferred, external?.map(({ names }) => names)])], ["complete", [["run", undefined, undefined], ["count", true, [["this.panel.count"]]]]]);
   assert.deepEqual([signal.status, valueOf(signal).steps.map(({ symbol, external }) => [symbol, external])], ["complete", [["run", undefined], ["count", [{ kind: "import", module: "kit", names: ["count"] }]]]]);

@@ -31,7 +31,7 @@ export function withTemplateCalls(source: SourceFile, templates: readonly Templa
 
 /** Whether `callee` followed by an argument list is one statement that calls it. */
 function isCallee(callee: string): boolean {
-  const tree = ts.createSourceFile("callee.ts", `${callee}();`, ts.ScriptTarget.Latest, false);
+  const tree = sourceTree({ path: "template-callee.ts", content: `${callee}();` }, ts.ScriptTarget.Latest);
   const [statement, ...others] = tree.statements;
   return !hasSyntaxErrors(tree) && others.length === 0 && statement !== undefined && ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression);
 }
