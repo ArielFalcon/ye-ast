@@ -15,8 +15,11 @@ export interface Place {
   confidence?: number;
 }
 
-/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
-export type Words = string | readonly (string | Place)[];
+/** A name with its package, `org.springframework.context.annotation.Bean`. */
+export interface QualifiedName { qualified: string }
+
+/** Text that may name files, places in them or qualified names. Each is given as what it is, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place | QualifiedName)[];
 
 /** One stated fact about a row, printed in parentheses: depth, confidence, fan-in, via. */
 export interface Qualifier { name: string; value?: Words }
@@ -35,7 +38,7 @@ export interface Row {
    * declaration, `label` the same label with the header in its place. No part of the key; the writer decides where it
    * prints.
    */
-  signature?: { text: string; names: string; label: string };
+  signature?: { text: string; names: string; label: Words };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` for a row that is no `context`, and counted elsewhere. */
   evidence?: readonly Place[];
@@ -46,8 +49,9 @@ export interface Row {
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration); a child without it is a part of its parent. */
   entry?: true;
   /**
-   * The row states a fact beside the question, so its section counts it under `as` instead of printing it, in both modes
-   * or in the one named. A row of the section or a part of one, never an entry held under another.
+   * The reply still says what the row states, or the row is background, so it is counted as `as` instead of printed, in
+   * both modes or in the one named: under the row or the file it belongs to, and in the sum of its section. A row of the
+   * section or a part of one, never an entry held under another.
    */
   counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
@@ -61,6 +65,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** What a row is, in the plural, where it is no item of the list `id` names; the count of the rows left out says it. */
+  unit?: string;
   /** The rows are the declarations asked for, so both modes print their signatures. */
   signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */

@@ -63,7 +63,7 @@ function importedFileRows(files: readonly ImportedFile[]): Row[] {
 
 export function present(fact: Fact<ImportersValue>): Presentation {
   const files = fact.status === "unknown" ? undefined : fact.value.files;
-  const answer: Section[] = files === undefined ? [] : [{ id: IMPORTED_FILES_SECTION, title: "importers", role: "answer", layout: "by-file", primary: true, rows: importedFileRows(files) }];
+  const answer: Section[] = files === undefined ? [] : [{ id: IMPORTED_FILES_SECTION, title: "importers", role: "answer", layout: "by-file", primary: true, unit: "related files", rows: importedFileRows(files) }];
   return {
     status: renderFactStatus(fact, ""),
     snapshots: [fact.snapshot],

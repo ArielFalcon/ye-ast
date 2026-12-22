@@ -7,9 +7,9 @@ import type { AnchorId, ComparisonRef, CompositionIssue, CompositionGraph, Entit
 import type { CompositionResult } from "../../composition-contract.ts";
 import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unresolvedLabel } from "../../presentation.ts";
 import { SESSION_SCOPE } from "../../presentation-context.ts";
-import { plainText } from "../file-names.ts";
+import { isQualified, plainText } from "../file-names.ts";
 import type { Place, Presentation, Row, Section, Words } from "../model.ts";
-import { BESIDE_KNOWN, confidenceQualifiers, cutSection, externalRows, holderCount, listed, qualifiedEvidence, words } from "../rows.ts";
+import { confidenceQualifiers, cutSection, externalRows, holderCount, listed, qualifiedEvidence, statedUnknowns, words, type StatedEntrypoint } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
@@ -45,7 +45,7 @@ const distinct = (items: readonly Words[]): readonly Words[] => [...new Map(item
 /** A row whose places leave out the repository, for a composition of one repository: the snapshots name it. */
 function withoutRepository(row: Row): Row {
   const local = ({ repo: _repo, ...place }: Place): Place => place;
-  const text = (value: Words): Words => typeof value === "string" ? value : value.map(part => typeof part === "string" ? part : local(part));
+  const text = (value: Words): Words => typeof value === "string" ? value : value.map(part => typeof part === "string" || isQualified(part) ? part : local(part));
   return {
     ...row, label: text(row.label),
     ...(row.qualifiers === undefined ? {} : { qualifiers: row.qualifiers.map(({ name, value }) => ({ name, ...(value === undefined ? {} : { value: text(value) }) })) }),
@@ -75,7 +75,7 @@ class CompositionPresentation {
   private readonly sharedPlaces = new Map<string, RelationId>();
   private shownRelations: ReadonlySet<RelationId> = new Set();
   /** Where the evidence of an unknown entrypoint was first stated, by what it says. */
-  private readonly statedUnknowns = new Map<string, string>();
+  private readonly statedCauses = new Map<string, string>();
   private readonly snapshotsById;
   private readonly impactContexts = new Map<ReadId, Extract<Part, { kind: "impact-context" }>>();
   private readonly revisions = new Map<string, SnapshotRecord>();
@@ -86,7 +86,7 @@ class CompositionPresentation {
   private readonly partEntities;
   private readonly bindings;
   private readonly readNumbers;
-  private readonly entrypointFiles = new Set<FileId>();
+  private readonly unknownCounts: ReadonlyMap<PartId, string | undefined>;
   private readonly originsByRepo = new Map<string, Set<string>>();
   private readonly primaryOrigins = new Map<string, string>();
 
@@ -120,10 +120,6 @@ class CompositionPresentation {
     this.bindings = new Map(this.graph.bindings.map(item => [item.anchor, item.binding]));
     this.snapshotNumbers = new Map(this.graph.snapshots.map((item, index) => [item.id, index + 1]));
     this.readNumbers = new Map(this.graph.reads.map((item, index) => [item.id, index + 1]));
-    for (const part of this.graph.parts) {
-      const handler = part.kind === "entrypoint" ? part.entry.kind === "ui-route" ? part.entry.component : part.entry.handler : part.kind === "entrypoint-reach" && part.kindName !== "unknown" ? part.handler : "unknown";
-      if (handler !== "unknown") this.entrypointFiles.add(this.anchors.get(handler)!.file);
-    }
     const add = (repo: string, origin: string) => {
       const origins = this.originsByRepo.get(repo) ?? new Set<string>();
       origins.add(origin);
@@ -141,6 +137,7 @@ class CompositionPresentation {
       const repo = (part.kind === "contract-change" || part.kind === "module-origin") && part.comparison?.status === "available" ? part.comparison.value.repo : this.snapshotsById.get(read.snapshot)!.value.repo;
       add(repo, this.read(read.id));
     }
+    this.unknownCounts = this.countedUnknowns();
   }
 
   private key(value: unknown): string {
@@ -316,11 +313,27 @@ class CompositionPresentation {
     return this.partEntities.get(id) ?? (part.kind === "seed" ? this.subjectOf(part) : undefined);
   }
 
-  /** Whether an unknown entrypoint lies in a file that holds a known one. */
-  private isBesideKnown(part: Extract<Part, { kind: "entrypoint-reach" | "unknown-finding" }>): boolean {
-    if (part.kind === "entrypoint-reach") return part.kindName === "unknown" && this.entrypointFiles.has(this.anchors.get(part.handler)!.file);
-    const evidence = part.evidence[0] === undefined ? undefined : this.evidence.get(part.evidence[0]);
-    return evidence !== undefined && part.supports.every(({ source }) => this.sources.get(source)!.family === "entrypoints") && [...this.entrypointFiles].some(id => { const file = this.files.get(id)!; return file.repo === evidence.repo && file.path === evidence.value.path; });
+  /** What the unknown entrypoints of the sources are counted as, where other entrypoints of theirs state what they say. */
+  private countedUnknowns(): ReadonlyMap<PartId, string | undefined> {
+    const at = (id: AnchorId) => { const { file, symbol, line, endLine } = this.anchors.get(id)!; return { file: this.key(this.file(file)), symbol, line, ...(endLine === undefined ? {} : { endLine }) }; };
+    const cause = ({ reason, evidence }: { reason: string; evidence: readonly EvidenceId[] }) => ({ id: this.key([reason, evidence]) });
+    const items = this.graph.parts.flatMap((part): { id: PartId; item: StatedEntrypoint }[] => {
+      if (part.kind === "entrypoint") {
+        const handler = part.entry.kind === "ui-route" ? part.entry.component : part.entry.handler;
+        return handler === "unknown" ? [] : [{ id: part.id, item: { ...at(handler), is: { kind: part.entry.kind } } }];
+      }
+      if (part.kind === "entrypoint-reach") return [{ id: part.id, item: { ...at(part.handler), is: part.kindName === "unknown" ? { causes: part.observations.map(cause) } : { kind: part.kindName } } }];
+      if (part.kind !== "unknown-finding" || part.evidence.length === 0 || !part.supports.every(({ source }) => this.sources.get(source)!.family === "entrypoints")) return [];
+      const { line, endLine, ...place } = this.evidencePlace(part.evidence[0]!);
+      return [{ id: part.id, item: { file: this.key({ repo: place.repo, path: place.path, ...(place.origin === undefined ? {} : { origin: place.origin }) }), line: line!, ...(endLine === undefined ? {} : { endLine }), is: { causes: [cause(part)] } } }];
+    });
+    const counted = statedUnknowns(items.map(({ item }) => item));
+    return new Map(items.map(({ id }, index) => [id, counted[index]]));
+  }
+
+  private countOf(id: PartId): Pick<Row, "counted"> {
+    const as = this.unknownCounts.get(id);
+    return as === undefined ? {} : { counted: { as } };
   }
 
   private supportOf(part: Part): string { return [...new Set(part.supports.map(item => this.read(item.read)))].join(", "); }
@@ -341,13 +354,13 @@ class CompositionPresentation {
       case "entrypoint-reach": {
         const anchor = this.anchor(part.handler);
         const key = this.key([part.kind, anchor, part.kindName, part.name, part.depth, provenance]);
-        const counted = this.isBesideKnown(part) ? { counted: { as: BESIDE_KNOWN } } : {};
+        const counted = this.countOf(part.id);
         const children: Row[] = part.kindName === "unknown" ? part.observations.map(observation => {
           const places = observation.evidence.map(id => this.evidencePlace(id));
           const said = this.key([observation.reason, observation.evidence]);
           const repeats = !context && counted.counted === undefined && (places.length > 1 || places[0]?.via !== undefined);
-          const first = repeats ? this.statedUnknowns.get(said) : undefined;
-          if (repeats && first === undefined) this.statedUnknowns.set(said, anchorReference(part.handler));
+          const first = repeats ? this.statedCauses.get(said) : undefined;
+          if (repeats && first === undefined) this.statedCauses.set(said, anchorReference(part.handler));
           const [place, ...evidence] = first === undefined ? places : places.slice(0, 1).map(({ via: _via, ...own }) => own);
           return { key: this.key([key, observation.reason, observation.evidence]), ...(place === undefined ? {} : { place }), label: `unknown (${observation.reason})${first === undefined ? "" : `; evidence as under ${first}`}`, evidence };
         }) : [];
@@ -397,7 +410,7 @@ class CompositionPresentation {
         const children: Row[] = [
           ...folded("leaves", part.leaves, (part.leaves ?? []).map(leaf => words`${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
           ...folded("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
-          ...(part.external ?? []).flatMap(group => externalRows(group, this.key([key, "external", group]))),
+          ...externalRows(part.external ?? [], group => this.key([key, "external", group])),
           ...(part.effects ?? []).map(effect => {
             const shared = context ? undefined : this.sharedPlace(effect.place, part.id);
             const place = effect.place === undefined ? { ...this.file(this.anchors.get(part.anchor)!.file), line: effect.line, ...(effect.column === undefined ? {} : { column: effect.column }) } : this.evidencePlace(effect.place);
@@ -505,7 +518,7 @@ class CompositionPresentation {
         const [place, ...evidence] = part.evidence.map(id => this.evidencePlace(id));
         const families = new Set(part.supports.map(item => this.sources.get(item.source)!.family));
         const subject = families.size === 1 && families.has("contract_consequences") ? "consequence " : families.size === 1 && families.has("entrypoints") ? "entrypoint " : "";
-        return { key: this.key([part.kind, part.reason, place, evidence, provenance]), label: `unknown ${subject}finding (${part.reason})`, ...(this.isBesideKnown(part) ? { counted: { as: BESIDE_KNOWN } } : {}), ...(place === undefined ? {} : { place }), evidence, qualifiers: [{ name: support }] };
+        return { key: this.key([part.kind, part.reason, place, evidence, provenance]), label: `unknown ${subject}finding (${part.reason})`, ...this.countOf(part.id), ...(place === undefined ? {} : { place }), evidence, qualifiers: [{ name: support }] };
       }
       case "seed": {
         const anchor = this.anchor(part.anchor);
@@ -952,17 +965,17 @@ class CompositionPresentation {
       { id: "graph.sources", title: "sources", role: "answer", layout: "list", rows: this.sourceRows() },
       { id: "delivery[].repositoryRoots", title: "repository roots", role: "context", layout: "list", rows: this.cloneRows() },
       { id: "graph.reads", title: "reads", role: "answer", layout: "list", rows: reads },
-      { id: "graph.reads", title: "context", role: "answer", layout: "list", rows: contexts },
-      { id: "graph.entities", title: "subjects", role: "answer", layout: "by-file", rows: [...subjects.filter((_, index) => directEntities.has(this.graph.entities[index]!.id)), ...outlineFiles] },
-      { id: "graph.anchors", title: "unbound declarations", role: "answer", layout: "by-file", rows: anchors.filter(row => directAnchors.has(anchorOwners.get(row.key)!)) },
-      { id: "graph.entities", title: "other subjects", role: "context", layout: "by-file", rows: subjects.filter((_, index) => !directEntities.has(this.graph.entities[index]!.id)) },
-      { id: "graph.anchors", title: "other unbound declarations", role: "context", layout: "by-file", rows: anchors.filter(row => !directAnchors.has(anchorOwners.get(row.key)!)) },
-      { id: "graph.connections", title: "connections", role: "answer", layout: "list", primary: true, rows: connections.rows.filter(row => !connections.contextKeys.has(row.key)) },
-      { id: "graph.relations", title: "relations", role: "answer", layout: "list", rows: relations.filter((_, index) => directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
-      { id: "graph.connections", title: "other connections", role: "context", layout: "list", rows: connections.rows.filter(row => connections.contextKeys.has(row.key)) },
-      { id: "graph.relations", title: "other relations", role: "context", layout: "list", rows: relations.filter((_, index) => !directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
-      { id: "graph.parts", title: "observations", role: "answer", layout: "by-file", rows: ungrouped.filter(item => direct(item.part)).map(item => item.row) },
-      { id: "graph.parts", title: "enumeration context", role: "context", layout: "by-file", rows: ungrouped.filter(item => !direct(item.part)).map(item => item.row) },
+      { id: "graph.reads", title: "context", role: "answer", layout: "list", unit: "statements about the reads", rows: contexts },
+      { id: "graph.entities", title: "subjects", role: "answer", layout: "by-file", unit: "subjects", rows: [...subjects.filter((_, index) => directEntities.has(this.graph.entities[index]!.id)), ...outlineFiles] },
+      { id: "graph.anchors", title: "unbound declarations", role: "answer", layout: "by-file", unit: "unbound declarations", rows: anchors.filter(row => directAnchors.has(anchorOwners.get(row.key)!)) },
+      { id: "graph.entities", title: "other subjects", role: "context", layout: "by-file", unit: "other subjects", rows: subjects.filter((_, index) => !directEntities.has(this.graph.entities[index]!.id)) },
+      { id: "graph.anchors", title: "other unbound declarations", role: "context", layout: "by-file", unit: "other unbound declarations", rows: anchors.filter(row => !directAnchors.has(anchorOwners.get(row.key)!)) },
+      { id: "graph.connections", title: "connections", role: "answer", layout: "list", primary: true, unit: "connections", rows: connections.rows.filter(row => !connections.contextKeys.has(row.key)) },
+      { id: "graph.relations", title: "relations", role: "answer", layout: "list", unit: "relations", rows: relations.filter((_, index) => directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
+      { id: "graph.connections", title: "other connections", role: "context", layout: "list", unit: "other connections", rows: connections.rows.filter(row => connections.contextKeys.has(row.key)) },
+      { id: "graph.relations", title: "other relations", role: "context", layout: "list", unit: "other relations", rows: relations.filter((_, index) => !directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
+      { id: "graph.parts", title: "observations", role: "answer", layout: "by-file", unit: "observations", rows: ungrouped.filter(item => direct(item.part)).map(item => item.row) },
+      { id: "graph.parts", title: "enumeration context", role: "context", layout: "by-file", unit: "other observations", rows: ungrouped.filter(item => !direct(item.part)).map(item => item.row) },
       { id: "coverage.issues", title: "issues", role: "completeness", layout: "list", rows: this.result.coverage.issues.map(issue => this.issueRow(issue)) },
       ...this.graph.reads.flatMap(read => {
         if (read.analysis.status !== "partial" || read.analysis.cuts === undefined) return [];

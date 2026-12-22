@@ -11,7 +11,7 @@ test("workspace impact maps links, owners, gateways and incomplete repository fa
   for (const mode of ["summary", "details"] as const) {
     const text = write(model, mode).text;
     for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing"]) assert.ok(text.includes(required), `${mode}: ${required}`);
-    assert.match(text, mode === "details" ? /caller\.ts:33 caller/ : /^web inherited gaps: \+1 unresolved\/destination-undecidable: answer\.json value\.sections\.web\.value\.inherited$/m);
+    assert.match(text, /^ {4}30 unresolved\/destination-undecidable \(http\)\n {6}web:src\/caller\.ts:33 caller$/m);
   }
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });
@@ -129,16 +129,16 @@ test("a changed contract document says which side its line belongs to, and a mer
   fact.value.sections = { ...fact.value.sections, api: { ...api, status: "complete", value: { reads: [], callSites: [], unmatched: [], external: [], unresolved: [], impact } } };
   fact.value.links = fact.value.links.map(link => ({ ...link, operations: changes }));
   const text = renderWorkspaceImpact(fact, "details");
-  assert.match(text, /^ {2}@base openapi\.yaml$/m);
-  assert.match(text, /^ {2}@head openapi\.yaml$/m);
+  assert.match(text, /^ {2}@base api:openapi\.yaml$/m);
+  assert.match(text, /^ {2}@head api:openapi\.yaml$/m);
   assert.ok(text.includes(mergeBase));
   assert.match(text, /@base api:openapi\.yaml:10 calls operation removed/);
-  assert.match(text, /@head openapi\.yaml:20 calls operation altered/);
+  assert.match(text, /@head api:openapi\.yaml:20 calls operation altered/);
   assert.match(text, /api:src\/Controller\.java:12 -> show/);
   assert.doesNotMatch(text, /@base api:src\/Controller\.java/);
   const local = renderImpact({ ...fact, status: "complete", value: impact }, "details");
   assert.match(local, /@base openapi\.yaml/);
-  assert.match(local, /@head openapi\.yaml/);
+  assert.match(local, /@head (?:api:)?openapi\.yaml/);
   const { mergeBase: _mergeBase, ...withoutBase } = impact;
   assert.match(local, new RegExp(`^merge base: ${mergeBase}$`, "m"));
   assert.doesNotMatch(renderImpact({ ...fact, status: "complete", value: withoutBase }, "details"), /^merge base/m);

@@ -17,10 +17,10 @@ import { createExpressionTyping, libraryClosure, type TypeArgument } from "./jav
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
-import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, settlesGeneratedMembers, type GeneratedMember } from "./java-generated-members.ts";
+import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, isObjectMethod, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
-import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
+import { everyReleaseDeclares, everyReleaseFinal, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
 import { questions } from "./java-declaration-questions.ts";
@@ -605,6 +605,14 @@ export function provesFromIndex(project: JavaProject, ask: (question: string) =>
   });
 }
 
+/** The `name/arity` of each instance method among these that is declared without a body and that none declares with one. */
+export function unimplementedMembers(methods: readonly MethodDecl[]): readonly string[] {
+  const inherited = methods.filter((method) => !method.modifiers.includes("static") && !method.modifiers.includes("private"));
+  const key = (method: MethodDecl) => `${method.name}/${method.parameterTypes.length}`;
+  const implemented = new Set(inherited.filter((method) => method.hasBody).map(key));
+  return [...new Set(inherited.filter((method) => !method.hasBody).map(key))].filter((member) => !implemented.has(member));
+}
+
 /** What `provesBinding` last answered over a project: every reader of a read asks it over the same inputs. */
 const provenBindings = new WeakMap<JavaProject, { files: readonly JavaFile[]; unparsed: readonly UnparsedSource[]; unreadJvm: boolean; proves: boolean }>();
 
@@ -764,10 +772,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    */
   const mayBeFunctional = (type: TypeDecl): boolean => {
     if (type.kind !== "interface") return false;
-    const methods = declaredHierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => !method.modifiers.includes("static") && !method.modifiers.includes("private") && !OBJECT_METHODS.has(method.name)));
-    const key = (method: MethodDecl) => `${method.name}/${method.parameterTypes.length}`;
-    const implemented = new Set(methods.filter((method) => method.hasBody).map(key));
-    return new Set(methods.filter((method) => !method.hasBody && !implemented.has(key(method))).map(key)).size <= 1;
+    return unimplementedMembers(declaredHierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => !OBJECT_METHODS.has(method.name)))).length <= 1;
   };
 
   /**
@@ -811,7 +816,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 
   const outsideValue = (fqn: string, file: JavaFile, name: string | undefined, arity: number | undefined): { type: string; module: string; exact?: true; noFunctionValue?: true } => {
-    if (libraries?.of(file.path)?.typeOf(fqn)?.final === true) return { type: fqn, module: packageOf(fqn), exact: true };
+    if (everyReleaseFinal(fqn) || libraries?.of(file.path)?.typeOf(fqn)?.final === true) return { type: fqn, module: packageOf(fqn), exact: true };
     const closure = heldLibraryTypes(fqn, file);
     const first = closure?.[0];
     let safe = first !== undefined && fqn !== ROOT_CLASS && (first.kind === "class" || first.kind === "enum" || first.kind === "record");
@@ -855,11 +860,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       if (offering.length === 1 && supertypes.length === 1) return { type: offering[0]!, typeName: false };
       if (offering.length > 0 || !outward || OBJECT_METHODS.has(name)) return "unproven";
     }
-    if (name === undefined) return undefined;
-    const imported = staticallyImported(name, file);
-    if (imported === "unproven" || !("outside" in imported)) return imported;
-    for (let around = enclosingType(invocation, file, project); around !== undefined; around = around.outer) if (!settlesGeneratedMembers(around, project)) return "unproven";
-    return imported;
+    return name === undefined ? undefined : staticallyImported(name, file);
   };
 
   /**
@@ -872,21 +873,12 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     declaredHierarchy(type).types.some((ancestor) => ancestor.methods.some((method) => method.name === name && (ancestor === type || !(method.modifiers.includes("private") || (ancestor.kind === "interface" && method.modifiers.includes("static")))))) ||
     generatedMember(type, project, name, argumentCount(invocation)) !== undefined;
 
-  /**
-   * The one type the static imports of the file import `name` from, by its single-static-imports, which shadow the
-   * on-demand ones (JLS 6.4.1), else by the only on-demand one: a repository type, searched by its name,
-   * or a type outside the repository, which the sources declare neither under its qualified name nor under one of its
-   * qualifiers; `unproven` otherwise.
-   */
-  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" => {
-    const single = file.staticImports.filter(({ member }) => member === name).map(({ className }) => className);
-    const classes = new Set(single.length > 0 ? single : file.staticOnDemandImports);
+  /** The one repository type the single-static-imports of `name` in the file import it from, searched by its name; `unproven` otherwise. */
+  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | "unproven" => {
+    const classes = new Set(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
     const [imported] = classes.size === 1 ? [...classes] : [];
-    if (imported === undefined) return "unproven";
-    const type = project.typesDeclaring(imported)[0];
-    if (type !== undefined) return type.kind === "class" || type.kind === "interface" ? { type, typeName: true } : "unproven";
-    const segments = imported.split(".");
-    return segments.some((_, end) => project.typesDeclaring(segments.slice(0, end).join(".")).length > 0) ? "unproven" : { outside: imported };
+    const type = imported === undefined ? undefined : project.typesDeclaring(imported)[0];
+    return type !== undefined && (type.kind === "class" || type.kind === "interface") ? { type, typeName: true } : "unproven";
   };
 
   /**

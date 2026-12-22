@@ -61,14 +61,14 @@ export interface StatusContext {
 }
 
 /** The completeness of a fact: its status, the cut count per kind and reason, and where an unknown one cannot tell. A
- * complete collection with unknown items says how many (ADR-0042 decision 7); a composite whose one cut is an unknown
+ * collection with unknown items says how many, cut or not (ADR-0042 decision 7); a composite whose one cut is an unknown
  * section prints that section's status. */
 export function renderFactStatus(fact: Fact<unknown>, indent = "", { undecided = 0, unknownSection }: StatusContext = {}): string[] {
   if (fact.status === "complete") return [`${indent}status: ${completeText(undecided)}`];
   if (fact.status === "unknown") return [`${indent}status: unknown (${fact.reason})`, ...fact.evidence.map((evidence) => `${indent}  evidence: ${evidenceText(evidence)}`)];
   const [only, ...rest] = fact.cuts;
   const reason = rest.length === 0 && only.kind === "section" && only.at.length === 1 ? unknownSection?.(only.at[0]!) : undefined;
-  return [`${indent}status: partial (${reason === undefined ? `cuts: ${cutCounts(fact.cuts)}` : `section ${only.at[0]}: unknown (${reason})`})`];
+  return [`${indent}status: partial (${reason === undefined ? `cuts: ${cutCounts(fact.cuts)}` : `section ${only.at[0]}: unknown (${reason})`}${undecided === 0 ? "" : `; ${undecided} undecided`})`];
 }
 
 /** The paths the caller narrowed the answer to, when it did. */

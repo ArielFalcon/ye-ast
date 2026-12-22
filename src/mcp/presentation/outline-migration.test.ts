@@ -110,7 +110,7 @@ test("a focus states its members in both modes, a proven path on the row and a l
   const { fact } = OUTLINE_FIXTURES[2]!;
   const summary = write(present(fact), "summary").text;
   const details = write(present(fact), "details").text;
-  assert.ok(summary.includes(":38-38 total [const]"));
+  assert.ok(summary.includes(":38 total [const]"));
   assert.ok(summary.includes("(path OrdersComponent.save, omitted 5)"));
   assert.ok(details.includes("evidence: :48"));
   assert.equal(summary.includes(":48"), false);

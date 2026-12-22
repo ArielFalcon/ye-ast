@@ -35,7 +35,7 @@ test("a page a cursor continues prints the header and its own rows, and counts e
       const { text, elided } = write({ ...presentation, next: [{ cause: "cause", step: "step" }] }, mode, { page });
       const own = write({ ...presentation, sections: [primary] }, mode, { page }).text.split("\n");
       const added = text.split("\n").filter((line) => !own.includes(line));
-      assert.deepEqual(added.map((line) => /^\+\d+ more(?: \(.*\))?: answer\.json (\S+)$/.exec(line)?.[1]).toSorted(), others.map(({ id }) => id).toSorted(), `${family} ${name} ${mode}`);
+      assert.deepEqual(added.map((line) => /^\+\d+ more[^:]*(?: \(.*\))?: answer\.json (\S+)$/.exec(line)?.[1]).toSorted(), others.map(({ id }) => id).toSorted(), `${family} ${name} ${mode}`);
       assert.deepEqual(elided.filter(({ section }) => section !== primary.id).map(({ section }) => section).toSorted(), others.map(({ id }) => id).toSorted());
       assert.equal(writeWithin(presentation, mode, Buffer.byteLength(text), { page })?.text, text);
     }

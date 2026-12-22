@@ -26,6 +26,8 @@ const LEGACY_RUN_ROW = /^ *findingIndex \d+: (\d+(?:-\d+)?)$/;
 const ANNOTATION = /\b(via|confidence) (?:[\w.-]+:(?=[^\s:]+\/))?([\w.-]+)/g;
 const SYMBOL = /-> (?:\S+:\d+(?:-\d+)? )?(\S+)/g;
 const IDENTITY = /(?<!for )\b(http-route|ui-route|listener|job|callback) (.+?)(?: ->| \(depth\b| \[findingIndex \d+\]|$)/;
+/** A cause under the row of its declaration, which states the symbol: the kind it may be, if any, and what raised it. */
+const CAUSE = /^( +)(?:[\d:-]+ |\S+:\d\S* )?([a-z-]+)(?: for ([\w-]+)(?: ([^\s(]+))?)?(?: \(raised by ([^)]+)\))?(?: \(\d+ places?\))?$/;
 const UNKNOWN = /\bunknown \((?!depth\b)[^)]+\)(?: for [^(\n]*?(?= \(raised by| \S+:\d|\s*\[findingIndex|$))?(?: \(raised by [^)]+\))?/;
 
 /** The identities a text states; see the file comment for the forms. */
@@ -35,6 +37,7 @@ export function tokensOf(reply: string): Set<string> {
   let file: string | undefined;
   let inCuts = false;
   let groupFile: string | undefined;
+  let declaration: { symbol: string; indent: number } | undefined;
   for (const line of text.split("\n")) {
     if (!line.startsWith(" ")) { file = undefined; groupFile = undefined; inCuts = line === "cuts:"; }
     const place = (value: string) => tokens.add(`${inCuts ? "cut " : ""}place ${value}`);
@@ -64,6 +67,16 @@ export function tokensOf(reply: string): Set<string> {
     for (const match of line.matchAll(ANNOTATION)) tokens.add(`${match[1]} ${match[2]}`);
     const unknown = UNKNOWN.exec(line);
     if (unknown !== null) tokens.add(`entry ${unknown[0]}`);
+    const indent = /^ */.exec(line)![0].length;
+    if (declaration !== undefined && indent <= declaration.indent) declaration = undefined;
+    const reached = /unknown -> (?:public )?(\S+)/.exec(line);
+    if (reached !== null) declaration = { symbol: reached[1]!, indent };
+    const cause = declaration === undefined || reached !== null ? null : CAUSE.exec(line);
+    if (cause !== null) {
+      const [, , reason, kind, symbol = declaration!.symbol, raisedBy] = cause;
+      tokens.add(`entry unknown (${reason})`);
+      tokens.add(`entry unknown (${reason}) for ${kind === undefined ? "" : `${kind} `}${symbol}${raisedBy === undefined ? "" : ` (raised by ${raisedBy})`}`);
+    }
     const identity = IDENTITY.exec(line);
     if (identity !== null) tokens.add(`entry ${identity[1]} ${identity[2]}`);
   }
@@ -72,30 +85,45 @@ export function tokensOf(reply: string): Set<string> {
 
 interface ReadFile { repo: string; path: string; /** The name the reply first gave it. */ full: string }
 /**
- * What a file name a reply prints stands for, read as its reader must: against the names in full above it, where a name
- * is one of them or the end of exactly one of them. `home` is the repository of a name that states none.
+ * What a file name a reply prints stands for, read as its reader must: `…/` opens the end of exactly one of the names in
+ * full above it, and any other name is a path. `home` is the repository of a name that states none.
  */
 export function nameReader(home = ""): (name: string) => ReadFile {
   const above = new Map<string, ReadFile>();
   return (name) => {
-    const known = above.get(name);
-    if (known !== undefined) return known;
-    const [, repo, root, path] = /^(?:([^/:]+):)?(\.\/)?(.+)$/s.exec(name) as unknown as [string, string?, string?, string?];
-    const ending = root !== undefined ? [] : [...above.values()].filter((file) => (repo === undefined || file.repo === repo) && (file.path === path || file.path.endsWith(`/${path}`)));
-    const meant = ending.filter((file) => file.repo !== "" || !ending.some((other) => other !== file && other.path === file.path));
-    assert.ok(meant.length <= 1, `${name} may be ${meant.map((file) => file.path).join(" or ")}`);
-    const file = meant[0] ?? { repo: repo ?? home, path: path!, full: `${repo === undefined ? "" : `${repo}:`}${path}` };
-    if (meant.length === 0) above.set(name, file);
+    const [, repo, short, path] = /^(?:([^/:]+):)?(…\/)?(.+)$/s.exec(name) as unknown as [string, string?, string?, string?];
+    if (short !== undefined) {
+      const ending = [...above.values()].filter((file) => (repo === undefined || file.repo === repo) && file.path.endsWith(`/${path}`));
+      const meant = ending.filter((file) => file.repo !== "" || !ending.some((other) => other !== file && other.path === file.path));
+      assert.equal(meant.length, 1, `${name} may be ${meant.map((file) => file.path).join(" or ") || "no file above"}`);
+      return meant[0]!;
+    }
+    const file = above.get(name) ?? { repo: repo ?? home, path: path!, full: name };
+    above.set(name, file);
     return file;
   };
 }
 
-const NAME = "(?:[\\w-]+:)?(?:\\./)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
-const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
+const NAME = "(?:[\\w-]+:)?(?:…/)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
+const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:…])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
 const GROUP = new RegExp(`^ {2}(?:@\\S+ )?(${NAME})(?: \\(each .*\\))?$`);
 
+const QUALIFIED = /(?<![\w./…])(?:[a-z_]\w*\.){2,}[A-Z]\w*(?:\.\w+)*|….[\w.$]+/g;
+/** A reply with every qualified name in full: `….` opens the end of exactly one of the ones above it. */
+function withQualifiedNames(text: string): string {
+  const above = new Set<string>();
+  return text.replace(QUALIFIED, (name) => {
+    if (name.startsWith("…/")) return name;
+    if (!name.startsWith("….")) { above.add(name); return name; }
+    const meant = [...above].filter((full) => full.endsWith(name.slice(1)));
+    assert.equal(meant.length, 1, `${name} may be ${meant.join(" or ") || "no name above"}`);
+    return meant[0]!;
+  });
+}
+
 /** A reply with every place in full, as its reader resolves it: what a name stands for, and the file a `:line` belongs to. */
-export function withFullPlaces(text: string): string {
+export function withFullPlaces(reply: string): string {
+  const text = withQualifiedNames(reply);
   const repositories = [...text.matchAll(/^snapshot: (\S+)/gm)];
   const read = nameReader(repositories.length === 1 ? repositories[0]![1] : "");
   let group = "", last = "";
@@ -135,7 +163,7 @@ const placeToken = ({ path, line, endLine }: Place) => `place ${path}${line === 
 
 const evidenceTokens = (place: Place) => [placeToken(place), ...(place.via === undefined ? [] : [`via ${/^[\w.-]+/.exec(place.via)?.[0]}`])];
 
-/** The identities a presentation only counts: its rows beside the question, and the places that prove a `context` row. */
+/** The identities a presentation only counts: its counted rows, and the places that prove a `context` row. */
 export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
   const rows = sections.flatMap((section) => section.rows.flatMap(withParts).map((row) => ({ row, role: section.role })));
   const counted = sections.flatMap((section) => section.rows.flatMap(withParts)).filter((row) => row.counted !== undefined).flatMap(withParts);
@@ -145,12 +173,15 @@ export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
   ]);
 }
 
+/** A span of one line, which a legacy text wrote as `14-14`, is its line. */
+const oneLine = (token: string): string => token.replace(/:(\d+)-\1$/, ":$1");
+
 /** I1: every identity the legacy text of `mode` stated is stated by the new text of that mode, or by a documented exception. */
 export function assertNoFactLost(mode: ResponseMode, legacy: readonly string[], texts: Record<ResponseMode, string>, { movedToDetails = new Set(), counted = new Set() }: NoFactLost = {}): void {
-  const now = tokensOf(texts[mode]);
-  const later = tokensOf(texts.details);
+  const now = new Set([...tokensOf(texts[mode])].map(oneLine));
+  const later = new Set([...tokensOf(texts.details)].map(oneLine));
   const hasCount = /\+\d+ |\b\d+ places?\)/.test(texts[mode]);
-  const lost = legacy.filter((token) => !now.has(token) && !(mode === "summary" && movedToDetails.has(token) && later.has(token)) && !(counted.has(token) && hasCount));
+  const lost = legacy.map(oneLine).filter((token) => !now.has(token) && !(mode === "summary" && movedToDetails.has(token) && later.has(token)) && !(counted.has(token) && hasCount));
   assert.deepEqual(lost, [], `${mode}: the legacy text states identities the new text does not`);
 }
 

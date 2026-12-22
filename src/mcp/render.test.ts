@@ -102,7 +102,7 @@ test("an option resting on exactly the places its decision prints says so once, 
   const text = renderDecisions({ ...base, status: "complete", value: { repositories: [], source: "request", decisions } } as never, "details");
   assert.equal(text.split("evidence-location.ts:7").length - 1, 1);
   assert.match(text, /orders \(link\)/);
-  assert.match(text, /orders-core \(artifact\)\n +evidence: a-long-repeated-supporting-evidence-location\.ts:11/);
+  assert.match(text, /orders-core \(artifact\)\n +evidence: src\/a-long-repeated-supporting-evidence-location\.ts:11/);
 });
 
 test("repeated free-text policy applies only to decisions that allow it", async () => {
@@ -186,10 +186,9 @@ test("a trace in details keeps every place of a cut, without an omission line", 
   assert.equal(text.includes("places omitted"), false);
 });
 
-test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, named external calls and dispatch alternatives, and counts the calls nothing names", () => {
+test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, external calls whether or not a declaration names them, and dispatch alternatives", () => {
   const text = renderTrace(traceFact(), "details");
-  assert.ok(text.includes("\n  +2 unnamed external call: answer.json value.steps"), text);
-  assert.doesNotMatch(text, /lines\./);
+  assert.match(text, /^ +external unnamed: lines\.at, lines\.flat$/m);
   assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
   assert.ok(text.includes("      src/tax.ts:4-9 #2 tax (at 14, deferred)\n        src/flat-tax.ts:3-6 dispatch tax"), text);
@@ -374,7 +373,7 @@ test("a difference retains equal base and head coordinates from distinct snapsho
   assert.deepEqual(difference.places.base, difference.places.head);
   const details = renderContractConsequences(fact, "details");
   assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
-  assert.match(details, /evidence: @base openapi\.yaml:12$/m);
+  assert.match(details, /evidence: @base api:openapi\.yaml:12$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
   assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
@@ -385,7 +384,7 @@ test("a compatible difference is counted and one that breaks is a row, in both m
     const differences = renderContractConsequences(consequences([]), mode).split(/^differences:$/m)[1]!.split(/^\S/m)[0]!;
     assert.match(differences, /12 breaking response-property-became-nullable/);
     assert.doesNotMatch(differences, /\d compatible [\w]+-/);
-    assert.match(differences, /^ {2}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
+    assert.match(differences, /^ {4}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
   }
 });
 
@@ -401,7 +400,7 @@ test("derivation frontier places retain the revision side", () => {
   ];
   const details = renderContractConsequences(fact, "details");
   assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
-  assert.match(details, /^ {2}@head openapi\.yaml$/m);
+  assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
   assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);

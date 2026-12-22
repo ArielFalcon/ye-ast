@@ -98,8 +98,8 @@ test("impact and callers expose reached unknown causes and source evidence in te
   try {
     for (const [tool, args, schema] of [["ye_ast_callers", { targets: [{ file: "src/handler.ts", symbol: "run" }] }, CALLERS_OUTPUT], ["ye_ast_impact", { base: "main" }, IMPACT_OUTPUT]] as const) {
       const summary = textOf(await session.callTool(tool, args));
-      assert.match(summary, /src\/handler\.ts\n {4}2 unknown -> run[^\n]*\n {6}5 unknown \(unresolved\)/);
-      assert.match(summary, /^ {6}7:3 unknown \(no-extractor\)$/m);
+      assert.match(summary, /src\/handler\.ts\n {4}2 unknown -> run[^\n]*\n {6}5 unresolved$/m);
+      assert.match(summary, /^ {6}7:3 no-extractor$/m);
       const full = resultFields(await session.callFull(tool, { ...args }));
       assert.deepEqual(full.value.entrypoints[0].observations, reached.observations);
       const validate = validatorOf(schema["~standard"].jsonSchema.output({ target: "draft-07" }));
@@ -924,7 +924,7 @@ test("the outline focus forwards its selectors and answers each match under its 
   assert.equal(calls.outline[0]?.files, undefined);
   assert.match(text, /src\/Api\.ts:10-20 get \[method\] \(path app\.Api\.get, selector Api\.get, omitted 14\)/);
   assert.match(text, /:12-14 inner \[function\]/);
-  assert.match(text, /ancestors:\n {2}Api\.ts:1-1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
+  assert.match(text, /ancestors:\n {2}src\/Api\.ts:1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
   await session.close();
 });
 
@@ -1485,9 +1485,9 @@ test("impact reads a change of the bound repository, head defaulting to HEAD, an
   assert.deepEqual(withoutRecovery(resultFields(result)), envelopeOf(impactFact(), "details"));
   const text = textOf(result);
   assert.match(text, /status: complete/);
-  assert.match(text, /^seeds \(1\):\n {2}OrderService\.java\n {4}31 OrderService\.find \(lines\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}src\/OrderService\.java\n {4}31 OrderService\.find \(lines\)$/m);
   assert.match(text, /src\/OrderController\.java\n {4}17 OrderController\.one \[method\] \(depth 2, confidence 0\.75, fan-in 3, via src\/OrderService\.java:OrderService\.find at 44 \(call\)\)/);
-  assert.match(text, /changed entrypoints \(1\):\n {2}OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
+  assert.match(text, /changed entrypoints \(1\):\n {2}src\/OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
   assert.match(text, /GET \/orders\/\{id\} -> OrderController\.one \(depth 2, origins OrderService\.find/);
   await session.close();
 });
@@ -1712,9 +1712,9 @@ test("impact detail localizes every cut anchor while full JSON retains every ref
   const result = await session.callFull("ye_ast_impact", { base: "main" });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   assert.deepEqual(withoutRecovery(resultFields(result)), { ...deep, mode: "full", repositoryRoots: [{ repo: "shop", path: REPOSITORY.path }] });
-  assert.match(text, /unresolved-link hidden-caller\n {4}b\.ts::B\.user\n {4}src\/y\.ts:7\n {4}:9/);
+  assert.match(text, /unresolved-link hidden-caller\n {4}src\/b\.ts::B\.user\n {4}src\/y\.ts:7\n {4}:9/);
   assert.equal((text.match(/\by\.ts:/g) ?? []).length, 1);
-  assert.match(text, /depth \(limit 5\)\n {4}c\.ts::C\.top/);
+  assert.match(text, /depth \(limit 5\)\n {4}src\/c\.ts::C\.top/);
   assert.doesNotMatch(text, /summarized/);
   await session.close();
 });
@@ -1884,7 +1884,7 @@ test("impact text names each changed contract operation with the side of the exc
   await session.close();
 });
 
-test("a seed the impacted symbols state is not repeated, and one they do not keeps its row with how it was picked", async () => {
+test("a seed the impacted symbols state is counted, and one they do not keeps its row with how it was picked", async () => {
   const seeds = [
     { file: "src/a.ts", symbol: "a", line: 3, basis: "lines" as const },
     { file: "src/a.ts", symbol: "b", line: 9, basis: "top-level" as const },
@@ -1894,7 +1894,7 @@ test("a seed the impacted symbols state is not repeated, and one they do not kee
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   for (const mode of ["summary", "details"]) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
-    assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}9 b \(top-level\)$/m);
+    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 symbol of depth 0: answer\.json value\.seeds$/m);
   }
   await session.close();
 });
@@ -1913,10 +1913,10 @@ test("a symbol prints the span it covers and the place inside itself where it de
   const fact = impactFact({ value } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}3-9 A\.seed \(requested\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}src\/a\.ts\n {4}3-9 A\.seed \(requested\)$/m);
   assert.match(text, /^ {2}src\/b\.ts\n {4}40-58 B\.user \[function\] \(depth 1, via src\/a\.ts:A\.seed at 44, 51, 63 \(call\)\)$/m);
-  assert.match(text, /^ {4}7 C\.one \[constant\] \(depth 2, via b\.ts:B\.user \(dispatch\)\)$/m);
-  assert.match(text, /^ {4}9 D\.type \[class\] \(depth 2, via b\.ts:B\.user at 12 \(reference\)\)$/m);
+  assert.match(text, /^ {4}7 C\.one \[constant\] \(depth 2, via src\/b\.ts:B\.user \(dispatch\)\)$/m);
+  assert.match(text, /^ {4}9 D\.type \[class\] \(depth 2, via src\/b\.ts:B\.user at 12 \(reference\)\)$/m);
   await session.close();
 });
 
@@ -1952,9 +1952,9 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: grouped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
+  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
-  assert.doesNotMatch(text, /^seeds/m);
+  assert.match(text, /^seeds \(1\): \+1 symbol of depth 0: answer\.json value\.seeds$/m);
   assert.match(text, /origins A\.seed/);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
   await session.close();
@@ -2216,6 +2216,17 @@ test("an absent path is printed as not in the snapshot with the snapshot paths t
   assert.match(text, /src\/gone\/A\.java:A\.gone: src\/gone\/A\.java is not in the snapshot; snapshot paths: src\/A\.java, src\/B\.java/);
   assert.match(text, /use a listed snapshot path as targets\[\]\.file: it takes a repository-relative path from the repository root/);
   await session.close();
+});
+
+test("a reply's short name given as a file is named without its marker, with the snapshot paths that end like it, or every candidate when none does", async () => {
+  const entry = (file: string, candidates: string[]) => ({ file, symbol: "run", absent: true, candidates });
+  const fault: ImpactFault = { kind: "unknown-symbol", detail: "no such symbol", entries: [entry("…/a/index.ts", ["index.ts", "libs/a/index.ts", "libs/extra/index.ts"]), entry("…/main.ts", ["src/other.ts"]), entry("…/gone.ts", [])] };
+  const { session } = await setup({ callers: async () => ({ ok: false, fault }) });
+  try {
+    const text = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "…/a/index.ts", symbol: "run" }] }));
+    const listed = text.split("\n").filter((line) => line.startsWith("  - ")).map((line) => [line.slice(4).split(":")[0], line.includes("libs/a/index.ts"), line.includes("libs/extra/index.ts"), line.includes("src/other.ts")]);
+    assert.deepEqual(listed, [["a/index.ts", true, false, false], ["main.ts", false, false, true], ["gone.ts", false, false, false]]);
+  } finally { await session.close(); }
 });
 
 test("an unknown-change-path fault names the globs that selected no changed path", async () => {
@@ -2600,7 +2611,7 @@ test("a workspace impact section names each unresolved call site with its declar
 
   const text = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "a", symbol: "f" }], workspace: WORKSPACE }));
 
-  assert.match(text, /shop-web unresolved call sites:\n {2}order\.api\.ts\n {4}13 OrderApi\.load \(http\) GET \/orders/);
+  assert.match(text, /shop-web unresolved call sites:\n {2}…\/order\.api\.ts\n {4}13 OrderApi\.load \(http\) GET \/orders/);
   await session.close();
 });
 
@@ -2612,9 +2623,9 @@ test("a workspace answer lists the links across repositories with their basis, t
   const text = textOf(result);
   assert.match(text, /^repositories declared by: the request$/m);
   assert.match(text, /orders-api -> shop \(route-overlap\)/);
-  assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}shop:src\/OrderController\.java:17 -> OrderController\.one/);
-  assert.match(text, /shop-web unmatched:\n {2}order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
-  assert.match(text, /shop-web external:\n {2}order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
+  assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}src\/OrderController\.java:17 -> OrderController\.one/);
+  assert.match(text, /shop-web unmatched:\n {2}…\/order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
+  assert.match(text, /shop-web external:\n {2}…\/order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
   assert.match(text, /no local repository serves: \+1 outward name: answer\.json/);
   assert.match(text, /declared gateways that matched nothing:\n {2}legacy -> shop/);
   assert.equal(text.match(/reached entrypoints \(/g)?.length, 1, "the bound repository's walk is printed once");
@@ -2630,7 +2641,7 @@ test("a workspace link into a handler serving a changed contract operation says 
 
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE }));
 
-  assert.match(text, /linkId "1", reach 1\)[\s\S]*shop:openapi\/api\.yaml:6 calls operation altered GET \/orders\/\{id\} \(getOrder\) response/);
+  assert.match(text, /linkId "1", reach 1\)[\s\S]*@head openapi\/api\.yaml:6 calls operation altered GET \/orders\/\{id\} \(getOrder\) response/);
   await session.close();
 });
 
@@ -2814,7 +2825,7 @@ test("a workspace answer names each unresolved call site with its declaration, i
   const text = textOf(await session.callTool("ye_ast_workspace", {}));
 
   assert.match(text, /^unresolved call sites in shop:$/m);
-  assert.match(text, /shop:src\/app\/order\.api\.ts\n +9-12 OrderApi\.create \(http\) GET \/orders/);
+  assert.match(text, /\n {2}src\/app\/order\.api\.ts\n +9-12 OrderApi\.create \(http\) GET \/orders/);
   assert.doesNotMatch(text, /\(the file itself\)/);
   assert.match(text, /cuts for repository shop:[\s\S]*unresolved-link/);
   await session.close();

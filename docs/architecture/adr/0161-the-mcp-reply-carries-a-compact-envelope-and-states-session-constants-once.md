@@ -35,9 +35,10 @@ every reply of a session (121 of 127 for the scope).
    full sha (`merge base:` on `impact`), the narrowing lines only when the caller narrowed, the sections, and one
    closing line.
 2. The closing line is `answer: answers/<tool>/<key>*/answer.json`, relative to the cache root the server instructions
-   name once: the first 12 digits of the key, and `*` for the rest of the folder's name, which a shell completes, so the
-   path opens as it is written. The absolute folder stays in `_meta` under `ye-ast/answer-files`. The section inventory is not
-   printed; an omitted part is named by the elision line of its section (ADR-0160).
+   name once: the first 12 digits of the key, and `*` for the rest of the folder's name, which a shell completes
+   outside quotes; without a shell, the folder that starts with those digits is the one. The absolute folder stays in
+   `_meta` under `ye-ast/answer-files`. The section inventory is not printed; an omitted part is named by the elision
+   line of its section (ADR-0160).
 3. A reply with no folder keeps `no answer file written: <reason>` (ADR-0113 decision 4).
 4. The fields `mode`, `status`, `snapshot`, `recovery` and an unknown `reason` are delivered in `_meta` under
    `ye-ast/result`, with or without a byte bound, and remain in `answer.json`. The `result JSON:` line and the

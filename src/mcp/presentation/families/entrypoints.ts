@@ -32,13 +32,13 @@ function baseRow(base: BaseFinding, routes: number): Row {
   };
 }
 
-/** Each distinct base path once, with the routes that share it; a route points at its base by the base's row number. */
+/** Each distinct base path once, with the routes that share it; where there are several, a route points at its base by the base's row number. */
 function basePaths(findings: readonly Finding<Entrypoint>[]): { section: Section; positions: ReadonlyMap<string, number> } {
   const bases = findings.flatMap((finding) => baseOf(finding) ?? []);
   const groups = [...Map.groupBy(bases, canonicalJson)];
   const positions = new Map(groups.map(([key], position) => [key, position] as const));
   return {
-    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", rows: numberedRows(groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length))) },
+    section: { id: BASE_PATHS_SECTION, title: "base paths", role: "context", layout: "list", unit: "base paths", rows: numberedRows(groups.map(([, ofBase]) => baseRow(ofBase[0]!, ofBase.length))) },
     positions,
   };
 }
@@ -52,7 +52,7 @@ export function present(fact: Fact<EntrypointMap>): Presentation {
   const { section: base, positions } = basePaths(findings);
   const rows = entrypointRows(findings).map((row, index) => {
     const reference = baseOf(findings[index]!);
-    return reference === undefined ? row : { ...row, children: [...(row.children ?? []), { key: `${row.key}\0base`, label: `base ${positions.get(canonicalJson(reference))}` }] };
+    return reference === undefined || positions.size === 1 ? row : { ...row, children: [...(row.children ?? []), { key: `${row.key}\0base`, label: `base ${positions.get(canonicalJson(reference))}` }] };
   });
   return {
     status: [...status, ...(unknownSection === undefined ? [] : renderFactStatus(unknownSection).slice(1)), ...(section === undefined || unknownSection !== undefined || findings.length > 0 ? [] : ["entrypoints: none"])],
