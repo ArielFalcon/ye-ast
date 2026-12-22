@@ -1,11 +1,13 @@
 # ADR-0162: `details` is a superset of `summary`, a byte bound is filled in role order, and `page` alone pages the primary list
 
-- Status: Proposed, 2026-11-24
+- Status: Accepted, 2026-12-22 (proposed 2026-11-24)
 - Decision source: Owner, 2026-11-24: "el objetivo es que al menos el 90% de la respuesta sea util, ya sea eliminando
   lo inutil, agregando info util que se desaprovecha o no se tiene hoy, restructurando lo que haga falta." (at least
   90% of the answer must be useful, by removing what is useless, adding useful information that is wasted or missing
   today, restructuring what is needed). And: "reducir al maximo que se pueda el tamaño de las respuestas sin
   sacrificar calidad" (reduce the size of the answers as much as possible without sacrificing quality).
+- Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of
+  2026-12-22 to leave everything implemented
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.5 to §3.7;
   amends [ADR-0113](0113-the-mcp-offers-no-full-mode-the-full-answer-is-the-answer-file.md) decisions 1 and 7 (what the
   two modes mean; `page` without `select`),

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderContractConsequences, renderEntrypointMap, renderImpact, renderImporters, renderTrace, renderWorkspace, renderWorkspaceImpact } from "./render.ts";
-import { renderFactHeader } from "./presentation-context.ts";
+import { renderFactStatus } from "./presentation-context.ts";
 import { ANYTHING, CAPABILITY_ABSENT, SCHEMA, type Cut, type Fact, type FactBase } from "../core/domain/shared/fact.ts";
 import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { ConsequencesValue, HypothesisAnswer } from "../core/domain/contracts/consequence-fact.ts";
@@ -16,7 +16,7 @@ const DEPTH: Cut = { kind: "depth", at: ["src/flow.ts::deep"], limit: 2, reason:
 
 test("the status line counts cuts by kind and reason, and a bound whose reason is its kind is named once", () => {
   const fact = partial(null, [RECEIVER, DISPATCH, call("src/flow.ts:11 port.save", "receiver-unproven"), DEPTH, { kind: "section", at: ["web"], reason: "section-partial", reach: ANYTHING }]);
-  assert.equal(renderFactHeader(fact)[0], "status: partial (cuts: 2 unresolved-link receiver-unproven, 1 depth, 1 section section-partial: web, 1 unresolved-link dispatch)");
+  assert.deepEqual(renderFactStatus(fact), ["status: partial (cuts: 2 unresolved-link receiver-unproven, 1 depth, 1 section section-partial: web, 1 unresolved-link dispatch)"]);
 });
 
 const answer = (findings: HypothesisAnswer["findings"]): HypothesisAnswer => ({ hypothesis: { method: "GET", path: "/orders", target: "response", property: "id", change: "removed" }, oldContract: "guaranteed-the-old-values" as never, status: "complete", findings });

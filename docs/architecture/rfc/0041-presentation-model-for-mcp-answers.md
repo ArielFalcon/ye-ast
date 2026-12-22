@@ -1,11 +1,12 @@
 # RFC-0041: A presentation model for every MCP answer, so a reply is the facts asked and little else
 
-- Status: Draft, 2026-11-24; program approved by the owner on 2026-11-24 (S1 to S5 of `odd/tasks/answer-quality.md`)
+- Status: Accepted, 2026-12-22; program approved by the owner on 2026-11-24 (S1 to S5 of `odd/tasks/answer-quality.md`)
+- Built: every unit of §4 but U11 (the common prefix, W3), which stays conditional on the evaluation (§6)
 - Related: [ADR-0160](../adr/0160-an-mcp-answer-is-written-by-one-writer-from-a-presentation-model-each-family-maps-its-fact-to.md),
   [ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md),
   [ADR-0162](../adr/0162-details-is-a-superset-of-summary-a-bound-is-filled-in-role-order-and-page-alone-pages-the-primary-list.md),
   [ADR-0163](../adr/0163-the-mcp-states-its-protocol-once-and-accepts-the-launch-repository-named-again.md),
-  [ADR-0164](../adr/0164-a-declaration-carries-its-signature-as-a-fact.md) (all Proposed); ADR-0022, ADR-0051, ADR-0078,
+  [ADR-0164](../adr/0164-a-declaration-carries-its-signature-as-a-fact.md) (all Accepted); ADR-0022, ADR-0051, ADR-0078,
   ADR-0109, ADR-0110, ADR-0113; RFC-0002, RFC-0005, RFC-0015, RFC-0017, RFC-0029, RFC-0030
 
 **In short:** today each tool builds its reply as strings, so half of every reply is envelope, repeated paths and
@@ -155,7 +156,7 @@ Each family provides one pure function and nothing else:
 
 ```ts
 // src/mcp/presentation/families/<family>.ts
-export function present(fact: Fact<V>, context: PresentContext): Presentation;
+export function present(fact: Fact<V>): Presentation;
 ```
 
 It composes shared **row builders** (`src/mcp/presentation/rows.ts`), one per kind of thing the facts already share:
@@ -210,7 +211,7 @@ arguments.
 |---|---|---|
 | W1 Section order | Status and snapshot lines, then `answer` sections, then `completeness`, then `context`, each group in mapper order | Stable partition, O(sections) |
 | W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and in full otherwise; a place without a line always names its file. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
-| W3 Common prefix | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
+| W3 Common prefix (not built: U11, only if §6 allows it) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
 | W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
 | W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |

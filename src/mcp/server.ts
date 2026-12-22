@@ -154,7 +154,7 @@ const sidecars = {
   })).optional(),
   live: z.looseObject({ stateId: z.string(), changed: z.array(z.string()) }).optional(),
 };
-/** Presentation text: findings in summary/details; content repeats it before the result JSON. */
+/** The text of a reply: the only content block a tool returns. */
 const text = z.string();
 const receipt = z.discriminatedUnion("status", [
   z.strictObject({ text, mode: z.enum(["summary", "details"]), status: z.literal("complete"), snapshot }),
