@@ -20,7 +20,8 @@ test("an unknown row keeps every evidence place beyond its own, in order, with h
     const at = rowOf(details, index);
     assert.ok(at >= 0, `row ${index}`);
     assert.match(lines[at]!, new RegExp(`${index === 5 ? 4 : (index < 5 ? index : index - 1) + 1} unknown \\(${item.reason}\\)$`));
-    const evidence = lines[at + 1]!.startsWith("      evidence:") ? lines[at + 1]! : "";
+    const isAgain = lines[at + 1] === "      evidence: as above";
+    const evidence = isAgain ? lines.slice(0, at).findLast((line) => /^ +evidence: (?!as above)/.test(line))! : lines[at + 1]!.startsWith("      evidence:") ? lines[at + 1]! : "";
     if (item.evidence.length === 1) assert.equal(evidence, "");
     else if (item.reason === "no-extractor") assert.match(evidence, /8-9 via router confidence 0\.5, .*8-9 via other confidence 0\.5$/);
     else assert.match(evidence, /8-9,8-9 via router confidence 0\.5$/);
