@@ -523,11 +523,12 @@ test("a call whose address is stated only in part is excluded from the operation
   assert.equal(reaches(order, [address(unknown, "/orders/", id, "/lines")]), false, "it ends in a segment the route does not end in");
   assert.equal(reaches(order, [address(unknown, "/invoices/", id)]), false);
   assert.equal(reaches(order, [address(unknown, "/invoices/", id), address(unknown, "/orders/", id)]), true, "one of its alternatives may be the operation");
-  assert.equal(reaches(order, [address(unknown, "orders/", id)]), true, "a text glued to an undecided value is part of that value");
+  assert.equal(reaches(order, [address(unknown, "s/", id)]), true, "a text glued to an undecided value is part of that value");
   assert.equal(reaches(order, [address("/api/orders", unknown)]), true);
   assert.equal(reaches(order, [address("/api/invoices", unknown)]), false);
-  assert.equal(reaches(route("GET", "/orders"), [address("/orders", unknown, "&size=20")]), true, "an undecided value may open the query");
+  assert.equal(reaches(route("GET", "/orders"), [address("/orders", unknown, "&next=/home")]), true, "an undecided value may open the query");
   assert.equal(reaches(route("GET", "/orders"), [address("/api/", unknown)]), true, "a prefix the server does not serve may be a deployment's");
+  assert.equal(reaches(order, [address("https://pay.example.test/orders/", unknown)]), false, "a call that states its host states its path from the root");
   assert.equal(reaches(order, [address("/api/session/", unknown, "/template/", unknown)]), false);
   assert.equal(reaches(route("GET", "/files/**"), [address(unknown, "/orders/", id)]), true);
   assert.equal(reaches(order, [address(unknown)]), true);

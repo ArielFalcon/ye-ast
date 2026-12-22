@@ -281,6 +281,7 @@ const found = async (path: string, ...members: readonly string[]) => {
 test("a flattening operator hands the value to its projection and goes on with what the projection returns", async () => {
   assert.deepEqual(await found("id", "  load() { this.http.get('/o').pipe(switchMap((order) => this.other(order.id.value))).subscribe((other) => show(other.id.value)) }"), { uses: ["5 id.value|id []"], next: [], frontiers: [] });
   assert.deepEqual((await found("id", "  load() { this.ids.pipe(exhaustMap((id) => this.http.get('/o')), tap(log)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"]);
+  assert.deepEqual((await found("id", "  load() { this.http.get('/o').pipe(switchMap(async (order) => order)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"], "it waits for a promise, as map does not");
 });
 
 test("a combination of streams keeps each value at its own place, and one built elsewhere does not say which", async () => {
