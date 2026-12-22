@@ -142,7 +142,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file, sourcesByPath.get(path), kept);
-          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept), libraries);
+          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (at) => (at === file ? source : { file: at, bindings: receiverBindingsOf(at, sourcesByPath.get(at.path), kept) }), libraries);
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
             return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, causes) ?? UNKNOWN;
@@ -618,6 +618,15 @@ function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSourc
  * them). `writes`: the files whose declarations write a name, which a read of one derivation answers by recorded questions.
  */
 export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) }), libraries?: LibraryReading) {
+  const receiverSources = new Map<JavaFile, ReceiverSource>();
+  const receiverSourceOf = (file: JavaFile): ReceiverSource => {
+    let source = receiverSources.get(file);
+    if (source === undefined) {
+      source = sourceOf(file);
+      receiverSources.set(file, source);
+    }
+    return source;
+  };
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
   /** The supertype clauses, by file and offset, that name a platform interface declaring no members. */
   const memberless = new Set<string>();
@@ -892,7 +901,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     above: (type) => declaredHierarchy(type).types,
     ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
     selected: (invocation, file) => {
-      const selected = methodNamed(invocation, sourceOf(file));
+      const selected = methodNamed(invocation, receiverSourceOf(file));
       return selected !== undefined && ("method" in selected || "generated" in selected) ? selected : undefined;
     },
   });
