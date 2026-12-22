@@ -82,6 +82,11 @@ function inheritedAccessor(type: TypeDecl, project: JavaProject, name: string, a
   return undefined;
 }
 
+/** Whether `generatedMember` states every accessor a processor adds to the type and the classes above it, by the names it gives them. */
+export function settlesGeneratedMembers(type: TypeDecl, project: JavaProject): boolean {
+  return project.classChain(type).every((owner) => isSettled(owner, project));
+}
+
 /** Whether every Lombok annotation of the class and of its fields is one the vocabulary models. */
 function isSettled(type: TypeDecl, project: JavaProject): boolean {
   return lombokAnnotations(type.node, type, project) !== undefined && fieldsOf(type).every((field) => lombokAnnotations(field.annotations, type, project) !== undefined);

@@ -1052,6 +1052,26 @@ test("library value receivers prove absence of function values only with a compl
   assert.deepEqual(await methodWith(librariesOf(inherited), [use("task.run()", [], "java.util.Task task")], "run"), { kind: "outside", type: "java.util.Task", module: "java.util", noFunctionValue: true });
 });
 
+test("a bare call names the outside type its one static import names, unless a class around it has, or may have, a method of the name", async () => {
+  const importing = (header: string, call: string, members = "", from = "java.lang.Math") => java("Use.java", ["package app;", `import static ${from}.max;`, `${header} {`, `  void go() { ${call}; }`, `  ${members}`, "}"]);
+  const answer = (source: SourceFile, member = "max", rest: readonly SourceFile[] = []) => methodAt([source, ...rest], member, undefined, `${member}(`);
+  const unproven = { kind: "unproven" };
+  const outside = { kind: "outside", type: "java.lang.Math", module: "java.lang", exact: true };
+  assert.deepEqual(await answer(importing("class Use", "max(1, 2)")), outside);
+  assert.deepEqual(await answer(importing("class Use", "class Local { void f() { max(1, 2); } }")), outside);
+  const own = importing("class Use", "max(1, 2)", "int max(int a, int b) { return a; }");
+  assert.deepEqual(await answer(own), method(own, 5));
+  assert.deepEqual(await answer(importing("class Use extends com.lib.Base", "max(1, 2)")), unproven);
+  assert.deepEqual(await answer(importing("class Use", "class Local extends com.lib.Base { void f() { max(1, 2); } }")), unproven);
+  assert.deepEqual(await answer(importing("@lombok.Getter @lombok.experimental.Accessors(fluent = true) class Use", "max()", "int max;")), unproven);
+  const twice = java("Use.java", ["package app;", "import static java.lang.Math.max; import static com.lib.Other.max;", "class Use {", "  void go() { max(1, 2); }", "}"]);
+  assert.deepEqual(await answer(twice), unproven);
+  const implicit = java("Use.java", ["package app;", "import static java.lang.String.valueOf;", "enum Use { A;", "  void go() { valueOf(\"A\"); }", "}"]);
+  assert.deepEqual(await answer(implicit, "valueOf"), unproven);
+  const holder = java("Holder.java", ["package app;", "class Holder {}"]);
+  assert.deepEqual(await answer(importing("class Use", "max(1, 2)", "", "app.Holder.Made"), "max", [holder]), unproven);
+});
+
 test("a call on a value of a library class its class file states final runs exactly that class's member", async () => {
   const types = jdkTypes();
   types["java.util.Optional"] = { ...types["java.util.Optional"]!, final: true };

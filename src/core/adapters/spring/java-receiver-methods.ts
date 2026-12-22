@@ -15,7 +15,7 @@ import { createExpressionTyping, libraryClosure, type TypeArgument } from "./jav
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
-import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, type GeneratedMember } from "./java-generated-members.ts";
+import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, settlesGeneratedMembers, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
@@ -52,6 +52,8 @@ export { OBJECT_METHODS } from "./java-symbols.ts";
 /** Nodes the grammar places among a call's arguments that are no argument. */
 const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
 const ROOT_CLASS = "java.lang.Object";
+/** The methods an enum has without a source declaring them (JLS 8.9.3, `java.lang.Enum`), beside those of `Object`. */
+const ENUM_METHODS: ReadonlySet<string> = new Set(["compareTo", "describeConstable", "getDeclaringClass", "name", "ordinal", "valueOf", "values"]);
 const PUBLIC_OBJECT_SIGNATURES: ReadonlySet<string> = new Set(["equals(java.lang.Object):boolean", "hashCode():int", "toString():java.lang.String"]);
 
 /** One Java source with the calls sites ask about. */
@@ -830,24 +832,36 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       if (offering.length === 1 && supertypes.length === 1) return { type: offering[0]!, typeName: false };
       if (offering.length > 0 || !outward || OBJECT_METHODS.has(name)) return "unproven";
     }
-    return name === undefined ? undefined : staticallyImported(name, file);
+    if (name === undefined) return undefined;
+    const imported = staticallyImported(name, file);
+    if (imported === "unproven" || !("outside" in imported)) return imported;
+    for (let around = enclosingType(invocation, file, project); around !== undefined; around = around.outer) if (!settlesGeneratedMembers(around, project)) return "unproven";
+    return imported;
   };
 
   /**
    * Whether a method of the name is a member of the type (JLS 8.4.8): one it declares or inherits, a method of `Object`, or
-   * one a processor generates. A superinterface's static method and a supertype's private method are not inherited.
+   * one a processor or the language adds. A superinterface's static method and a supertype's private method are not inherited.
    */
   const hasMember = (type: TypeDecl, name: string, invocation: Node): boolean =>
     OBJECT_METHODS.has(name) ||
+    (type.node.type === "enum_declaration" && ENUM_METHODS.has(name)) ||
     declaredHierarchy(type).types.some((ancestor) => ancestor.methods.some((method) => method.name === name && (ancestor === type || !(method.modifiers.includes("private") || (ancestor.kind === "interface" && method.modifiers.includes("static")))))) ||
     generatedMember(type, project, name, argumentCount(invocation)) !== undefined;
 
-  /** The one repository type the single-static-imports of `name` in the file import it from, searched by its name; `unproven` otherwise. */
-  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | "unproven" => {
+  /**
+   * The one type the single-static-imports of `name` in the file import it from: a repository type, searched by its name,
+   * or a type outside the repository, which the sources declare neither under its qualified name nor under one of its
+   * qualifiers; `unproven` otherwise.
+   */
+  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" => {
     const classes = new Set(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
     const [imported] = classes.size === 1 ? [...classes] : [];
-    const type = imported === undefined ? undefined : project.typesDeclaring(imported)[0];
-    return type !== undefined && (type.kind === "class" || type.kind === "interface") ? { type, typeName: true } : "unproven";
+    if (imported === undefined) return "unproven";
+    const type = project.typesDeclaring(imported)[0];
+    if (type !== undefined) return type.kind === "class" || type.kind === "interface" ? { type, typeName: true } : "unproven";
+    const segments = imported.split(".");
+    return segments.some((_, end) => project.typesDeclaring(segments.slice(0, end).join(".")).length > 0) ? "unproven" : { outside: imported };
   };
 
   /**
