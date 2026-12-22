@@ -30,6 +30,8 @@ interface Supplier {
   data?: true;
   /** The class that declares the member, for a class a dependency-injection provider may supply for another token. */
   owner?: string;
+  /** The object a dependency-injection provider supplies holds the member. */
+  provided?: true;
 }
 
 /** What the sources of a snapshot supply, by member name, over every program that reads them. */
@@ -133,7 +135,7 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
       const typeAt = (node: ts.Node): ts.Type | undefined => checker?.getTypeAtLocation(node);
       const shaped = (type: ts.Type | undefined): Shape | undefined => (checker === undefined ? undefined : shapeOf(checker, type));
       /** `names`: undefined where the source states none, so any member may be the one; `held`: what the program types as the member's value. */
-      const supply = (names: readonly string[] | undefined, at: ts.Node, shape: Shape | undefined, more: Pick<Supplier, "owner" | "written"> = {}, held: ts.Node | "unstated" = at): void => {
+      const supply = (names: readonly string[] | undefined, at: ts.Node, shape: Shape | undefined, more: Pick<Supplier, "owner" | "written" | "provided"> = {}, held: ts.Node | "unstated" = at): void => {
         if (names === undefined) return void (shape === undefined ? undefined : open.push(shape));
         const data = checker !== undefined && held !== "unstated" && isData(checker, checker.getTypeAtLocation(held));
         for (const name of names) add({ place: placeAt(at, name, fileOf)!, shape, ...more, ...(data ? { data } : {}) });
@@ -148,7 +150,8 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
       const visit = (node: ts.Node, provides: boolean): void => {
         if (ts.isClassLike(node)) {
           const owner = keyOf(node);
-          const type = typeAt(node);
+          /** The checker types a class expression as its constructor. */
+          const type = ts.isClassExpression(node) ? typeAt(node)?.getConstructSignatures()[0]?.getReturnType() : typeAt(node);
           const instance = shaped(type);
           const symbol = node.name === undefined ? undefined : checker?.getSymbolAtLocation(node.name);
           const itself = shaped(symbol === undefined ? undefined : checker?.getTypeOfSymbol(symbol));
@@ -164,7 +167,7 @@ export function createSuppliedMembers(fileOf: (source: ts.SourceFile) => string 
         if (ts.isObjectLiteralExpression(node)) {
           const type = typeAt(node);
           const shape = provides ? undefined : shaped(type);
-          for (const property of node.properties) if (!ts.isSpreadAssignment(property)) supply(namesOf(property.name, checker), property.name, shape);
+          for (const property of node.properties) if (!ts.isSpreadAssignment(property)) supply(namesOf(property.name, checker), property.name, shape, provides ? { provided: true } : {});
           if (node.properties.some(ts.isSpreadAssignment)) supplyTaken(node, type, shape, () => true);
         }
         const key = ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) ? node.name.text : "";
@@ -259,6 +262,8 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const shape = shapeOf(checker, receiver);
     return shape === undefined || supplied.rewritten(shape) || supplied.named(member).some((supplier) => supplier.written === true && supplier.data !== true && (supplier.shape === undefined || mayBeOne(supplier.shape, shape)));
   };
+  /** Whether another declaration of a member can stand where a class's `own` is read, though no type check admits it there: of a class whose type is not read in full or a provider supplies, or of an object one supplies. */
+  const isStoodInFor = (own: MemberPlace): boolean => supplied.named(own.name).some(({ shape, data, owner, provided, place }) => shape === undefined && data !== true && (owner !== undefined || provided === true) && placeKey(place) !== placeKey(own));
   /** Whether a type states no function at any depth: its values are data. */
   const isPlain = (type: ts.Type, seen: ReadonlySet<ts.Type> = new Set()): boolean => {
     if (seen.has(type) || (type.flags & (PRIMITIVE | ts.TypeFlags.Null | ts.TypeFlags.Undefined)) !== 0) return true;
@@ -339,7 +344,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (!ts.isVariableDeclaration(declaration) && isData(checker, checker.getTypeAtLocation(declaration)) && !isData(checker, seenAs)) return isMade() ? [] : undefined;
     const name = ts.getNameOfDeclaration(declaration);
     const place = name === undefined ? undefined : placeAt(name, symbol!.name, fileOf);
-    if (place === undefined || (!ts.isVariableDeclaration(declaration) && isWritten(checker.getTypeAtLocation(declaration.parent), symbol!.name))) return undefined;
+    if (place === undefined || (!ts.isVariableDeclaration(declaration) && (isStoodInFor(place) || isWritten(checker.getTypeAtLocation(declaration.parent), symbol!.name)))) return undefined;
     const initializer = ts.isVariableDeclaration(declaration) ? ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 ? declaration.initializer : undefined)
       : (ts.isPropertyDeclaration(declaration) && ts.getDecorators(declaration) === undefined) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
     const rest = ts.isShorthandPropertyAssignment(declaration) ? throughSymbol(checker.getShorthandAssignmentValueSymbol(declaration), seenAs, undefined, next) : initializer === undefined ? undefined : madeOutside(initializer, next);

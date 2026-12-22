@@ -35,6 +35,10 @@ index, never for the calls the index left without a target.
      was given. The receiver is read through constants, fields nothing writes, and functions of the repository that return
      one value.
 
+   A field the value is read through is one only while nothing can stand in for it: a class below that declares it again,
+   as a property, a parameter property, an accessor or a method, makes the call a cut that names both, read from the
+   hierarchy a call on `this` reads; so does a supplier of decision 5.
+
    A callee read through an accessor of the repository states no library code: the accessor runs too, and the library's
    code alone would hide it.
 
@@ -46,8 +50,8 @@ index, never for the calls the index left without a target.
 4. **A write** counts in every form the syntax has: an assignment, a destructuring, a key its type names or none names,
    the members `Object.assign` and `Object.defineProperty` take, and a decorated field, which whoever reads the decorator
    writes. One that names no member reaches every member of what it writes.
-5. A supplier no type check admits where it is used can run under any type: a class above it the checker cannot read, a
-   class or literal a dependency-injection provider supplies, a literal merged by `Object.assign`, and every member of a
+5. A supplier no type check admits where it is used can run under any type: a class above it the checker cannot read or
+   a type parameter stands for (a mixin), a class or literal a dependency-injection provider supplies, a literal merged by `Object.assign`, and every member of a
    source no configuration owns. Suppliers and writes are read over every program of the snapshot: a class of an
    application runs inside the library project that receives it, whose program does not hold it.
 6. **A call of a value** runs the library's code when the value is read, as in decision 2, to where the library makes it,

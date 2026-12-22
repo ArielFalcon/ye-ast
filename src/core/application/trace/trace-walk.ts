@@ -331,15 +331,15 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     return kept.length > 0 || none ? kept : declarations;
   };
   /**
-   * The methods of the same name that any type below `owners` declares: a re-declaration in an interface counts, since a
+   * The members of the same name, of `kinds`, that any type below `owners` declares: a re-declaration in an interface counts, since a
    * body or a type below it may still replace the call. One whose language pack proves the supertype methods it implements
    * or overrides, without `symbol` among them, is an overload and replaces nothing.
    */
-  const implementationsBelow = async (symbol: GraphSymbol, owners: readonly GraphSymbol[]): Promise<GraphSymbol[]> => {
+  const implementationsBelow = async (symbol: GraphSymbol, owners: readonly GraphSymbol[], kinds: readonly string[] = ["method"]): Promise<GraphSymbol[]> => {
     const ownerIds = new Set(owners.map((owner) => owner.id));
     const below = store
       .declarationsNamed([symbol.name])
-      .filter((method) => method.kind === "method" && navigation.ownersOf(method).some((type) => !ownerIds.has(type.id) && isBelow(type, ownerIds)));
+      .filter((method) => kinds.includes(method.kind) && navigation.ownersOf(method).some((type) => !ownerIds.has(type.id) && isBelow(type, ownerIds)));
     if (below.length === 0 || input.implemented === undefined) return below;
     const implemented = await input.implemented();
     return below.filter((method) => {
@@ -1002,10 +1002,16 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     (await input.typed!.declarationsIn(file)).filter((declaration) => declaration.name === name && !isClassKind(declaration.kind) && declaration.startLine <= line && line <= declaration.endLine)
       .toSorted((a, b) => comparePositions(declarationSpan(b).start, declarationSpan(a).start))[0];
 
+  /** The members any class below the one that declares a value declares again, any of which a call of the value may run. */
+  const redeclaredBelow = async (node: TraceNode): Promise<readonly GraphSymbol[]> => {
+    const symbol = indexedDeclaration(node);
+    return symbol === undefined ? [] : implementationsBelow(symbol, navigation.ownersOf(symbol), MEMBER_KINDS);
+  };
+
   /**
    * The library code the type checker proves a call runs, with each declaration of the repository the value called is read
-   * through. One the trace cannot place is left out only when the library was handed no function there, or in `body`
-   * itself, whose own step has it.
+   * through; none when a class below one of them declares it again. One the trace cannot place is left out only when the
+   * library was handed no function there, or in `body` itself, whose own step has it.
    */
   const typedRunOf = async ({ file, line, column, name }: BodyCall, body: TraceNode): Promise<LibraryValue | undefined> => {
     const callee = calleeOf(name);
@@ -1017,6 +1023,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const through: LibraryValue["through"][number][] = [];
     for (const place of runs.through ?? []) {
       const placed = await placedAt(place);
+      if (placed !== undefined && (await redeclaredBelow(placed)).length > 0) return undefined;
       if (placed !== undefined && inScope(place.file)) through.push({ node: indexedDeclaration(placed) ?? placed, ...(place.hands === undefined ? {} : { hands: place.hands }) });
       else if (place.hands === true && !(place.file === body.file && body.startLine <= place.line && place.line <= body.endLine)) return undefined;
     }
@@ -1194,7 +1201,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     }
     if (callsValue && value === undefined && held?.holds !== "function" && (FIELD_KINDS as readonly string[]).includes(declaration.kind)) {
       step.unsettled = true;
-      cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
+      cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), sortedUnique((await redeclaredBelow(node)).map(candidateOf)), "function-value"));
       return;
     }
     const first = expandedAt.get(run);
@@ -1223,7 +1230,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if (body.runs !== undefined) constructions.set(step, body.runs);
     if ("bindingConflict" in node && node.bindingConflict) body.cuts.push(callCut(placeAt(node.file, node.startLine, node.name), (node.bindingEvidence ?? []).map(({ path, line, via }) => placeAt(path, line, via ?? node.name)), undefined, "binding-conflict"));
     if (value !== undefined && value.ofReceiver === undefined) body.external.push(value.leaf);
-    else if (value === undefined && callsValue && held !== undefined && returnsUnread(held, body)) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
+    else if (value === undefined && callsValue && held !== undefined && held.holds !== "function") {
+      const below = await redeclaredBelow(node);
+      if (below.length > 0 || returnsUnread(held, body)) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), sortedUnique(below.map(candidateOf)), "function-value"));
+    }
     if (step.via !== undefined && (step.via !== "member" || called !== undefined) && !isClassKind(declaration.kind)) {
       const rewritten = await rewrittenAt(node);
       if (rewritten.length > 0) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value", undefined, rewritten));

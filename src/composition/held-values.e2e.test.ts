@@ -294,6 +294,15 @@ test("the type checker states no step: a call whose receiver a token, a mixin or
   assert.deepEqual((await traced("src/stands.ts", "start")).map((line) => line.split(" ").slice(0, 2).join(" ")), ["CUT receiver-unproven"]);
 });
 
+test("a value a class below declares again is a cut naming both, never the code of the library that made it", async () => {
+  for (const name of ["List", "Given", "Fixed", "Made"]) {
+    const result = await ask.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/stands.ts", symbol: `read${name}` }] });
+    assert.ok(result.ok && result.value.status === "partial", JSON.stringify(result));
+    assert.deepEqual(result.value.cuts.map(({ reason, at }) => [reason, at[0]!.replace(/^.* /, ""), at.slice(1)]), [["function-value", `total${name}`, [`src/stands.ts::Below${name}.total${name}`]]], name);
+    assert.deepEqual(result.value.value.steps.flatMap(({ external = [] }) => external.flatMap(({ names }) => names)).filter((called) => called.includes("total")), [], name);
+  }
+});
+
 test("a call of a member also runs what its factory or its expression returned, which the declaration does not show", async () => {
   for (const [symbol, member, line] of [["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
     assert.deepEqual((await traced("src/returned.ts", symbol, askPlain)).filter((entry) => entry.startsWith("CUT function-value")), [`CUT function-value src/returned.ts:${line} ${member}`]);

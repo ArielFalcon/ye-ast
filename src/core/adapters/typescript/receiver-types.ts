@@ -67,10 +67,11 @@ function declaredTypeOf(checker: ts.TypeChecker, node: ts.Expression): ts.Type {
   return symbol !== undefined && symbol.flags & ts.SymbolFlags.Variable ? checker.getTypeOfSymbol(symbol) : checker.getTypeAtLocation(node);
 }
 
-/** Whether every class above a class type is read; one above it the checker cannot resolve may bring any member. */
+/** Whether every class above a class type is read; one above it the checker cannot resolve, or one a type parameter stands for, may bring any member. */
 export function basesResolved(checker: ts.TypeChecker, type: ts.Type): boolean {
-  const extended = (type.symbol?.declarations ?? []).some((declaration) => ts.isClassLike(declaration) && declaration.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword));
-  if (!extended) return true;
+  const extended = (type.symbol?.declarations ?? []).flatMap((declaration) => (ts.isClassLike(declaration) ? declaration.heritageClauses ?? [] : [])).filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword).flatMap(({ types }) => types);
+  if (extended.length === 0) return true;
+  if (extended.some(({ expression }) => unbounded(checker.getTypeAtLocation(expression)))) return false;
   const bases = checker.getBaseTypes(type as ts.InterfaceType);
   return bases.length > 0 && bases.every((base) => !unbounded(base) && basesResolved(checker, base));
 }

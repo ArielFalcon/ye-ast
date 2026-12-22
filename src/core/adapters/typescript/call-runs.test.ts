@@ -94,6 +94,7 @@ test("a value of the repository that a library's type admits leaves the call ope
     "a class whose superclass is unread": [{ "src/store.ts": "import { Base } from 'missing';\nexport class Store extends Base {\n  get(key: string) { return key; }\n}\n" }, "open src/store.ts:3"],
     "a literal, and one another literal spreads": [{ "src/store.ts": "const part = {\n  'get': (key: string) => key };\nexport const whole = { ...part, close() {} };\n" }, "open src/store.ts:2"],
     "a class a provider supplies unchecked": [{ "src/store.ts": "export class Store {\n  get(key: string) { return key; }\n}\nexport const providers = [{ provide: 'reader', useClass: Store }];\n" }, "open src/store.ts:2"],
+    "a class built over the one a function is given": [{ "src/store.ts": "export function loud<B extends new (...args: any[]) => object>(Above: B) {\n  return class extends Above {\n    get(key: string) { return key; }\n  };\n}\n" }, "open src/store.ts:3"],
     "a class of another project": [{ "app/tsconfig.json": config({ noImplicitOverride: true }), "app/store.ts": "export class Store {\n  get(key: string) { return key; }\n  close() {}\n}\n" }, "open app/store.ts:2"],
     "a class of a file no project owns": [{ "loose/store.ts": "export class Store {\n  get(key: string) { return key; }\n}\n" }, "open loose/store.ts:2"],
   };
@@ -114,6 +115,9 @@ test("a call of a value only a library makes runs its code, read through the dec
   assert.deepEqual(await runsOf("value", "export const use = (value: Cell<number>) => value();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("value", "class Panel {\n  constructor(private value: Cell<number>) {}\n  run() { this.value(); }\n}\n"), ["open :3"]);
   assert.deepEqual(await runsOf("value", panel("cell(1)", "export const write = (panel: Panel, value: Cell<number>) => { panel.value = value; };\n")), ["open :6 :4"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)", "class Fake { value = () => 1; }\nexport const providers = [{ provide: Panel, useClass: Fake }];\n")), ["open :4 :7"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)", "export const providers = [{ provide: Panel, useValue: { value: () => 1 } }];\n")), ["open :4 :6"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)"), { "loose/row.ts": "export const row = { value: Date.now() };\n" }), ["code kit :5"]);
 });
 
 test("a value under a type any function fits is the library's where it is read to the call that makes it, and nobody's where a function of the repository is it", async () => {
