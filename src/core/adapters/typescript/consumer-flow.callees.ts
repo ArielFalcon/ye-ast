@@ -64,6 +64,8 @@ export interface FunctionRow {
   module: string;
   name: string;
   step?: FlowStep;
+  /** Its argument is an array or an object of containers, and its result holds what each of them held at the same place. */
+  combines?: true;
 }
 
 export const FUNCTIONS: readonly FunctionRow[] = [
@@ -71,6 +73,9 @@ export const FUNCTIONS: readonly FunctionRow[] = [
   { module: "rxjs", name: "lastValueFrom" },
   { module: "rxjs", name: "of" },
   { module: "@angular/core", name: "toSignal", step: "to-signal" },
+  { module: "rxjs", name: "forkJoin", combines: true },
+  { module: "rxjs", name: "combineLatest", combines: true },
+  { module: "rxjs", name: "zip", combines: true },
 ];
 
 export const isModule = (actual: string | undefined, module: string): boolean => actual === module || actual?.startsWith(`${module}/`) === true;

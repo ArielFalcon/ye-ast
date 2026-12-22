@@ -60,10 +60,15 @@ A value is followed only through these steps; anything else it flows into is a f
 | `pipe(...)`: pass-through operators listed as data (`catchError`, `tap`, `filter`, `take`, `first`, `finalize`, `shareReplay`, `takeUntil`, ...) | none |
 | `map(p => e)` where `e` is an access path on `p` or an object literal of access paths | projection or property-wise rename |
 | `map(p => { ... return e })`: each `return` of a block body | as for an expression body |
+| a flattening operator (`switchMap`, `mergeMap`, `concatMap`, `exhaustMap`) | the value is the projection's parameter; what the projection returns, or its inner stream holds, goes on |
+| `forkJoin`, `combineLatest`, `zip` of an array or object literal | each value at its own place (`[1]`, a property), so a destructured name or an index takes its own element only |
 | `subscribe(p => ...)`, `subscribe({ next: p => ... })`, `await firstValueFrom/lastValueFrom(...)`, `toSignal(...)` | bound to the parameter, variable or signal |
 | `httpResource(...)`; the value a `resource`/`rxResource` `loader`/`stream` returns | the resource's `value()` signal |
 | assignment to a field, a local, or `signal.set(...)`; `e ?? f`, `e \|\| f` with the value on the left | bound to the holder |
-| argument of a call to a function or method declared in the repository | the parameter at that position |
+| argument of a call to a function or method declared in the repository, on the class or the nearest of the classes it extends | the parameter at that position; an argument a rest parameter gathers is the element at its place, a spread argument some element of it |
+| the callback of a signal's `update` | bound to its parameter; what it returns is what the signal holds |
+| `x.clone({ ...replacements })` of a library value | the copy: the replacements, and the properties they do not name |
+| an argument of the platform's `console`, or of a request the client sends (its body or its options) | none: a use of the changed property (`shown`, `handed-on`), since no code of the repository reads it there |
 | route resolver registered under `resolve: { key }`, when every root router of the repository binds component inputs (`withComponentInputBinding()` passed to `provideRouter(...)` directly or in a spread array of features, or `RouterModule.forRoot(..., { bindToComponentInputs: true })`; routes under `forChild` or lazy loading inherit it) | the component input whose public name is `key` |
 | a component input by its public name: `@Input()`, `@Input('alias')`, `input()`, `input.required()`, `model()` with `alias` | the member that declares it; no such input is a frontier |
 | the same resolver, read in that route's component through `ActivatedRoute` `data` (`data.subscribe(({ key }) => ...)`, `snapshot.data[key]`) | bound to the destructured or read value |
@@ -73,7 +78,7 @@ A value is followed only through these steps; anything else it flows into is a f
 A zero-argument call is a signal read only when the callee is the carried value itself or a resource's `value`; calling
 the changed value is a dereference; a resource member that only reports or replaces its state (`isLoading`, `error`,
 `hasValue`, `status`, `reload`, `set`, ...) is no loss; any other method call on a container of the changed property
-(`update(fn)` included), a pipe other than `async`, an `async` projection and a function passed by reference are
+(`update` of a function passed by reference included), a pipe other than `async`, an `async` projection and a function passed by reference are
 frontiers.
 
 ## F0 guards
@@ -462,11 +467,12 @@ literal with a substitution) or a frontier with its reason. Only an exact origin
 | a literal; a template literal whose substitutions are literals | that value |
 | a template literal with any other substitution | approximate: some string |
 | an array or object literal at the end of the path | its class (the path ends there) |
-| an object literal | its own writes in source order: a later definite write replaces earlier ones (a written `undefined` included); an uncertain later write (a spread whose presence is unknown, a spread of a parameter, a non-literal computed key, a getter or `__proto__`) may overwrite the earlier writes, so they stop being exact; they stay exact only past a spread proven to lack the property; no write and no uncertain member is absence |
+| an object literal | its own writes in source order: a later definite write replaces earlier ones (a written `undefined` included); an uncertain later write (a spread whose presence is unknown, a spread of a parameter over an earlier write, a non-literal computed key, a getter or `__proto__`) may overwrite the earlier writes, so they stop being exact; they stay exact only past a spread proven to lack the property; no write and no uncertain member is absence |
 | `a.b` | `a` at `b` followed by the rest of the path |
 | `c ? a : b` | each branch, under its condition |
 | `a ?? b`, `a \|\| b` | the left values that pass the operator's test, and the right only when the left can fail it; a left side whose test is undecidable keeps the uncertainty and proves nothing about the right |
 | a parenthesis, `as`, `!`, `satisfies` | the operand |
+| a call of a function or method of the repository whose block ends in its only `return`, or whose body is an expression | what it returns, with this call's arguments; an `async` or generator function, one a subclass overrides and a recursion end in `call-result` |
 | a local binding, or a name destructured from an object (`const { a } = x`, no default, rest or nested pattern, read as `x.a`) | its initializer, only when it reaches the read unchanged: no reassignment between them and, for an object, no write to it, no alias, and no call or closure it escapes to; otherwise a frontier |
 | a parameter | the argument of each proven call, in that call's context; its default when the argument is omitted or `undefined` (never `null`); missing or unresolved callers are a frontier, and no caller is never "no origin"; destructuring, spread arguments, rest parameters and `arguments` are a frontier; a parameter written, aliased or handed to a call that may run before the request is serialized is `mutated`; a parameter met again on its own path is a located `recursion` frontier |
 | a call through a wrapper method (the P1.5 fixpoint) | the forwarding chain the fixpoint records, followed through every wrapper method down to the `HttpClient` body, arguments bound at each hop, each call kept apart |
@@ -490,8 +496,10 @@ prototype set with `__proto__:`, or a spread of an object carrying one answers f
 later write of a property never settles it. `JSON.stringify(x)` is the body's own serialization only along the chain that is the body
 itself (bindings, parameters, conditionals, `??`); inside an object property it is a string, so a deeper path is a
 frontier. Angular serializes the body when the request is subscribed, so a value handed to a call before that may be
-changed by it, wherever the call sits in the statement. A hand-off ends exact provenance with `mutated` unless the
-callee is a function or method the snapshot resolves and its body, while it runs, neither writes, aliases nor passes
+changed by it, wherever the call sits in the statement. Only what can replace the asked property matters: a write, an
+alias or a hand-off of another part of the value, or of the property's own value, reaches no object that holds it, and a
+spread copies the properties and shares only the objects below them. A request of the client reads the value and changes
+nothing of it. Any other hand-off ends exact provenance with `mutated` unless the callee is a function or method the snapshot resolves and its body, while it runs, neither writes, aliases nor passes
 the parameter on to code that does; a closure the callee only returns does not run then. A callee held in a field,
 imported from a package or otherwise unresolved is never proven.
 

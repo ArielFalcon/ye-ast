@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { lineOf, unwrapped } from "./syntax.ts";
-import { isModified } from "./consumer-flow.syntax.ts";
+import { isModified, receiptOf } from "./consumer-flow.syntax.ts";
+import { elementAt } from "../../domain/contracts/access-path.ts";
 import { NO_FLOW, siteFile, sourceUnreadable, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse } from "../../domain/contracts/consumer-flow.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { ConsumerFlowReader } from "../../ports/consumer-flow.port.ts";
@@ -43,7 +44,7 @@ function follow(program: Program, repo: string, requests: RequestCallLookup, { s
   else if (site.kind === "parameter") walker.startParameter(site, path);
   else if (site.kind === "member") walker.startMember(site, path);
   else if (site.kind === "member-read") walker.startMemberRead(site, path);
-  else if (site.kind === "method-parameter") return followMethodParameter(repo, program, unit, site, path);
+  else if (site.kind === "method-parameter") return followMethodParameter(repo, program, requests, unit, site, path);
   else if (site.kind === "return") return { ...NO_FLOW, ...(writtenCallsOnly(program, unit, site) ? { calledOnlyWhereWritten: true } : {}) };
   else if (site.kind === "input") return NO_FLOW;
   else return sourceUnreadable(site);
@@ -78,7 +79,7 @@ function writtenCallsOnly(program: Program, unit: Unit, { symbol, line }: Extrac
 }
 
 /** A component method a template calls: the nearest declaration of its name along the class lineage, read when it is a method and a frontier when it is anything else. */
-function followMethodParameter(repo: string, program: Program, unit: Unit, site: Extract<CarrierSite, { kind: "method-parameter" }>, path: Carrier["path"]): FlowResult {
+function followMethodParameter(repo: string, program: Program, requests: RequestCallLookup, unit: Unit, site: Extract<CarrierSite, { kind: "method-parameter" }>, path: Carrier["path"]): FlowResult {
   const cls = unit.classes.get(site.owner);
   for (const held of cls === undefined ? [] : lineage(program, { unit, cls })) {
     const declaration = memberDeclaration(held.cls, site.method, false);
@@ -88,8 +89,9 @@ function followMethodParameter(repo: string, program: Program, unit: Unit, site:
       const at = { path: held.unit.file, line: lineOf(held.unit.tree, declaration) };
       return { uses: [], next: [], frontiers: [{ at, cause: "unmodelled-flow", reason: "unresolved", detail: "component method is not a function", hops: [] }] };
     }
-    const walker = new Walker(repo, program, held.unit);
-    walker.startFunctionParameter(method, site.index, path);
+    const { rest } = receiptOf(method.node, site.index);
+    const walker = new Walker(repo, program, held.unit, requests);
+    walker.startFunctionParameter(method, rest ?? site.index, rest === undefined ? path : [elementAt(site.index - rest), ...path]);
     return { uses: ordered(walker.uses), next: ordered(walker.next), frontiers: ordered(walker.frontiers) };
   }
   const at = { path: unit.file, line: cls === undefined ? 1 : lineOf(unit.tree, cls) };

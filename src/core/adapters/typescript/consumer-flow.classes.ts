@@ -65,6 +65,19 @@ export function methodDeclared(cls: ts.ClassLikeDeclaration, name: string): Name
   return fn === undefined ? undefined : namedFunction(fn);
 }
 
+/** Whether a class of the snapshot below the one that declares a method declares its name again, so an instance may run another. */
+export function isOverridden(program: Program, method: ts.Node): boolean {
+  const member = ts.isMethodDeclaration(method) ? method : method.parent;
+  const owner = member.parent;
+  if (!ts.isClassDeclaration(owner) || !ts.isClassElement(member) || member.name === undefined) return false;
+  const name = propertyNameText(member.name);
+  for (const unit of program.index.units.values()) for (const cls of unit.classes.values()) {
+    if (cls === owner || name === undefined || memberDeclaration(cls, name, false) === undefined) continue;
+    if (lineage(program, { unit, cls }).some((above) => above.cls === owner)) return true;
+  }
+  return false;
+}
+
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {
   const receiver = unwrapped(access.expression);

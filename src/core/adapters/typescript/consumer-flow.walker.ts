@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { ELEMENT, relatePaths, rewritePath, startsWith, type AccessPath, type PathMapping } from "../../domain/contracts/access-path.ts";
+import { ELEMENT, elementAt, isElement, relatePaths, rewritePath, startsWith, type AccessPath, type PathMapping } from "../../domain/contracts/access-path.ts";
 import { RESOURCE_STATE_MEMBERS, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowStep, type FlowUse, type FrontierCause, type Hop } from "../../domain/contracts/consumer-flow.ts";
 import type { Absence, AccessStep, EqualityOperator, Literal, Predicate, UseEnd, UseOperation } from "../../domain/contracts/use-operation.ts";
 import type { FallbackGuard, Guard, TestedGuard, UntestedGuard } from "../../domain/contracts/verdict.ts";
@@ -41,7 +41,7 @@ import { HOLDER_ROWS, type HolderRow } from "./consumer-flow.holders.ts";
 import { importedNameOf } from "./imported-name.ts";
 import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-sites.adapter.ts";
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
-import { FUNCTIONS, isModule, METHODS, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
+import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
 import { baseOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
@@ -96,6 +96,8 @@ const KEEPING_OPERATORS: ReadonlySet<string> = new Set([
   "observeOn",
   "subscribeOn",
 ]);
+/** The operators that emit what their projection returns, or what a container it returns holds. */
+const PROJECTING_OPERATORS: ReadonlySet<string> = new Set(["map", "switchMap", "mergeMap", "concatMap", "exhaustMap"]);
 const CALLBACK_OPERATORS: ReadonlySet<string> = new Set(["tap", "filter"]);
 const ACCESSORS: ReadonlySet<string> = new Set(["value", "json"]);
 
@@ -188,7 +190,7 @@ export class Walker {
   /** The parameter at `index` of a method a template calls. */
   startFunctionParameter(fn: NamedFunction, index: number, path: AccessPath): void {
     const parameter = fn.node.parameters[index];
-    if (parameter === undefined || parameter.dotDotDotToken !== undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "no parameter at the reported position");
+    if (parameter === undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "no parameter at the reported position");
     this.bind(parameter.name, fn.node, { origin: path, hops: [], guards: [] });
   }
 
@@ -321,7 +323,11 @@ export class Walker {
   }
 
   private use(node: ts.Node, t: Trail, path: AccessPath, operation: UseOperation, guards: readonly Guard[]): void {
-    const reachingGuards = guards.filter((guard) => startsWith(guard.covers, t.origin));
+    const reachingGuards = guards.flatMap((guard): Guard[] => {
+      if (startsWith(guard.covers, t.origin)) return [guard];
+      const relation = relatePaths(guard.covers, t.origin);
+      return guard.kind !== "non-null-assertion" && (relation === "exact" || relation === "beyond") ? [{ kind: "case", covers: t.origin, evidence: guard.evidence }] : [];
+    });
     this.uses.push({ file: this.unit.file, pos: node.getStart(this.unit.tree), value: { site: this.at(node), path, changed: t.origin, operation, guards: reachingGuards, hops: t.hops } });
   }
 
@@ -468,9 +474,9 @@ export class Walker {
   private keySegment(access: ts.ElementAccessExpression, q: AccessPath, t: Trail): string | undefined {
     const key = access.argumentExpression;
     if (ts.isStringLiteralLike(key)) return key.text;
-    if (ts.isNumericLiteral(key)) return ELEMENT;
     const expected = t.origin[q.length];
-    if (expected !== undefined && expected !== ELEMENT && relatePaths(q, t.origin) === "contains") {
+    if (ts.isNumericLiteral(key)) return isPosition(expected) ? elementAt(Number(key.text)) : ELEMENT;
+    if (expected !== undefined && !isElement(expected) && relatePaths(q, t.origin) === "contains") {
       this.frontier(access, "dynamic-access", undefined, t);
       return undefined;
     }
@@ -491,6 +497,8 @@ export class Walker {
     if (attached.origin[0] === "value" && RESOURCE_STATE_MEMBERS.has(name)) return;
     if (name === "pipe") return this.applyPipe(call, 0, this.hopped(attached, "pipe", call));
     if (name === "subscribe") return this.subscribeTo(call, attached);
+    const [updating] = call.arguments;
+    if (name === "update" && updating !== undefined && isFunctionNode(updating) && this.resolveFunction(access)?.kind !== "function") return this.bindLambda(updating, 0, this.hopped(attached, "argument", call));
     if (name === "then") {
       const [callback] = call.arguments;
       if (callback !== undefined && isFunctionNode(callback)) this.bindLambda(callback, 0, this.hopped(attached, "await", call));
@@ -499,6 +507,7 @@ export class Walker {
     }
     if (relation === "exact") this.use(access.name, attached, [], called, attached.guards);
     if (holder?.binds.kind === "receiver" && this.resolveFunction(access)?.kind !== "function") return this.read(call, this.hopped(attached, "assign", call));
+    if (relation === "contains" && this.replacementsOf(call) !== undefined) return this.copied(call, call, [this.replacementsOf(call)!], attached);
     const row = METHODS.get(name);
     if (row !== undefined && relation === "contains" && this.applyRow(row, call, attached)) return;
     if (attached.origin.length > 0) this.frontier(access.name, "unmodelled-flow", `method:${name}`, attached);
@@ -509,7 +518,7 @@ export class Walker {
    * value holds: an array method on a value whose change is not under its elements.
    */
   private applyRow(row: MethodRow, call: ts.CallExpression, attached: Trail): boolean {
-    if (attached.origin[0] !== ELEMENT) return false;
+    if (!isElement(attached.origin[0])) return false;
     const element = this.hopped({ origin: attached.origin.slice(1), hops: attached.hops, guards: translate(attached.guards, [{ from: [ELEMENT], to: [] }]) }, "iterate", call, [{ from: [...(attached.projected ?? []), ELEMENT], to: [] }]);
     const callback = row.callback === undefined ? undefined : call.arguments[row.callback.argument];
     if (callback !== undefined && row.callback !== undefined) {
@@ -520,7 +529,7 @@ export class Walker {
         else this.passToCallback(unwrapped(callback), index, call, held);
       }
     }
-    if (row.result === "same") this.read(call, this.hopped(attached, "pipe", call));
+    if (row.result === "same") this.read(call, this.hopped(anywhere(attached), "pipe", call));
     else if (row.result === "element") this.read(call, element);
     else if ((row.result === "returns" || row.result === "flattened-returns") && (callback === undefined || !isFunctionNode(callback))) this.frontier(call, "unmodelled-flow", "callback result", attached);
     return true;
@@ -539,7 +548,7 @@ export class Walker {
     if (ts.isCallExpression(parent)) return this.argument(top, parent, t);
     if (ts.isPropertyAssignment(parent) && parent.initializer === top) return this.property(parent, parent.name, t);
     if (ts.isShorthandPropertyAssignment(parent)) return this.property(parent, parent.name, t);
-    if (ts.isArrayLiteralExpression(parent)) return this.read(parent, this.rewrapped(t, [ELEMENT]));
+    if (ts.isArrayLiteralExpression(parent)) return this.read(parent, this.rewrapped(t, [this.combinerOf(parent) === undefined ? ELEMENT : elementAt(parent.elements.indexOf(top))]));
     if (ts.isSpreadElement(parent)) return this.spread(parent, t);
     if (ts.isSpreadAssignment(parent)) return this.copied(parent, parent.parent, parent.parent.properties.slice(parent.parent.properties.indexOf(parent) + 1), t);
     if (ts.isForOfStatement(parent) && parent.expression === top) return this.iterate(parent, t);
@@ -601,7 +610,7 @@ export class Walker {
   private assignedToMember(member: string, cls: ts.ClassLikeDeclaration | undefined, at: ts.Node, t: Trail): void {
     const owner = cls?.name?.text;
     if (cls === undefined || owner === undefined) return this.frontier(at, "unmodelled-flow", "member of an anonymous class", t);
-    this.leave(at, memberSite(this.repo, this.unit, cls, owner, member), t);
+    this.leave(at, memberSite(this.repo, this.unit, cls, owner, member), { ...t, origin: t.origin.map((segment) => (isElement(segment) ? ELEMENT : segment)) });
   }
 
   private leave(at: ts.Node, site: CarrierSite, t: Trail): void {
@@ -618,7 +627,10 @@ export class Walker {
   private spread(spread: ts.SpreadElement, t: Trail): void {
     const holder = spread.parent;
     if (t.origin.length === 0) return this.use(spread, t, [], { steps: [], end: ITERATE }, t.guards);
-    if (ts.isArrayLiteralExpression(holder) && t.origin[0] === ELEMENT) return this.read(holder, t);
+    if (ts.isArrayLiteralExpression(holder) && isElement(t.origin[0])) return this.read(holder, anywhere(t));
+    const index = ts.isCallExpression(holder) ? holder.arguments.indexOf(spread) : -1;
+    const target = ts.isCallExpression(holder) && index >= 0 && isElement(t.origin[0]) ? this.resolveFunction(unwrapped(holder.expression)) : undefined;
+    if (target?.kind === "function" && receiptOf(target.named.node, index).rest !== undefined) return this.enter(target, receiptOf(target.named.node, index).rest!, holder, this.hopped(anywhere(t), "argument", holder));
     this.frontier(spread, "unmodelled-flow", "spread", t);
   }
 
@@ -629,7 +641,7 @@ export class Walker {
    */
   private copied(at: ts.Node, result: ts.Expression, later: readonly (ts.ObjectLiteralElementLike | ts.Expression)[], t: Trail): void {
     if (t.origin.length === 0) return this.use(at, t, [], { steps: [], end: { kind: "unmodelled", detail: ts.isSpreadAssignment(at) ? "spread" : "Object.assign" } }, t.guards);
-    if (t.origin[0] === ELEMENT) return this.frontier(at, "unmodelled-flow", "object copy of an array", t);
+    if (isElement(t.origin[0])) return this.frontier(at, "unmodelled-flow", "object copy of an array", t);
     const outcome = survivesLater(later, t.origin[0]!);
     if (outcome === "replaced") return;
     if (outcome !== "kept") return this.frontierAt(outcome.node, "unmodelled-flow", outcome.detail, t.hops);
@@ -646,7 +658,7 @@ export class Walker {
   private iterate(loop: ts.ForOfStatement, t: Trail): void {
     if (t.origin.length === 0) return this.use(loop.expression, t, [], { steps: [], end: ITERATE }, t.guards);
     const initializer = loop.initializer;
-    if (t.origin[0] !== ELEMENT || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return this.frontier(loop, "unmodelled-flow", "iteration", t);
+    if (!isElement(t.origin[0]) || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return this.frontier(loop, "unmodelled-flow", "iteration", t);
     const element: Trail = { origin: t.origin.slice(1), hops: t.hops, guards: translate(t.guards, [{ from: [ELEMENT], to: [] }]) };
     this.bind(initializer.declarations[0]!.name, loop, this.hopped(element, "iterate", loop, [{ from: [ELEMENT], to: [] }]));
   }
@@ -661,10 +673,10 @@ export class Walker {
 
   /** Whether `fn` is a callback whose result the flow follows or knowingly drops. */
   private lambdaResult(fn: FunctionNode, at: ts.Node, t: Trail): boolean {
-    const row = this.callbackResults.get(fn);
+    const row = this.callbackResults.get(fn) ?? this.arrayCallback(fn);
     if (row !== undefined) {
       if (row === "returns" || row === "flattened-returns") {
-        const collected = row === "flattened-returns" && t.origin[0] === ELEMENT ? t : this.rewrapped(t, [ELEMENT]);
+        const collected = row === "flattened-returns" && isElement(t.origin[0]) ? anywhere(t) : this.rewrapped(t, [ELEMENT]);
         this.read(fn.parent as ts.CallExpression, this.hopped(collected, "map", at));
       }
       return true;
@@ -680,8 +692,8 @@ export class Walker {
       if (ts.isIdentifier(callee)) {
         const imported = this.unit.imports.get(callee.text);
         if (imported === undefined) return false;
-        if (isModule(imported.module, "rxjs") && imported.imported === "map") {
-          const kind = isAsyncOrGenerator(fn);
+        if (isModule(imported.module, "rxjs") && PROJECTING_OPERATORS.has(imported.imported)) {
+          const kind = imported.imported === "map" ? isAsyncOrGenerator(fn) : undefined;
           if (kind !== undefined) {
             this.frontier(fn, "unmodelled-flow", `${kind} projection`, t);
             return true;
@@ -696,6 +708,10 @@ export class Walker {
       if (ts.isPropertyAccessExpression(callee)) {
         if (callee.name.text === "then") {
           this.read(holder, this.hopped(t, "await", holder));
+          return true;
+        }
+        if (callee.name.text === "update" && holder.arguments[0] === fn && this.resolveFunction(callee)?.kind !== "function") {
+          this.holdIn(callee.expression, holder, this.hopped(t, "assign", holder));
           return true;
         }
         return callee.name.text === "subscribe" || callee.name.text === "forEach";
@@ -714,14 +730,43 @@ export class Walker {
     return true;
   }
 
+  /** What an array method does with what `fn` returns when it is the callback the method's row names, for a value that comes back into it from a call. */
+  private arrayCallback(fn: FunctionNode): MethodResult | undefined {
+    const call = fn.parent;
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return undefined;
+    const row = METHODS.get(call.expression.name.text);
+    return row?.callback !== undefined && call.arguments[row.callback.argument] === fn && this.resolveFunction(call.expression)?.kind !== "function" ? row.result : undefined;
+  }
+
+  /** The object of replacements a library value's `clone` takes: the copy holds them instead of the properties of their names. */
+  private replacementsOf(call: ts.CallExpression): ts.ObjectLiteralExpression | undefined {
+    const callee = unwrapped(call.expression);
+    const [first, ...others] = call.arguments;
+    const replacements = first === undefined || others.length > 0 ? undefined : unwrapped(first);
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "clone" || replacements === undefined || !ts.isObjectLiteralExpression(replacements)) return undefined;
+    return this.resolveFunction(callee)?.kind === "function" ? undefined : replacements;
+  }
+
+  /** The call that combines the containers a literal lists or names, when the literal is its argument. */
+  private combinerOf(literal: ts.Expression): ts.CallExpression | undefined {
+    const call = literal.parent;
+    return ts.isCallExpression(call) && call.arguments[0] === literal && this.importedRow(call)?.combines === true ? call : undefined;
+  }
+
+  private importedRow(call: ts.CallExpression): FunctionRow | undefined {
+    const callee = unwrapped(call.expression);
+    const imported = ts.isIdentifier(callee) ? this.unit.imports.get(callee.text) : undefined;
+    return imported === undefined ? undefined : FUNCTIONS.find((row) => row.name === imported.imported && isModule(imported.module, row.module));
+  }
+
   private applyPipe(pipe: ts.CallExpression, from: number, t: Trail): void {
     for (const operator of pipe.arguments.slice(from)) {
       const name = this.operatorName(operator);
       if (name === undefined) return this.frontier(operator, "unmodelled-flow", "pipe operator", t);
-      if (name === "map" && ts.isCallExpression(operator)) {
+      if (PROJECTING_OPERATORS.has(name) && ts.isCallExpression(operator)) {
         const [callback] = operator.arguments;
         if (callback !== undefined && isFunctionNode(callback)) this.bindLambda(callback, 0, this.hopped(t, "map", operator));
-        else this.frontier(operator, "unmodelled-flow", "map projection", t);
+        else this.frontier(operator, "unmodelled-flow", `${name} projection`, t);
         return;
       }
       if (!KEEPING_OPERATORS.has(name)) return this.frontier(operator, "unmodelled-flow", `operator ${name}`, t);
@@ -752,17 +797,18 @@ export class Walker {
   }
 
   private bindLambda(fn: FunctionNode, index: number, t: Trail): void {
-    const { parameter, hidden } = receiptOf(fn, index);
+    const { parameter, rest, hidden } = receiptOf(fn, index);
     if (hidden) this.frontier(fn, "unmodelled-flow", "parameter position", t);
     if (parameter !== undefined) this.bind(parameter.name, fn, t);
+    if (rest !== undefined) this.bind(fn.parameters[rest]!.name, fn, this.rewrapped(t, [elementAt(index - rest)]));
   }
 
   /** The value reaches the parameter at `index` of a callback that is not written inline; a callback that neither declares that parameter nor gathers or reads it never receives it. */
   private passToCallback(callee: ts.Expression, index: number, call: ts.Node, t: Trail): void {
     const target = this.resolveFunction(callee);
     if (target?.kind === "function") {
-      const { parameter, hidden } = receiptOf(target.named.node, index);
-      if (parameter === undefined && !hidden) return;
+      const { parameter, rest, hidden } = receiptOf(target.named.node, index);
+      if (parameter === undefined && rest === undefined && !hidden) return;
     }
     this.passTo(callee, index, call, t);
   }
@@ -774,9 +820,9 @@ export class Walker {
     if (index === 0 && mutatedTarget(call) === top) return this.frontier(call, "unmodelled-flow", WRITE_TO_MEMBER, t);
     if (index >= 1 && staticObjectMethod(call) === "assign") return this.assignedFrom(call, index, t);
     const callee = unwrapped(call.expression);
-    const imported = index === 0 && ts.isIdentifier(callee) ? this.unit.imports.get(callee.text) : undefined;
-    const handsOn = imported === undefined ? undefined : FUNCTIONS.find((row) => row.name === imported.imported && isModule(imported.module, row.module));
-    if (handsOn !== undefined) return this.read(call, handsOn.step === undefined ? t : this.hopped(t, handsOn.step, call));
+    const handsOn = index === 0 ? this.importedRow(call) : undefined;
+    if (index === 0 && this.replacementsOf(call) === unwrapped(top)) return this.read(call, this.hopped(t, "map", call));
+    if (handsOn !== undefined && (handsOn.combines !== true || t.origin[0] !== ELEMENT)) return this.read(call, handsOn.step === undefined ? t : this.hopped(t, handsOn.step, call));
     const factory = this.holderOfCall(call);
     const holder = factory?.binds.kind === "argument" && factory.binds.index === index ? factory
       : ts.isPropertyAccessExpression(callee)
@@ -791,33 +837,65 @@ export class Walker {
         if (holder.read.kind === "controls") {
           const argument = call.arguments[index]!;
           const property = ts.isObjectLiteralExpression(argument) && t.origin[0] !== undefined ? argument.properties.find((property) => property.name !== undefined && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) && property.name.text === t.origin[0]) : undefined;
-          this.use(property ?? call, t, t.origin, { steps: [], end: { kind: "consume", as: "handed-on" } }, t.guards);
+          this.consumed(property ?? call, t, { kind: "consume", as: "handed-on" });
         }
-        if (ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword) return this.assignedToMember(receiver.name.text, thisClass(call), call, view);
-        if (ts.isIdentifier(receiver)) {
-          const binding = assignedBinding(receiver);
-          if (binding !== undefined) return this.track(binding, view, call);
-        }
-        return this.frontier(call, "unmodelled-flow", "holder binding", t);
+        return this.holdIn(receiver, call, view);
       }
     }
+    const sent = this.sentAs(call, top);
+    if (sent !== undefined) return this.consumed(call, t, { kind: "consume", as: "handed-on", detail: sent });
     this.passTo(callee, index, call, this.hopped(t, "argument", call));
+  }
+
+  /** The value becomes what the holder `receiver` names holds: a member of the class, or a variable. */
+  private holdIn(receiver: ts.Expression, call: ts.CallExpression, t: Trail): void {
+    const holder = unwrapped(receiver);
+    if (ts.isPropertyAccessExpression(holder) && holder.expression.kind === ts.SyntaxKind.ThisKeyword) return this.assignedToMember(holder.name.text, thisClass(call), call, t);
+    const binding = ts.isIdentifier(holder) ? assignedBinding(holder) : undefined;
+    if (binding !== undefined) return this.track(binding, t, call);
+    this.frontier(call, "unmodelled-flow", "holder binding", t);
+  }
+
+  /** What a request of the client sends `argument` as; undefined for any other call. */
+  private sentAs(call: ts.CallExpression, argument: ts.Expression): string | undefined {
+    const request = this.requests?.of(call);
+    if (request === undefined || !("kind" in request)) return undefined;
+    const body = this.requests?.bodyOf(call)?.expression;
+    return body !== undefined && unwrapped(body) === unwrapped(argument) ? "request body" : "request options";
+  }
+
+  /** The code takes the whole value, with the changed property in it, where no code of the repository reads it further. */
+  private consumed(node: ts.Node, t: Trail, end: UseEnd): void {
+    this.use(node, t, t.origin, { steps: [], end }, t.guards);
   }
 
   /** The value reaches the parameter at `index` of the function `callee` names, or is lost where that cannot be told. */
   private passTo(callee: ts.Expression, index: number, call: ts.Node, t: Trail): void {
     const target = this.resolveFunction(callee);
     if (target?.kind === "function") {
-      const { parameter, hidden } = receiptOf(target.named.node, index);
-      if (hidden || parameter === undefined) this.frontier(call, "unmodelled-flow", "parameter position", t);
-      if (parameter === undefined) return;
-      const owner = this.program.index.units.get(target.file);
-      if (owner === undefined) return this.frontier(call, "unmodelled-flow", "callee source", t);
-      return this.leave(call, { kind: "parameter", repo: this.repo, file: target.file, symbol: target.named.name, line: lineOf(owner.tree, target.named.declaration), index }, t);
+      const { parameter, rest, hidden } = receiptOf(target.named.node, index);
+      if (hidden || (parameter === undefined && rest === undefined)) this.frontier(call, "unmodelled-flow", "parameter position", t);
+      if (rest !== undefined) this.enter(target, rest, call, this.rewrapped(t, [elementAt(index - rest)]));
+      else if (parameter !== undefined) this.enter(target, index, call, t);
+      return;
     }
+    if (this.isConsole(callee)) return this.consumed(call, t, { kind: "consume", as: "shown" });
     const detail = callee.getText(this.unit.tree).slice(0, 80);
     if (t.origin.length === 0) return this.use(call, t, [], { steps: [], end: { kind: "consume", as: "handed-on", detail } }, t.guards);
     this.frontier(call, "unmodelled-sink", ts.isPropertyAccessExpression(callee) ? `holder:${callee.name.text}` : detail, t);
+  }
+
+  /** The value is what the parameter at `index` of a function of the repository holds. */
+  private enter({ file, named }: Extract<Resolved, { kind: "function" }>, index: number, call: ts.Node, t: Trail): void {
+    const owner = this.program.index.units.get(file);
+    if (owner === undefined) return this.frontier(call, "unmodelled-flow", "callee source", t);
+    this.leave(call, { kind: "parameter", repo: this.repo, file, symbol: named.name, line: lineOf(owner.tree, named.declaration), index }, t);
+  }
+
+  /** A member of the platform's `console`, not of a name the code declares or imports. */
+  private isConsole(callee: ts.Expression): boolean {
+    const receiver = ts.isPropertyAccessExpression(callee) ? unwrapped(callee.expression) : undefined;
+    return receiver !== undefined && ts.isIdentifier(receiver) && receiver.text === "console" && isUndeclaredName(receiver) && !this.unit.imports.has("console");
   }
 
   private bind(name: ts.BindingName, scope: ts.Node, t: Trail, from?: ts.Node): void {
@@ -875,7 +953,8 @@ export class Walker {
     for (const element of pattern.elements) {
       if (ts.isOmittedExpression(element)) continue;
       const key = ts.isObjectBindingPattern(pattern) ? (element.propertyName ?? element.name) : undefined;
-      const segment = key === undefined ? ELEMENT : ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : undefined;
+      const position = isPosition(t.origin[prefix.length]) ? elementAt(pattern.elements.indexOf(element as never)) : ELEMENT;
+      const segment = key === undefined ? position : ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : undefined;
       if (element.dotDotDotToken !== undefined) {
         if (relatePaths(prefix, t.origin) !== "beyond") this.frontier(element, "unmodelled-flow", "rest element", t);
         continue;
@@ -1176,6 +1255,12 @@ const guardState = (guards: readonly Guard[]): string => JSON.stringify(guards.m
 const reachesChange = (q: AccessPath, t: Trail): boolean => ["exact", "beyond"].includes(relatePaths(q, t.origin));
 
 const patternShape = (pattern: ts.BindingPattern): "object" | "array" => (ts.isObjectBindingPattern(pattern) ? "object" : "array");
+
+/** Whether a segment is an element whose place is known. */
+const isPosition = (segment: string | undefined): boolean => isElement(segment) && segment !== ELEMENT;
+
+/** The trail once its array may have moved its elements: the change sits in some element. */
+const anywhere = (t: Trail): Trail => ({ ...t, origin: [ELEMENT, ...t.origin.slice(1)] });
 
 const callStep = (call: ts.CallExpression): AccessStep => ({ kind: "call", optional: call.questionDotToken !== undefined });
 

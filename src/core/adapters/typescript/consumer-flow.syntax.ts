@@ -38,17 +38,37 @@ export function namedFunction(node: FunctionNode): NamedFunction | undefined {
   return name === undefined ? undefined : { node, name, declaration: node };
 }
 
-/** How a function receives the argument at `index`: `parameter` is the declared parameter that holds it, `hidden` that it is also readable where no binding follows it (a rest parameter, the function's own `arguments`). */
+/** The value a function returns whenever it completes: its expression body, or the one `return` that ends its block. */
+export function onlyReturn(fn: FunctionNode): ts.Expression | undefined {
+  if (fn.body === undefined) return undefined;
+  if (!ts.isBlock(fn.body)) return fn.body;
+  let returns = 0;
+  const visit = (node: ts.Node): void => {
+    if (isFunctionNode(node)) return;
+    if (ts.isReturnStatement(node)) returns++;
+    node.forEachChild(visit);
+  };
+  fn.body.forEachChild(visit);
+  const last = fn.body.statements.at(-1);
+  return returns === 1 && last !== undefined && ts.isReturnStatement(last) ? last.expression : undefined;
+}
+
+/**
+ * How a function receives the argument at `index`: `parameter` is the declared parameter that holds it, `rest` the
+ * position of the rest parameter that gathers it among its elements, `hidden` that the function's own `arguments` also
+ * reads it, where no binding follows it.
+ */
 export interface ParameterReceipt {
   parameter?: ts.ParameterDeclaration;
+  rest?: number;
   hidden: boolean;
 }
 
 export function receiptOf(fn: FunctionNode, index: number): ParameterReceipt {
-  const last = fn.parameters[fn.parameters.length - 1];
-  const gathered = last?.dotDotDotToken !== undefined && fn.parameters.length - 1 <= index;
-  const parameter = gathered ? undefined : fn.parameters[index];
-  return { ...(parameter === undefined ? {} : { parameter }), hidden: gathered || readsArguments(fn) };
+  const last = fn.parameters.length - 1;
+  if (fn.parameters[last]?.dotDotDotToken !== undefined && last <= index) return { rest: last, hidden: readsArguments(fn) };
+  const parameter = fn.parameters[index];
+  return { ...(parameter === undefined ? {} : { parameter }), hidden: readsArguments(fn) };
 }
 
 const argumentsReaders = new WeakMap<FunctionNode, boolean>();
