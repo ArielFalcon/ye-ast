@@ -150,7 +150,7 @@ export type DispatchUnknownReason = (typeof DISPATCH_UNKNOWN_REASONS)[number];
 export const CUT_REASONS = [
   "depth", "hub", "caller-budget", "node-cap", "deadline", "export-budget",
   ...EXPORT_SKIP_REASONS, "unwritten",
-  "language", "template-uncovered", "not-source", "not-indexed", "no-symbols", "unmodelled", "module-unread", "contract-unread",
+  "language", "template-uncovered", "not-source", "not-indexed", "no-symbols", "module-unread", "contract-unread",
   "live-tree", "inputs-unreadable", "version-mismatch", "outputs-unreadable", "checker-failed", "jdk-unreadable", "jdk-older-than-build", "release-not-held", "link-outside",
   "hidden-caller", "dynamic-load", "name-only", "reassignable", "specifier", "removed-declaration", "relation-unread", "use-unproven",
   "receiver-unproven", "callee-unknown", "constructor-unsettled", "contradicted", "unowned", "dispatch", "function-value",

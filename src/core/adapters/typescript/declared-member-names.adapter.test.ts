@@ -745,6 +745,14 @@ test("nested literals retain the nearest named syntax ancestor across anonymous 
   assert.deepEqual(child.container, { line: 1, column: 0 });
 });
 
+test("a parameter property is a member of its class that spans its name and type, so its default stays with the constructor that runs it", async () => {
+  const { declarations } = await read(["class Shop {", "  constructor(@Tag() private readonly size: number = make(), plain = 1) {}", "}"]);
+
+  assert.deepEqual(declarations.filter(({ kind }) => kind === "property").map(({ name, span, container }) => [name, span, container]), [
+    ["size", { start: { line: 2, column: 38 }, end: { line: 2, column: 50 } }, { line: 1, column: 0 }],
+  ]);
+});
+
 test("syntax distinguishes file declarations, class fields, and anonymous ancestry without a named parent", async () => {
   const answer = await read(["function top() {}", "class Box { field = { run() {} }; }", "take({ lost() {} });"]);
   const placement = (name: string) => answer.declarations.find((node) => node.name === name)?.placement;

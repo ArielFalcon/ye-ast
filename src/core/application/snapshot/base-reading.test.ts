@@ -33,14 +33,14 @@ const LIVE: SnapshotRef = { repo: "shop", kind: "live", head: "h", stateId: "s" 
 const OUTPUTS = [{ kind: "node-modules" as const, at: "", path: "/host/node_modules" }];
 const SOURCES = [{ kind: "java-sources" as const, at: "target/generated-sources/openapi", path: "/host/generated" }];
 
-function typedOf(snapshot: SnapshotRef, answer: TypeBindingsAnswer, inputs: "read" | "fault" = "read") {
+async function typedOf(snapshot: SnapshotRef, answer: TypeBindingsAnswer, inputs: "read" | "fault" = "read") {
   const checkerInputs: RevisionSources = {
     resolve: async () => ({ ok: true, value: SHA.kind === "sha" ? SHA.sha : "" }),
     filesAt: async () => (inputs === "read" ? { ok: true, value: { files: [], cuts: [] } } : { ok: false, fault: { kind: "unreadable" } as unknown as WorkspaceFault }),
   };
   const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async () => answer }, checkerInputs });
   const source = { tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot, request: { repo: "/work/shop", buildOutputs: OUTPUTS } };
-  return readings.of(source, {}).typed();
+  return (await readings.of(source, {})).typed();
 }
 
 test("a declared generated-source directory never reaches the type bindings, and the node-modules declaration beside it does", async () => {
@@ -56,7 +56,7 @@ test("a declared generated-source directory never reaches the type bindings, and
   });
   const source = { tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", buildOutputs: [...OUTPUTS, ...SOURCES] } };
 
-  await readings.of(source, {}).typed();
+  await (await readings.of(source, {})).typed();
 
   assert.deepEqual(asked, [OUTPUTS]);
 });
@@ -69,8 +69,8 @@ test("a reading that declares only generated sources answers as one that declare
   };
   const answer: TypeBindingsAnswer = { status: "unused", outputs: [{ kind: "node-modules", at: "", stale: [{ path: "kit" } as never] }] };
   const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async (_sources, outputs) => (asked.push(outputs), answer) }, checkerInputs });
-  const readOf = (buildOutputs: readonly { kind: "node-modules" | "java-sources"; at: string; path: string }[] | undefined) =>
-    readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", ...(buildOutputs === undefined ? {} : { buildOutputs }) } }, {}).typed();
+  const readOf = async (buildOutputs: readonly { kind: "node-modules" | "java-sources"; at: string; path: string }[] | undefined) =>
+    (await readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", ...(buildOutputs === undefined ? {} : { buildOutputs }) } }, {})).typed();
 
   const none = await readOf(undefined);
   assert.deepEqual(none, { inputsLeftOut: [] });
@@ -112,7 +112,7 @@ test("every reading redirects an edge by the module statements composition hands
   const [run] = store.symbolsByIds(["run" as GraphNodeId]);
   const [edge] = store.outgoingEdges([run!.id], ["calls"]);
 
-  const [verdict] = await readings.of({ tree, prepared: undefined, store, snapshot: SHA, request: { repo: "/work/shop" } }).edgeTargets()!.verdictsOf([{ edge: edge!, source: run!, target: store.symbolsByIds([edge!.target])[0]! }]);
+  const [verdict] = await (await readings.of({ tree, prepared: undefined, store, snapshot: SHA, request: { repo: "/work/shop" } })).edgeTargets()!.verdictsOf([{ edge: edge!, source: run!, target: store.symbolsByIds([edge!.target])[0]! }]);
 
   assert.deepEqual(verdict?.kind === "redirect" && verdict.to.file, "src/b.ts");
 });
@@ -129,7 +129,7 @@ test("the calls through origins are derived once per index and relations' scope,
   const targets = { bindings: { boundCalls: async (calls: readonly { reference: { name: string } }[]) => (asked.push(calls.map(({ reference }) => reference.name)), calls.map(() => ({ kind: "unbound", form: "member", candidates: [], attributed: [], cause: "unproven" }))) } } as unknown as EdgeTargets;
   const readings = createBaseReadings({ relations });
   const [list] = store.symbolsInFiles(["src/svc.ts"]);
-  const into = (digest: string, scope?: { exclude: string[] }) => readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: { retained } as never, store, digest, snapshot: SHA, request: { repo: "/work/shop", ...(scope && { scope }) } }, {}).originCalls(targets)!.into([list!]);
+  const into = async (digest: string, scope?: { exclude: string[] }) => (await readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: { retained } as never, store, digest, snapshot: SHA, request: { repo: "/work/shop", ...(scope && { scope }) } }, {})).originCalls(targets)!.into([list!]);
 
   await into("index-1");
   await into("index-1");
@@ -172,12 +172,12 @@ test("the tokens stage reads one file once per read and a second read retains it
   const prepared = { facts } as never;
   const source = { tree: EMPTY_TREE, prepared, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop" } };
 
-  const first = readings.of(source);
+  const first = await readings.of(source);
   assert.deepEqual(await first.tokensOf(file), reading);
   assert.deepEqual(await first.tokensOf(file), reading);
   assert.equal(calls, 1);
 
-  const second = readings.of(source);
+  const second = await readings.of(source);
   assert.deepEqual(await second.tokensOf(file), reading);
   assert.deepEqual(await readings.tokensOf(file, prepared), reading);
   assert.equal(calls, 1);
@@ -194,7 +194,7 @@ test("a file no pack tokenizes answers unread through both entry points", async 
   const prepared = { facts: derivedFacts() } as never;
 
   assert.deepEqual(await readings.tokensOf(file, prepared), { status: "unread", reason: "no-language" });
-  assert.deepEqual(await readings.of({ tree: EMPTY_TREE, prepared, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop" } }).tokensOf(file), { status: "unread", reason: "no-language" });
+  assert.deepEqual(await (await readings.of({ tree: EMPTY_TREE, prepared, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop" } })).tokensOf(file), { status: "unread", reason: "no-language" });
 });
 
 function rememberingFacts(): DerivedFacts {
@@ -227,15 +227,15 @@ test("declarations and bindings share B1, and a changed file or index containmen
   ], [{ from: "file", to: "A", kind: "contains" }, ...(contains ? [{ from: "A", to: "run", kind: "contains" }] : [])]);
   const readings = createBaseReadings({ relations: {} as RelationExtractor, memberNames, importOrigins: () => ({} as ImportOrigins) });
   const reading = (contains: boolean, content = file.content) => readings.of({ tree: { export: { files: [], skipped: [] }, sources: [{ ...file, content }] }, prepared: { facts } as never, store: graph(contains), snapshot: SHA, request: { repo: "/work/repo" } });
-  const first = reading(true);
+  const first = await reading(true);
   const [[holder]] = await Promise.all([first.declarations.select(file.path, "A"), first.syntaxOf!(file.path)]);
   const target = await first.edgeTargets()!.binder!.memberOfDeclaration(holder!, "run", { file: "src/use.ts", line: 20, column: 1 });
   assert.equal(target?.path, "A.run");
   assert.equal(reads, 1);
-  await reading(true).declarations.list(file.path);
+  await (await reading(true)).declarations.list(file.path);
   assert.equal(derivations, 1);
-  assert.equal((await reading(false).declarations.select(file.path, "run"))[0]?.path, "A.run");
-  assert.equal((await reading(true, "class A { run() {} }\n").declarations.select(file.path, "run"))[0]?.path, "A.run");
+  assert.equal((await (await reading(false)).declarations.select(file.path, "run"))[0]?.path, "A.run");
+  assert.equal((await (await reading(true, "class A { run() {} }\n")).declarations.select(file.path, "run"))[0]?.path, "A.run");
   assert.equal(derivations, 3);
 });
 
@@ -248,17 +248,17 @@ test("a file's contradiction alignment is kept between readings by its content a
   const readings = createBaseReadings({ relations: {} as RelationExtractor, memberNames });
   const targets = { importedDeclarations: async () => new Map() } as unknown as EdgeTargets;
   const [g] = graph.symbolsInFiles([file]);
-  const read = (digest: string) => readings.of({ tree: { export: { files: [], skipped: [] }, sources: [{ path: file, content: "export function g(): void {\n  return;\n}\n" }] }, prepared: { facts } as never, store: graph, digest, snapshot: SHA, request: { repo: "/work/shop" } }, {}).contradictedCalls(targets)!;
+  const read = async (digest: string) => (await readings.of({ tree: { export: { files: [], skipped: [] }, sources: [{ path: file, content: "export function g(): void {\n  return;\n}\n" }] }, prepared: { facts } as never, store: graph, digest, snapshot: SHA, request: { repo: "/work/shop" } }, { declaredIn: [] })).contradictedCalls(targets)!;
 
-  const found = await read("index-1")([g!]);
-  const again = await read("index-1")([g!]);
+  const found = await (await read("index-1"))([g!]);
+  const again = await (await read("index-1"))([g!]);
   assert.deepEqual([...again.keys()], [...found.keys()]);
   assert.equal(reads, 1);
-  await read("index-2")([g!]);
+  await (await read("index-2"))([g!]);
   assert.equal(reads, 2);
 });
 
-test("the Java pack receives the signatures of a declared JDK by path, and reads none when no JDK is declared", () => {
+test("the Java pack receives the signatures of a declared JDK by path, and reads none when no JDK is declared", async () => {
   const signatures = { basis: { version: "25", feature: 25, basis: "declared-jdk", digest: "d" }, typeOf: () => undefined } as const;
   const received: (LibraryReading | undefined)[] = [];
   const readings = createBaseReadings({
@@ -266,11 +266,11 @@ test("the Java pack receives the signatures of a declared JDK by path, and reads
     importOrigins: (_sources, _paths, _facts, _hold, _context, libraries) => (received.push(libraries), {} as ImportOrigins),
     libraries: { open: () => ({ kind: "used", signatures }) },
   });
-  const readOf = (buildOutputs: readonly { kind: "jdk" | "node-modules"; at: string; path: string }[]) =>
-    readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", buildOutputs } }, {}).origins();
+  const readOf = async (buildOutputs: readonly { kind: "jdk" | "node-modules"; at: string; path: string }[]) =>
+    (await readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", buildOutputs } }, {})).origins();
 
-  readOf(OUTPUTS);
-  readOf([{ kind: "jdk", at: "ms-orders", path: "/host/jdk" }]);
+  await readOf(OUTPUTS);
+  await readOf([{ kind: "jdk", at: "ms-orders", path: "/host/jdk" }]);
 
   assert.equal(received[0], undefined);
   assert.equal(received[1]?.of("ms-orders/src/Use.java"), signatures);
@@ -302,7 +302,7 @@ test("each structural overload set of one owner reads its one implementation, pa
   const readings = createBaseReadings({ relations: {} as RelationExtractor, memberNames });
   const sources = Object.keys(callables).map((path) => ({ path, content: "" }));
   const store = fakeCodeGraph(parts.flatMap(({ nodes }) => nodes), parts.flatMap(({ edges }) => edges));
-  const reading = readings.of({ tree: { export: { files: [], skipped: [] }, sources }, prepared: undefined, store, snapshot: SHA, request: { repo: "/work/shop" } });
+  const reading = await readings.of({ tree: { export: { files: [], skipped: [] }, sources }, prepared: undefined, store, snapshot: SHA, request: { repo: "/work/shop" } }, { declaredIn: [] });
 
   assert.deepEqual([...(await reading.overloadImplementations())], [["post2", "post4"], ["post3", "post4"], ["post4", "post4"]]);
   assert.deepEqual(parsed.sort(), ["src/client.ts", "src/many.ts", "src/none.ts"]);
@@ -354,7 +354,7 @@ function indexLine() {
   const read = async ({ prepared, hold, sources }: { prepared: PreparedCommit; hold: ParseHold; sources: readonly SourceFile[] }, options: { digest?: string; signal?: AbortSignal; originPaths?: readonly string[]; open?: true } = {}) => {
     const source = { tree: { export: { files: [], skipped: [] }, sources }, prepared, hold, store, digest: options.digest ?? "index-1", snapshot: SHA, request: { repo: "/work/shop", ...(options.signal && { signal: options.signal }) } };
     const narrowing = options.originPaths === undefined ? {} : { originPaths: options.originPaths };
-    const reading = options.open ? await readings.open(source, narrowing) : readings.of(source, narrowing);
+    const reading = options.open ? await readings.open(source, narrowing) : await readings.of(source, narrowing);
     const proofs = await reading.referenceProofs();
     return { external: [...proofs.external], implemented: [...(await reading.implementedContracts())].map(([id, answer]) => [id, answer]) };
   };
@@ -430,7 +430,7 @@ test("B8's module statements of a file are read once across two queries of one c
   const [edge] = store.outgoingEdges([run!.id], ["calls"]);
   const files = [{ path: "src/a.ts", content: "a" }, { path: "src/b.ts", content: "b" }];
   const verdict = async ({ prepared, hold, sources }: Awaited<ReturnType<typeof queryRead>>, signal?: AbortSignal) => {
-    const reading = readings.of({ tree: { export: { files: [], skipped: [] }, sources }, prepared, hold, store, snapshot: SHA, request: { repo: "/work/shop", ...(signal && { signal }) } });
+    const reading = await readings.of({ tree: { export: { files: [], skipped: [] }, sources }, prepared, hold, store, snapshot: SHA, request: { repo: "/work/shop", ...(signal && { signal }) } });
     const [answer] = await reading.edgeTargets()!.verdictsOf([{ edge: edge!, source: run!, target: store.symbolsByIds([edge!.target])[0]! }]);
     hold.release();
     return answer?.kind === "redirect" ? answer.to.file : answer?.kind;

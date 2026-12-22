@@ -14,11 +14,12 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
 import type { TemplateCalls, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
-import { statedConstructors } from "../navigation/constructions.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
 import { implementedContractsOf } from "../navigation/implemented-contracts.ts";
 import { createGraphNavigation } from "../navigation/graph-navigation.ts";
+import { boundToDeclared, declaredBeyondIndex } from "../navigation/declaration-completion.ts";
+import { overlaid } from "../navigation/graph-overlay.ts";
 import { completedHierarchy, unplacedReached, type CompletedHierarchy, type UnplacedSupertype } from "../navigation/supertype-completion.ts";
 import { createDeclarationModel, type DeclarationModel } from "../navigation/declaration-model.ts";
 import { callsThroughOrigins, createOriginCalls, type OriginCalls } from "../navigation/origin-calls.ts";
@@ -138,6 +139,8 @@ export interface ReadingNarrowing {
   originPaths?: readonly string[] | undefined;
   /** Whether a declaration's file is in the read's scope, for the candidates of an unbound call; every file by default. */
   inScope?: ((path: string) => boolean) | undefined;
+  /** The only files whose declarations the family reads; every source's by default. */
+  declaredIn?: readonly string[] | undefined;
 }
 
 /** A call record the source of its place proves writes no call, with the target the index held. */
@@ -198,9 +201,9 @@ export interface BaseReading {
 }
 
 export interface BaseReadings {
-  /** The reading over the index as it is. */
-  of(source: ReadingSource, narrowing?: ReadingNarrowing): BaseReading;
-  /** The reading over the index with the hierarchy the language packs place for it, read once before any stage. */
+  /** The reading over the index with every declaration the sources write (ADR-0175), for a family that reads no hierarchy. */
+  of(source: ReadingSource, narrowing?: ReadingNarrowing): Promise<BaseReading>;
+  /** That reading with the hierarchy the language packs place for it, read once before any stage. */
   open(source: ReadingSource, narrowing?: ReadingNarrowing): Promise<BaseReading>;
   /**
    * B11 for one source, without an index: retained per file under `prepared`, so `impact` can settle hunks before it
@@ -213,6 +216,9 @@ function once<T>(produce: () => T): () => T {
   let held: { value: T } | undefined;
   return () => (held ??= { value: produce() }).value;
 }
+
+/** What names the index a stage read: its digest, or on the live tree the pinned store generation; none for an index nothing identifies. */
+const indexIdentity = ({ digest, generation }: ReadingSource) => (digest !== undefined ? { index: digest } : generation !== undefined ? { generation } : undefined);
 
 async function tokensOfSource(deps: BaseReadingDeps, file: SourceFile, prepared: PreparedCommit | undefined): Promise<SourceReading> {
   const holder = deps.tokens;
@@ -276,24 +282,48 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     return { typed: typedCallsOf(answer.bindings), outputs: answer.outputs, buildOutputs: { used: true, refused: answer.refused }, inputsLeftOut };
   }
 
-  const asIndexed = (source: ReadingSource): CompletedHierarchy => ({ reader: source.store, unplaced: [] });
+  const syntaxOfSources = ({ tree, prepared }: ReadingSource) => (deps.memberNames === undefined ? undefined : syntaxOncePerFile(deps.memberNames, new Map(tree.sources.map((file) => [file.path, file])), prepared?.facts));
+  /**
+   * The index with what the sources declare beyond it, and the types among that (ADR-0175); kept under the index, and the
+   * names bound to those types under every input of the origins too, as the stages that read them are (ADR-0143).
+   */
+  const declaredReading = async (source: ReadingSource, narrowing: ReadingNarrowing, syntaxOf: ReturnType<typeof syntaxOfSources>, origins: () => ImportOrigins | undefined, jdks: () => LibrariesRead | undefined): Promise<{ reader: CodeGraphReader; types: readonly GraphSymbol[] }> => {
+    const { declaredIn } = narrowing;
+    const files = source.tree.sources.map(({ path }) => path).filter(isReadSource);
+    const asked = declaredIn === undefined ? files : files.filter((path) => declaredIn.includes(path));
+    if (syntaxOf === undefined || asked.length === 0) return { reader: source.store, types: [] };
+    const index = declaredIn === undefined ? indexIdentity(source) : undefined;
+    const kept = <T>(slot: object, read: () => Promise<T>): Promise<T> => (source.prepared?.retained === undefined || index === undefined ? read() : source.prepared.retained(canonicalJson({ ...slot, ...index }), read, source.request.signal));
+    const { overlay, types } = await kept({ output: "declared-beyond-index" }, () => declaredBeyondIndex(source.store, asked, async (file) => (await syntaxOf(file)).declarations));
+    const declared = overlaid(source.store, overlay);
+    if (types.length === 0) return { reader: declared, types };
+    const bound = await kept({ output: "bound-beyond-index", originPaths: narrowing.originPaths ?? null, jdks: jdkIdentity(jdks()) }, () => boundToDeclared(declared, files, types, origins(), source.request.signal));
+    return { reader: overlaid(declared, bound), types };
+  };
   const originsOf = (source: ReadingSource, narrowing: ReadingNarrowing, jdks: () => LibrariesRead | undefined) => once(() => deps.importOrigins?.(source.tree.sources, narrowing.originPaths, source.prepared?.facts, source.hold, undefined, jdks()?.libraries));
 
   return {
     tokensOf: (file, prepared) => tokensOfSource(deps, file, prepared),
-    of(source, narrowing = {}) {
+    async of(source, narrowing = {}) {
       const jdks = once(() => jdksOf(source));
-      return readingOf(source, narrowing, asIndexed(source), jdks, originsOf(source, narrowing, jdks), false);
+      const syntaxOf = syntaxOfSources(source);
+      const origins = originsOf(source, narrowing, jdks);
+      const { reader } = await declaredReading(source, narrowing, syntaxOf, origins, jdks);
+      return readingOf(source, narrowing, { reader, unplaced: [] }, jdks, origins, syntaxOf, false);
     },
     async open(source, narrowing = {}) {
       const jdks = once(() => jdksOf(source));
       const origins = originsOf(source, narrowing, jdks);
       const files = source.tree.sources.map(({ path }) => path).filter((path) => isReadSource(path) && !(deps.absentCapabilities?.(path) ?? NO_ABSENT).has("declaredSupertypes"));
-      return readingOf(source, narrowing, await completedHierarchy(source.store, files, origins(), source.request.signal), jdks, origins, true);
+      const syntaxOf = syntaxOfSources(source);
+      const { reader, types } = await declaredReading(source, narrowing, syntaxOf, origins, jdks);
+      const placeable = new Set(files);
+      const hierarchy = await completedHierarchy(reader, files, origins(), source.request.signal, types.filter(({ file }) => placeable.has(file)));
+      return readingOf(source, narrowing, hierarchy, jdks, origins, syntaxOf, true);
     },
   };
 
-  function readingOf(source: ReadingSource, narrowing: ReadingNarrowing, hierarchy: CompletedHierarchy, jdks: () => LibrariesRead | undefined, origins: () => ImportOrigins | undefined, completed: boolean): BaseReading {
+  function readingOf(source: ReadingSource, narrowing: ReadingNarrowing, hierarchy: CompletedHierarchy, jdks: () => LibrariesRead | undefined, origins: () => ImportOrigins | undefined, syntaxOf: ReturnType<typeof syntaxOfSources>, completed: boolean): BaseReading {
     const { tree, prepared, request } = source;
     const kept = prepared?.retained;
     /**
@@ -301,7 +331,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
      * (ADR-0150), and every other input of the origins it asks: whether the hierarchy was completed first, the
      * narrowing's origin paths and the validated JDK identities (ADR-0143 decision 3).
      */
-    const index = source.digest !== undefined ? { index: source.digest } : source.generation !== undefined ? { generation: source.generation } : undefined;
+    const index = indexIdentity(source);
     const keptOverIndex = <T, P>(output: string, produce: () => Promise<T>, plain: (value: T) => P, revive: (value: P) => T): Promise<T> => {
       if (kept === undefined || index === undefined) return produce();
       const slot = canonicalJson({ output, ...index, completed, originPaths: narrowing.originPaths ?? null, jdks: jdkIdentity(jdks()) });
@@ -310,8 +340,6 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     const store = hierarchy.reader;
     const facts = prepared?.facts;
     const sources = new Map(tree.sources.map((file) => [file.path, file]));
-    const reader = deps.memberNames;
-    const syntaxOf = reader === undefined ? undefined : syntaxOncePerFile(reader, sources, facts);
     const lineOf = linesOncePerFile(sources);
     const memberStages = (deps.frameworks ?? []).flatMap((plugin) => plugin.members === undefined ? [] : [{ languages: plugin.languages, stage: plugin.members(tree.sources) }]);
     const declarations = createDeclarationModel({ store, declarationsIn: async (file) => (await syntaxOf?.(file))?.declarations ?? [], bindingsIn: async (path) => {
@@ -414,9 +442,8 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
         const reconciled = reconciledCalls(targets, declarationUses());
         const read = origins();
         if (targets.bindings === undefined || reconciled === undefined || syntaxOf === undefined || read === undefined) return undefined;
-        const constructs = statedConstructors(syntaxOf);
         const readable = tree.sources.filter((file) => isReadSource(file.path));
-        return createReverseCalls({ store, navigation: navigation(), reconciled, bindings: targets.bindings, origins: read, importedDeclarations: targets.importedDeclarations, sources: readable, constructs, ...(retained === undefined ? {} : { retained }) });
+        return createReverseCalls({ store, navigation: navigation(), reconciled, bindings: targets.bindings, origins: read, importedDeclarations: targets.importedDeclarations, sources: readable, ...(retained === undefined ? {} : { retained }) });
       },
     };
   }

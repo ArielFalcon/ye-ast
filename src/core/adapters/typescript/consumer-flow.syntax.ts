@@ -255,6 +255,12 @@ export function isUndeclaredName(identifier: ts.Identifier): boolean {
   return answerOf(identifier) === undefined;
 }
 
+/** Whether an expression is the value `undefined`, so passing it leaves a parameter to its default. */
+export const isUndefined = (expression: ts.Expression): boolean => {
+  const bare = unwrapped(expression);
+  return ts.isVoidExpression(bare) || (ts.isIdentifier(bare) && bare.text === "undefined" && isUndeclaredName(bare));
+};
+
 const SCOPES = (node: ts.Node): boolean =>
   isFunctionNode(node) || ts.isBlock(node) || ts.isSourceFile(node) || ts.isModuleBlock(node) || ts.isCaseBlock(node) || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isCatchClause(node);
 
@@ -279,6 +285,12 @@ export function localVariable(identifier: ts.Identifier): ts.VariableDeclaration
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+/** What a `const` a name denotes was initialized to. */
+export function constantValue(identifier: ts.Identifier): ts.Expression | undefined {
+  const variable = localVariable(identifier);
+  return variable?.initializer !== undefined && (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0 ? unwrapped(variable.initializer) : undefined;
 }
 
 /** Where every read of a name binding sits: the function or file around its scope, since a `var` reaches past its block. */

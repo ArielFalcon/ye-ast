@@ -2,6 +2,12 @@ import type { Node } from "web-tree-sitter";
 import { resolve } from "./java-declared-types.ts";
 import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 
+/** The field a generated member reads or sets. */
+export interface GeneratedFor {
+  type: TypeDecl;
+  name: string;
+}
+
 /**
  * A member the sources do not declare but a record or a Lombok annotation on the class adds (ADR-0067), or one a Spring
  * Data repository interface has its proxy supply (`proxied`, ADR-0070). `accessor`
@@ -9,13 +15,14 @@ import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from ".
  * fields' setters and `build()`; `built` yields `of`.
  */
 export type GeneratedMember =
-  | { kind: "accessor"; type: Node | undefined; file: JavaFile }
-  | { kind: "mutator" }
-  | { kind: "builder"; of: TypeDecl }
+  | { kind: "accessor"; type: Node | undefined; file: JavaFile; field: GeneratedFor }
+  | { kind: "mutator"; field: GeneratedFor }
+  | { kind: "builder"; of: TypeDecl; field?: GeneratedFor }
   | { kind: "built"; of: TypeDecl }
   | { kind: "proxied" };
 
 interface Field {
+  owner: TypeDecl;
   name: string;
   type: Node | undefined;
   isStatic: boolean;
@@ -63,13 +70,22 @@ export function builderMember(of: TypeDecl, project: JavaProject, name: string, 
   const fields = builderFields(of, project);
   if (fields === undefined) return undefined;
   if (name === "build" && arity === 0) return { kind: "built", of };
-  return arity === 1 && fields.some((field) => field.name === name) ? { kind: "builder", of } : undefined;
+  const set = arity === 1 ? fields.find((field) => field.name === name) : undefined;
+  return set === undefined ? undefined : { kind: "builder", of, field: { type: set.owner, name } };
+}
+
+/** The calls that read or set a field through a member generated for it, a setter of the type's builder included, by the name and the arity they are written with. */
+export function generatedCallsOf({ type, name }: GeneratedFor, project: JavaProject): { name: string; arity: number }[] {
+  const field = type.node.type === "record_declaration" ? undefined : fieldsOf(type).find((candidate) => candidate.name === name);
+  const { getter, setter } = field === undefined ? { getter: name, setter: undefined } : accessorNames(field);
+  const accessors = [{ name: getter, arity: 0 }, ...(setter === undefined ? [] : [{ name: setter, arity: 1 }])].filter((call) => generatedMember(type, project, call.name, call.arity) !== undefined);
+  return builderMember(type, project, name, 1) === undefined ? accessors : [...accessors, { name, arity: 1 }];
 }
 
 function recordAccessor(type: TypeDecl, name: string, arity: number): GeneratedMember | undefined {
   if (arity !== 0) return undefined;
   const component = (type.node.childForFieldName("parameters")?.namedChildren ?? []).find((node) => node?.type === "formal_parameter" && node.childForFieldName("name")?.text === name);
-  return component === undefined ? undefined : { kind: "accessor", type: component.childForFieldName("type") ?? undefined, file: type.file };
+  return component === undefined ? undefined : { kind: "accessor", type: component.childForFieldName("type") ?? undefined, file: type.file, field: { type, name } };
 }
 
 /** The nearest class of the chain that generates the accessor; none once a class of it leaves its members unsettled. */
@@ -108,8 +124,8 @@ function accessorOf(type: TypeDecl, project: JavaProject, name: string, arity: n
   for (const field of fields) {
     if (field.isStatic) continue;
     const pair = accessorNames(field);
-    if (pair.getter === name && arity === 0 && wants(GETTER, GETTER_FAMILY, field) && !field.name.startsWith("$")) return { kind: "accessor", type: field.type, file: type.file };
-    if (pair.setter === name && arity === 1 && !field.isFinal && !isValue && wants(SETTER, SETTER_FAMILY, field)) return { kind: "mutator" };
+    if (pair.getter === name && arity === 0 && wants(GETTER, GETTER_FAMILY, field) && !field.name.startsWith("$")) return { kind: "accessor", type: field.type, file: type.file, field: { type, name: field.name } };
+    if (pair.setter === name && arity === 1 && !field.isFinal && !isValue && wants(SETTER, SETTER_FAMILY, field)) return { kind: "mutator", field: { type, name: field.name } };
   }
   return undefined;
 }
@@ -157,6 +173,7 @@ function fieldsOf(type: TypeDecl): Field[] {
     const modifiers = member.namedChildren.find((child) => child.type === "modifiers");
     const words = modifiers?.children.map((child) => child?.text) ?? [];
     return member.namedChildren.filter((child) => child.type === "variable_declarator").map((declarator): Field => ({
+      owner: type,
       name: declarator.childForFieldName("name")?.text ?? "",
       type: member.childForFieldName("type") ?? undefined,
       isStatic: words.includes("static"),

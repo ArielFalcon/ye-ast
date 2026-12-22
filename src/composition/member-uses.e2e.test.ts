@@ -1,0 +1,222 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { composeQueries } from "./compose.ts";
+
+/**
+ * A field, a property or an enum constant asked in `callers` answers who reads it and who writes it, as its language
+ * binds each place (ADR-0176); a place on a receiver the sources do not type is a cut, never a caller.
+ */
+const java = (name: string, lines: readonly string[]): [string, string] => [`src/main/java/p/${name}.java`, `${["package p;", ...lines].join("\n")}\n`];
+
+const FILES: Record<string, string> = Object.fromEntries([
+  java("Pet", [
+    "import lombok.*;",
+    "public class Pet {",
+    "  @Getter @Setter private String name;",
+    "  protected int age;",
+    "  int id;",
+    "  Pet(String name) { this.name = name; }",
+    "  void older() { age++; }",
+    "  int both() { return age + this.age; }",
+    "  static class Tag { String name; String read(Pet pet) { return name + pet.name; } }",
+    "  class Bowl { int age; int owner() { return Pet.this.age; } }",
+    "}",
+  ]),
+  java("Puppy", [
+    "class Puppy extends Pet {",
+    "  Puppy() { super(\"p\"); age = 1; }",
+    "  int local(int age) { return age; }",
+    "  int above() { return super.age; }",
+    "}",
+  ]),
+  java("Client", [
+    "import lib.Lib;",
+    "import lib.Thing;",
+    "class Client {",
+    "  String label(Pet pet) { return pet.getName(); }",
+    "  void rename(Pet pet) { pet.setName(\"x\"); }",
+    "  Object ref() { return (java.util.function.Function<Pet, String>) Pet::getName; }",
+    "  int outside(Thing thing) { return thing.id + thing.getName().length(); }",
+    "  int open() { return Lib.make().id; }",
+    "  int typed(Pet pet) { return pet.id; }",
+    "  Object other(Visits visits) { return visits.items(); }",
+    "  int kinds(Kind kind, Other other) {",
+    "    switch (kind) { case A: return 1; default: }",
+    "    switch (other) { case A: return 2; default: }",
+    "    return kind == Kind.A || other == Other.A ? 3 : 4;",
+    "  }",
+    "}",
+  ]),
+  java("Kind", ["enum Kind { A, B }"]),
+  java("Order", ["import lombok.Builder;", "@Builder", "public class Order {", "  int total;", "  static int count;", "}"]),
+  java("Shop", [
+    "class Shop {",
+    "  Order sell() { return Order.builder().total(3).build(); }",
+    "}",
+  ]),
+  java("Imports", ["import static p.Kind.B;", "import static p.Order.*;", "class Imports {", "  Kind kind() { count = 2; return B; }", "}"]),
+  java("Money", [
+    "class Money {",
+    "  private long cents;",
+    "  long cents() { return cents; }",
+    "  Money cents(long cents) { this.cents = cents; return this; }",
+    "  static long of(Money money) { return money.cents(); }",
+    "  long half() { return cents / 2; }",
+    "}",
+  ]),
+  java("Other", ["enum Other { A }"]),
+  java("Visits", [
+    "import java.util.List;",
+    "record Visits(List<String> items) {",
+    "  Visits { items = List.copyOf(items); }",
+    "  int count() { return items.size(); }",
+    "}",
+  ]),
+]);
+
+const TS: Record<string, string> = {
+  "package.json": "{ \"dependencies\": { \"@angular/core\": \"20.0.0\", \"far\": \"1.0.0\" } }\n",
+  "tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ES2022\", \"module\": \"ES2022\", \"moduleResolution\": \"bundler\" }, \"include\": [\"web\"] }\n",
+  "web/model.ts": [
+    "export interface Sized { size: number }",
+    "export interface Vet { name: string; id: number }",
+    "export class Log implements Sized {",
+    "  size = 0;",
+    "  constructor(public label: string, private readonly secret: string) { this.size = label.length + secret.length; }",
+    "}",
+    "export enum Mode { On, Off }",
+    "export class Site { label = \"\"; }",
+  ].join("\n") + "\n",
+  "web/use.ts": [
+    "import { Log, Mode, type Sized, type Vet } from \"./model\";",
+    "import { fetchVet } from \"far\";",
+    "export function build(name: string): Vet { return { name, id: 1 }; }",
+    "export function first({ name }: Vet): string { return name; }",
+    "export function rename(vet: Vet): void { vet.name = \"x\"; }",
+    "export function loose(): string { return fetchVet().name; }",
+    "export function shaped(): void { fetchVet(({ name }) => name); }",
+    "export function other(site: { name: string }): string { return site.name + window.name; }",
+    "export function measure(sized: Sized): number { return sized.size; }",
+    "export function labelled(log: Log): string { return log.label + Mode.On; }",
+    "export function hidden(): string { return fetchVet().secret; }",
+    "export const draft = { name: \"x\", id: 2 };",
+    "export const label = { name: \"x\" };",
+    "export function taken(vet: Vet): string { let name; ({ name } = vet); return name; }",
+  ].join("\n") + "\n",
+  "web/vet.component.ts": [
+    "import { Component, computed, inject } from \"@angular/core\"; import { Log } from \"./model\";",
+    "@Component({ selector: \"app-vet\", standalone: true, templateUrl: \"./vet.component.html\" })",
+    "export class VetComponent {",
+    "  title = \"\";",
+    "  size = 1;",
+    "  shown = computed(() => this.size);",
+    "  wide = this.shown.length;",
+    "  save(): void {}",
+    "  log = inject(Log);",
+    "  text = this.log.label;",
+    "}",
+  ].join("\n") + "\n",
+  "web/vet.component.html": "<h1>{{ title }}</h1>\n<input [(ngModel)]=\"title\" />\n<p *ngFor=\"let size of sizes\">{{ size }}</p>\n<b (click)=\"save()\">{{ vet?.label }}</b>\n",
+};
+
+const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" };
+
+let root: string;
+let repo: string;
+let queries: ReturnType<typeof composeQueries>;
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), "ye-ast-member-uses-"));
+  repo = join(root, "repo");
+  const scratchRoot = join(root, "scratch");
+  await mkdir(scratchRoot);
+  for (const [path, text] of Object.entries({ ...FILES, ...TS })) {
+    await mkdir(dirname(join(repo, path)), { recursive: true });
+    await writeFile(join(repo, path), text);
+  }
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo, env: ENV });
+  execFileSync("git", ["add", "."], { cwd: repo, env: ENV });
+  execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repo, env: ENV });
+  queries = composeQueries({ scratchRoot, indexCache: join(root, "cache") });
+});
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+/** The direct users of a member, each with the lines that read it and, marked `=`, those that write it; and the places of the cuts at it. */
+async function usersOf(file: string, target: string | number): Promise<{ status: string; users: string[]; open: string[] }> {
+  const path = file.includes("/") ? file : `src/main/java/p/${file}.java`;
+  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [typeof target === "string" ? { file: path, symbol: target } : { file: path, start: target, end: target }] });
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.ok(result.value.status !== "unknown", JSON.stringify(result.value));
+  const cuts = result.value.status === "partial" ? result.value.cuts : [];
+  return {
+    status: result.value.status,
+    users: result.value.value.symbols.filter(({ depth, via }) => depth === 1 && via !== undefined && via.basis !== "contains").map(({ symbol: user, file: at, via }) => `${user} ${basename(via!.resource ?? at)}:${via!.lines!.map((line) => (via!.writes?.includes(line) ? `${line}=` : line)).join(",")}`).sort(),
+    open: cuts.flatMap(({ at }) => at.slice(1).map((place) => place.split("/").at(-1)!)),
+  };
+}
+
+test("the users of a Java field read or write it through the types around them, a receiver of its type, or the accessors generated for it", async () => {
+  assert.deepEqual(await usersOf("Pet", "Pet.name"), { status: "complete", users: ["Pet Pet.java:7=", "label Client.java:5", "read Pet.java:10", "ref Client.java:7", "rename Client.java:6="], open: [] });
+  assert.deepEqual(await usersOf("Pet", "Pet.age"), { status: "complete", users: ["Puppy Puppy.java:3=", "above Puppy.java:5", "both Pet.java:9", "older Pet.java:8=", "owner Pet.java:11"], open: [] });
+  assert.deepEqual((await usersOf("Order", "Order.total")).users, ["sell Shop.java:3="], "a builder's setter writes the field");
+});
+
+test("a place on a receiver the sources do not type is a cut at the member, and one on a library's type is nothing", async () => {
+  assert.deepEqual(await usersOf("Pet", "Pet.id"), { status: "partial", users: ["typed Client.java:10"], open: ["Client.java:9 id"] });
+});
+
+test("an enum constant is used where it is named and where a switch over its type labels it", async () => {
+  assert.deepEqual(await usersOf("Kind", "Kind.A"), { status: "complete", users: ["kinds Client.java:13,15"], open: [] });
+  assert.deepEqual((await usersOf("Kind", "Kind.B")).users, ["kind Imports.java:5"], "through a static import");
+  assert.deepEqual((await usersOf("Order", "Order.count")).users, ["kind Imports.java:5="]);
+});
+
+test("a record component is read through its field and its accessor, and a compact constructor writes its parameter", async () => {
+  assert.deepEqual(await usersOf("Visits", "Visits.items"), { status: "complete", users: ["count Visits.java:5", "other Client.java:11"], open: [] });
+});
+
+test("a name a method and a field share asks for the method, and the field's own line for the field", async () => {
+  assert.deepEqual((await usersOf("Money", "Money.cents")).users, ["of Money.java:6"]);
+  assert.deepEqual((await usersOf("Money", 3)).users, ["cents Money.java:4", "cents Money.java:5=", "half Money.java:7"]);
+  assert.deepEqual((await usersOf("Visits", 3)).users, ["other Client.java:11"], "a record's header is the record's line, not a component's");
+});
+
+test("a TypeScript property is used by a read, a destructuring, a typed object literal and an assignment, and a place the compiler types as nothing is a cut", async () => {
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
+  assert.deepEqual((await usersOf("web/model.ts", "Mode.On")).users, ["labelled use.ts:10"]);
+});
+
+test("a property is read through the interface its class implements, and the property of the class answers to the interface's", async () => {
+  assert.deepEqual((await usersOf("web/model.ts", "Log.size")).users, ["constructor model.ts:5=", "measure use.ts:9"]);
+  assert.deepEqual((await usersOf("web/model.ts", "Sized.size")).users, ["measure use.ts:9", "size model.ts:4="]);
+});
+
+test("a parameter property is used in its constructor and through the class, and only the class can name a private one", async () => {
+  assert.deepEqual(await usersOf("web/model.ts", "Log.label"), { status: "partial", users: ["constructor model.ts:5", "labelled use.ts:10", "text vet.component.ts:10"], open: ["vet.component.html:4 label"] }, "a field is typed by what it is injected with");
+  assert.deepEqual(await usersOf("web/model.ts", "Site.label"), { status: "partial", users: [], open: ["vet.component.html:4 label"] });
+  const secret = await usersOf("web/model.ts", "Log.secret");
+  assert.deepEqual([secret.users, secret.open.filter((place) => place.endsWith(" secret"))], [["constructor model.ts:5"], []]);
+});
+
+test("a component's template uses the property it names, never a variable of its own", async () => {
+  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.title")).users, ["VetComponent vet.component.html:1,2="]);
+  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.size")).users, ["shown vet.component.ts:6"]);
+});
+
+test("a property whose initializer calls with a function is read where it is named, not only where it is called", async () => {
+  assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.shown")).users, ["wide vet.component.ts:7"]);
+});
+
+test("a method the component's own template runs is shown with the template's lines, on the class that holds it", async () => {
+  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [{ file: "web/vet.component.ts", symbol: "VetComponent.save" }] });
+  assert.ok(result.ok && result.value.status !== "unknown");
+  const holder = result.value.value.symbols.find(({ symbol }) => symbol === "VetComponent");
+  assert.deepEqual([holder?.depth, holder?.via?.resource, holder?.via?.lines, holder?.via?.basis], [0, "web/vet.component.html", [4], "call"]);
+});

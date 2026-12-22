@@ -116,6 +116,8 @@ export function routedReaders(packs: readonly LanguagePack[]): RoutedReaders {
         argumentCounts: (sites, signal) => routed(sites, readers, (reader, asked) => reader.argumentCounts?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         acceptedCounts: (sites, signal) => routed(sites, readers, (reader, asked) => reader.acceptedCounts?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         receiverFits: (sites, signal) => routed(sites, readers, (reader, asked) => reader.receiverFits?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
+        memberUses: (sites, signal) => routed(sites, readers, (reader, asked) => reader.memberUses?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
+        receiverHolders: (sites, signal) => routed(sites, readers, (reader, asked) => reader.receiverHolders?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         implicitChains: (sites, signal) => routed(sites, readers, (reader, asked, owner) => unlessAbsent(owner, "implicitChains", asked) ?? reader.implicitChains?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         declaredSupertypes: (sites, signal) => routed(sites, readers, (reader, asked, owner) => unlessAbsent(owner, "declaredSupertypes", asked) ?? reader.declaredSupertypes?.(asked, signal) ?? Promise.resolve(asked.map(() => ABSENT)), () => UNKNOWN),
         replacedRoots: async (signal) => {

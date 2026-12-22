@@ -128,6 +128,7 @@ export function createAngularPlugin(readers: AngularReaders): FrameworkPlugin {
               if (inputsNamed(inputs, registration.key).length > 0 || unreadableInput(inputs)) frontiers.push({ at, cause: "unsupported-binding", reason: "unresolved", hops });
               continue;
             }
+            if (inputsNamed(inputs, registration.key).length === 0 && !unreadableInput(inputs) && syntax.listsEveryInput(component.file, component.owner)) continue;
             claims.push({ site: at, offset: registration.offset, context: JSON.stringify([root.bootstrap.path, root.bootstrapOffset, root.at.path, root.offset]), evidence: [at, root.at, root.bootstrap], next: [{ carrier: { site: { kind: "input", repo, file: component.file, owner: component.owner, name: registration.key }, path: carrier.path }, hops }] });
           }
           return { flow: { uses, next, frontiers }, claims };

@@ -110,10 +110,10 @@ question an agent asks after `impact` names twelve files, and it is the one no q
   syntax declaration uses its proven container in the shared model; the file node's own `contains` edges place the top level. A declaration no
   such edge places (a route or a configuration binding a framework reader adds) stays at the top level even when its span
   lies inside another declaration's. A Java member sits under its class and the class under the file's package
-  declaration, because that is what the graph records; a construct the extractor does not emit, such as a Java `record`,
-  leaves its members under the nearest container it does emit. ye-ast's own Java grammar finds such a file, listed or
-  focused, and the answer carries a `no-extractor` cut at it, so a misplaced listing never reads as complete; a focus
-  scans only its focused files to find it.
+  declaration, because that is what the graph records. A type or a member the graph has no node for (a Java `record`, a
+  constant of an interface, an element of an annotation type, a TypeScript parameter property) is read from the syntax
+  and listed under the declaration that holds it
+  ([ADR-0175](../adr/0175-the-declarations-a-source-writes-are-completed-once-for-every-family.md)).
 - **It carries no file length and no silent elision.** A file's length needs a source read the projection does not do,
   and the caller gets it from the read it makes anyway. The listing names every declaration, so it has nothing to omit
   and no budget; a large file answers a large outline, which is still a fraction of the file, and the rule of section 1

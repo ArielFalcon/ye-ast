@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, SyntaxCall } from "../../ports/declared-member-names.port.ts";
+import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, DeclaredTypeKind, SyntaxCall } from "../../ports/declared-member-names.port.ts";
 import { signatureOf } from "./declaration-signature.ts";
 import { annotated, isFunctionValueNode, localReceivers } from "./function-value-calls.ts";
 import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
@@ -52,7 +52,8 @@ function derive(file: SourceFile): DeclaredMemberNames {
     const { line, character } = tree.getLineAndCharacterOfPosition(at);
     return { line: line + 1, column: character };
   };
-  const declare = (node: ts.Node, name: string, kind: DeclaredDeclaration["kind"], literal?: ts.ObjectLiteralExpression, bound = true, placementOnly = false): void => {
+  const spanOf = (from: ts.Node, to = from): SourceSpan => ({ start: positionOf(from.getStart(tree)), end: positionOf(to.getEnd()) });
+  const declare = (node: ts.Node, name: string, kind: DeclaredDeclaration["kind"], literal?: ts.ObjectLiteralExpression, bound = true, placementOnly = false, span = spanOf(node)): void => {
     const holder = literal === undefined || !bound ? undefined : literalHolders.get(literal);
     let parent: ts.Node | undefined = node.parent;
     let anonymous: ts.Node | undefined;
@@ -71,13 +72,13 @@ function derive(file: SourceFile): DeclaredMemberNames {
     const placement: NonNullable<DeclaredDeclaration["placement"]> = container !== undefined
       ? { kind: "nested", container: positionOf(container.getStart(tree)) }
       : anonymous !== undefined ? { kind: "unplaced", at: positionOf(anonymous.getStart(tree)) } : { kind: "file" };
-    declarations.push({ name, kind, invoked: kind !== "object", ...(placementOnly ? { placementOnly: true as const } : {}), span: { start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) }, placement, ...(container === undefined ? {} : { container: positionOf(container.getStart(tree)) }), ...(holder === undefined ? {} : { binding: positionOf(holder.getStart(tree)) }), ...signed(node) });
+    declarations.push({ name, kind, invoked: kind !== "object" && kind !== "property", ...(placementOnly ? { placementOnly: true as const } : {}), ...(kind === "property" ? { typeOrMember: true as const } : {}), span, placement, ...(container === undefined ? {} : { container: positionOf(container.getStart(tree)) }), ...(holder === undefined ? {} : { binding: positionOf(holder.getStart(tree)) }), ...signed(node) });
   };
   const signed = (node: ts.Node): Pick<DeclaredDeclaration, "signature"> => {
     const signature = signatureOf(node, tree);
     return signature === undefined ? {} : { signature };
   };
-  const describe = (node: ts.Node, name: string, kind: "type" | "method"): void => void declarations.push({ name, kind, placementOnly: true, invoked: false, span: { start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) }, ...signed(node) });
+  const describe = (node: ts.Node, name: string, kind: DeclaredTypeKind | "method"): void => void declarations.push({ name, kind, placementOnly: true, invoked: false, span: spanOf(node), ...signed(node) });
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {
       let value: ts.Node = node;
@@ -90,7 +91,7 @@ function derive(file: SourceFile): DeclaredMemberNames {
       }
     }
     const immediate = isFunctionValueNode(node) && runsImmediately(node);
-    if (isFunctionValueNode(node) && !immediate) functionValues.push({ start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) });
+    if (isFunctionValueNode(node) && !immediate) functionValues.push(spanOf(node));
     if (ts.isDecorator(node)) {
       let scope: ts.Node | undefined = node.parent;
       while (scope !== undefined && !ts.isClassLike(scope)) scope = scope.parent;
@@ -113,7 +114,7 @@ function derive(file: SourceFile): DeclaredMemberNames {
     }
     if (ts.isClassDeclaration(node) && node.name !== undefined) declare(node, node.name.text, "class", undefined, true, true);
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && (node.initializer === undefined || !ts.isObjectLiteralExpression(unwrapped(node.initializer)))) declare(node, node.name.text, "value", undefined, true, true);
-    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) describe(node, node.name.text, "type");
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) describe(node, node.name.text, ts.isInterfaceDeclaration(node) ? "interface" : ts.isEnumDeclaration(node) ? "enum" : "type_alias");
     if (ts.isPropertyDeclaration(node) && node.initializer !== undefined && isFunctionValueNode(unwrapped(node.initializer))) describe(node, node.name.getText(tree), "method");
     if (ts.isFunctionDeclaration(node)) {
       callable(node, false);
@@ -158,7 +159,13 @@ function derive(file: SourceFile): DeclaredMemberNames {
     }
     if (ts.isObjectLiteralExpression(node)) for (const property of node.properties) if (!ts.isSpreadAssignment(property)) add(property.name);
     if (ts.isClassLike(node)) for (const member of node.members) if (!isDeclareOnly(member)) add(member.name);
-    if (ts.isConstructorDeclaration(node)) for (const parameter of node.parameters) if (ts.isParameterPropertyDeclaration(parameter, node)) add(parameter.name);
+    if (ts.isConstructorDeclaration(node)) {
+      for (const parameter of node.parameters) {
+        if (!ts.isParameterPropertyDeclaration(parameter, node) || !ts.isIdentifier(parameter.name)) continue;
+        add(parameter.name);
+        declare(parameter, parameter.name.text, "property", undefined, true, false, spanOf(parameter.name, parameter.type ?? parameter.name));
+      }
+    }
     if (ts.isEnumDeclaration(node)) for (const member of node.members) add(member.name);
     if (ts.isExportDeclaration(node) && !node.isTypeOnly) for (const name of exportedValueNames(node)) names.add(name);
     if (defaultExportOf(node) !== undefined) names.add("default");

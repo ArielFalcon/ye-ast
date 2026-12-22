@@ -16,8 +16,15 @@ const CHANGE_KINDS = [...NAMED_KINDS, "renamed", "type", "values", "wrapped", "m
 
 type ChangeKind = (typeof CHANGE_KINDS)[number];
 
-/** Each entry a response hypothesis takes, as a caller writes it: a name, or an object with that key. */
-export const RESPONSE_ENTRY_FORMS: readonly string[] = CHANGE_KINDS.map((kind) => (NAMED_KINDS.some((named) => named === kind) ? kind : `{${kind}}`));
+/** The kinds that say where a property is or whether it is there; an array has no place without an element. */
+const KINDS_OF_PLACE: ReadonlySet<ChangeKind> = new Set(["optional", "removed", "renamed", "wrapped"]);
+
+/** An entry as a caller writes it: a name, or an object with that key. */
+const formOf = (kind: ChangeKind): string => (NAMED_KINDS.some((named) => named === kind) ? kind : `{${kind}}`);
+
+/** Each entry a response hypothesis takes, and the ones it takes for an element of an array. */
+export const RESPONSE_ENTRY_FORMS: readonly string[] = CHANGE_KINDS.map(formOf);
+export const ELEMENT_ENTRY_FORMS: readonly string[] = CHANGE_KINDS.filter((kind) => !KINDS_OF_PLACE.has(kind)).map(formOf);
 
 /** The kinds a `type` change can state: every class but the absences. */
 export const TYPE_KINDS: readonly ValueClass[] = ["boolean", "number", "string", "array", "object"];
@@ -239,9 +246,6 @@ function statesOtherKind(entries: readonly ChangeEntry[]): boolean {
   const listed = entries.find((entry) => typeof entry === "object" && "values" in entry);
   return stated !== undefined && listed !== undefined && [...listed.values.added, ...listed.values.removed].some((literal) => typeof literal !== stated.type);
 }
-
-/** The kinds that say where a property is or whether it is there; an array has no place without an element. */
-const KINDS_OF_PLACE: ReadonlySet<ChangeKind> = new Set(["optional", "removed", "renamed", "wrapped"]);
 
 /** Whether the change says something of the place of the value and not only of the value. */
 export const changesPlace = ({ entries }: Change): boolean => entries.some((entry) => KINDS_OF_PLACE.has(kindOf(entry)));

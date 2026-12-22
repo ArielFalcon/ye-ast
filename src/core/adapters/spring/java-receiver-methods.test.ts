@@ -63,6 +63,27 @@ test("a lambda parameter without a type is typed by the functional interface of 
   assert.deepEqual(await methodWith(librariesOf(), [order, raw], "ship", "o.ship"), { kind: "unproven" });
 });
 
+test("a name after a type's is its field where it declares one, else its member type, and `this` after it the instance of that class around the call", async () => {
+  const box = java("Box.java", ["package app;", "", "public class Box {", "  public static class Lid {", "    public static void shut() {}", "    public void lift() {}", "  }", "}"]);
+  const hiding = java("Box.java", [...["package app;", "", "public class Box {", "  public static class Lid {", "    public static void shut() {}", "    public void lift() {}", "  }", "  static Cap Lid;"], "}", "class Cap {", "  void shut() {}", "}"]);
+  assert.deepEqual(await methodAt([box, use("Box.Lid.shut()")], "shut"), method(box, 5));
+  assert.deepEqual(await methodAt([hiding, use("Box.Lid.shut()")], "shut"), method(hiding, 11));
+
+  const crate = java("Crate.java", ["package app;", "", "public class Crate extends Box {}"]);
+  assert.deepEqual(await methodAt([box, crate, use("Crate.Lid.shut()")], "shut"), method(box, 5), "an inherited member type");
+  assert.deepEqual(await methodAt([box, crate, use("lid.lift()", [], "Crate.Lid lid")], "lift"), method(box, 6), "one a declaration writes");
+
+  const nested = java("Use.java", ["package app;", "", "class Use { Box.Lid lid; class Inner {", "  public void run() { Use.this.lid.lift(); }", "} }"]);
+  assert.deepEqual(await methodAt([box, nested], "lift"), method(box, 6));
+});
+
+test("a member type of a type a single import names is that import's below a supertype outside the repository too (ADR-0064)", async () => {
+  const box = javaIn("kit", "Box.java", ["package kit;", "", "public class Box {", "  public static class Lid {", "    public void lift() {}", "  }", "}"]);
+  const below = (imported: string) => java("Use.java", ["package app;", `import kit.${imported};`, "class Use extends Thread { Box.Lid lid;", "  void go() { lid.lift(); }", "}"]);
+  assert.deepEqual(await methodAt([box, below("Box")], "lift"), method(box, 5));
+  assert.deepEqual(await methodAt([box, below("*")], "lift"), { kind: "unproven" });
+});
+
 test("a chain through library calls names the method of the type the signatures return", async () => {
   const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
   const call = use("orders.get(0).ship()", [], "java.util.List<Order> orders");
@@ -487,6 +508,15 @@ test("a method implements a declaration whose signature or its erasure is its ow
   assert.equal(await implemented("Port {}", " extends app.other.Base<Order>", "public void put(Order value) {}", hidden), "unknown", "package access ends at the package");
   const far = [java("other/Far.java", ["package app.other;", "public interface Far extends app.Port<Text> {}"])];
   assert.equal(await implemented("Port<T> { void put(T value); }", " implements app.other.Far", "public void put(Text value) {}", far), "unknown", "one spelling two files read from different unresolved contexts");
+});
+
+test("a constructor, a private and a static method implement nothing, below a supertype the sources do not hold too, which leaves any other method unknown", async () => {
+  const base = java("Base.java", ["package app;", "class Base extends Missing {", "  static class Part { Part() {} }", "  void put() {}", "}"]);
+  const impl = java("Impl.java", ["package app;", "class Impl extends Base {", "  static class Part extends Base.Part {", "    Part() {}", "  }", "  private void put() {}", "  static void put() {}", "  void put() {}", "}"]);
+  const answers = await createJavaNameBindings(createJavaParser, [base, impl]).implementedDeclarations([[4, "Part"], [6, "put"], [7, "put"], [8, "put"]].map(([start, name]) => ({ file: impl.path, start: start as number, name: name as string })));
+
+  const none = { kind: "declarations", declarations: [] };
+  assert.deepEqual(answers, [none, none, none, { kind: "unknown" }]);
 });
 
 test("a class type variable in a parameter is the type the receiver states for it, and stays undecided where it states none", async () => {

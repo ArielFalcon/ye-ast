@@ -2,8 +2,8 @@ import type { Node } from "web-tree-sitter";
 import type { LibraryMember, LibraryReading, LibrarySignatures, LibraryType } from "../../ports/library-signatures.port.ts";
 import { typeVariableAround, variableInScope, type VariableInScope } from "../tree-sitter/java-declared-variables.ts";
 import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
-import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
-import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
+import { enclosingBody, fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
+import { COMMENT_NODES, resolve, supertypesOf, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { integerLiteralValue } from "./java-literals.ts";
@@ -28,6 +28,12 @@ export interface ExpressionTypingSources {
   above(type: TypeDecl): readonly TypeDecl[];
   /** The member a repository call names, as the receiver reading selects it; absent for a reader that selects none. */
   selected?(invocation: Node, file: JavaFile): { method: MethodDecl } | { generated: GeneratedMember } | undefined;
+  /**
+   * Reads as the sources show it what only a declaration they do not hold could change: a type name a supertype outside
+   * the repository may redefine, and a field one may hide. Such a type says what a receiver is stated to hold and proves
+   * nothing, so no reader binds a call by it.
+   */
+  shown?: true;
 }
 
 /** A member of a library type a call of one name may select, with the type variables in scope at it. */
@@ -171,10 +177,10 @@ function readWrittenType(sources: ExpressionTypingSources, type: Node, file: Jav
     const args = writtenArguments(sources, type, resolved.type.typeVariables.size, file);
     return { kind: "repository", type: resolved.type, ...(args === undefined ? {} : { args }) };
   }
-  const imported = resolved === undefined ? singleImportedType(treeOf(type), file, sources) : undefined;
-  if (imported !== undefined) {
-    const args = writtenArguments(sources, type, imported.typeVariables.size, file);
-    return { kind: "repository", type: imported, ...(args === undefined ? {} : { args }) };
+  const named = resolved === undefined ? namedType(treeOf(type), file, sources) : undefined;
+  if (named !== undefined) {
+    const args = writtenArguments(sources, type, named.typeVariables.size, file);
+    return { kind: "repository", type: named, ...(args === undefined ? {} : { args }) };
   }
   const fqn = resolved !== undefined ? resolved.fqn : unimportedLibraryName(type, familyOf(written), restOf(written), file, sources);
   if (fqn === undefined) return unknown("type-unresolved");
@@ -327,12 +333,29 @@ export function libraryClassOf(type: Node, file: JavaFile, sources: ExpressionTy
   return held.length === 1 ? held[0] : undefined;
 }
 
-/** The repository type a simple name that a single-type import binds denotes: a supertype outside the repository is assumed not to redefine it (ADR-0064 decision 1). */
-function singleImportedType(type: Node, file: JavaFile, sources: ExpressionTypingSources): TypeDecl | undefined {
-  const written = type.text;
-  if (!SIMPLE_NAME.test(written) || typeVariableAround(type, written) !== undefined) return undefined;
-  const origin = sources.project.importedTypeSources(written, { file, type: enclosingType(type, file, sources.project), at: type });
-  return origin !== undefined && "type" in origin ? origin.type : undefined;
+/**
+ * The repository type a written name denotes where the resolver of a whole name settles none: its first name's, then a
+ * member type each name after it adds, inherited ones included (JLS 8.5). The first is the one the scoping proves, or a
+ * single-type import binds, which a supertype outside the repository is assumed not to redefine (ADR-0064 decision 1); in
+ * a `shown` reading, the one the sources show.
+ */
+function namedType(type: Node, file: JavaFile, sources: ExpressionTypingSources): TypeDecl | undefined {
+  const { project } = sources;
+  const [head = "", ...members] = type.text.replace(/\s+/g, "").split(".");
+  if (!SIMPLE_NAME.test(head) || typeVariableAround(type, head) !== undefined) return undefined;
+  const scope = { file, type: enclosingType(type, file, project), at: type };
+  const placed = (found: ReturnType<JavaProject["bindName"]>): TypeDecl | undefined => (typeof found === "object" && !("local" in found) ? found : undefined);
+  const origin = project.importedTypeSources(head, scope);
+  let named = placed(project.bindName(head, scope, "strict")) ?? (origin !== undefined && "type" in origin ? origin.type : sources.shown === true ? placed(project.bindName(head, scope, "lenient")) : undefined);
+  if (named === undefined && sources.shown === true) return placed(project.lookupType(type.text.replace(/\s+/g, ""), { file, type: scope.type }));
+  for (const member of members) named = named === undefined ? undefined : memberTypeNamed(named, member, sources);
+  return named;
+}
+
+/** The member type of the name a type declares or inherits, by the scoping of its own body. */
+function memberTypeNamed(type: TypeDecl, name: string, sources: ExpressionTypingSources): TypeDecl | undefined {
+  const bound = sources.project.bindName(name, { file: type.file, type }, sources.shown === true ? "lenient" : "strict");
+  return typeof bound === "object" && !("local" in bound) && bound.outer !== undefined && sources.above(type).includes(bound.outer) ? bound : undefined;
 }
 
 export function argumentsOf(invocation: Node): Node[] {
@@ -532,7 +555,7 @@ function variableOrTypeName(sources: ExpressionTypingSources, identifier: Node, 
   if (found !== undefined) return "declaration" in found ? variableTypeOf(sources, found.declaration, file) : unknown("name-unbound");
   const field = fieldReceiver(sources, identifier, identifier.text, file);
   if (field !== undefined) return field;
-  if (declaresFieldAround(sources, identifier, file)) return unknown("member-unsettled");
+  if (sources.shown !== true && declaresFieldAround(sources, identifier, file)) return unknown("member-unsettled");
   const type = writtenTypeOf(sources, identifier, file);
   return type.kind === "repository" || type.kind === "library" ? { kind: "type-name", names: type } : unknown("name-unbound");
 }
@@ -545,13 +568,40 @@ function declaresFieldAround(sources: ExpressionTypingSources, identifier: Node,
   return false;
 }
 
-/** The field of the innermost enclosing type that declares or inherits the name, through the types around the use. */
+/**
+ * What the innermost body around the use binds the name to: a field its class declares or inherits, else a variable of the
+ * member an anonymous or a local class is written in (JLS 6.4.1).
+ */
 function fieldReceiver(sources: ExpressionTypingSources, at: Node, name: string | undefined, file: JavaFile): JavaType | undefined {
   if (name === undefined) return undefined;
-  for (let type = thisType(at, file, sources.project); type !== undefined; type = type.outer) {
-    const field = fieldOn(sources, { kind: "repository", type }, name);
+  for (let body = enclosingBody(at); body !== undefined; body = enclosingBody(body)) {
+    const field = fieldOfBody(sources, body, name, file);
+    if (field === "unsettled") return undefined;
     if (field !== undefined) return field;
-    if (sources.ancestors(type) === undefined) return undefined;
+    const captured = variableInScope(name, body, { stopAtType: true });
+    if (captured !== undefined) return "declaration" in captured ? variableTypeOf(sources, captured.declaration, file) : unknown("name-unbound");
+  }
+  return undefined;
+}
+
+/**
+ * The field a type body's class declares or inherits under the name. `unsettled` where a supertype the sources do not
+ * declare may hide it, or where the class is an anonymous or a local one, which only a `shown` reading reads.
+ */
+function fieldOfBody(sources: ExpressionTypingSources, body: Node, name: string, file: JavaFile): JavaType | "unsettled" | undefined {
+  const holder = body.parent;
+  const type = holder === null ? undefined : sources.project.typesOf(file).find(({ node }) => node.id === holder.id);
+  if (type !== undefined) return fieldOn(sources, { kind: "repository", type }, name) ?? (sources.shown !== true && sources.ancestors(type) === undefined ? "unsettled" : undefined);
+  if (holder === null || sources.shown !== true) return "unsettled";
+  const own = fieldsOf(body).find((field) => field.childForFieldName("name")?.text === name);
+  if (own !== undefined) {
+    const written = writtenFieldType(own);
+    return written === "untyped" ? unknown("declaration-untyped") : inScope(writtenTypeOf(sources, written, file));
+  }
+  for (const written of supertypesOf(holder)) {
+    const above = writtenTypeOf(sources, written, file);
+    const field = above.kind === "repository" ? fieldOn(sources, above, name) : undefined;
+    if (field !== undefined) return field;
   }
   return undefined;
 }
@@ -591,11 +641,13 @@ function declaredField(type: TypeDecl, name: string): Node | "untyped" | undefin
   const component = componentOf(type, name);
   if (component !== undefined) return component;
   if ((type.node.childForFieldName("parameters")?.namedChildren ?? []).some((candidate) => candidate?.childForFieldName("name")?.text === name)) return "untyped";
-  for (const field of declaratorsOf(type, name)) {
-    const written = field.parent?.childForFieldName("type");
-    return written === null || written === undefined || field.childForFieldName("dimensions") !== null ? "untyped" : written;
-  }
-  return undefined;
+  const [field] = declaratorsOf(type, name);
+  return field === undefined ? undefined : writtenFieldType(field);
+}
+
+function writtenFieldType(field: Node): Node | "untyped" {
+  const written = field.parent?.childForFieldName("type");
+  return written === null || written === undefined || field.childForFieldName("dimensions") !== null ? "untyped" : written;
 }
 
 function withoutExact(type: JavaExpressionType): JavaType {
@@ -865,11 +917,19 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       if (object === null || name === undefined) return unknown("member-unsettled");
       const receiver = receiverTypeOf(sources, object, file);
       if (receiver.kind === "repository") return fieldOn(sources, receiver, name) ?? unknown("member-unsettled");
+      if (object.type === "this" && sources.shown === true) {
+        const body = enclosingBody(expression);
+        const field = body === undefined ? undefined : fieldOfBody(sources, body, name, file);
+        return field === undefined || field === "unsettled" ? unknown("member-unsettled") : field;
+      }
       if (receiver.kind === "array" && name === "length") return { kind: "primitive", name: "int" };
       if (receiver.kind === "type-name" && receiver.names.kind === "repository") {
         const type = receiver.names.type;
         if (type.node.type === "enum_declaration" && (type.node.childForFieldName("body")?.namedChildren ?? []).some((child) => child?.type === "enum_constant" && child.childForFieldName("name")?.text === name)) return { kind: "repository", type };
-        return fieldOn(sources, receiver.names, name) ?? unknown("member-unsettled");
+        if (name === "this") return { kind: "repository", type };
+        const field = fieldOn(sources, receiver.names, name);
+        const member = field === undefined && sources.above(type).every((owner) => declaredField(owner, name) === undefined) ? memberTypeNamed(type, name, sources) : undefined;
+        return field ?? (member === undefined ? unknown("member-unsettled") : { kind: "type-name", names: { kind: "repository", type: member } });
       }
       if (receiver.kind === "type-name" && receiver.names.kind === "library") {
         const signatures = signaturesOf(sources, file);

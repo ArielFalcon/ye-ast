@@ -8,8 +8,8 @@ import type { Guard, UseOperation } from "./verdict.ts";
  * and 1-based; a declaration's `line` is its first line.
  */
 export type CarrierSite =
-  /** The value an HTTP call written at this call site returns, as the workspace join reports the site. */
-  | { kind: "call-site"; repo: string; file: string; line: number; column?: number; symbol: string }
+  /** The value an HTTP call written at this call site returns, as the workspace join reports the site; `observed` is how the calls that lead to it say the response comes back, where the call itself only forwards it. */
+  | { kind: "call-site"; repo: string; file: string; line: number; column?: number; symbol: string; observed?: "body" | "response" }
   /** The value of the call of `callee` (a function's own name, as on a return carrier) at a resolved caller's edge. */
   | { kind: "call-result"; repo: string; file: string; line: number; column?: number; callee: string }
   /** The value a function or method returns. */

@@ -12,7 +12,7 @@ import type { LanguageRelationsReader, LanguageRelations } from "../../ports/lan
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import { declaredVariablesOnce, typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
-import { javaAmbiguousNames, javaSimpleNames, javaTypeReferences, javaValueFieldReads } from "../tree-sitter/java-relations.adapter.ts";
+import { javaAmbiguousNames, javaAnnotations, javaSimpleNames, javaTypeReferences, javaValueFieldReads } from "../tree-sitter/java-relations.adapter.ts";
 import { projectBuildIn } from "./api-delegates.ts";
 import { constantOfFieldRead, constantOfSimpleName, constantsOfQualifiedName, repositoryConstantNames, staticImportsOf, typeOfAmbiguousName, typesOfStaticImport, type ConstantRead, type DeclaredConstant } from "./java-ambiguous-names.ts";
 import { adviceReadingOf, isJoinPoint } from "./java-advice.ts";
@@ -32,7 +32,7 @@ function writerOf(node: Node, path: string): SymbolRef | undefined {
   for (let around = node.parent; around !== null; around = around.parent) {
     const name = METHODS.has(around.type) || isTypeDeclaration(around)
       ? around.childForFieldName("name")
-      : around.type === "field_declaration" ? (around.childrenForFieldName("declarator").find((declarator) => declarator !== null && declarator.startIndex <= node.startIndex && node.endIndex <= declarator.endIndex) ?? around.childrenForFieldName("declarator")[0])?.childForFieldName("name") : undefined;
+      : around.type === "field_declaration" || around.type === "constant_declaration" ? (around.childrenForFieldName("declarator").find((declarator) => declarator !== null && declarator.startIndex <= node.startIndex && node.endIndex <= declarator.endIndex) ?? around.childrenForFieldName("declarator")[0])?.childForFieldName("name") : undefined;
     if (name !== null && name !== undefined) return named(path, name);
   }
   return undefined;
@@ -57,6 +57,8 @@ interface FileRelations {
   relations: Finding<Relation>[];
   unresolved: UnresolvedUse[];
   openConstants: UnresolvedUse[];
+  /** The annotation elements written where the sources leave open which repository type the annotation is. */
+  cuts: Cut[];
 }
 
 /** What a derivation asks of the sources other than the file it reads: the names the repository declares. */
@@ -65,6 +67,9 @@ interface Declared {
   /** The qualified names of the types the sources declare under a simple name, sorted. */
   typesNamed(simpleName: string): readonly string[];
 }
+
+const elementNamed = (type: TypeDecl, element: string): Node | undefined =>
+  (type.node.childForFieldName("body")?.namedChildren ?? []).find((member) => member?.type === "annotation_type_element_declaration" && member.childForFieldName("name")?.text === element)?.childForFieldName("name") ?? undefined;
 
 class Aborted extends Error {}
 
@@ -120,6 +125,24 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
       if (external === undefined) unplaced(node, [], name);
     } else unplaced(node, declared.typesNamed(name.split(".").at(-1)!), name);
   };
+  const cuts: Cut[] = [];
+  for (const { name, elements } of javaAnnotations(file.root)) {
+    stop();
+    const owner = enclosingType(name, file, project);
+    const bound = incomplete ? undefined : project.lookupType(name.text, { file, type: owner === undefined ? undefined : scopedBy(owner, name) });
+    const settled = typeof bound === "object" && placesOf(bound).length === 1;
+    const types = settled ? [bound] : [...new Set(declared.typesNamed(name.text.split(".").at(-1)!))].flatMap((fqn) => project.typesDeclaring(fqn));
+    const writer = writerOf(name, file.path);
+    for (const { element, at } of elements) {
+      const place = { path: file.path, line: at.startPosition.row + 1 };
+      for (const type of types) {
+        const to = elementNamed(type, element);
+        if (to === undefined) continue;
+        if (settled && writer !== undefined) relations.push({ status: "complete", value: { ...relation("references", writer, named(type.file.path, to)), at: place }, evidence: [place] });
+        else cuts.push({ kind: "unresolved-link", at: [declarationAnchor(type.file.path, element), `${place.path}:${place.line} ${element}`], reason: "hidden-caller", reach: { kind: "callers-of", declarations: [declarationAnchor(type.file.path, element)] } });
+      }
+    }
+  }
   const provenReads = new Set<string>();
   const openReads: { writer: SymbolRef | undefined; read: ConstantRead }[] = [];
   const readConstant = (constantRead: ConstantRead | undefined) => {
@@ -177,11 +200,11 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
     if (writer !== undefined && constantRead.constants.length > 0 && constantRead.constants.every((constant) => provenReads.has(JSON.stringify([writer, constantRef(constant)])))) continue;
     openConstants.push({ kind: "references", file: file.path, line: constantRead.node.startPosition.row + 1, column: constantRead.node.startPosition.column, name: constantRead.name, candidates: constantRead.constants.map(({ type, name }) => `${type.fqn}.${name.text}`).toSorted() });
   }
-  return { relations, unresolved, openConstants };
+  return { relations, unresolved, openConstants, cuts };
 }
 
 function assemble(files: readonly FileRelations[], advice: { relations: Finding<Relation>[]; cuts: Cut[] }): LanguageRelations {
-  return { relations: sortFindings([...files.flatMap((file) => file.relations), ...advice.relations]), cuts: advice.cuts, unresolved: [...files.flatMap((file) => file.unresolved), ...files.flatMap((file) => file.openConstants)] };
+  return { relations: sortFindings([...files.flatMap((file) => file.relations), ...advice.relations]), cuts: [...advice.cuts, ...files.flatMap((file) => file.cuts)], unresolved: [...files.flatMap((file) => file.unresolved), ...files.flatMap((file) => file.openConstants)] };
 }
 
 const RELATIONS_SLOT = "java-relations";

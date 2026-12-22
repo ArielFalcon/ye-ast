@@ -4,7 +4,7 @@ import type { SourcePosition, SourceSpan } from "../domain/shared/owning-body.ts
 
 /** The member names one source declares where a value can live, and its callable declarations, read from its syntax. */
 export interface DeclaredMemberNames {
-  /** The callable declarations read from the same syntax; dispatch continues to use `callables`. */
+  /** The types, their members and the callables the source writes; dispatch continues to use `callables`. */
   declarations: readonly DeclaredDeclaration[];
   /**
    * Every syntactic call or construction, at its callee start (1-based UTF-16). Absent when no reader parsed the source:
@@ -58,12 +58,18 @@ export interface MemberWrite {
   on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" } | { kind: "any" };
 }
 
+/** A type a source declares, by the index's kinds: a Java record is a class (JLS 8.10) and an annotation type an interface (JLS 9.6). */
+export type DeclaredTypeKind = "class" | "interface" | "enum" | "type_alias";
+/** A member that holds a value, by the index's kinds: a record component is a field, a parameter property a property. */
+export type DeclaredValueKind = "field" | "constant" | "property" | "enum_member";
+
 export interface DeclaredDeclaration {
   name: string;
-  /** `type`: a type declaration read for its `signature` alone; the index states its kind and its place. */
-  kind: "method" | "function" | "accessor" | "initializer" | "anonymous-class" | "object" | "class" | "value" | "type";
+  kind: "method" | "function" | "accessor" | "initializer" | "anonymous-class" | "object" | "value" | DeclaredTypeKind | DeclaredValueKind;
   /** Describes a declaration the index holds and never adds one. */
   placementOnly?: true;
+  /** A type, or what the body or the header of a type declares itself: a declaration in its own right whether or not the index has a node for it (ADR-0175). */
+  typeOrMember?: true;
   /**
    * The header of a callable or a type on one line: visibility, `static`, `abstract` and `async`, name, type
    * parameters, parameters with their types, return type, heritage and `throws`. Never a body, a default value, a

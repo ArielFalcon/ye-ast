@@ -9,10 +9,12 @@ import {
   assignedBinding,
   calleeName,
   chainPath,
+  constantValue,
   declaredBinding,
   declaredScope,
   discardsValue,
   isUndeclaredName,
+  isUndefined,
   keepingReturn,
   enclosingFunction,
   enclosingLoop,
@@ -23,7 +25,6 @@ import {
   isModified,
   isNumericUnary,
   literalOf,
-  localVariable,
   mutatedTarget,
   mutationsWithin,
   staticObjectMethod,
@@ -45,8 +46,10 @@ import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
-import { baseOf, createdComponent, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
+import { baseOf, createdComponent, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
+import { observedOf } from "./request-summaries.ts";
+import { isRewritten } from "./request-escapes.ts";
 
 /** A value being followed: where the changed property sits in it, the steps taken, and the guards that hold on it. */
 interface Trail {
@@ -141,13 +144,14 @@ export class Walker {
     private readonly requests?: RequestCallLookup,
   ) {}
 
-  startCallSite(site: { line: number; column?: number; symbol: string }, path: AccessPath): void {
+  startCallSite(site: Pick<Extract<CarrierSite, { kind: "call-site" }>, "line" | "column" | "symbol" | "observed">, path: AccessPath): void {
     const call = this.requests?.at({ file: this.unit.file, ...site });
     if (call === undefined) return this.lostAt(site.line, "no call at the reported site");
     const summary = this.requests?.of(call);
     let start: Trail = { origin: path, hops: [], guards: [] };
     if (summary !== undefined && !("kind" in summary)) return this.enterWrappers(call, summary.shapes, start);
-    const result = summary?.result;
+    const forwarded = site.observed === undefined || summary === undefined ? undefined : { kind: "body" as const, container: "observable" as const, observed: site.observed };
+    const result = forwarded ?? summary?.result;
     if (result?.kind !== "body") return this.frontier(call, "unmodelled-flow", `request-summary:${result?.kind === "unknown" ? result.cause : "unknown"}`, start);
     if (result.observed === "response") start = this.hopped(this.rewrapped(start, ["body"]), "response-body", call, [{ from: [], to: ["body"] }]);
     if (summary?.bodyAccess === "json") start = this.hopped(this.rewrapped(start, ["json"]), "response-body", call, [{ from: [], to: ["json"] }]);
@@ -170,9 +174,26 @@ export class Walker {
         continue;
       }
       const at = placeOf(request);
-      const site: CarrierSite = { kind: "call-site", repo: this.repo, file: at.path, line: at.line, column: at.column, symbol: symbolOf(request) ?? "" };
+      const site: CarrierSite = { kind: "call-site", repo: this.repo, file: at.path, line: at.line, column: at.column, symbol: symbolOf(request) ?? "", ...this.observedThrough(request, wrappers) };
       this.next.push({ file: this.unit.file, pos: call.getStart(this.unit.tree), value: { carrier: { site, path: t.origin }, hops: [{ step: "http-call", evidence: { path: at.path, line: at.line } }], entered } });
     }
+  }
+
+  /** How the calls that lead to a request say its response comes back, when the request takes its options from a parameter of the function around it. */
+  private observedThrough(request: ts.CallExpression, wrappers: readonly WrapperCall[]): { observed?: "body" | "response" } {
+    let given = this.requests!.optionsOf(request);
+    for (const { function: fn, call } of wrappers.toReversed()) {
+      const name = given === undefined ? undefined : unwrapped(given);
+      const parameter = name !== undefined && ts.isIdentifier(name) ? fn.parameters.find((candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === name.text) : undefined;
+      if (parameter === undefined || !ts.isIdentifier(parameter.name)) break;
+      const index = fn.parameters.indexOf(parameter);
+      if (parameter.dotDotDotToken !== undefined || call.arguments.slice(0, index + 1).some(ts.isSpreadElement) || isRewritten(fn, declaredBinding(parameter.name, fn), ["observe"])) return {};
+      const passed = call.arguments[index];
+      given = passed === undefined || isUndefined(passed) ? parameter.initializer : passed;
+      if (given === undefined) return { observed: "body" };
+    }
+    const observed = given === undefined ? undefined : observedOf({ kind: "options", expression: given });
+    return observed === undefined ? {} : { observed };
   }
 
   startCallResult(site: { line: number; column?: number; callee: string }, path: AccessPath): void {
@@ -195,6 +216,7 @@ export class Walker {
   startFunctionParameter(fn: NamedFunction, index: number, path: AccessPath): void {
     const parameter = fn.node.parameters[index];
     if (parameter === undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "no parameter at the reported position");
+    if (fn.node.body === undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "a function without a body");
     this.bind(parameter.name, fn.node, { origin: path, hops: [], guards: [] });
   }
 
@@ -624,8 +646,7 @@ export class Walker {
     const access = unwrapped(expression);
     if (!ts.isPropertyAccessExpression(access)) return undefined;
     const receiver = unwrapped(access.expression);
-    const variable = ts.isIdentifier(receiver) ? localVariable(receiver) : undefined;
-    const result = variable === undefined ? receiver : (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0 && variable.initializer !== undefined ? unwrapped(variable.initializer) : undefined;
+    const result = ts.isIdentifier(receiver) ? constantValue(receiver) : receiver;
     const created = result !== undefined && ts.isCallExpression(result) ? createdComponent(this.program, this.unit, result) : undefined;
     return created?.row.instance === access.name.text ? created.component : undefined;
   }
@@ -921,10 +942,13 @@ export class Walker {
   private passTo(callee: ts.Expression, index: number, call: ts.Node, t: Trail): void {
     const target = this.resolveFunction(callee);
     if (target?.kind === "function") {
-      const { parameter, rest, hidden } = receiptOf(target.named.node, index);
-      if (hidden || (parameter === undefined && rest === undefined)) this.frontier(call, "unmodelled-flow", "parameter position", t);
-      if (rest !== undefined) this.enter(target, rest, call, this.rewrapped(t, [elementAt(index - rest)]));
-      else if (parameter !== undefined) this.enter(target, index, call, t);
+      const inherited = ts.isPropertyAccessExpression(callee) && unwrapped(callee.expression).kind === ts.SyntaxKind.SuperKeyword;
+      for (const run of inherited ? [target] : implementationsOf(this.program, target.file, target.named)) {
+        const { parameter, rest, hidden } = receiptOf(run.named.node, index);
+        if (hidden || (parameter === undefined && rest === undefined)) this.frontier(call, "unmodelled-flow", "parameter position", t);
+        if (rest !== undefined) this.enter(run, rest, call, this.rewrapped(t, [elementAt(index - rest)]));
+        else if (parameter !== undefined) this.enter(run, index, call, t);
+      }
       return;
     }
     if (this.isConsole(callee)) return this.consumed(call, t, { kind: "consume", as: "shown" });
@@ -934,7 +958,7 @@ export class Walker {
   }
 
   /** The value is what the parameter at `index` of a function of the repository holds. */
-  private enter({ file, named }: Extract<Resolved, { kind: "function" }>, index: number, call: ts.Node, t: Trail): void {
+  private enter({ file, named }: { file: string; named: NamedFunction }, index: number, call: ts.Node, t: Trail): void {
     const owner = this.program.index.units.get(file);
     if (owner === undefined) return this.frontier(call, "unmodelled-flow", "callee source", t);
     this.leave(call, { kind: "parameter", repo: this.repo, file, symbol: named.name, line: lineOf(owner.tree, named.declaration), index }, t);

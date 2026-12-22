@@ -15,13 +15,14 @@ import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import { readsPastRoot, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, DeclaredType, ImportOriginSite, ImportOrigins, ReplacedRoots, ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
+import { createTypeScriptMemberUses } from "./member-uses.ts";
 import { moduleResolverOf, packageOf, rememberedModuleResolver } from "./module-resolver.ts";
 import { TYPESCRIPT_LIB_GLOBALS } from "./typescript-lib-globals.ts";
 import { recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
 import { hasModifier, isStatic, readsModuleStatements, thisClass, unwrapped } from "./syntax.ts";
 import { createExportLookup } from "./declaration-lookup.ts";
 import { createReceiverTyping } from "./receiver-typing.ts";
-import { createThisReceiverReading } from "./this-receiver-methods.ts";
+import { createThisReceiverReading, overridesNothing } from "./this-receiver-methods.ts";
 
 /** The names the pinned `typescript` declares, held once for the process rather than rebuilt per query. */
 const LIB_GLOBALS = new Set(TYPESCRIPT_LIB_GLOBALS);
@@ -316,7 +317,9 @@ export function createImportOrigins(sources: readonly SourceFile[], { parse = pa
     return Promise.all(own.map((answer, index) => answer.kind === "unknown" && signal?.aborted !== true ? typing.methodAt(sites[index]!) : answer));
   },
   outsideSupertypes: thisReceivers.outsideSupertypes,
-  implementedDeclarations: async (sites) => sites.map(() => ({ kind: "unknown" })),
+  memberUses: createTypeScriptMemberUses(sources),
+  /** The language types structurally, so a member below may stand for any of its name above, save one nothing overrides. */
+  implementedDeclarations: async (sites) => sites.map((site) => (overridesNothing(indexOf(site.file)?.index.source, site) ? { kind: "declarations", declarations: [] } : { kind: "unknown" })),
   declaredSupertypes: async (sites, signal) => {
     const boundOf = bindsOncePerFile();
     const results: DeclaredSupertypes[] = [];

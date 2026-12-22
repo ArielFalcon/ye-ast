@@ -149,6 +149,7 @@ function setup(options: Options) {
       rootBindings: async (sites: readonly UseSite[]) => sites.map((site) => options.receiverRoots?.[site.spelled] ?? { kind: "unknown" }),
       declaredTypes: async (sites: readonly UseSite[]) => sites.map((site) => options.declared?.[site.spelled] ?? { kind: "unknown" }),
       dispatchTargets: async (sites: readonly DispatchSite[]) => sites.map((site) => options.dispatch?.[site.name] ?? { kind: "unknown" }),
+      implementedDeclarations: async (sites: readonly unknown[]) => sites.map(() => ({ kind: "unknown" })),
       receiverMethods: async (sites: readonly ReceiverCallSite[]) => (options.onReceivers?.(sites.map((site) => site.member)), sites.map((site) => options.receivers?.[site.member] ?? { kind: "unknown" })),
       outsideSupertypes: async (sites: readonly { file: string }[]) => sites.map(({ file }) => options.outsideSupertypes?.[file] ?? { kind: "unknown" }),
       origins: async (sites: readonly ImportOriginSite[]) => { options.onOrigins?.(); return sites.map(answer); },
@@ -485,14 +486,6 @@ test("the member names are read once per query from each source, however many me
   assert.deepEqual(read, [A, B]);
   assert.deepEqual(cutsOf(fact), [["unresolved-link", ["src/a.ts:10 store.setErrors", "src/b.ts::setErrors"]]]);
   assert.deepEqual(valueOf(fact).steps[0]?.external, [{ kind: "unnamed", names: ["items.map"] }]);
-});
-
-test("when no member call reaches the syntax rule, only the sources of the methods the walk expands are read", async () => {
-  const read: string[] = [];
-
-  await factOf({ nodes: [SVC, RUN, fakeNode("Repo.setErrors", "method", B, 3, 5, "setErrors")], edges: CONTAINS, unresolved: [MEMBER_CALLS[1]!], sources: SOURCES, onMemberNames: (path) => read.push(path) });
-
-  assert.deepEqual(read, [A]);
 });
 
 test("a source outside the declared scope is not read for member names and keeps no member call in the repository", async () => {

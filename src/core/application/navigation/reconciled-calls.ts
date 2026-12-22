@@ -1,5 +1,5 @@
 import { calleeOf, countedAlike, normalizedSpelling, receiverRootOf } from "../../domain/shared/call-place.ts";
-import { CALL_EDGE_KINDS, holdsValue, isClassKind, isIgnoredEdge } from "../../domain/impact/edge-policy.ts";
+import { CALL_EDGE_KINDS, holdsValue, isClassKind } from "../../domain/impact/edge-policy.ts";
 import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourcePosition, type SourceSpan } from "../../domain/shared/owning-body.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredMemberNames, SyntaxCall } from "../../ports/declared-member-names.port.ts";
@@ -7,6 +7,7 @@ import type { DeclarationUses } from "./declaration-uses.ts";
 import type { FollowedEdge } from "./edge-targets.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { DeclarationModel, ModelDeclaration } from "./declaration-model.ts";
+import { edgesOutOf } from "./graph-edges.ts";
 
 type SyntaxScope = SyntaxCall["owners"][number];
 type PositionedBody = ModelDeclaration & SourceSpan & { key: string; scope?: SyntaxScope };
@@ -217,13 +218,13 @@ export interface ReconciledCallsInput {
 }
 
 /** The call edges of `symbol` no policy ignores. */
-export function callEdgesOf(store: CodeGraphReader, symbol: GraphSymbol): GraphEdge[] {
-  return store.outgoingEdges([symbol.id], CALL_EDGE_KINDS).filter((edge) => !isIgnoredEdge(edge));
+export function callEdgesOf(store: CodeGraphReader, symbol: GraphSymbol): readonly GraphEdge[] {
+  return edgesOutOf(store, [symbol.id], CALL_EDGE_KINDS);
 }
 
 /** The `references` edges of `symbol`: the declarations its body names as values, which it may pass to run later. */
 export function valueEdgesOf(store: CodeGraphReader, symbol: GraphSymbol): readonly GraphEdge[] {
-  return store.outgoingEdges([symbol.id], ["references"]);
+  return edgesOutOf(store, [symbol.id], ["references"]);
 }
 
 const NO_CALLS: BodyCalls = { edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set() };

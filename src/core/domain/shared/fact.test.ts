@@ -69,12 +69,12 @@ test("two cuts at one place leave the one with the wider reach, whatever order t
 
 test("two cuts at one place with reaches of equal width leave the one whose reason, then sub-reason, comes first", () => {
   const noSymbols: Cut = { kind: "no-extractor", at: ["src/Money.java"], reason: "no-symbols", reach: { kind: "anything", runtime: "java" } };
-  const unmodelled: Cut = { ...noSymbols, reason: "unmodelled" };
+  const moduleUnread: Cut = { ...noSymbols, reason: "module-unread" };
   const elsewhere: Cut = { ...noSymbols, at: ["src/Other.java"] };
   const unproven: Cut = { kind: "unresolved-link", at: ["src/a.ts:2 send"], reason: "dispatch", subReason: "unproven", reach: { kind: "call-at", place: "src/a.ts:2 send" } };
   const absent: Cut = { ...unproven, subReason: "capability-absent" };
 
-  for (const cuts of [[noSymbols, elsewhere, unmodelled], [unmodelled, elsewhere, noSymbols]]) {
+  for (const cuts of [[noSymbols, elsewhere, moduleUnread], [moduleUnread, elsewhere, noSymbols]]) {
     const fact = factOfCuts(buildBase(), [], cuts);
     assert.deepEqual(fact.status === "partial" && fact.cuts, [noSymbols, elsewhere]);
   }

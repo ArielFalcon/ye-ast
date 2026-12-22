@@ -6,6 +6,7 @@ import type { OutlineSelector } from "../../ports/outline-queries.port.ts";
 import type { VcsFault } from "../../ports/vcs.port.ts";
 import type { ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
 import { EDGE_POLICY, type RootOrigin } from "../../domain/impact/edge-policy.ts";
+import { TYPESCRIPT_PROFILE } from "../../domain/languages/profiles.ts";
 import type { ModuleDependency } from "../../domain/impact/module-dependency.ts";
 import type { OutlineUse } from "../../domain/outline/outline-fact.ts";
 import { createSnapshotDataCache } from "../snapshot/snapshot-data-cache.ts";
@@ -30,8 +31,6 @@ interface Options {
   /** What the path matcher answers for a repository path and a declared glob; every glob matches by default. */
   matches?: (path: string, glob: string) => boolean;
   snapshotCache?: OutlineQueriesDeps["snapshotCache"];
-  /** The files the unmodelled-constructs reader marks among the sources it receives. */
-  unmodelled?: readonly string[];
   /** The Vcs lists and writes apart; writing answers the fault when given. */
   lazy?: { materialize?: VcsFault };
   unresolved?: Parameters<typeof fakeCodeGraph>[2];
@@ -77,8 +76,8 @@ function setup(options: Options = {}) {
       rootBindings: async (sites: readonly UseSite[]) => sites.map((site): RootBinding => options.bindings?.[`${site.line}:${site.column} ${site.spelled}`] ?? { kind: "unknown" }),
     }),
     ...(options.snapshotCache && { snapshotCache: options.snapshotCache }),
+    relations: { language: TYPESCRIPT_PROFILE, extract: async () => ({ relations: [], fields: [], locals: [] }) },
     ...(options.typed && { typeBindings: { of: async () => options.typed }, checkerInputs: { filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) }, declaredOutputs: () => [{ kind: "node-modules", at: "", path: "/host/node_modules" }] }),
-    ...(options.unmodelled && { unmodelled: { extract: async (sources: readonly { path: string }[]) => (log.scanned.push(sources.map(({ path }) => path)), sources).map(({ path }) => path).filter((path) => options.unmodelled!.includes(path)) } }),
     ...(options.live && { live: (options.live.storeReader = store, options.live.deps), trust: { read: async () => ({ ok: true, value: "trusted" }) } }),
   } as unknown as OutlineQueriesDeps;
   return { queries: createOutlineQueries(deps), log, store };
@@ -319,26 +318,7 @@ test("a focused fact records its selectors once each in a fixed order, in place 
 });
 
 const POINT = "src/Point.java";
-const POINT_INDEX = { written: [POINT, "src/Order.java"], nodes: [fakeNode("Order.total", "method", "src/Order.java", 20, 24, "total"), fakeNode("origin", "method", POINT, 4, 6, "origin")], unmodelled: [POINT] };
-
-test("a listed file whose declarations the graph cannot place is cut, so its outline is never complete", async () => {
-  const { queries } = setup(POINT_INDEX);
-
-  const answer = await queries.outline({ repo: "/work/shop", repoId: "shop", revision: "HEAD", files: [POINT, "src/Order.java"] });
-
-  assert.ok(answer.ok && answer.value.status === "partial");
-  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, cut.at]), [["no-extractor", [POINT]]]);
-});
-
-test("a focus on a file the graph cannot place is cut, scanning that file alone", async () => {
-  const { queries, log } = setup(POINT_INDEX);
-
-  const answer = await queries.outline({ repo: "/work/shop", repoId: "shop", revision: "HEAD", focus: [{ file: POINT, symbol: "origin" }] });
-
-  assert.ok(answer.ok && answer.value.status === "partial");
-  assert.deepEqual(answer.value.cuts.map((cut) => [cut.kind, cut.at]), [["no-extractor", [POINT]]]);
-  assert.deepEqual(log.scanned, [[POINT]]);
-});
+const POINT_INDEX = { written: [POINT, "src/Order.java"], nodes: [fakeNode("Order.total", "method", "src/Order.java", 20, 24, "total"), fakeNode("origin", "method", POINT, 4, 6, "origin")] };
 
 test("a focus on a written Java file writes the snapshot before reading it, once, although the index build needs it too", async () => {
   const placed = setup({ ...POINT_INDEX, lazy: {} });

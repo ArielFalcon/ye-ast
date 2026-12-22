@@ -87,7 +87,7 @@ test("a record's canonical constructor, a class's default constructor and T::new
   assert.deepEqual(fact.value.steps.filter((step) => step.kind === "class").map((step) => step.symbol), []);
 });
 
-test("a compact canonical constructor is a written body, so a construction is never settled as supplied", async () => {
+test("a compact canonical constructor is a written body, so a construction by the components runs it", async () => {
   commit({
     [`${JAVA}/Range.java`]: "package com.acme;\n\npublic record Range(int lo, int hi) {\n  public Range {\n    Check.count();\n  }\n}\n",
     ...use("    return new Range(1, 2);"),
@@ -95,7 +95,8 @@ test("a compact canonical constructor is a written body, so a construction is ne
 
   const fact = await trace("Use.java:run");
 
-  assert.deepEqual(cutsOf(fact), [["callee-unknown", `${JAVA}/Use.java:7 Range`]]);
+  assert.deepEqual([fact.status, cutsOf(fact)], ["complete", []]);
+  assert.deepEqual(reached(fact), [`${JAVA}/Use.java:run`, `${JAVA}/Range.java:Range`, `${JAVA}/Check.java:count`]);
 });
 
 test("the default constructor of a class runs the body of the constructor its superclass in the repository writes", async () => {

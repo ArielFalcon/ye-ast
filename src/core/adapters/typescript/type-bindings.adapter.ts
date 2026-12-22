@@ -253,7 +253,8 @@ function bindAll(sources: readonly SourceFile[], templates: readonly TemplateCal
   return { answer: { status: "bound", bindings, unowned, refused: [...confined.refused].toSorted(compareText) }, reads: confined.reads };
 }
 
-function projectsOf(sources: readonly SourceFile[], confined: ConfinedHost): { groups: Group[]; unowned: UnownedSource[] } {
+/** The programs the snapshot's sources are read under: those whose owning configurations state equal options share one. */
+export function projectsOf(sources: readonly SourceFile[], confined: ConfinedHost): { groups: Group[]; unowned: UnownedSource[] } {
   const present = new Set(sources.map(({ path }) => path));
   const parseHost: ts.ParseConfigHost = {
     useCaseSensitiveFileNames: true,
