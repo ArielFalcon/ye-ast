@@ -1,17 +1,32 @@
 import type { DeclaredBuildOutput, StaleInstall } from "../domain/shared/build-outputs.ts";
 import type { BuildOutputInput } from "../domain/shared/fact.ts";
+import type { SymbolRef } from "../domain/relations/relation.ts";
+import type { TemplateSupply } from "./template-usage.port.ts";
 import type { DerivedFacts } from "./derived-facts.port.ts";
 import type { SourceFile } from "./entrypoint-extractor.port.ts";
 
 /** The declaration a call's callee binds by type: one of the repository's (`line` is where its name stands), a package's, or the language's own libraries'. */
-export type TypeTarget =
+export type TypeTarget = (
   | { kind: "repository"; file: string; line: number; name: string }
   | { kind: "external"; module: string; name: string }
-  | { kind: "ambient"; name: string };
+  | { kind: "ambient"; name: string }
+) & { runs?: TypedRuns };
+
+/**
+ * What running a member call, or a call of a value, can run: every declaration of the repository a value of the declared
+ * type can bring (`line` is where its name stands), and the library code that runs when it is none of them, a package's
+ * or a global type's. Absent when the checker does not bound the receiver. A value an assertion or an `any` puts under a
+ * type it does not have is outside what types prove.
+ */
+export interface TypedRuns {
+  declarations: readonly { file: string; line: number; name: string }[];
+  outside?: { module: string } | { global: string };
+}
 
 /**
  * A call or `new` the checker bound; `line` and `column` are where the call starts, 1-based, as the index places its
- * edges. Calls of a chain start at one place and are told apart by `name`; two of one name there are ambiguous.
+ * edges. Calls of a chain start at one place and are told apart by `name`; two of one name there that bind
+ * alike are one binding, and two that bind apart are ambiguous.
  */
 export interface TypeBinding {
   file: string;
@@ -19,6 +34,13 @@ export interface TypeBinding {
   column: number;
   name: string;
   target: TypeTarget;
+}
+
+/** What one component's template adds to the calls of its class: those it makes on the component's members, by the callee the class would write, and the members it gives other objects. */
+export interface TemplateCalls {
+  component: SymbolRef;
+  calls: readonly { file: string; line: number; column: number; callee: string }[];
+  supplies: readonly TemplateSupply[];
 }
 
 /** A source no configuration owns (`configurations` names the nearest one, if any), or that two own. */
@@ -58,6 +80,6 @@ export type TypeBindingsAnswer =
   | { status: "fault"; fault: TypeBindingsFault };
 
 export interface TypeBindings {
-  /** With `facts`, the snapshot's derived facts (ADR-0035), the answer is kept between requests and shared by concurrent ones; `signal` then ends only this request's wait. */
-  of(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], signal?: AbortSignal, facts?: DerivedFacts): Promise<TypeBindingsAnswer>;
+  /** The bindings of the calls of `sources` and of their `templates`, a template's at its place in the template. With `facts`, the snapshot's derived facts (ADR-0035), the answer is kept between requests and shared by concurrent ones; `signal` then ends only this request's wait. */
+  of(sources: readonly SourceFile[], outputs: readonly DeclaredBuildOutput[], signal?: AbortSignal, facts?: DerivedFacts, templates?: readonly TemplateCalls[]): Promise<TypeBindingsAnswer>;
 }

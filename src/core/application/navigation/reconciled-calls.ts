@@ -1,6 +1,6 @@
 import { calleeOf, countedAlike, normalizedSpelling, receiverRootOf } from "../../domain/shared/call-place.ts";
 import { CALL_EDGE_KINDS, holdsValue, isClassKind, isIgnoredEdge } from "../../domain/impact/edge-policy.ts";
-import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourceSpan } from "../../domain/shared/owning-body.ts";
+import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourcePosition, type SourceSpan } from "../../domain/shared/owning-body.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredMemberNames, SyntaxCall } from "../../ports/declared-member-names.port.ts";
 import type { DeclarationUses } from "./declaration-uses.ts";
@@ -68,6 +68,35 @@ export function callsByOwner(calls: readonly SyntaxCall[], declarations: readonl
     }
   }
   return found;
+}
+
+/**
+ * The bodies around a place that hold what is written there, innermost first: the one that writes it and, where that is a
+ * declaration only the syntax states, each one around it up to the innermost the index holds. A member of a literal
+ * (`{ next() { … } }`) is a function value of the body that builds the literal: nothing outside that body can name it.
+ */
+export function holdersAt<T extends SourceSpan>(bodies: readonly T[], at: SourcePosition, isIndexed: (body: T) => boolean): readonly T[] {
+  const around = bodies.filter((body) => containsPosition(body, at)).sort((a, b) => comparePositions(b.start, a.start) || comparePositions(a.end, b.end));
+  const indexed = around.findIndex(isIndexed);
+  return indexed < 0 ? around : around.slice(0, indexed + 1);
+}
+
+/**
+ * The calls a run of each body holds: those it writes and, `deferred`, those a declaration only the syntax states writes
+ * inside it (`holdersAt`), which run later, if at all, when something runs that declaration's value.
+ */
+function callsByHolder(owned: ReadonlyMap<string, readonly OwnedCall[]>, declarations: readonly ModelDeclaration[], calls: readonly SyntaxCall[]): ReadonlyMap<string, readonly OwnedCall[]> {
+  const held = new Map([...owned].map(([key, own]) => [key, [...own]]));
+  const bodies = [...positionedBodies(declarations.filter(({ symbol }) => symbol !== undefined), calls), ...positionedBodies(declarations.filter(({ symbol }) => symbol === undefined), calls)];
+  for (const [key, own] of owned) {
+    if (!key.startsWith("syntax:")) continue;
+    for (const call of own) {
+      for (const holder of holdersAt(bodies, { line: call.line, column: call.column - 1 }, ({ symbol }) => symbol !== undefined)) {
+        if (holder.key !== key) held.set(holder.key, [...held.get(holder.key) ?? [], { ...call, deferred: true }]);
+      }
+    }
+  }
+  return held;
 }
 
 /** What alignment reads of an index record that names a call: a call edge whose target the store holds, or an unresolved call reference. */
@@ -158,7 +187,12 @@ export interface BodyCalls {
   ambiguous: readonly GraphUnresolvedReference[];
   /** Calls the body writes inside a function value it does not run that no record matches, in written order. */
   deferredOnly: readonly GraphUnresolvedReference[];
+  /** The `placeKey` of each record of `edges` and `references` whose call the body writes inside a function value it does not run. */
+  deferredPlaces: ReadonlySet<string>;
 }
+
+/** A place as a call record states it: its line and its 0-based column. */
+export const placeKey = (line: number | null, column: number | null): string => `${line}:${column}`;
 
 /** The one owner of what a body calls: the index's call-bearing records aligned with the written calls, per snapshot read. */
 export interface ReconciledCalls {
@@ -167,6 +201,8 @@ export interface ReconciledCalls {
   contradictedIn(file: string): Promise<readonly ContradictedRecord[]>;
   /** The written calls of `file` by their model body key: index handle when available, syntax identity otherwise. */
   ownedIn(file: string): Promise<ReadonlyMap<string, readonly OwnedCall[]>>;
+  /** What a run of each body of `file` holds (`callsByHolder`), by the keys of `ownedIn`. */
+  heldIn(file: string): Promise<ReadonlyMap<string, readonly OwnedCall[]>>;
 }
 
 export interface ReconciledCallsInput {
@@ -190,25 +226,18 @@ export function valueEdgesOf(store: CodeGraphReader, symbol: GraphSymbol): reado
   return store.outgoingEdges([symbol.id], ["references"]);
 }
 
-const NO_CALLS: BodyCalls = { edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [] };
+const NO_CALLS: BodyCalls = { edges: [], references: [], contradicted: [], writtenOnly: [], ambiguous: [], deferredOnly: [], deferredPlaces: new Set() };
 
 export function createReconciledCalls({ store, uses, syntaxOf, lineOf, importedDeclarations, declarations }: ReconciledCallsInput): ReconciledCalls {
   const ownedIn = oncePerFile(async (file) => {
     const syntax = await syntaxOf(file);
     return callsByOwner(syntax.calls ?? [], await declarations.list(file), syntax.functionValues, store.symbolsInFiles([file]).find(({ kind }) => kind === "file"));
   });
+  const heldIn = oncePerFile(async (file) => callsByHolder(await ownedIn(file), await declarations.list(file), (await syntaxOf(file)).calls ?? []));
   const alignedIn = oncePerFile(async (file): Promise<ReadonlyMap<GraphNodeId, BodyCalls>> => {
     const syntax = await syntaxOf(file);
     const owned = await ownedIn(file);
-    const indexedBodies = positionedBodies((await declarations.list(file)).filter(({ symbol }) => symbol !== undefined), syntax.calls ?? []);
-    const deferredByOwner = new Map<string, OwnedCall[]>();
-    for (const [key, calls] of owned) {
-      if (!key.startsWith("syntax:")) continue;
-      for (const call of calls) {
-        const body = owningBody(indexedBodies, { line: call.line, column: call.column - 1 });
-        if (body !== undefined) deferredByOwner.set(body.key, [...deferredByOwner.get(body.key) ?? [], { ...call, deferred: true }]);
-      }
-    }
+    const held = await heldIn(file);
     const bodies = store.symbolsInFiles([file]).map((node) => ({ node, edges: uses.followed(node, callEdgesOf(store, node)), references: uses.referencesFrom(node, CALL_EDGE_KINDS) }));
     let imported: ReadonlyMap<string, GraphSymbol> | undefined;
     let consulted = false;
@@ -220,14 +249,14 @@ export function createReconciledCalls({ store, uses, syntaxOf, lineOf, importedD
       ...edges.map(({ edge, target }) => ({ node, line: edge.line, column: edge.column, name: target.name, synthesized: edge.synthesizedBy !== null, aliases: aliasesOf(target) })),
       ...references.map(({ line, column, name }) => ({ node, line, column, name, synthesized: false, aliases: () => [] })),
     ]);
-    const align = () => alignRecords(records, syntax, owned, store.symbolsInFiles([file]), (line) => lineOf(file, line));
+    const align = () => alignRecords(records, syntax, owned, held, store.symbolsInFiles([file]), (line) => lineOf(file, line));
     let aligned = align();
     if (consulted && importedDeclarations !== undefined) {
       imported = await importedDeclarations(file);
       aligned = align();
     }
     const { alignments, accounted } = aligned;
-    const placed = new Map(bodies.map(({ node }) => [node.id, { edges: [] as FollowedEdge[], references: [] as GraphUnresolvedReference[], contradicted: [] as BodyCalls["contradicted"][number][] }]));
+    const placed = new Map(bodies.map(({ node }) => [node.id, { edges: [] as FollowedEdge[], references: [] as GraphUnresolvedReference[], contradicted: [] as BodyCalls["contradicted"][number][], deferredPlaces: new Set<string>() }]));
     let next = 0;
     for (const { node, edges, references } of bodies) {
       for (const followed of edges) {
@@ -236,21 +265,27 @@ export function createReconciledCalls({ store, uses, syntaxOf, lineOf, importedD
         const { edge, target } = followed;
         if (alignment.kind === "contradicted") placed.get(node.id)!.contradicted.push({ record: { from: node.id, file: node.file, line: edge.line!, column: edge.column!, name: target.name, kind: edge.kind, candidates: [] }, target });
         else if (alignment.kind === "kept") placed.get(node.id)!.edges.push(followed);
-        else placed.get(alignment.body.id)!.edges.push(alignment.deferred ? followed : { ...followed, source: alignment.body, edge: { ...edge, source: alignment.body.id, line: alignment.call.line, column: alignment.call.column - 1 } });
+        else if (alignment.deferred) {
+          placed.get(alignment.body.id)!.edges.push(followed);
+          placed.get(alignment.body.id)!.deferredPlaces.add(placeKey(edge.line, edge.column));
+        } else placed.get(alignment.body.id)!.edges.push({ ...followed, source: alignment.body, edge: { ...edge, source: alignment.body.id, line: alignment.call.line, column: alignment.call.column - 1 } });
       }
       for (const reference of references) {
         const alignment = alignments[next++]!;
         if (alignment.kind === "inlined") continue;
         if (alignment.kind === "contradicted") placed.get(node.id)!.contradicted.push({ record: reference });
         else if (alignment.kind === "kept") placed.get(node.id)!.references.push(reference);
-        else placed.get(alignment.body.id)!.references.push(alignment.deferred ? reference : { ...reference, from: alignment.body.id, line: alignment.call.line, column: alignment.call.column - 1 });
+        else if (alignment.deferred) {
+          placed.get(alignment.body.id)!.references.push(reference);
+          placed.get(alignment.body.id)!.deferredPlaces.add(placeKey(reference.line, reference.column));
+        } else placed.get(alignment.body.id)!.references.push({ ...reference, from: alignment.body.id, line: alignment.call.line, column: alignment.call.column - 1 });
       }
     }
     return new Map(bodies.map(({ node }) => {
       const writtenOnly: GraphUnresolvedReference[] = [];
       const ambiguous: GraphUnresolvedReference[] = [];
       const deferredOnly: GraphUnresolvedReference[] = [];
-      for (const call of [...owned.get(node.id) ?? [], ...deferredByOwner.get(node.id) ?? []]) {
+      for (const call of held.get(node.id) ?? []) {
         if (accounted.has(callKey(call))) continue;
         const reference = { from: node.id, file: node.file, line: call.line, column: call.column - 1, name: call.name, kind: call.kind, candidates: [] };
         (call.deferred ? deferredOnly : call.ambiguous ? ambiguous : writtenOnly).push(reference);
@@ -260,6 +295,7 @@ export function createReconciledCalls({ store, uses, syntaxOf, lineOf, importedD
   });
   return {
     ownedIn,
+    heldIn,
     async contradictedIn(file) {
       return [...(await alignedIn(file)).values()].flatMap(({ contradicted }) => contradicted);
     },
@@ -275,17 +311,17 @@ export function createReconciledCalls({ store, uses, syntaxOf, lineOf, importedD
  * call a class owns: a decorator and its arguments, which the class's declaration runs. A written call is accounted
  * when a record matches it or is undecided between it and others.
  */
-function alignRecords(records: readonly CallRecord[], syntax: DeclaredMemberNames, owned: ReadonlyMap<string, readonly OwnedCall[]>, declarations: readonly GraphSymbol[], lineOf: (line: number) => string | undefined): { alignments: readonly Alignment[]; accounted: ReadonlySet<string> } {
+function alignRecords(records: readonly CallRecord[], syntax: DeclaredMemberNames, owned: ReadonlyMap<string, readonly OwnedCall[]>, held: ReadonlyMap<string, readonly OwnedCall[]>, declarations: readonly GraphSymbol[], lineOf: (line: number) => string | undefined): { alignments: readonly Alignment[]; accounted: ReadonlySet<string> } {
   const accounted = new Set<string>();
   const classOwning = new Map(declarations.flatMap((body) => isClassKind(body.kind) ? (owned.get(body.id) ?? []).filter((call) => !call.ambiguous).map((call) => [callKey(call), body] as const) : []));
   const enclosingExecutions = new Map(declarations.flatMap((body) => (owned.get(body.id) ?? []).filter((call) => !call.ambiguous && call.owners.some((scope) => scope.runsInEnclosingBody)).map((call) => [callKey(call), body] as const)));
-  const ownedByKey = new Map<string, Map<string, OwnedCall>>();
-  const ownCall = (body: GraphSymbol, call: SyntaxCall): OwnedCall | undefined => {
-    let keyed = ownedByKey.get(body.id);
+  const heldByKey = new Map<string, Map<string, OwnedCall>>();
+  const heldCall = (body: GraphSymbol, call: SyntaxCall): OwnedCall | undefined => {
+    let keyed = heldByKey.get(body.id);
     if (keyed === undefined) {
       keyed = new Map();
-      for (const candidate of owned.get(body.id) ?? []) if (!keyed.has(callKey(candidate))) keyed.set(callKey(candidate), candidate);
-      ownedByKey.set(body.id, keyed);
+      for (const candidate of held.get(body.id) ?? []) if (!keyed.has(callKey(candidate))) keyed.set(callKey(candidate), candidate);
+      heldByKey.set(body.id, keyed);
     }
     return keyed.get(callKey(call));
   };
@@ -300,7 +336,7 @@ function alignRecords(records: readonly CallRecord[], syntax: DeclaredMemberName
     if (call !== undefined && agreeing.length === 1) {
       if (call.inline === true) return { kind: "inlined" };
       const body = enclosingExecutions.get(callKey(call)) ?? (record.node.kind === "file" ? classOwning.get(callKey(call)) : undefined) ?? record.node;
-      const own = ownCall(body, call);
+      const own = heldCall(body, call);
       return { kind: "matched", call, body, deferred: own !== undefined ? own.deferred === true : !executesInBody(declarationSpan(body), syntax.functionValues, { line: call.line, column: call.column - 1 }) };
     }
     const receiver = at.some((written) => receiverRootOf(written.name) === record.name);

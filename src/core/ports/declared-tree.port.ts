@@ -19,6 +19,11 @@ export type DeclaredEntry =
 export interface DeclaredTree {
   /** The entry at `path`, a normalized relative path under the directory; `""` is the directory itself. */
   entry(path: string): DeclaredEntry;
+  /**
+   * What the file system states of the file or directory at `path`, links followed as `entry` does, without reading it:
+   * while it is the same, so is the entry, up to the residual ADR-0030 decision 8 accepts. Absent for any other entry.
+   */
+  identity(path: string): string | undefined;
 }
 
 /** Synchronous, because the TypeScript compiler's host is. */

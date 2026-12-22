@@ -166,7 +166,7 @@ export interface UnresolvedCallSite {
   via?: string;
   /** The request components established independently of the undecided destination. */
   stated?: StatedRequest;
-  /** A trace placed it in a function value a registered combinator takes: it runs later, if at all. */
+  /** A trace placed it in a function value: it runs later, if at all. */
   deferred?: true;
 }
 

@@ -43,7 +43,6 @@ import { isTraceRoot, walkTrace } from "./trace-walk.ts";
 import { placeEffects } from "./trace-effects.ts";
 import { comparePlacement } from "../../domain/trace/data-effect-site.ts";
 import type { DataEffectReader } from "../../ports/data-effect-reader.port.ts";
-import type { DeferredValueReader } from "../../ports/framework-deferrals.port.ts";
 import type { LibraryPlacedCallSiteReader } from "../../ports/library-signatures.port.ts";
 import { pagePlans } from "./page-plans.ts";
 import { createBaseReadings, withOutputs, type BaseReadingDeps, type TypedReading } from "../snapshot/base-reading.ts";
@@ -65,8 +64,6 @@ export interface TraceQueriesDeps extends HeadReaderDeps, Pick<BaseReadingDeps, 
   /** Reads the snapshot's call sites (RFC-0011), the declared rows a trace's effects come from (RFC-0013 R12). */
   callSites: LibraryPlacedCallSiteReader;
   dataEffects?: DataEffectReader;
-  /** Reads the function values a registered vocabulary lists as run later, so the requests inside them are owned by the declaration around them. */
-  deferredValues?: DeferredValueReader;
   /** Tells the trivia lines of a requested range apart, so they select nothing. */
   tokens?: SourceTokens;
   /** Version of each engine every operation runs on, by package name. */
@@ -182,16 +179,14 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
           if (origins === undefined || edgeTargets?.bindings === undefined || reconciled === undefined) throw new Error("a trace binds calls through the base binder, which needs the syntax and the relations' proofs");
           const pageRoots = new Set(selections.flatMap(({ target, selection }) => (isEntrypointTarget(target) ? selection.seeds.map(({ symbol }) => symbol.id) : [])));
           const pages = pageRoots.size === 0 ? {} : { pages: { roots: pageRoots, of: pagePlans(store, reading.relations) } };
-          const walk = await walkTrace(roots, { store, unresolvedIn, origins, targets: edgeTargets, bindings: edgeTargets.bindings, uses: reading.declarationUses(), reconciled, inScope: head.selected, memberDeclarations, syntaxOf, budget, entered: pageRoots, implemented: () => reading.implementedContracts(), ...pages, ...(signal === undefined ? {} : { signal }) });
+          const walk = await walkTrace(roots, { store, unresolvedIn, origins, targets: edgeTargets, bindings: edgeTargets.bindings, uses: reading.declarationUses(), reconciled, inScope: head.selected, memberDeclarations, syntaxOf, budget, entered: pageRoots, implemented: () => reading.implementedContracts(), ...(typed.typed === undefined ? {} : { typed: { calls: typed.typed, declarationsIn: (file: string) => reading.declarations.list(file) } }), ...pages, ...(signal === undefined ? {} : { signal }) });
           if (walk === "aborted") return ABORTED;
-          const deferredValues = deps.deferredValues?.(head.tree.sources);
           const { callSites, dataSites } = effectSites(deps, head, request, typed);
           const effectCuts = await placeEffects(walk.roots, {
-            store, declarations: reading.declarations, ownedIn: reconciled.ownedIn, callsOf: (body) => reconciled.callsOf(body),
+            store, declarations: reading.declarations, heldIn: reconciled.heldIn, callsOf: (body) => reconciled.callsOf(body),
             sites: async () => [...await callSites(), ...await dataSites()]
               .sort(comparePlacement).filter(({ site }) => head.selected(site.file)),
             lineOf, functionValuesOf: async (file) => (sources.has(file) ? (await syntaxOf(file)).functionValues : undefined),
-            ...(deferredValues === undefined ? {} : { deferredValuesOf: (file: string) => deferredValues.of(file) }),
           });
 
           const { steps: walked, ids } = traceSteps(walk.roots);

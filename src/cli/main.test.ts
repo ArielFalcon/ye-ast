@@ -1252,6 +1252,13 @@ test("--jdk declares a JDK for a trace, at the root or at <at>=, allowed with --
   assert.equal("buildOutputs" in (bare.requests[0] ?? {}), false);
 });
 
+test("--node-modules declares the installed packages for a trace beside its JDKs, and --java-sources is a usage error there", async () => {
+  const trace = setupTrace();
+  assert.equal(await run(["trace", "--node-modules", "web=/host/web/node_modules", "--jdk", "/host/jdk", ".", "src/a.ts:load"], trace.io, trace.deps), EXIT_CODE.ok);
+  assert.deepEqual(trace.requests[0]?.buildOutputs, [{ kind: "node-modules", at: "web", path: "/host/web/node_modules" }, { kind: "jdk", at: "", path: "/host/jdk" }]);
+  await refuses(["trace", "--java-sources", "gen=/host/gen", ".", "src/a.ts:load"], setupTrace);
+});
+
 test("--jdk is a usage error on every command that reads no library signatures, and asks nothing", async () => {
   await refuses(["callers", "--jdk", "/host/jdk", ".", "src/A.java:load"], setupCallers);
   await refuses(["impact", "--base", "main", "--jdk", "/host/jdk", "."], setupImpact);

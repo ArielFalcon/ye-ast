@@ -217,7 +217,7 @@ test("compose accepts structured data effects with and without an entity and rej
   assert.ok(step?.kind === "trace-step");
   step.effects = [
     { kind: "data", line: 11, operation: "save", access: "write", target: { kind: "entity", name: "shop.Order" } },
-    { kind: "data", line: 12, operation: "query", access: "read" },
+    { kind: "data", line: 12, operation: "query", access: "read", deferred: true },
   ];
   assert.equal(COMPOSE_OUTPUT.safeParse(built).success, true);
   const invalid = structuredClone(built);

@@ -26,6 +26,8 @@ import { NOTHING_DECLARED } from "../navigation/edge-targets.ts";
 import type { SourceReading } from "../../domain/change/source-tokens.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
 
+const NO_RELATIONS = { language: { reads: () => true }, extract: async () => ({ relations: [], fields: [], locals: [] }) } as unknown as RelationExtractor;
+
 const SHA: SnapshotRef = { repo: "shop", kind: "sha", sha: "a".repeat(40) };
 const LIVE: SnapshotRef = { repo: "shop", kind: "live", head: "h", stateId: "s" };
 const OUTPUTS = [{ kind: "node-modules" as const, at: "", path: "/host/node_modules" }];
@@ -36,7 +38,7 @@ function typedOf(snapshot: SnapshotRef, answer: TypeBindingsAnswer, inputs: "rea
     resolve: async () => ({ ok: true, value: SHA.kind === "sha" ? SHA.sha : "" }),
     filesAt: async () => (inputs === "read" ? { ok: true, value: { files: [], cuts: [] } } : { ok: false, fault: { kind: "unreadable" } as unknown as WorkspaceFault }),
   };
-  const readings = createBaseReadings({ relations: {} as RelationExtractor, typeBindings: { of: async () => answer }, checkerInputs });
+  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async () => answer }, checkerInputs });
   const source = { tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot, request: { repo: "/work/shop", buildOutputs: OUTPUTS } };
   return readings.of(source, {}).typed();
 }
@@ -48,7 +50,7 @@ test("a declared generated-source directory never reaches the type bindings, and
     filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }),
   };
   const readings = createBaseReadings({
-    relations: {} as RelationExtractor,
+    relations: NO_RELATIONS,
     typeBindings: { of: async (_sources, outputs) => { asked.push(outputs); return { status: "unused", outputs: [] }; } },
     checkerInputs,
   });
@@ -66,7 +68,7 @@ test("a reading that declares only generated sources answers as one that declare
     filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }),
   };
   const answer: TypeBindingsAnswer = { status: "unused", outputs: [{ kind: "node-modules", at: "", stale: [{ path: "kit" } as never] }] };
-  const readings = createBaseReadings({ relations: {} as RelationExtractor, typeBindings: { of: async (_sources, outputs) => (asked.push(outputs), answer) }, checkerInputs });
+  const readings = createBaseReadings({ relations: NO_RELATIONS, typeBindings: { of: async (_sources, outputs) => (asked.push(outputs), answer) }, checkerInputs });
   const readOf = (buildOutputs: readonly { kind: "node-modules" | "java-sources"; at: string; path: string }[] | undefined) =>
     readings.of({ tree: { export: { files: [], skipped: [] }, sources: [] }, prepared: undefined, store: {} as CodeGraphReader, snapshot: SHA, request: { repo: "/work/shop", ...(buildOutputs === undefined ? {} : { buildOutputs }) } }, {}).typed();
 

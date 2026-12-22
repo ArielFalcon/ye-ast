@@ -13,9 +13,6 @@ import { injectedClass } from "./angular-injection.ts";
 import { RequestValueReading, type ValueUnit } from "./request-value-reading.ts";
 import type { FrameworkValueFactory, FrameworkValues } from "../../ports/framework-values.port.ts";
 import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
-import type { DeferredValueReader } from "../../ports/framework-deferrals.port.ts";
-import type { FrameworkInvocations, InvocationRow } from "../../ports/framework-invocations.port.ts";
-import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { declarationCounts } from "./syntax-names.ts";
 import { defaultExportOf } from "./import-bindings.ts";
 import { bindingNames, constructorParameters, lineOf, objectOf, ownBindings, propertyOf, sourceBindings, thisClass, typeName, unwrapped } from "./syntax.ts";
@@ -143,68 +140,6 @@ async function packageExportOf(shape: FileShape, callee: ts.Expression, modules:
   if (imported === undefined) return undefined;
   if (!("external" in await modules.resolve(shape.source.fileName, imported.module))) return undefined;
   return { module: imported.module, path: imported.imported === "*" ? path : [imported.imported, ...path] };
-}
-
-type ArgumentRow = Extract<InvocationRow, { by: "argument" }>;
-
-const isFunctionValue = (node: ts.Expression): node is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-
-/** The function values an argument row of a registered table, or a callback value cell, takes, found where the file imports that export from its package. */
-export function createDeferredValueReader(invocations: readonly FrameworkInvocations[], cells: readonly FrameworkValueCells[] = []): DeferredValueReader {
-  const rows = invocations.flatMap((table) => table.rows).filter((row): row is ArgumentRow => row.by === "argument");
-  const argumentRowOf = (exported: CellFactory): ArgumentRow | undefined =>
-    rows.find((row) => row.module === exported.module && row.path.length === exported.path.length && row.path.every((name, index) => name === exported.path[index]));
-  const callbackArgumentOf = (exported: CellFactory): number | undefined => {
-    for (const cell of cells) {
-      const run = cell.runOf(exported);
-      if (run?.kind === "callback") return run.argument;
-    }
-    return undefined;
-  };
-  const deferredOf = (call: ts.CallExpression, exported: CellFactory): readonly ts.Node[] => {
-    const row = argumentRowOf(exported);
-    const index = row === undefined ? callbackArgumentOf(exported) : row.argument;
-    if (index === undefined) return [];
-    const written = call.arguments[index];
-    const value = written === undefined ? undefined : unwrapped(written);
-    if (value === undefined) return [];
-    if (isFunctionValue(value)) return [value];
-    if (row === undefined || row.observerKeys.length === 0 || !ts.isObjectLiteralExpression(value)) return [];
-    return value.properties.flatMap((property): readonly ts.Node[] => {
-      if (property.name === undefined || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) || !row.observerKeys.includes(property.name.text)) return [];
-      if (ts.isMethodDeclaration(property)) return [property];
-      if (!ts.isPropertyAssignment(property)) return [];
-      const held = unwrapped(property.initializer);
-      return isFunctionValue(held) ? [held] : [];
-    });
-  };
-  return (files) => {
-    const held = new Map(files.filter((file) => isTypeScriptSource(file.path)).map((file) => [file.path, file]));
-    const modules = moduleResolverOf(files);
-    const read = new Map<string, Promise<readonly SourceSpan[]>>();
-    const spansOf = async (file: SourceFile): Promise<readonly SourceSpan[]> => {
-      const shape = describe(file);
-      const position = (at: number): SourcePosition => {
-        const { line, character } = shape.source.getLineAndCharacterOfPosition(at);
-        return { line: line + 1, column: character };
-      };
-      const spans: SourceSpan[] = [];
-      for (const call of calls(shape.source)) {
-        const exported = await packageExportOf(shape, unwrapped(call.expression), modules, writesImportedMember);
-        if (exported === undefined) continue;
-        for (const node of deferredOf(call, exported)) spans.push({ start: position(node.getStart(shape.source)), end: position(node.getEnd()) });
-      }
-      return spans;
-    };
-    return {
-      of: (file) => {
-        const source = held.get(file);
-        if (source === undefined || rows.length === 0 && cells.length === 0) return Promise.resolve([]);
-        if (!read.has(file)) read.set(file, spansOf(source));
-        return read.get(file)!;
-      },
-    };
-  };
 }
 
 function readerOf(files: readonly SourceFile[], options?: CallSiteReadOptions, values: readonly FrameworkValueFactory[] = [], cells: readonly FrameworkValueCells[] = []): { shapes: ReadonlyMap<string, FileShape>; reader: Reader } {

@@ -34,6 +34,8 @@
   [ADR-0042](0042-completeness-is-relative-to-the-question.md), [ADR-0044](0044-one-implementation-closure-with-scoped-vetoes.md),
   [RFC-0002](../rfc/0002-facts-contract.md), [RFC-0003](../rfc/0003-codegraph-integration.md),
   [RFC-0007](../rfc/0007-extension-model.md)
+- Amended by: [ADR-0172](0172-a-trace-asks-the-type-checker-what-a-call-can-run-and-a-declared-type-alone-proves-none-of-it.md)
+  (decision 5: beside the dependence it proves, a typed binding states what the call can run, and a trace asks it).
 - Amends: ADR-0035 decision 4 (in-flight sharing, decision 6 here); ADR-0036 decision 4 (decision 5 here); ADR-0037
   decision 10's last sentence (decision 5 here); ADR-0041 decision 1 (the owner's place and constructor, decision 1
   here). Supersedes nothing.

@@ -330,7 +330,8 @@ What stays in `trace`: the `nominal` arm of the annotated block (a step at a rep
 
 ### What the design does not do
 
-- It does not read `node_modules`: the declared directory stays with ADR-0037's `TypeBindings`.
+- It does not read `node_modules`: the declared directory stays with ADR-0037's `TypeBindings`, which a trace asks last
+  (ADR-0172).
 - It does not type a member of an outside type (T13), so a chain through a library member keeps its cut.
 - It does not change `declaredTypes`, its `subtypedTypes` refusal, or any reader of them other than the two arms of
   `trace` named in B6.

@@ -21,9 +21,9 @@ function unplannedAt(place: string): Cut {
 /**
  * What a component runs as a page (RFC-0013 R9), from the relations: the framework's lifecycle hooks, what its template's
  * render expressions and event bindings call, and the declarations its template uses, in template order. A template call
- * is an own method, or a method the relations prove the call runs (a field's, `store.save()`); any other is a cut at the
- * binding, as are a
- * template that cannot be read, a template item the relations could not place and a used declaration the index does not hold.
+ * is one of an own member, or the method the relations prove it runs (a field's, `store.save()`); any other is left by
+ * its spelling for the walk to settle. A template that cannot be read, a template item the relations could not place and
+ * a used declaration the index does not hold are cuts.
  * A class the relations know no template of has no plan.
  */
 export function pagePlans(store: CodeGraphReader, relations: () => Promise<Pick<RelationExtraction, "relations" | "templates" | "memberUses">>): (component: GraphSymbol) => Promise<PagePlan | undefined> {
@@ -49,17 +49,15 @@ export function pagePlans(store: CodeGraphReader, relations: () => Promise<Pick<
       else cuts.push(unplannedAt(placeAt(at?.path ?? to.path, at?.line ?? to.line, to.symbol)));
     }
     const proven = Map.groupBy((read.memberUses ?? []).filter((use) => use.template === true), ({ reference }) => placeKey(reference.file, reference.line, reference.column));
-    const settledCalls = (calls: readonly TemplateEventCall[]) => calls.flatMap((call): PagePlan["handlers"][number][] => {
-      const proofs = proven.get(placeKey(call.file, call.line, call.column)) ?? [];
+    const planned = ({ file, line, column, name, callee }: TemplateEventCall): PagePlan["handlers"][number] => {
+      const proofs = proven.get(placeKey(file, line, column)) ?? [];
       const runs = proofs.length === 1 && proofs[0]!.substitutes === undefined ? store.symbolsInFiles([proofs[0]!.member.path]).filter((symbol) => symbol.kind === "method" && joinsFact(symbol, proofs[0]!.member)) : [];
-      if (runs.length === 1) return [{ file: call.file, line: call.line, column: call.column, runs: runs[0]! }];
-      cuts.push(unplannedAt(placeAt(call.file, call.line, call.name)));
-      return [];
-    });
+      return { file, line, column, ...(runs.length === 1 ? { runs: runs[0]! } : { calls: name, ...(callee === "template-local" ? { cause: callee } : {}) }) };
+    };
     return {
       lifecycle: ANGULAR_LIFECYCLE_HOOKS,
-      render: [...template.renderHandlers ?? [], ...settledCalls(template.renderCalls ?? [])].sort(comparePositions),
-      handlers: [...template.handlers, ...settledCalls(template.eventCalls)].sort(comparePositions),
+      render: [...template.renderHandlers ?? [], ...(template.renderCalls ?? []).map(planned)].sort(comparePositions),
+      handlers: [...template.handlers, ...template.eventCalls.map(planned)].sort(comparePositions),
       children: used.sort((a, b) => a.rank - b.rank || a.line - b.line).map(({ symbol }) => symbol),
       cuts,
     };

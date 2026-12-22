@@ -38,7 +38,7 @@ function declared(files: Record<string, string>, links: Record<string, DeclaredE
     const names = [...new Set([...Object.keys(files), ...Object.keys(links)].filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length).split("/")[0]!))];
     return names.length === 0 ? { kind: "absent" } : { kind: "directory", path, names: names.toSorted() };
   };
-  return { open: () => ({ entry }) };
+  return { open: () => ({ entry, identity: () => undefined }) };
 }
 
 const DIGEST: Digest = { of: (text) => text };
@@ -108,13 +108,32 @@ test("a call, placed where it starts, binds the declaration its callee's name bi
     [OUTPUT],
   );
   assert.deepEqual(
-    bound(answer).bindings.filter(({ file, name }) => file === "src/page.ts" && (name === "get" || name === "term")).map(({ line, column, target }) => ({ line, column, target })),
+    bound(answer).bindings.filter(({ file, name }) => file === "src/page.ts" && (name === "get" || name === "term")).map(({ line, column, target: { runs: _runs, ...target } }) => ({ line, column, target })),
     [
       { line: 7, column: 5, target: { kind: "external", module: "router-kit", name: "get" } },
       { line: 8, column: 5, target: { kind: "repository", file: "src/crud.ts", line: 2, name: "get" } },
       { line: 10, column: 5, target: { kind: "repository", file: "src/page.ts", line: 4, name: "term" } },
     ],
   );
+});
+
+test("a template's call binds at its place what the same call in its class binds, and the sources keep their bindings", async () => {
+  const kit = declared({ "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": "export interface Reader { get(key: string): string }\nexport interface Writer { get(key: string): void }\n" });
+  const files: Record<string, string> = {
+    "tsconfig.json": CONFIG,
+    "src/list.ts": "import type { Reader } from 'kit';\nexport class List<T extends Reader> {\n  private held!: T;\n  load() { this.held.get('a'); }\n}\nnew List().load();",
+    "src/twin.ts": "import type { Writer } from 'kit';\nexport class Twin {\n  held!: Writer;\n}\n",
+    "src/broken.ts": "import type { Reader } from 'kit';\nexport class Broken {\n  held!: Reader;\n  load() { this.held.get('a');\n}\n",
+  };
+  const sources = Object.entries(files).map(([path, content]) => ({ path, content }));
+  const templateOf = (symbol: string, file: string) => ({ component: { path: `src/${symbol.toLowerCase()}.ts`, symbol, line: 2 }, calls: [{ file, line: 7, column: 3, callee: "this.held.get" }], supplies: [] });
+  const bindingsOf = async (templates: Parameters<TypeBindings["of"]>[4]) => bound(await createTypeBindings({ trees: kit, digest: DIGEST }).of(sources, [OUTPUT], undefined, undefined, templates)).bindings;
+  const plain = await bindingsOf([]);
+  const typed = await bindingsOf([templateOf("List", "src/list.html"), templateOf("Twin", "src/twin.html"), templateOf("Broken", "src/broken.html")]);
+  const inTemplates = typed.filter(({ file }) => file.endsWith(".html"));
+  assert.deepEqual(inTemplates.map(({ file, line, column, name, target }) => [file, line, column, name, target.kind === "external" && target.module]), [["src/list.html", 7, 3, "get", "kit"], ["src/twin.html", 7, 3, "get", "kit"]]);
+  assert.deepEqual(typed.filter(({ file }) => !file.endsWith(".html")), plain);
+  assert.equal((await bindingsOf([templateOf("List", "src/shared.html"), templateOf("List", "src/shared.html")])).filter(({ file }) => file === "src/shared.html").length, 1);
 });
 
 test("a source takes the options of the configuration that owns it through references, one no configuration owns is named, and a test file is not bound", async () => {
@@ -183,6 +202,50 @@ test("a kept answer is used only while every declared path it read answers the s
   files["kit/index.d.ts"] = "export {};";
   assert.equal(await made(), 0);
   assert.equal(facts.derivations, 1);
+});
+
+test("a declared file found the same is read again only when its identity is another, or moved while it was read", async () => {
+  const files: Record<string, string> = { ...KIT };
+  const read: string[] = [];
+  let identity = (_path: string): string | undefined => "1";
+  const trees: DeclaredTrees = { open: () => ({ identity: (path) => identity(path), entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
+  const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees }), memo());
+  const readsOf = async () => {
+    read.length = 0;
+    const made = bound(await bindings.of(sources(USE_KIT), [OUTPUT])).bindings.length;
+    return [read.filter((path) => path === "kit/index.d.ts").length, made];
+  };
+  assert.equal((await readsOf())[1], 1);
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [0, 1]]);
+  identity = (path) => (read.includes(path) ? "after" : "before");
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [1, 1]]);
+  identity = () => undefined;
+  assert.deepEqual([await readsOf(), await readsOf()], [[1, 1], [1, 1]]);
+  identity = () => "2";
+  files["kit/index.d.ts"] = "export {};";
+  assert.equal((await readsOf())[1], 0);
+});
+
+test("a kept answer is not used once a path the declared directory lacked appears, and the paths one directory lacks are checked by one listing", async () => {
+  const files: Record<string, string> = { "kit/package.json": KIT["kit/package.json"] };
+  const read: string[] = [];
+  const trees: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (read.push(path), declared(files).open(OUTPUT).entry(path)) }) };
+  const kept = memo();
+  /** Without the directories the derivation listed, only the check of the lacked paths can tell that one appeared. */
+  const facts: DerivedFacts = { ...kept, ofInputs: async (slot, inputs, derive) => {
+    const value = await kept.ofInputs(slot, inputs, derive);
+    const { asked } = value as { asked?: { found: string }[] };
+    return asked === undefined ? value : { ...value, asked: asked.filter(({ found }) => !found.startsWith("directory:")) };
+  } };
+  const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees }), facts);
+  const made = async () => bound(await bindings.of(sources(USE_KIT), [OUTPUT])).bindings.length;
+  assert.equal(await made(), 0);
+  const lacked = new Set(read.filter((path) => path.startsWith("kit/") && files[path] === undefined));
+  read.length = 0;
+  assert.equal(await made(), 0);
+  assert.deepEqual([lacked.size > 1, read.filter((path) => lacked.has(path)), read.filter((path) => path === "kit")], [true, [], ["kit"]]);
+  Object.assign(files, KIT);
+  assert.equal(await made(), 1);
 });
 
 test("requests for one key share one derivation", async () => {
@@ -278,18 +341,18 @@ test("a kept answer is not used once the snapshot's lockfile changed", async () 
 });
 
 test("a declared directory that will not be read is a fault naming each path, never kept, and binds nothing from it", async () => {
-  const unreadable: DeclaredTrees = { open: () => ({ entry: (path) => (path === "" ? declared(KIT).open(OUTPUT).entry(path) : { kind: "unreadable", path: "kit" }) }) };
+  const unreadable: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (path === "" ? declared(KIT).open(OUTPUT).entry(path) : { kind: "unreadable", path: "kit" }) }) };
   const facts = memo();
   const bindings = withFacts(createTypeBindings({ digest: DIGEST, trees: unreadable }), facts);
   const snapshot = sources({ ...USE_KIT, "package-lock.json": lock("2.0.0") });
   for (let ask = 0; ask < 2; ask += 1) assert.deepEqual(await bindings.of(snapshot, [OUTPUT]), { status: "fault", fault: { kind: "unreadable", outputs: [{ kind: "node-modules", at: "", paths: ["kit"] }] } });
   assert.equal(facts.derivations, 2);
-  const root: DeclaredTrees = { open: () => ({ entry: () => ({ kind: "unreadable", path: "" }) }) };
+  const root: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: () => ({ kind: "unreadable", path: "" }) }) };
   assert.deepEqual(await createTypeBindings({ digest: DIGEST, trees: root }).of(sources({ "tsconfig.json": CONFIG, "src/plain.ts": "export const plain = 1;" }), [OUTPUT]), { status: "fault", fault: { kind: "unreadable", outputs: [{ kind: "node-modules", at: "", paths: [""] }] } });
 });
 
 test("the compiler failing while it binds is a fault, not an exception out of the query", async () => {
-  const crashing: DeclaredTrees = { open: () => ({ entry: (path) => (path.startsWith("kit") ? (() => { throw new Error("Debug Failure. False expression."); })() : declared(KIT).open(OUTPUT).entry(path)) }) };
+  const crashing: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: (path) => (path.startsWith("kit") ? (() => { throw new Error("Debug Failure. False expression."); })() : declared(KIT).open(OUTPUT).entry(path)) }) };
   const answer = await withFacts(createTypeBindings({ digest: DIGEST, trees: crashing }), memo()).of(sources({ ...USE_KIT, "package-lock.json": lock("2.0.0") }), [OUTPUT]);
   assert.equal(answer.status === "fault" && answer.fault.kind, "checker-failed");
 });

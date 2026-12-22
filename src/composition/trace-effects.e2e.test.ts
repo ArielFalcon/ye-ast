@@ -197,7 +197,7 @@ class Events {
   assert.deepEqual(effectsOf(published.value), [["a", { kind: "message", line: 8, target: { protocol: "kafka", destination: "topic.a", role: "publish" } }]]);
 });
 
-test("a request or a publish inside a function value nothing proves runs is a cut of the body around it, never its effect", async () => {
+test("a request or a publish inside a function value is a deferred effect of the body around it, never an executed one", async () => {
   commit({
     "src/main/java/shop/Events.java": `package shop;
 
@@ -220,8 +220,8 @@ export class Api {
   const run = await trace("src/main/java/shop/Events.java:Events.run");
   const load = await trace("api.ts:Api.load");
 
-  assert.deepEqual([effectsOf(run.value), run.cuts?.filter((cut) => cut.at[0]?.includes(" effect")).map((cut) => cut.at[0])], [[], ["src/main/java/shop/Events.java:7 message effect"]]);
-  assert.deepEqual([effectsOf(load.value), load.cuts?.filter((cut) => cut.at[0]?.includes(" effect")).map((cut) => cut.at[0])], [[], ["api.ts:5 http effect"]]);
+  assert.deepEqual([effectsOf(run.value), effectCuts(run)], [[["run", { kind: "message", line: 7, target: { protocol: "kafka", destination: "topic.dead", role: "publish" }, deferred: true }]], []]);
+  assert.deepEqual([requestsOf(load.value), effectCuts(load)], [[["load", "GET", "/each", true]], []]);
 });
 
 test("trace reads only the artifact-proven library closure of an explicit workspace", async () => {
@@ -339,7 +339,7 @@ export class Build {
   }
 });
 
-test("data effects belong to project method bodies, preserve exact ownership and cut an uninvoked function value", async () => {
+test("data effects belong to project method bodies, preserve exact ownership and run later in a function value", async () => {
   commit({
     "src/main/java/shop/Store.java": `package shop;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -365,8 +365,8 @@ class Store {
     ["save", "write", { kind: "entity", name: "shop.Order" }],
   ]);
   const dead = await trace("src/main/java/shop/Store.java:Store.dead");
-  assert.deepEqual(effectsOf(dead.value), []);
-  assert.ok(dead.cuts?.some((cut) => cut.at[0]?.includes("data effect")));
+  assert.deepEqual(dead.value.steps.flatMap((step) => step.effects ?? []), [{ kind: "data", line: 13, column: 39, operation: "update", access: "write", deferred: true }]);
+  assert.equal(dead.cuts?.some((cut) => cut.at[0]?.includes("data effect")) ?? false, false);
 });
 
 test("after a commit changes one file's receiver binding, a warm composition's data effects move as a cold composition's do", async () => {
@@ -702,7 +702,7 @@ ${body}
 const requestsOf = (value: TraceValue) => value.steps.flatMap((step) => (step.effects ?? []).filter((effect) => effect.kind === "http").map((effect) => [step.symbol, effect.target.method, effect.target.path, "deferred" in effect ? effect.deferred ?? false : false]));
 const effectCuts = (found: { cuts?: Cut[] }) => (found.cuts ?? []).filter((cut) => cut.at[0]?.includes(" effect")).map((cut) => cut.at[0]);
 
-test("a request inside a function value passed to a listed RxJS factory is a deferred effect of the declaration around it", async () => {
+test("a request inside function values passed to RxJS combinators is a deferred effect of the declaration around them", async () => {
   commit({
     "package.json": RXJS_PACKAGE,
     "src/rest.ts": REST_CLIENT,
@@ -728,25 +728,25 @@ test("a direct request and a deferred one of the same call are two effects and o
   assert.deepEqual(requestsOf(found.value), [["both", "GET", "/api/z", false], ["both", "GET", "/api/z", true]]);
 });
 
-test("a callback no listed factory takes, or a factory the file does not import from its package, keeps its cut", async () => {
-  const cases: Record<string, string> = {
-    mapped: orderApi("import { defer } from 'rxjs';", "  load(items: number[]) { return items.map(() => defer(() => this.rest.get('/each'))); }"),
-    local: orderApi("", "  load() { function defer(f: () => unknown) { return f; } return defer(() => this.rest.get('/mine')); }"),
-    foreign: orderApi("import { defer } from './mine';", "  load() { return defer(() => this.rest.get('/mine')); }"),
-    stored: orderApi("import { defer } from 'rxjs';", "  load() { const later = () => defer(() => this.rest.get('/never')); return 1; }"),
+test("a request in a function value is deferred whatever takes the value: a member of a literal argument, a property's initializer, a combinator, or nothing", async () => {
+  const cases: Record<string, { source: string; symbol?: string; expected: unknown[] }> = {
+    observer: { source: orderApi("", "  load() { this.rest.get('/first').subscribe({ next: () => { this.rest.get('/after').subscribe(); }, error: () => this.rest.get('/failed') }); }"), expected: [["load", "GET", "/api/first", false], ["load", "GET", "/api/after", true], ["load", "GET", "/api/failed", true]] },
+    initializer: { source: orderApi("import { rxResource } from '@angular/core/rxjs-interop';", "  orders = rxResource({ stream: () => this.rest.get('/orders') });"), symbol: "orders", expected: [["orders", "GET", "/api/orders", true]] },
+    returned: { source: orderApi("", "  load() { return { open: () => this.rest.get('/open') }; }"), expected: [["load", "GET", "/api/open", true]] },
+    foreign: { source: orderApi("import { defer } from './mine';", "  load(items: number[]) { return items.map(() => defer(() => this.rest.get('/each'))); }"), expected: [["load", "GET", "/api/each", true]] },
   };
-  for (const [name, source] of Object.entries(cases)) {
+  for (const [name, { source, symbol = "load", expected }] of Object.entries(cases)) {
     rmSync(repo, { recursive: true, force: true });
     mkdirSync(repo);
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo, env: GIT_ENV });
     commit({ "package.json": RXJS_PACKAGE, "src/rest.ts": REST_CLIENT, "src/mine.ts": "export function defer(f: () => unknown) { return f; }", "src/order.api.ts": source });
-    const found = await trace("src/order.api.ts:OrderApi.load");
-    assert.deepEqual(requestsOf(found.value), [], name);
-    assert.equal(effectCuts(found).length > 0, name !== "stored", name);
+    const found = await trace(`src/order.api.ts:OrderApi.${symbol}`);
+    assert.deepEqual(requestsOf(found.value).filter(([, , path]) => path !== undefined), expected, name);
+    assert.deepEqual(effectCuts(found), [], name);
   }
 });
 
-test("a request with an undecided base inside a listed combinator is owned by the declaration and a deferred effect", async () => {
+test("a request with an undecided base inside a function value is owned by the declaration and a deferred effect", async () => {
   commit({
     "package.json": RXJS_PACKAGE,
     "src/partial.ts": [

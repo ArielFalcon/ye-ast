@@ -175,8 +175,8 @@ export const CALL_CAUSES = [
 /** The sub-reasons of a call cut; `unproven` states that nothing narrower is established, `capability-absent` that the pack declares the stage absent. */
 export type CallCause = (typeof CALL_CAUSES)[number] | "unproven" | typeof CAPABILITY_ABSENT;
 
-/** What narrows a reason: why a dispatch was not proven, the cause of a call cut, or that the stage which would settle the cut is absent. */
-export const CUT_SUB_REASONS = [...DISPATCH_UNKNOWN_REASONS, "several-bodies", "overridable", ...CALL_CAUSES, "unproven", CAPABILITY_ABSENT] as const;
+/** What narrows a reason: why a dispatch was not proven, the cause of a call cut, that a template call needs the type of a name only the template holds, or that the stage which would settle the cut is absent. */
+export const CUT_SUB_REASONS = [...DISPATCH_UNKNOWN_REASONS, "several-bodies", "overridable", ...CALL_CAUSES, "template-local", "unproven", CAPABILITY_ABSENT] as const;
 export type CutSubReason = (typeof CUT_SUB_REASONS)[number];
 
 /** A function value passed to a library call: the cause a declared JDK may release, since its library signature is unread. */
