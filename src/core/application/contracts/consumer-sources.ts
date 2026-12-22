@@ -3,7 +3,7 @@ import type { FrameworkPlugin } from "../../ports/framework-plugin.port.ts";
 import { sourceUnreadable } from "../../domain/contracts/consumer-flow.ts";
 import type { Hypothesis } from "../../domain/contracts/hypothesis.ts";
 import { provenanceOf, sortedEngines, type BuildOutputInput, type Cut } from "../../domain/shared/fact.ts";
-import { mayCallTypeScript } from "../../domain/contracts/caller-text.ts";
+import { mayCallTypeScript } from "../../domain/languages/path-class.ts";
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";

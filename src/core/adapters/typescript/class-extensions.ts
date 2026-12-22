@@ -2,7 +2,8 @@ import ts from "typescript";
 import { isPackageManifest } from "../../domain/languages/typescript.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import { injectedToken, type FileNames } from "./angular-injection.ts";
-import { hasModifier, propertyNameText } from "./syntax.ts";
+import { defaultExportOf } from "./import-bindings.ts";
+import { propertyNameText } from "./syntax.ts";
 
 /** A source and the names it binds. */
 export interface NamedSource extends FileNames {
@@ -51,7 +52,7 @@ function obtains(source: NamedSource, node: ts.Expression): boolean {
 
 /** Whether every class that extends one is a class the snapshot names: no other code receives it, and no other repository can import it. */
 export function extendedInSight(cls: ts.ClassDeclaration, handedOn: ReadonlySet<string>, importable: boolean): boolean {
-  return !importable && cls.name !== undefined && !handedOn.has(cls.name.text) && !(hasModifier(cls, ts.SyntaxKind.DefaultKeyword) && handedOn.has("default"));
+  return !importable && cls.name !== undefined && !handedOn.has(cls.name.text) && !(defaultExportOf(cls) === cls && handedOn.has("default"));
 }
 
 const ENTRIES = ["main", "module", "exports", "types", "typings", "peerDependencies"] as const;

@@ -3,6 +3,7 @@ import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { constantValue, declaredType, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { angularCoreExport, injectedClass } from "./angular-injection.ts";
+import { HOLDER_ROWS } from "./consumer-flow.holders.ts";
 import { extendedInSight, handedOnNames } from "./class-extensions.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
@@ -146,16 +147,13 @@ function injectedName(unit: Unit, receiver: ts.Expression): string | undefined {
   return ts.isIdentifier(bare) ? injectedLocal(unit, bare) : undefined;
 }
 
-/** The factories of `@angular/core` that make a signal its holder can set and update. */
-const WRITABLE_SIGNALS: ReadonlySet<string> = new Set(["signal", "linkedSignal", "model"]);
-
 /** Whether `receiver` names the field or the constant that a signal made by Angular's own factory was written to; a name for another holder's signal is not its owner. */
 export function holdsSignal(program: Program, unit: Unit, receiver: ts.Expression): boolean {
   const holder = unwrapped(receiver);
   const made = (value: ts.Expression | undefined, where: Unit): boolean => {
     const call = value === undefined ? undefined : unwrapped(value);
     const factory = call !== undefined && ts.isCallExpression(call) ? angularCoreExport(call.expression, where) : undefined;
-    return factory !== undefined && WRITABLE_SIGNALS.has(factory);
+    return factory !== undefined && HOLDER_ROWS.some(({ name, writable }) => writable === true && name === factory);
   };
   if (ts.isIdentifier(holder)) return made(constantValue(holder), unit);
   const instance = ts.isPropertyAccessExpression(holder) ? memberReceiver(program, unit, holder) : undefined;

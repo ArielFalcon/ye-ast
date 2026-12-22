@@ -1,4 +1,4 @@
-import { isJvmTestFile } from "./java.ts";
+import { isJavaSource, isJvmTestFile } from "./java.ts";
 import { isJvmBuildFile } from "./jvm-build.ts";
 import { LANGUAGE_PROFILES, type LanguageProfile } from "./profiles.ts";
 import { isTypeScriptTestFile } from "./typescript.ts";
@@ -33,6 +33,15 @@ export function classOfPath(path: string): PathClass {
   const language = LANGUAGE_PROFILES.find((profile) => profile.reads(path))?.language;
   if (language !== undefined) return { kind: "source", language };
   return isBuildConfiguration(path) ? { kind: "build-configuration" } : { kind: "other" };
+}
+
+const INSTALLED_PACKAGES = /(^|\/)node_modules\//;
+/** Data, styles, prose and media: formats that hold no code a JavaScript engine runs. */
+const NO_CODE = /\.(json|ya?ml|toml|xml|properties|sql|csv|lock|css|s[ac]ss|less|md|txt|png|jpe?g|gif|ico|webp|avif|woff2?|ttf|otf|eot|pdf|zip|gz|jar|map)$/i;
+
+/** Whether a file may hold a call of a TypeScript function: any text but one no JavaScript runs from, tests and languages no reader reads included. */
+export function mayCallTypeScript(path: string): boolean {
+  return !INSTALLED_PACKAGES.test(path) && !NO_CODE.test(path) && !isJavaSource(path) && !JVM_SOURCE_WITHOUT_READER.test(path);
 }
 
 /** A JVM source no reader reads, whose classes may extend or implement any type of the Java sources. */
