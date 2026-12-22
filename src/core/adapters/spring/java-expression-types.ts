@@ -7,13 +7,13 @@ import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { integerLiteralValue } from "./java-literals.ts";
-import { isAtMost, selectOverload, typeStatedFor, unboxedOf } from "./java-overloads.ts";
+import { arrayOf, isAtMost, selectOverload, typeStatedFor, unboxedOf } from "./java-overloads.ts";
 import { JAVA_BOXES, JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { enclosingType, thisType } from "./java-project.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
-import { modifierWords, OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { dimensionsOf, modifierWords, OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
 export { JAVA_PRIMITIVES, JAVA_TYPE_CAUSES } from "./java-expression-types.types.ts";
 export type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, JavaTypeCause, LibraryJavaType, RepositoryJavaType, Subtyping, TypeArgument } from "./java-expression-types.types.ts";
@@ -83,8 +83,9 @@ const FLOATING_LITERALS: ReadonlySet<string> = new Set(["decimal_floating_point_
 const BOOLEAN_OPERATORS: ReadonlySet<string> = new Set(["&&", "||", "==", "!=", "<", ">", "<=", ">="]);
 const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "<<", ">>", ">>>", "&", "|", "^"]);
 const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
-/** Types nothing extends: a record and an enum (JLS 8.9, 8.10), the wrapper classes and `String`. */
+/** Types nothing extends: a record and an enum (JLS 8.9, 8.10). */
 const FINAL_KINDS: ReadonlySet<string> = new Set([...RECORD_KINDS, "enum_declaration"]);
+/** Library types nothing extends, for a read whose signatures do not hold them. */
 const FINAL_LIBRARY_TYPES: ReadonlySet<string> = new Set([...Object.values(JAVA_BOXES), "java.lang.String"]);
 /** The values an int constant is narrowed to in a conditional (JLS 15.25.2). */
 const NARROW_RANGES: Partial<Record<JavaPrimitive, readonly [number, number]>> = { byte: [-128, 127], short: [-32768, 32767], char: [0, 65535] };
@@ -228,7 +229,7 @@ function writtenArguments(sources: ExpressionTypingSources, type: Node, expected
 function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: JavaFile): JavaType {
   const bounds = parameter.namedChildren.find((child) => child !== null && child.type === "type_bound")?.namedChildren ?? [];
   if (bounds.length !== 1) return unknown("type-variable");
-  const bound = atMostOf(writtenTypeOf(sources, bounds[0]!, file));
+  const bound = atMostOf(writtenTypeOf(sources, bounds[0]!, file), signaturesOf(sources, file));
   return bound.kind === "repository" || bound.kind === "library" ? { ...bound, bound: true } : bound;
 }
 
@@ -249,10 +250,15 @@ function isInOwnBound(variable: Node, written: Node): boolean {
   return false;
 }
 
+function isFinalLibraryType(fqn: string, signatures: LibrarySignatures | undefined): boolean {
+  const held = signatures?.typeOf(fqn);
+  return held === undefined ? FINAL_LIBRARY_TYPES.has(fqn) : held.final === true;
+}
+
 /** The type as one the static type may be below, but for a class nothing extends. */
-function atMostOf(type: JavaType): JavaType {
-  if (type.kind === "array") return { kind: "array", element: atMostOf(type.element) };
-  if (type.kind === "library") return FINAL_LIBRARY_TYPES.has(type.fqn) ? type : { ...type, atMost: true };
+function atMostOf(type: JavaType, signatures: LibrarySignatures | undefined): JavaType {
+  if (type.kind === "array") return { kind: "array", element: atMostOf(type.element, signatures) };
+  if (type.kind === "library") return isFinalLibraryType(type.fqn, signatures) ? type : { ...type, atMost: true };
   return type.kind !== "repository" || FINAL_KINDS.has(type.type.node.type) || modifierWords(type.type.node).includes("final") ? type : { ...type, atMost: true };
 }
 
@@ -264,9 +270,29 @@ function inScope(type: JavaType): JavaType {
   return { ...scoped, ...(type.args === undefined ? {} : { args: type.args.map((argument) => argument === undefined ? undefined : inScope(argument)) }) };
 }
 
+/**
+ * The type a member of `owner` writes with what the receiver states for each type variable of `owner` in it, at any depth
+ * of its type arguments (JLS 4.5.2); none where the receiver states nothing it names. A variable the receiver leaves open
+ * keeps the reading its declaration has.
+ */
+function statedTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType): JavaType | undefined {
+  const stated = typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
+  if (stated !== undefined) return stated;
+  if (written.type === "array_type") {
+    const element = written.childForFieldName("element");
+    const type = element === null ? undefined : statedTypeOf(sources, element, owner, receiver);
+    return type === undefined ? undefined : arrayOf(type, dimensionsOf(written));
+  }
+  if (written.type !== "generic_type") return undefined;
+  const declared = writtenTypeOf(sources, written, owner.file);
+  if ((declared.kind !== "repository" && declared.kind !== "library") || declared.args === undefined) return undefined;
+  const nodes = written.namedChildren.find((child) => child?.type === "type_arguments")?.namedChildren ?? [];
+  return { ...declared, args: declared.args.map((argument, index) => (nodes[index] == null ? undefined : statedTypeOf(sources, nodes[index], owner, receiver)) ?? argument) };
+}
+
 /** The type a member of `owner` writes, as a value of the receiver's type has it; none where it is a type variable nothing states. */
 function memberTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType | undefined): JavaType | undefined {
-  const stated = receiver === undefined ? undefined : typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
+  const stated = receiver === undefined ? undefined : statedTypeOf(sources, written, owner, receiver);
   return stated ?? (typeVariableAround(written) !== undefined ? undefined : writtenTypeOf(sources, written, owner.file));
 }
 

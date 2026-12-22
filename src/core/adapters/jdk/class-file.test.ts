@@ -117,6 +117,13 @@ test("a class file's kind comes from its flags and its Record attribute", () => 
   assert.deepEqual(readClassFile(buildClass(portSpec))?.supertypes, []);
 });
 
+test("a type is final only where its class file states it, whatever its kind", () => {
+  const finality = (access: number) => readClassFile(buildClass({ access: ACC_PUBLIC | ACC_SUPER | access, name: "app/Kind" }))?.final;
+  assert.equal(finality(ACC_FINAL), true);
+  assert.equal(finality(ACC_ABSTRACT), undefined);
+  assert.equal(finality(ACC_ENUM), undefined);
+});
+
 test("a constant pool entry the decoder does not use is skipped by its stated size", () => {
   const bytes = buildClass({
     access: ACC_PUBLIC | ACC_SUPER,

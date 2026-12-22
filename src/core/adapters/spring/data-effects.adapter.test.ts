@@ -18,6 +18,12 @@ test("Spring Data generic ancestry proves the entity; implemented methods and un
   ]);
 });
 
+test("a call on what a repository operation returns is no operation of the repository, though both start at one place", async () => {
+  const chained = java("Use", ["package app;", "import org.springframework.data.repository.CrudRepository;", "class Order { Order save(Order next) { return next; } }", "interface Orders extends CrudRepository<Order, Long> {}", "class Use { private Orders orders;", " void once(Order a) { orders.save(a); }", " void twice(Order a, Order b) { orders.save(a).save(b); }", "}"]);
+  const sites = await createJavaDataEffects(await createJavaParser()).placed([chained]);
+  assert.deepEqual(sites.map(({ site }) => [site.line, site.effect?.operation]), [[6, "save"], [7, "save"]]);
+});
+
 test("JDBC vocabulary distinguishes query from update and insert, without inventing SQL table targets", async () => {
   const sites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Jdbc.java", content: source("jdbc") }]);
   assert.deepEqual(sites.filter(({ site }) => site.effect !== undefined).map(({ site }) => site.effect), [

@@ -82,6 +82,11 @@ function inheritedAccessor(type: TypeDecl, project: JavaProject, name: string, a
   return undefined;
 }
 
+/** Whether `generatedMember` states every accessor a processor adds to the type and the classes above it, by the names it gives them. */
+export function settlesGeneratedMembers(type: TypeDecl, project: JavaProject): boolean {
+  return project.classChain(type).every((owner) => isSettled(owner, project));
+}
+
 /** Whether every Lombok annotation of the class and of its fields is one the vocabulary models. */
 function isSettled(type: TypeDecl, project: JavaProject): boolean {
   return lombokAnnotations(type.node, type, project) !== undefined && fieldsOf(type).every((field) => lombokAnnotations(field.annotations, type, project) !== undefined);
@@ -216,4 +221,15 @@ const CONSTRUCTOR_GENERATING_ANNOTATIONS: ReadonlySet<string> = new Set(["NoArgs
 
 export function mayGenerateConstructors(declaration: Node): boolean {
   return annotationsOf(declaration).some((annotation) => CONSTRUCTOR_GENERATING_ANNOTATIONS.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? ""));
+}
+
+/** Annotations by which a processor may add an override of a method of `Object` to a class that writes none, by the method. */
+const OBJECT_METHOD_GENERATING_ANNOTATIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["toString", new Set(["ToString", "Data", "Value"])],
+  ["equals", new Set(["EqualsAndHashCode", "Data", "Value"])],
+  ["hashCode", new Set(["EqualsAndHashCode", "Data", "Value"])],
+]);
+
+export function mayGenerateObjectMethod(declaration: Node, name: string): boolean {
+  return annotationsOf(declaration).some((annotation) => OBJECT_METHOD_GENERATING_ANNOTATIONS.get(name)?.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? "") === true);
 }

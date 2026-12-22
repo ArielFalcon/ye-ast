@@ -225,12 +225,17 @@ export type DispatchTargets =
   /** `cause`: the places that blocked the proof, each `path:line` and the `CutCause` standing there. */
   | { kind: "unknown"; reason?: DispatchUnknownReason | typeof CAPABILITY_ABSENT; cause?: readonly string[] };
 
-/** A member call by the place it starts, repository-relative and 1-based with a UTF-16 column, and the member it calls. */
+/**
+ * A member call by the place it starts, repository-relative and 1-based with a UTF-16 column, and the member it calls.
+ * `callee`, the callee as the call spells it, tells apart the calls of one member that start at one place, each on what
+ * the one before returns (`a.get().get()`); without it such a place answers only what every call there reads.
+ */
 export interface ReceiverCallSite {
   file: string;
   line: number;
   column: number;
   member: string;
+  callee?: string;
 }
 
 /** A declaration by its file and the 1-based lines from its first token to its name. */

@@ -21,7 +21,7 @@ import { MEMBER_KINDS, type EdgeTarget, type EdgeTargets, type FollowedEdge } fr
 import type { CallPlace, ReceiverProof } from "../navigation/call-binder.ts";
 import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { callEdgesOf, valueEdgesOf, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
-import { causeOfBinding, causeOfProof, causeOfReading, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
+import { causeOfBinding, causeOfProof, causeOfReading, memberSiteOf, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
 
 type TraceNode = GraphSymbol | ModelDeclaration;
@@ -807,7 +807,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const placedCalls = called.filter(({ edge }) => edge.line !== null && edge.column !== null);
     const receiverSites = [
       ...placedCalls.map(({ edge, target }) => ({ file: node.file, line: edge.line!, column: edge.column! + 1, member: target.name })),
-      ...typed.map(({ reference, name }) => ({ file: reference.file, line: reference.line, column: reference.column + 1, member: name })),
+      ...typed.map(({ reference, name }) => memberSiteOf(reference, name)),
     ];
     const read = receiverSites.length === 0 ? [] : await bindings.receiverMethods(receiverSites, signal);
     const found = read.map(executed);

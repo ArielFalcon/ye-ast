@@ -93,7 +93,12 @@ export function syntaxMemberOf(binding: CallBinding): ModelDeclaration | undefin
 
 /** The receiver-method site a `declared` binding waits on. */
 export function receiverSiteOf({ member, call: { reference } }: DeclaredBinding): ReceiverCallSite {
-  return { file: reference.file, line: reference.line, column: reference.column + 1, member };
+  return memberSiteOf(reference, member);
+}
+
+/** The site of a call of `member` a reference records, with its callee where the reference spells more than the member's name. */
+export function memberSiteOf(reference: Omit<GraphUnresolvedReference, "from">, member: string): ReceiverCallSite {
+  return { file: reference.file, line: reference.line, column: reference.column + 1, member, ...(reference.name === member ? {} : { callee: reference.name }) };
 }
 
 /** What a member call binds to on a value of a proven type: the one answer and the set a cut names. */
@@ -447,9 +452,9 @@ export function createCallBindings({ store, navigation, origins, binder, declara
     if (argumentCounts === undefined || acceptedCounts === undefined) return pairs.map(() => false);
     const sites = pairs.map(({ call: { reference } }): ReceiverCallSite | undefined => {
       const callee = calleeOf(reference.name);
-      return callee.form === "computed" ? undefined : { file: reference.file, line: reference.line, column: reference.column + 1, member: callee.name };
+      return callee.form === "computed" ? undefined : memberSiteOf(reference, callee.name);
     });
-    const siteKey = (site: ReceiverCallSite): string => `${site.file}:${site.line}:${site.column}:${site.member}`;
+    const siteKey = (site: ReceiverCallSite): string => `${site.file}:${site.line}:${site.column}:${site.member}:${site.callee ?? ""}`;
     askFresh(countAt, sites.flatMap((site) => (site === undefined ? [] : [{ key: siteKey(site), site }])), (asked) => argumentCounts(asked, signal), UNKNOWN_COUNT);
     askFresh(acceptedBy, pairs.flatMap(({ declaration }) => homonymsOf(declaration)).map((symbol) => ({ key: symbol.id, site: { file: symbol.file, start: symbol.startLine, name: symbol.name } })), (asked) => acceptedCounts(asked, signal), UNKNOWN_COUNT);
     return Promise.all(pairs.map(async ({ declaration }, index) => {

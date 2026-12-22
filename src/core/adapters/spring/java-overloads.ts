@@ -60,7 +60,7 @@ function mayStandBelow(a: JavaType, b: JavaType): boolean {
   return a.kind === "array" ? b.kind === "array" && mayStandBelow(a.element, b.element) : isAtMost(a);
 }
 
-function arrayOf(element: JavaType, dimensions: number): JavaType {
+export function arrayOf(element: JavaType, dimensions: number): JavaType {
   let type = element;
   for (let count = dimensions; count > 0; count--) type = { kind: "array", element: type };
   return type;

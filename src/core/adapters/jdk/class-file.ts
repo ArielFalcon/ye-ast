@@ -1,6 +1,6 @@
 /**
  * Decodes one Java class file (or one `ct.sym` `.sig`, which is a class file without method bodies) into the declaration
- * ADR-0044 decision 10 needs: the type's kind, its `ACC_ABSTRACT` flag, its type parameters and direct supertypes, and
+ * ADR-0044 decision 10 needs: the type's kind, its `ACC_ABSTRACT` and `ACC_FINAL` flags, its type parameters and direct supertypes, and
  * the public and protected fields and methods with their generic signatures and their `ACC_STATIC`, `ACC_ABSTRACT` and
  * `ACC_VARARGS` flags (JVMS 4.6). Bridge and synthetic methods are left out.
  *
@@ -28,6 +28,7 @@ export interface ClassDeclaration {
   kind: "class" | "interface" | "enum" | "record" | "annotation";
   fqn: string;
   abstract: boolean;
+  final?: true;
   typeParameters: readonly string[];
   supertypes: readonly string[];
   members: readonly ClassMember[];
@@ -48,6 +49,7 @@ const MAGIC = 0xcafebabe;
 const ACC_PUBLIC = 0x0001;
 const ACC_PROTECTED = 0x0004;
 const ACC_STATIC = 0x0008;
+const ACC_FINAL = 0x0010;
 const ACC_BRIDGE = 0x0040;
 const ACC_VARARGS = 0x0080;
 const ACC_INTERFACE = 0x0200;
@@ -147,6 +149,7 @@ function decode(bytes: Buffer): ClassDeclaration {
     kind,
     fqn,
     abstract: (access & ACC_ABSTRACT) !== 0,
+    ...((access & ACC_FINAL) !== 0 ? { final: true as const } : {}),
     typeParameters: (classSignature?.typeParameters ?? []).map((parameter) => parameter.text),
     supertypes: supertypesOf(kind, superName, interfaces, classSignature),
     members: methods.map((method) => memberOf(method, declared)),
