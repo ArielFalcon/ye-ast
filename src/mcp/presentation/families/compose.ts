@@ -3,17 +3,57 @@ import type { PublicReadOwner } from "../../../core/domain/composition/source-re
 import type { BasePathKeys } from "../../../core/domain/entrypoints/http-route.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../../core/domain/shared/code-node.ts";
-import type { AnchorId, ComparisonRef, CompositionIssue, CompositionGraph, EntityId, EvidenceId, EvidenceOrigin, FileId, Part, PartId, Support, CallLocation, RelationId, RelationRecord, Connection, SnapshotRecord, ReadId, ReadOwner, SnapshotId, SourceId } from "../../../core/ports/evidence-composition.port.ts";
+import type { AnchorId, ComparisonRef, CompositionIssue, CompositionGraph, EntityId, EvidenceId, EvidenceOrigin, FileId, OriginReference, Part, PartId, Support, CallLocation, RelationId, RelationRecord, Connection, SnapshotRecord, ReadId, ReadOwner, SnapshotId, SourceId } from "../../../core/ports/evidence-composition.port.ts";
 import type { CompositionResult } from "../../composition-contract.ts";
 import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unresolvedLabel } from "../../presentation.ts";
 import { SESSION_SCOPE } from "../../presentation-context.ts";
 import type { Place, Presentation, Row, Section } from "../model.ts";
-import { cutSection, qualifiedEvidence } from "../rows.ts";
+import { confidenceQualifiers, cutSection, qualifiedEvidence } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
   if (values === undefined) groups.set(key, [value]);
   else values.push(value);
+}
+
+/** Whether a connection rests on more than one source; what one source says of itself is in its own observations. */
+const joinsSources = (connection: Connection): boolean => new Set(connection.supports.map(({ source }) => source)).size > 1;
+
+function issueParts(issue: CompositionIssue): readonly PartId[] {
+  switch (issue.kind) {
+    case "ambiguous-declaration": return issue.candidates;
+    case "unresolved-endpoint": case "missing-origin-reference": case "missing-link-reference": return [issue.part];
+    case "missing-provenance": return issue.part === undefined ? [] : [issue.part];
+    default: return [];
+  }
+}
+
+/** The observations a relation names as its ends. */
+function endsOf({ value }: RelationRecord): readonly PartId[] {
+  switch (value.kind) {
+    case "entrypoint-origin": return [value.entrypoint, value.seed];
+    case "module-origin": return [value.module, value.origin];
+    case "candidate-for-name": return [value.name];
+    case "shares-evidence": return value.parts;
+    default: return [];
+  }
+}
+
+/** A row whose places leave out the repository, for a composition of one repository: the snapshots name it. */
+function withoutRepository(row: Row): Row {
+  const local = ({ repo: _repo, ...place }: Place): Place => place;
+  return {
+    ...row,
+    ...(row.place === undefined ? {} : { place: local(row.place) }),
+    ...(row.evidence === undefined ? {} : { evidence: row.evidence.map(local) }),
+    ...(row.children === undefined ? {} : { children: row.children.map(withoutRepository) }),
+  };
+}
+
+/** A row by the key of the entry it states, which its children carry too. */
+function within(key: string, row: Row): Row {
+  const nested = (child: Row): Row => ({ ...child, key: `${key}\0${child.key}`, ...(child.children === undefined ? {} : { children: child.children.map(nested) }) });
+  return { ...row, key, ...(row.children === undefined ? {} : { children: row.children.map(nested) }) };
 }
 
 class CompositionPresentation {
@@ -22,7 +62,6 @@ class CompositionPresentation {
   private readonly anchors;
   private readonly entities;
   private readonly evidence;
-  private readonly evidenceNumbers;
   private readonly reads;
   private readonly parts;
   private readonly relationNumbers;
@@ -30,6 +69,8 @@ class CompositionPresentation {
   private readonly partRelations = new Map<PartId, RelationRecord>();
   private readonly sharedPlaces = new Map<string, RelationId>();
   private shownRelations: ReadonlySet<RelationId> = new Set();
+  /** Where the evidence of an unknown entrypoint was first stated, by what it says. */
+  private readonly statedUnknowns = new Map<string, string>();
   private readonly snapshotsById;
   private readonly impactContexts = new Map<ReadId, Extract<Part, { kind: "impact-context" }>>();
   private readonly revisions = new Map<string, SnapshotRecord>();
@@ -50,7 +91,6 @@ class CompositionPresentation {
     this.anchors = new Map(this.graph.anchors.map(item => [item.id, item]));
     this.entities = new Map(this.graph.entities.map(item => [item.id, item]));
     this.evidence = new Map(this.graph.evidence.map(item => [item.id, item]));
-    this.evidenceNumbers = new Map(this.graph.evidence.map((item, index) => [item.id, index + 1]));
     this.parts = new Map(this.graph.parts.map(item => [item.id, item]));
     this.snapshotsById = new Map(this.graph.snapshots.map(item => [item.id, item]));
     for (const snapshot of this.graph.snapshots) if (snapshot.identity === "exact" && snapshot.value.kind === "sha") this.revisions.set(`${snapshot.value.repo}\0${snapshot.value.sha}`, snapshot);
@@ -123,17 +163,6 @@ class CompositionPresentation {
     return relation === undefined || !this.shownRelations.has(relation) ? undefined : this.relation(relation);
   }
 
-  private entryEvidenceReference(part: Extract<Part, { kind: "entrypoint" }>, id: EvidenceId, context: boolean): string {
-    const shared = this.sharedPlace(id, part.id);
-    if (shared !== undefined) return shared;
-    const handler = part.entry.kind === "ui-route" ? part.entry.component : part.entry.handler;
-    if (!context && handler !== "unknown" && this.bindings.get(handler)?.status === "resolved") {
-      const { symbol: _symbol, ...place } = this.anchor(handler);
-      if (this.key(place) === this.key(this.evidencePlace(id))) return this.anchorReference(handler);
-    }
-    return `E${this.evidenceNumbers.get(id)!}`;
-  }
-
   private source(id: SourceId): string { return `S${this.sources.get(id)!.requestIndex + 1}`; }
   private read(id: ReadId): string { return `Q${this.readNumbers.get(id)!}`; }
   private owner(owner: ReadOwner | PublicReadOwner): string {
@@ -176,6 +205,12 @@ class CompositionPresentation {
     }
   }
 
+  /** A declaration by its label and its name; with its place where no subject row gives it. */
+  private named(id: AnchorId, context: boolean): string {
+    const { symbol, path, line, endLine } = this.anchor(id);
+    return context ? `${symbol} ${path}:${line}${endLine === undefined ? "" : `-${endLine}`}` : `${this.anchorReference(id)} ${symbol}`;
+  }
+
   private entity(id: EntityId): string { return `N${this.entityNumbers.get(id)!}`; }
   private anchorReference(id: AnchorId): string {
     const binding = this.bindings.get(id);
@@ -214,59 +249,113 @@ class CompositionPresentation {
     }, 0);
   }
 
-  private partRow(part: Part, context = false): Row {
+  /** The declaration an observation is about, when the composition knows which one it is. */
+  private subjectOf(part: Part): EntityId | undefined {
+    const anchor = part.kind === "seed" || part.kind === "symbol-reach" || part.kind === "trace-step" ? part.anchor : part.kind === "entrypoint-reach" || part.kind === "entrypoint-change" ? part.handler : undefined;
+    const binding = anchor === undefined ? undefined : this.bindings.get(anchor);
+    return binding?.status === "resolved" ? binding.entity : undefined;
+  }
+
+  private sourcesOf(relation: RelationRecord): ReadonlySet<SourceId> {
+    return new Set(relation.attestations.flatMap(attestation => attestation.reads.map(id => this.reads.get(id)!.source)));
+  }
+
+  /** Whether one source alone states the relation and the observations it rests on say the same: both ends and how they join. */
+  private isRestated(relation: RelationRecord): boolean {
+    if (this.sourcesOf(relation).size > 1) return false;
+    const parts = () => relation.attestations.flatMap(attestation => attestation.parts.map(id => this.parts.get(id)!));
+    switch (relation.value.kind) {
+      case "shares-evidence": case "entrypoint-origin": case "module-origin": case "module-dependence": case "candidate-for-name": case "serves-entrypoint": return true;
+      case "symbol-dependence": return parts().length > 0 && parts().every(part => (part.kind === "symbol-reach" && part.via !== undefined) || (part.kind === "outline-declaration" && part.uses !== undefined));
+      case "file-import": case "file-use": case "unresolved-file-name": case "workspace-match": return false;
+    }
+  }
+
+  /** Whether a range to read is exactly the declaration of each step it covers, so the subjects already place it. */
+  private isStepSpan(range: Extract<Part, { kind: "reading-range" }>): boolean {
+    const read = range.supports[0]!.read;
+    const steps = this.graph.parts.filter((part): part is Extract<Part, { kind: "trace-step" }> => part.kind === "trace-step" && range.steps.includes(part.step) && part.supports.some(support => support.read === read));
+    return steps.length > 0 && steps.every(step => {
+      const anchor = this.anchors.get(step.anchor)!;
+      return anchor.file === range.file && anchor.line === range.start && (anchor.endLine ?? anchor.line) === range.end;
+    });
+  }
+
+  /** What a source states of an entrypoint, after `named`: its base path, the places that say so, and its guards. */
+  private entrypointFacts(part: Extract<Part, { kind: "entrypoint" }>, named: string): Omit<Row, "key"> {
+    const { entry } = part;
+    const base = entry.kind === "http-route" ? entry.basePath : undefined;
+    const keys = (value: BasePathKeys) => Object.entries(value).toSorted(([a], [b]) => compareText(a, b)).map(([name, text]) => `${name}=${text}`).join(", ") || "none";
+    const paths = base === undefined ? "" : `; basePath ${base.status === "unknown" ? `unknown (${base.reason})` : [`default ${keys(base.value.default)}`, ...Object.entries(base.value.profiles).toSorted(([a], [b]) => compareText(a, b)).map(([profile, value]) => `${profile} ${keys(value)}`)].join("; ")}`;
+    const groups = entry.kind === "ui-route" ? [["guard", entry.guards], ["resolver", entry.resolvers ?? []], ["leave guard", entry.exitGuards ?? []]] as const : [];
+    const read = this.reads.get(part.supports[0]!.read)!;
+    const { repo } = this.snapshotsById.get(read.snapshot)!.value;
+    const origin = this.originField(repo, `V${this.snapshotNumbers.get(read.snapshot)!}`);
+    return {
+      label: `${named}${paths}`,
+      qualifiers: [{ name: this.supportOf(part) }],
+      evidence: [...part.evidence.map(id => this.evidencePlace(id)), ...(base?.evidence ?? []).map(id => ({ via: "base path", ...this.evidencePlace(id) }))],
+      children: groups.flatMap(([kind, guards]) => guards.map(guard => ({ key: this.key([part.kind, entry.name, kind, guard, part.supports]), label: `${kind} ${guard.name}${guard.external === true ? " (external)" : ""}`, ...(guard.path === undefined ? {} : { place: { repo, path: guard.path, ...origin } }) }))),
+      childrenAreAnswer: true,
+    };
+  }
+
+  /** What a reach starts from: the changed or asked declarations and the changed files, each named once. */
+  private originText(origins: readonly OriginReference[], context: boolean): string {
+    const named = origins.map(origin => {
+      if (origin.status === "missing") return `#${origin.index} missing`;
+      const part = this.parts.get(origin.part)!;
+      if (!context) return this.partReference(origin.part);
+      return part.kind === "seed" ? this.anchor(part.anchor).symbol : part.kind === "module-origin" ? part.file : this.partReference(origin.part, true);
+    });
+    return [...new Set(named)].join(", ") || "none";
+  }
+
+  /** The subject whose rows hold an observation, so a reference to the observation names the subject. */
+  private entityOf(id: PartId): EntityId | undefined {
+    const part = this.parts.get(id)!;
+    return this.partEntities.get(id) ?? (part.kind === "seed" ? this.subjectOf(part) : undefined);
+  }
+
+  private supportOf(part: Part): string { return [...new Set(part.supports.map(item => this.read(item.read)))].join(", "); }
+
+  /** How many ranges to read are left out because a step's declaration already states them. */
+  private spanNote(read: ReadId): string {
+    const ranges = this.graph.parts.filter((part): part is Extract<Part, { kind: "reading-range" }> => part.kind === "reading-range" && part.supports.some(support => support.read === read));
+    const spans = ranges.filter(range => this.isStepSpan(range)).length;
+    return spans === 0 ? "" : `, ${spans === ranges.length ? "the" : `${spans} of ${ranges.length} ranges the`} spans of its steps`;
+  }
+
+  /** The row of an observation; one printed under its subject does not name the subject again. */
+  private partRow(part: Part, context = false, nested = false): Row {
     const anchorReference = (id: AnchorId) => context ? this.anchor(id).symbol : this.anchorReference(id);
-    const support = [...new Set(part.supports.map(item => this.read(item.read)))].join(", ");
+    const about = (id: AnchorId) => nested ? "" : ` ${anchorReference(id)}`;
+    const handledBy = (id: AnchorId) => nested ? "" : `; handler ${anchorReference(id)}`;
+    const support = this.supportOf(part);
     const provenance = part.supports;
     switch (part.kind) {
       case "entrypoint": {
-        const entry = part.entry;
+        const { entry } = part;
         const handler = entry.kind === "ui-route" ? entry.component : entry.handler;
-        const anchor = handler === "unknown" ? undefined : this.anchor(handler);
-        let description: string;
-        let attributes = "";
-        switch (entry.kind) {
-          case "http-route": {
-            const base = entry.basePath;
-            const keys = (value: BasePathKeys) => Object.entries(value).toSorted(([a], [b]) => compareText(a, b)).map(([name, text]) => `${name}=${text}`).join(", ") || "none";
-            const paths = base.status === "unknown" ? `unknown (${base.reason})` : [`default ${keys(base.value.default)}`, ...Object.entries(base.value.profiles).toSorted(([a], [b]) => compareText(a, b)).map(([profile, value]) => `${profile} ${keys(value)}`)].join("; ");
-            description = `${entry.method} ${entry.path}${entry.version === undefined ? "" : ` v${entry.version}`}`;
-            attributes = `; basePath ${paths}`;
-            break;
-          }
-          case "ui-route": description = `${entry.path}${entry.outlet === undefined ? "" : ` outlet ${entry.outlet}`}`; break;
-          case "listener": description = `${entry.protocol} ${entry.destination}`; break;
-          case "job": description = `${entry.trigger.attribute}=${entry.trigger.value}`; break;
-          case "callback": description = `${entry.contract.type}${entry.contract.member === undefined ? "" : `.${entry.contract.member}`}`; break;
-        }
-        const groups = entry.kind === "ui-route" ? [["guard", entry.guards], ["resolver", entry.resolvers ?? []], ["leave guard", entry.exitGuards ?? []]] as const : [];
-        const children: Row[] = groups.flatMap(([kind, guards]) => guards.map(guard => ({ key: this.key([part.kind, entry.name, kind, guard, provenance]), label: `${kind} ${guard.name}${guard.external === true ? " (external)" : ""}`, ...(guard.path === undefined ? {} : { place: { path: guard.path, ...(anchor?.repo === undefined ? {} : { repo: anchor.repo }), ...(anchor?.origin === undefined ? {} : { origin: anchor.origin }) } }) })));
-        const entity = context ? undefined : this.partEntities.get(part.id);
-        const key = this.key([part.kind, entry, provenance]);
-        const baseEvidence = entry.kind === "http-route" ? entry.basePath.evidence : [];
-        const evidence = [...new Set([...part.evidence, ...baseEvidence])];
-        const reference = (id: EvidenceId) => this.entryEvidenceReference(part, id, context);
-        const catalog = entity === undefined ? evidence.filter(id => reference(id).startsWith("E")).map(id => ({ key: this.key([key, "evidence", id]), place: this.evidencePlace(id), label: `E${this.evidenceNumbers.get(id)!}` })) : [];
-        const route = part.evidence.length === 0 ? "none" : part.evidence.map(reference).join(", ");
-        const same = entry.kind === "http-route" && canonicalJson(part.evidence) === canonicalJson(baseEvidence);
-        const claims = same ? [{ name: "route+basePath", value: route }] : [
-          { name: "route", value: route },
-          ...(entry.kind !== "http-route" ? [] : [{ name: "basePath", value: baseEvidence.length === 0 ? "none" : baseEvidence.map(reference).join(", ") }]),
-        ];
-        return { key, label: `${entity === undefined ? `${entry.kind} ${entry.name}: ${description}${attributes}` : `observation${attributes}`}${entity !== undefined ? "" : handler === "unknown" ? "; component unknown" : `; handler ${anchorReference(handler)}`}`, qualifiers: [{ name: support }, ...claims], children: [...catalog, ...children], childrenAreAnswer: true };
+        return { key: this.key([part.kind, entry, provenance]), ...this.entrypointFacts(part, `${entry.kind} ${entry.name}${handler === "unknown" ? "; component unknown" : `; handler ${anchorReference(handler)}`}`) };
       }
       case "entrypoint-reach": {
         const anchor = this.anchor(part.handler);
         const key = this.key([part.kind, anchor, part.kindName, part.name, part.depth, provenance]);
         const children: Row[] = part.kindName === "unknown" ? part.observations.map(observation => {
-          const [place, ...evidence] = observation.evidence.map(id => this.evidencePlace(id));
-          return { key: this.key([key, observation.reason, place, evidence]), ...(place === undefined ? {} : { place }), label: `unknown (${observation.reason})`, evidence };
+          const places = observation.evidence.map(id => this.evidencePlace(id));
+          const said = this.key([observation.reason, observation.evidence]);
+          const repeats = !context && (places.length > 1 || places[0]?.via !== undefined);
+          const first = repeats ? this.statedUnknowns.get(said) : undefined;
+          if (repeats && first === undefined) this.statedUnknowns.set(said, anchorReference(part.handler));
+          const [place, ...evidence] = first === undefined ? places : places.slice(0, 1).map(({ via: _via, ...own }) => own);
+          return { key: this.key([key, observation.reason, observation.evidence]), ...(place === undefined ? {} : { place }), label: `unknown (${observation.reason})${first === undefined ? "" : `; evidence as under ${first}`}`, evidence };
         }) : [];
-        return { key, label: `reached ${part.kindName} ${part.name ?? "(unnamed)"}; handler ${anchorReference(part.handler)}; seeds ${part.seeds.map(seed => seed.status === "present" ? `#${seed.index}` : `#${seed.index} missing`).join(", ") || "none"}`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: "confidence", value: String(part.confidence) }, { name: support }], children, childrenAreAnswer: true };
+        return { key, label: `reached ${part.kindName}${part.name === undefined ? "" : ` ${part.name}`}${handledBy(part.handler)}; seeds ${this.originText(part.seeds, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), { name: support }], children, childrenAreAnswer: true };
       }
       case "entrypoint-change": {
         const anchor = this.anchor(part.handler);
-        return { key: this.key([part.kind, anchor, part.change, part.kindName, part.name, provenance]), label: `${part.change} ${part.kindName} ${part.name}; handler ${anchorReference(part.handler)}${this.comparison(part.comparison, part.supports)}`, qualifiers: [{ name: support }] };
+        return { key: this.key([part.kind, anchor, part.change, part.kindName, part.name, provenance]), label: `${part.change} ${part.kindName} ${part.name}${handledBy(part.handler)}${this.comparison(part.comparison, part.supports)}`, qualifiers: [{ name: support }] };
       }
       case "contract-change": {
         const change = part.contract;
@@ -277,7 +366,7 @@ class CompositionPresentation {
         const file = this.file(part.file);
         const key = this.key([part.kind, file, part.side, part.depth, provenance]);
         const via = part.via;
-        return { key, place: file, label: `module ${part.side}; origins ${part.origins.map(origin => origin.status === "present" ? `#${origin.index}` : `#${origin.index} missing`).join(", ") || "none"}`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: support }], ...(via === undefined ? {} : { childrenAreAnswer: true, children: [{ key: this.key([key, "via", via]), place: { ...file, path: via.file, line: via.line }, label: `via ${via.kind} ${JSON.stringify(via.specifier)}${via.typeOnly ? " type-only" : ""}${via.form === undefined ? "" : ` ${via.form}`}` }] }) };
+        return { key, place: file, label: `module ${part.side}; origins ${this.originText(part.origins, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: support }], ...(via === undefined ? {} : { childrenAreAnswer: true, children: [{ key: this.key([key, "via", via]), place: { ...file, path: via.file, line: via.line }, label: `via ${via.kind} ${JSON.stringify(via.specifier)}${via.typeOnly ? " type-only" : ""}${via.form === undefined ? "" : ` ${via.form}`}` }] }) };
       }
       case "file-dependency": {
         const from = this.file(part.from); const to = this.file(part.to); const key = this.key([part.kind, from, to, part.category, provenance]);
@@ -304,9 +393,10 @@ class CompositionPresentation {
       case "trace-step": {
         const anchor = this.anchor(part.anchor);
         const key = this.key([part.kind, anchor, part.step, part.parent, provenance]);
+        const listed = (name: string, fact: unknown, items: readonly string[]): Row[] => items.length === 0 ? [] : [{ key: this.key([key, name, fact]), label: `${name} ${items.join(", ")}` }];
         const children: Row[] = [
-          ...(part.leaves ?? []).map(leaf => { const place = this.anchor(leaf.anchor); return { key: this.key([key, "leaf", place, leaf.deferred]), place, label: `leaf ${place.symbol}${leaf.deferred === true ? " deferred" : ""}` }; }),
-          ...(part.alternatives ?? []).map(id => { const place = this.anchor(id); return { key: this.key([key, "alternative", place]), place, label: `dispatch ${place.symbol}` }; }),
+          ...listed("leaves", part.leaves, (part.leaves ?? []).map(leaf => `${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
+          ...listed("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
           ...(part.external ?? []).map(group => ({ key: this.key([key, "external", group]), label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` })),
           ...(part.effects ?? []).map(effect => {
             const shared = context ? undefined : this.sharedPlace(effect.place, part.id);
@@ -316,7 +406,7 @@ class CompositionPresentation {
           ...(part.unresolvedEffects ?? []).map(site => ({ key: this.key([key, "unresolved", site]), place: { ...this.file(this.anchors.get(part.anchor)!.file), line: site.line }, label: `unresolved request ${statedRequestText(site)}${site.deferred === true ? " deferred" : ""}` })),
         ];
         const qualifiers = [{ name: "depth", value: String(part.depth) }, ...(part.parent === undefined ? [] : [{ name: "parent", value: `#${part.parent}` }]), ...(part.at === undefined ? [] : [{ name: "at", value: `${part.at.line}${part.at.column === undefined ? "" : `:${part.at.column}`}` }]), ...(part.via === undefined ? [] : [{ name: "via", value: part.via }]), ...(part.deferred === true ? [{ name: "deferred" }] : []), ...(part.seen === undefined ? [] : [{ name: "seen", value: `#${part.seen}` }]), { name: support }];
-        return { key, label: `trace #${part.step} ${anchorReference(part.anchor)} [${part.kindName}]`, qualifiers, children, childrenAreAnswer: true };
+        return { key, label: `trace #${part.step}${about(part.anchor)} [${part.kindName}]`, qualifiers, children, childrenAreAnswer: true };
       }
       case "trace-root": return { key: this.key([part.kind, part.target, part.steps, provenance]), label: `trace root ${JSON.stringify(part.target)} selects ${part.steps.map(step => `#${step}`).join(", ") || "nothing"}`, qualifiers: [{ name: support }] };
       case "reading-range": {
@@ -361,7 +451,7 @@ class CompositionPresentation {
         const issued = (link.issuedAt ?? []).map(item => ({ key: this.key([key, "issued", item]), place: { path: item.file, line: item.line, repo: link.from.repo, ...(place.origin === undefined ? {} : { origin: place.origin }) }, label: "issued" }));
         const reach = part.reach?.map(item => item.status === "present" ? "present" : `missing ${item.linkId}`).join(", ");
         const operations = part.operations?.map(item => `${item.change} ${item.method} ${item.path}${item.parts === undefined ? "" : ` (${item.parts.join(", ")})`}`).join(", ");
-        return { key, ...(shared === undefined ? { place } : {}), label: `link ${link.id}${shared === undefined ? "" : ` at ${shared}`}${part.direction === undefined ? "" : ` ${part.direction}`}: ${link.from.symbol} → ${link.to.repo} ${link.to.kind} ${link.to.name}; handler ${anchorReference(link.to.handler)} basis ${link.basis} ${link.transport}${link.profiles === undefined ? "" : ` profiles ${link.profiles.join(", ")}`}${link.authority === undefined ? " base-url undecided" : ""}${link.drift === undefined ? "" : ` ${driftText(link.drift)}`}${link.deferred === true ? " deferred" : ""}${reach === undefined ? "" : `; reach ${reach || "none"}`}${operations === undefined ? "" : `; calls changed operations ${operations} (not proof changed data is read)`}`, qualifiers: [{ name: "confidence", value: String(link.confidence) }, { name: support }], children: issued, childrenAreAnswer: true };
+        return { key, ...(shared === undefined ? { place } : {}), label: `link ${link.id}${shared === undefined ? "" : ` at ${shared}`}${part.direction === undefined ? "" : ` ${part.direction}`}: ${link.from.symbol} → ${link.to.repo} ${link.to.kind} ${link.to.name}; handler ${anchorReference(link.to.handler)} basis ${link.basis} ${link.transport}${link.profiles === undefined ? "" : ` profiles ${link.profiles.join(", ")}`}${link.authority === undefined ? " base-url undecided" : ""}${link.drift === undefined ? "" : ` ${driftText(link.drift)}`}${link.deferred === true ? " deferred" : ""}${reach === undefined ? "" : `; reach ${reach || "none"}`}${operations === undefined ? "" : `; calls changed operations ${operations} (not proof changed data is read)`}`, qualifiers: [...confidenceQualifiers(link.confidence), { name: support }], children: issued, childrenAreAnswer: true };
       }
       case "unlinked-call-site": {
         const site = part.site;
@@ -385,9 +475,12 @@ class CompositionPresentation {
         const key = this.key([part.kind, part.decisionId, part.context, provenance]);
         return { key, label: `${part.kindName} ${JSON.stringify(part.subject)} (${part.decisionId})${part.required ? " required" : ""}${part.allowsFreeText ? "; free text allowed" : ""}${part.outwardKinds === undefined ? "" : `; outward kinds ${part.outwardKinds.join(", ")}`}; context ${this.read(part.context)}`, evidence: part.evidence.map(id => this.evidencePlace(id)), qualifiers: [{ name: support }], childrenAreAnswer: true, children: part.options.map(option => ({ key: this.key([key, option]), label: `option ${JSON.stringify(option.value)}${option.basis === undefined ? "" : ` basis ${option.basis}`}${option.recommended ? " recommended" : ""}`, evidence: option.evidence.map(id => this.evidencePlace(id)) })) };
       }
-      case "impact-context": return { key: this.key([part.kind, part.mergeBase, part.changedEntrypoints, part.changedContracts, provenance]), label: `impact ${this.read(part.owner)}: ${part.mergeBase === undefined ? "no merge base" : `diff ${this.revision(this.snapshotsById.get(this.reads.get(part.owner)!.snapshot)!.value.repo, part.mergeBase)}..V${this.snapshotNumbers.get(this.reads.get(part.owner)!.snapshot)}`}; entrypoint changes ${part.changedEntrypoints.state === "absent" ? "not provided" : part.changedEntrypoints.count}; contract changes ${part.changedContracts.state === "absent" ? "not provided" : part.changedContracts.count}` };
+      case "impact-context": {
+        const counted = (name: string, collection: typeof part.changedContracts) => collection.state === "absent" ? `; ${name} not provided` : collection.count === 0 ? `; no ${name}` : "";
+        return { key: this.key([part.kind, part.mergeBase, part.changedEntrypoints, part.changedContracts, provenance]), label: `impact ${this.read(part.owner)}: ${part.mergeBase === undefined ? "no merge base" : `diff ${this.revision(this.snapshotsById.get(this.reads.get(part.owner)!.snapshot)!.value.repo, part.mergeBase)}..V${this.snapshotNumbers.get(this.reads.get(part.owner)!.snapshot)}`}${counted("entrypoint changes", part.changedEntrypoints)}${counted("contract changes", part.changedContracts)}` };
+      }
       case "walk-cost": return { key: this.key([part.kind, part.walk, part.expansionsUsed, provenance]), label: `${part.walk} walk used ${part.expansionsUsed} expansions (${this.read(part.owner)})` };
-      case "trace-totals": return { key: this.key([part.kind, part.lines, part.expanded, provenance]), label: `trace read ${part.expanded} bodies; reading plan ${part.lines} lines (${this.read(part.owner)})` };
+      case "trace-totals": return { key: this.key([part.kind, part.lines, part.expanded, provenance]), label: `trace read ${part.expanded} bodies; reading plan ${part.lines} lines${this.spanNote(part.owner)} (${this.read(part.owner)})` };
       case "consequence-use": case "consequence-producer": {
         const place = this.evidencePlace(part.place);
         const key = this.key([part.kind, place, part.hypothesis, part.path, part.verdict, provenance]);
@@ -416,16 +509,19 @@ class CompositionPresentation {
       }
       case "seed": {
         const anchor = this.anchor(part.anchor);
-        return { key: this.key([part.kind, anchor, part.basis, provenance]), label: `${part.basis === "requested" ? "requested target" : `seed ${part.basis}`} ${anchorReference(part.anchor)}${this.comparison(part.comparison, part.supports)}`, qualifiers: [{ name: support }] };
+        return { key: this.key([part.kind, anchor, part.basis, provenance]), label: `${part.basis === "requested" ? "requested target" : `seed ${part.basis}`}${about(part.anchor)}${this.comparison(part.comparison, part.supports)}`, qualifiers: [{ name: support }] };
       }
       case "symbol-reach": {
         const anchor = this.anchor(part.anchor);
         const key = this.key([part.kind, anchor, part.depth, part.confidence, part.via, provenance]);
         const via = part.via;
+        const fanIn = part.fanIn === 0 ? [] : [{ name: "fan-in", value: String(part.fanIn) }];
         const relation = this.partRelations.get(part.id);
+        if (relation !== undefined && this.shownRelations.has(relation.id)) return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...fanIn, { name: "via", value: this.relation(relation.id) }, { name: support }] };
         const target = relation?.value.kind === "symbol-dependence" ? this.entities.get(relation.value.to) : undefined;
         const named = via !== undefined && target?.kind === "declaration" && target.anchors.some(id => { const anchor = this.anchors.get(id)!; return anchor.file === via.target.file && anchor.symbol === via.target.symbol; }) ? this.entity(target.id) : undefined;
-        return { key, label: `reached ${anchorReference(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: "confidence", value: String(part.confidence) }, { name: "fan-in", value: String(part.fanIn) }, { name: support }], ...(via === undefined ? {} : { childrenAreAnswer: true, children: [{ key: `${key}\0via`, ...(named === undefined ? { place: this.file(via.target.file) } : {}), label: `via ${via.target.symbol}${named === undefined ? "" : ` ${named}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }] }) };
+        const reachedBy = via === undefined ? [] : [{ name: "via", value: `${named ?? `${via.target.symbol} in ${this.file(via.target.file).path}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }];
+        return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, { name: support }] };
       }
     }
   }
@@ -474,7 +570,7 @@ class CompositionPresentation {
     });
   }
 
-  private entityRows(grouped: ReadonlyMap<EntityId, readonly Row[]>, owned: ReadonlyMap<EntityId, readonly Part[]>, kinds: ReadonlyMap<EntityId, readonly string[]>, direct: ReadonlySet<EntityId>, contextual: ReadonlyMap<EntityId, RelationId>): Row[] {
+  private entityRows(grouped: ReadonlyMap<EntityId, readonly Row[]>, owned: ReadonlyMap<EntityId, readonly Extract<Part, { kind: "entrypoint" }>[]>, kinds: ReadonlyMap<EntityId, readonly string[]>): Row[] {
     return this.graph.entities.map(entity => {
       const { id: _entityId, ...entityIdentity } = entity;
       const key = this.key(entityIdentity);
@@ -491,20 +587,17 @@ class CompositionPresentation {
         return { key, place, label: `N${this.entityNumbers.get(entity.id)!} ${names(first!)}${kinds.has(entity.id) ? ` [${[...new Set(kinds.get(entity.id)!)].join(", ")}]` : ""}`, children: [...aliases, ...(grouped.get(entity.id) ?? [])], childrenAreAnswer: true };
       }
       const identity = entity.identity;
-      const name = this.entityName(entity.id);
       const handler = identity.kind === "ui-route" ? identity.component : identity.handler;
       const handlerEntity = handler === "unknown" ? undefined : this.entities.get(handler);
-      const place = direct.has(entity.id) && handlerEntity?.kind === "declaration" ? this.anchor(handlerEntity.anchors[0]!) : undefined;
-      const evidence = new Set<EvidenceId>();
-      for (const part of owned.get(entity.id) ?? []) if (part.kind === "entrypoint") {
-        const base = part.entry.kind === "http-route" ? part.entry.basePath.evidence : [];
-        for (const id of [...part.evidence, ...base]) if (this.entryEvidenceReference(part, id, false).startsWith("E")) evidence.add(id);
-      }
-      const catalog: Row[] = [...evidence].map(id => ({ key: this.key([key, "evidence", id]), place: this.evidencePlace(id), label: `E${this.evidenceNumbers.get(id)!}` }));
-      const owner = contextual.get(entity.id);
-      const relation = owner === undefined ? undefined : this.graph.relations[this.relationNumbers.get(owner)! - 1];
-      const statedByOwner = relation?.value.kind === "serves-entrypoint" && relation.value.entrypoint === entity.id;
-      return { key, ...(place === undefined ? {} : { place }), label: `N${this.entityNumbers.get(entity.id)!} ${identity.kind} ${name}${handler === "unknown" ? "; component unknown" : statedByOwner ? "" : `; handler ${direct.has(handler) || contextual.has(handler) ? this.entity(handler) : this.entityName(handler)}`}`, children: [...catalog, ...(grouped.get(entity.id) ?? [])], childrenAreAnswer: true };
+      const place = handlerEntity?.kind === "declaration" ? { place: this.anchor(handlerEntity.anchors[0]!) } : {};
+      const named = `N${this.entityNumbers.get(entity.id)!} ${identity.kind} ${this.entityName(entity.id)}${handler === "unknown" ? "; component unknown" : `; handler ${this.entity(handler)}`}`;
+      const observed = (name: string) => (owned.get(entity.id) ?? []).map(part => {
+        const { id: _partId, ...payload } = part;
+        return within(this.key(payload), { key: "", ...this.entrypointFacts(part, name) });
+      });
+      const [only, ...others] = observed(named);
+      if (only !== undefined && others.length === 0) return { ...only, key, ...place };
+      return { key, ...place, label: named, children: observed("observation"), childrenAreAnswer: true };
     });
   }
 
@@ -545,13 +638,25 @@ class CompositionPresentation {
     }
     const part = this.parts.get(id)!;
     if (part.kind === "outline-declaration") return this.anchorReference(part.anchor);
-    const entity = this.partEntities.get(id);
+    const entity = this.entityOf(id);
     if (entity !== undefined) return this.entity(entity);
     return `P${this.partNumbers.get(id)!}`;
   }
+  /** The observations a connection rests on that none of its relations attests. */
+  private unrelatedParts(connection: Connection): readonly PartId[] {
+    const attested = new Set(connection.relations.flatMap(id => this.graph.relations[this.relationNumbers.get(id)! - 1]!.attestations.flatMap(attestation => attestation.parts)));
+    return connection.parts.filter(id => !attested.has(id));
+  }
+
+  /** What a relation without a row of its own says, for the connection that rests on it. */
+  private relationText({ value }: RelationRecord, context: boolean): string {
+    const entity = (id: EntityId) => context ? this.entityName(id) : this.entity(id);
+    if (value.kind === "serves-entrypoint") return context ? `${entity(value.entrypoint)} served by ${entity(value.handler)}` : entity(value.entrypoint);
+    return value.kind === "symbol-dependence" ? `${entity(value.from)} → ${entity(value.to)}` : value.kind;
+  }
   private relation(id: RelationId): string { return `L${this.relationNumbers.get(id)!}`; }
 
-  private relationRows(grouped: ReadonlyMap<RelationId, readonly Row[]>, direct: ReadonlySet<RelationId>, contextual: ReadonlyMap<RelationId, readonly Row[]>, directEntities: ReadonlySet<EntityId>): Row[] {
+  private relationRows(grouped: ReadonlyMap<RelationId, readonly Row[]>, direct: ReadonlySet<RelationId>, directEntities: ReadonlySet<EntityId>): Row[] {
     const noted = new Set<string>();
     const groupedKeys = new Map([...grouped].map(([relation, rows]) => [relation, new Set(rows.map(row => row.key))]));
     return this.graph.relations.map((relation, index) => {
@@ -587,16 +692,20 @@ class CompositionPresentation {
           break;
         }
         case "candidate-for-name": label = `${part(value.name)} candidate-for-name ${value.repo} basis ${value.basis}`; break;
-        case "shares-evidence": label = `${value.parts.map(id => part(id)).join(", ")} shares-evidence`; place = this.evidencePlace(value.evidence); break;
+        case "shares-evidence": label = `${[...new Set(value.parts.map(id => part(id)))].join(", ")} shares-evidence`; place = this.evidencePlace(value.evidence); break;
       }
       const { id: _relationId, ...relationIdentity } = relation;
       const key = this.key(relationIdentity);
-      const attestations = relation.attestations.map(attestation => {
+      const attested = relation.attestations.map(attestation => {
         const parts = attestation.parts.map(id => this.parts.get(id)!);
         const categories = [...new Set(parts.flatMap(part => part.kind === "file-dependency" ? [part.category] : []))];
         const operations = parts.flatMap(part => part.kind === "workspace-link" ? part.operations ?? [] : []);
-        const label = `${attestation.reads.map(id => this.read(id)).join(", ")}${categories.length === 0 ? "" : `; category ${categories.join(", ")}`}${operations.length === 0 ? "" : `; calls changed operations ${operations.map(item => `${item.change} ${item.method} ${item.path}`).join(", ")} (not proof changed data is read)`}`;
-        return { key: this.key([key, attestation]), label, ...(attestation.confidence === undefined ? {} : { qualifiers: [{ name: "confidence", value: String(attestation.confidence) }] }) };
+        const said = `${categories.length === 0 ? "" : `; category ${categories.join(", ")}`}${operations.length === 0 ? "" : `; calls changed operations ${operations.map(item => `${item.change} ${item.method} ${item.path}`).join(", ")} (not proof changed data is read)`}`;
+        return { reads: attestation.reads.map(id => this.read(id)).join(", "), said, qualifiers: confidenceQualifiers(attestation.confidence ?? 1) };
+      });
+      const attestations = [...Map.groupBy(attested, ({ reads: _reads, ...alike }) => this.key(alike)).values()].map(alike => {
+        const { said, qualifiers } = alike[0]!;
+        return { key: this.key([key, "attested", alike]), label: `${alike.map(({ reads }) => reads).join(" and ")}${said}`, qualifiers };
       });
       const single = attestations.length === 1 ? attestations[0] : undefined;
       const children: Row[] = single === undefined ? attestations.map(attestation => ({ ...attestation, label: `attested by ${attestation.label}` })) : [];
@@ -609,16 +718,16 @@ class CompositionPresentation {
       const observations = grouped.get(relation.id) ?? [];
       const targetStated = value.kind === "module-dependence" && target !== undefined && observations.some(row => row.children?.some(child => child.label.startsWith("via ") && child.place !== undefined && child.place.repo === target!.repo && child.place.path === target!.path && child.place.origin === target!.origin));
       if (target !== undefined && !targetStated) children.unshift({ key: this.key([key, "target", target]), place: target, label: "target" });
-      children.push(...(contextual.get(relation.id) ?? []), ...observations);
-      const notes: Partial<Record<typeof value.kind, string>> = { "file-import": "categories per attestation; not static/runtime evidence nor a symbol use", "file-use": "not an import", "unresolved-file-name": "not a dependency", "module-dependence": "not proof of execution", "entrypoint-origin": "association, not a call chain", "workspace-match": "admitted link, not a consequence", "candidate-for-name": "candidate only", "shares-evidence": "same location, not causality" };
+      children.push(...observations);
+      const notes: Partial<Record<typeof value.kind, string>> = { "file-import": `${attestations.length > 1 ? "categories per attestation; " : ""}not static/runtime evidence nor a symbol use`, "file-use": "not an import", "unresolved-file-name": "not a dependency", "module-dependence": "not proof of execution", "entrypoint-origin": "association, not a call chain", "workspace-match": "admitted link, not a consequence", "candidate-for-name": "candidate only", "shares-evidence": "same location, not causality" };
       const note = noted.has(value.kind) ? undefined : notes[value.kind];
       noted.add(value.kind);
-      return { key, ...(place === undefined ? {} : { place }), label: `L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...(single.qualifiers ?? [])] }), children, childrenAreAnswer: true };
+      return { key, ...(place === undefined ? {} : { place }), label: `L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...single.qualifiers] }), children, childrenAreAnswer: true };
     });
   }
 
   private connectionRows(grouped: ReadonlyMap<string, readonly Row[]>, relations: readonly Row[], direct: ReadonlySet<string>, directRelations: ReadonlySet<RelationId>): { rows: Row[]; mergedRelations: ReadonlySet<RelationId>; contextKeys: ReadonlySet<string> } {
-    const candidates = this.graph.connections.map((connection, index) => ({ connection, index }));
+    const candidates = this.graph.connections.map((connection, index) => ({ connection, index })).filter(({ connection }) => joinsSources(connection));
     const groups = Map.groupBy(candidates.filter(({ connection }) => connection.rule === "shared-support" && connection.relations.length === 1 && (grouped.get(connection.id)?.length ?? 0) === 0 && (direct.has(connection.id) || !directRelations.has(connection.relations[0]!))), ({ connection }) => `${connection.relations[0]!}\0${direct.has(connection.id)}`);
     const mergedRelations = new Set<RelationId>();
     const contextKeys = new Set<string>();
@@ -627,7 +736,6 @@ class CompositionPresentation {
     const rowOf = (connection: Connection, index: number, inGroup: boolean): Row => {
       const support = [...new Set(connection.supports.map(item => this.source(item.source)))].join(", ");
       const relations = connection.relations.map(id => this.graph.relations[this.relationNumbers.get(id)! - 1]!);
-      const related = new Set(relations.flatMap(relation => relation.attestations.flatMap(attestation => attestation.parts)));
       const represented = new Set(relations.flatMap(relation => {
         const value = relation.value;
         if (value.kind === "serves-entrypoint") return [value.entrypoint, value.handler];
@@ -635,7 +743,7 @@ class CompositionPresentation {
         return value.kind === "workspace-match" ? [value.to.handler] : [];
       }));
       const context = !direct.has(connection.id);
-      const references = [...new Set([...connection.relations.map(id => context && !directRelations.has(id) ? this.graph.relations[this.relationNumbers.get(id)! - 1]!.value.kind : this.relation(id)), ...[...new Set(connection.entities ?? [])].filter(id => !represented.has(id)).map(id => context ? this.entityName(id) : this.entity(id)), ...connection.parts.filter(id => !related.has(id)).map(id => this.partReference(id, context))])];
+      const references = [...new Set([...relations.map(relation => this.isRestated(relation) ? this.relationText(relation, context) : context && !directRelations.has(relation.id) ? relation.value.kind : this.relation(relation.id)), ...[...new Set(connection.entities ?? [])].filter(id => !represented.has(id)).map(id => context ? this.entityName(id) : this.entity(id)), ...this.unrelatedParts(connection).filter(id => !represented.has(this.entityOf(id)!)).map(id => this.partReference(id, context))])];
       const { id: _connectionId, ...identity } = connection;
       const note = inGroup || noted.has(connection.rule) ? undefined : notes[connection.rule];
       if (!inGroup) noted.add(connection.rule);
@@ -657,6 +765,13 @@ class CompositionPresentation {
       return [{ ...original, label: `${original.label}; shared support ${group.map(item => `C${item.index + 1}`).join(", ")} (compatibility is not transitive)`, children: [...(original.children ?? []), ...group.map(item => rowOf(item.connection, item.index, true))], childrenAreAnswer: true as const }];
     });
     return { rows, mergedRelations, contextKeys };
+  }
+
+  /** The relations and connections that join a source with itself only: counted, since its own observations state them. */
+  private restatedText(restated: ReadonlySet<RelationId>): string[] {
+    const connections = this.graph.connections.filter(connection => !joinsSources(connection)).length;
+    const counts = [...(restated.size === 0 ? [] : [`${restated.size} relations`]), ...(connections === 0 ? [] : [`${connections} connections`])];
+    return counts.length === 0 ? [] : [`of one source, stated in its rows: ${counts.join(", ")}`];
   }
 
   private issueRow(issue: CompositionIssue): Row {
@@ -724,48 +839,34 @@ class CompositionPresentation {
     const directConnections = new Set(this.graph.connections.filter(connection => asking.size === 0 || connection.supports.some(support => asking.has(support.source))).map(connection => connection.id));
     const joined = new Set(this.graph.connections.filter(connection => directConnections.has(connection.id)).flatMap(connection => connection.relations));
     const directRelations = new Set(this.graph.relations.filter(relation => asking.size === 0 || joined.has(relation.id) || relation.attestations.some(attestation => attestation.reads.some(id => asking.has(this.reads.get(id)!.source)))).map(relation => relation.id));
-    this.shownRelations = directRelations;
+    const restated = new Set(this.graph.relations.filter(relation => this.isRestated(relation)).map(relation => relation.id));
     const connected = new Set(this.graph.connections.filter(connection => directConnections.has(connection.id)).flatMap(connection => connection.parts));
-    for (const relation of this.graph.relations.filter(relation => directRelations.has(relation.id))) {
-      for (const attestation of relation.attestations) for (const part of attestation.parts) connected.add(part);
-      const value = relation.value;
-      if (value.kind === "entrypoint-origin") { connected.add(value.entrypoint); connected.add(value.seed); }
-      if (value.kind === "module-origin") { connected.add(value.module); connected.add(value.origin); }
-      if (value.kind === "candidate-for-name") connected.add(value.name);
-      if (value.kind === "shares-evidence") for (const part of value.parts) connected.add(part);
-    }
-    for (const issue of this.result.coverage.issues) {
-      if (issue.kind === "ambiguous-declaration") for (const part of issue.candidates) connected.add(part);
-      if (issue.kind === "unresolved-endpoint" || issue.kind === "missing-origin-reference" || issue.kind === "missing-link-reference") connected.add(issue.part);
-      if (issue.kind === "missing-provenance" && issue.part !== undefined) connected.add(issue.part);
-    }
+    for (const relation of this.graph.relations) if (directRelations.has(relation.id)) for (const part of [...relation.attestations.flatMap(attestation => attestation.parts), ...endsOf(relation)]) connected.add(part);
+    for (const issue of this.result.coverage.issues) for (const part of issueParts(issue)) connected.add(part);
     for (const relation of this.graph.relations) if (relation.value.kind === "shares-evidence" && relation.value.parts.every(part => connected.has(part))) directRelations.add(relation.id);
+    this.shownRelations = new Set([...directRelations].filter(id => !restated.has(id)));
     const direct = (part: Part) => asking.size === 0 || part.supports.some(item => asking.has(item.source)) || connected.has(part.id) || part.kind === "impact-context" || part.kind === "unknown-finding" || (part.kind === "entrypoint" && part.entry.kind === "ui-route" && part.entry.component === "unknown");
-    const referenced = new Set(connected);
-    for (const relation of this.graph.relations) {
-      const value = relation.value;
-      if (value.kind === "entrypoint-origin") { referenced.add(value.entrypoint); referenced.add(value.seed); }
-      if (value.kind === "module-origin") { referenced.add(value.module); referenced.add(value.origin); }
-      if (value.kind === "candidate-for-name") referenced.add(value.name);
-      if (value.kind === "shares-evidence") for (const part of value.parts) referenced.add(part);
-    }
+    const referenced = new Set<PartId>(this.graph.connections.filter(joinsSources).flatMap(connection => this.unrelatedParts(connection)));
+    for (const issue of this.result.coverage.issues) for (const part of issueParts(issue)) referenced.add(part);
+    for (const relation of this.graph.relations) if (!restated.has(relation.id)) for (const part of endsOf(relation)) referenced.add(part);
+    for (const part of this.graph.parts) if (part.kind === "module-reach") for (const origin of part.origins) if (origin.status === "present") referenced.add(origin.part);
     const observations = this.graph.parts.map((part, index) => {
       const { id: _id, ...payload } = part;
       const key = this.key(payload);
-      const namespace = (row: Row): Row => ({ ...row, key: `${key}\0${row.key}`, ...(row.children === undefined ? {} : { children: row.children.map(namespace) }) });
-      const row = this.partRow(part, !direct(part));
+      const row = this.partRow(part, !direct(part), direct(part) && this.subjectOf(part) !== undefined);
       const reference = referenced.has(part.id) && this.partReference(part.id).startsWith("P") ? `P${index + 1} ` : "";
-      return { part, row: { ...row, key, label: `${reference}${row.label}`, ...(row.children === undefined ? {} : { children: row.children.map(namespace) }) } };
+      return { part, row: within(key, { ...row, label: `${reference}${row.label}` }) };
     });
     const directPartRelations = new Map<PartId, RelationRecord>();
     const directPartConnections = new Map<PartId, Connection>();
-    for (const connection of this.graph.connections) if (directConnections.has(connection.id)) for (const part of connection.parts) if (!directPartConnections.has(part)) directPartConnections.set(part, connection);
+    for (const connection of this.graph.connections) if (directConnections.has(connection.id) && joinsSources(connection)) for (const part of connection.parts) if (!directPartConnections.has(part)) directPartConnections.set(part, connection);
     for (const relation of this.graph.relations) if (directRelations.has(relation.id)) for (const attestation of relation.attestations) for (const part of attestation.parts) {
       const existing = directPartRelations.get(part);
       if (existing === undefined || (this.parts.get(part)?.kind === "workspace-link" && relation.value.kind === "workspace-match" && existing.value.kind !== "workspace-match")) directPartRelations.set(part, relation);
     }
     const byEntity = new Map<EntityId, Row[]>();
-    const ownedByEntity = new Map<EntityId, Part[]>();
+    const ownedByEntity = new Map<EntityId, Extract<Part, { kind: "entrypoint" }>[]>();
+    const directEntities = new Set<EntityId>();
     const byAnchor = new Map<AnchorId, Row[]>();
     const entityKinds = new Map<EntityId, string[]>();
     const anchorKinds = new Map<AnchorId, string[]>();
@@ -774,13 +875,23 @@ class CompositionPresentation {
     const byConnection = new Map<string, Row[]>();
     const ungrouped: typeof observations = [];
     for (const item of observations) {
+      const entrypoint = item.part.kind === "entrypoint" ? this.partEntities.get(item.part.id) : undefined;
+      if (item.part.kind === "entrypoint" && entrypoint !== undefined) {
+        append(ownedByEntity, entrypoint, item.part);
+        if (direct(item.part)) directEntities.add(entrypoint);
+        continue;
+      }
+      if (item.part.kind === "walk-cost" || (item.part.kind === "impact-context" && item.part.mergeBase === undefined && item.part.changedEntrypoints.state === "absent" && item.part.changedContracts.state === "absent")) continue;
       if (!direct(item.part)) {
         const relation = this.partRelations.get(item.part.id);
-        if (relation !== undefined && !directRelations.has(relation.id)) append(byRelation, relation.id, item.row);
+        if (relation !== undefined && !directRelations.has(relation.id) && !restated.has(relation.id)) append(byRelation, relation.id, item.row);
         else ungrouped.push(item);
         continue;
       }
       if (item.part.kind === "outline-file") { outlineFiles.push(item.row); continue; }
+      if (item.part.kind === "reading-range" && this.isStepSpan(item.part)) continue;
+      const subject = this.subjectOf(item.part);
+      if (subject !== undefined) { append(byEntity, subject, item.row); continue; }
       let entity = item.part.kind === "outline-declaration" ? undefined : this.partEntities.get(item.part.id);
       const anchor = item.part.kind === "outline-declaration" ? item.part.anchor : undefined;
       const binding = anchor === undefined ? undefined : this.bindings.get(anchor);
@@ -790,16 +901,11 @@ class CompositionPresentation {
         if (entity !== undefined) { append(entityKinds, entity, kind); continue; }
         if (anchor !== undefined) { append(anchorKinds, anchor, kind); continue; }
       }
-      if (entity !== undefined) {
-        const { evidence: _evidence, ...withoutEvidence } = item.row;
-        const row = item.part.kind === "entrypoint" ? withoutEvidence : item.row;
-        append(byEntity, entity, row);
-        append(ownedByEntity, entity, item.part);
-        continue;
-      }
+      if (entity !== undefined) { append(byEntity, entity, item.row); continue; }
       if (anchor !== undefined) { append(byAnchor, anchor, item.row); continue; }
       const relation = directPartRelations.get(item.part.id);
-      if (relation !== undefined) {
+      if (relation !== undefined && item.part.kind === "file-dependency") continue;
+      if (relation !== undefined && !restated.has(relation.id)) {
         let row = item.row;
         if (item.part.kind === "workspace-link" && relation.value.kind === "workspace-match") {
           const link = item.part.link;
@@ -807,9 +913,6 @@ class CompositionPresentation {
           const reach = item.part.reach?.map(reference => reference.status === "present" ? "present" : `missing ${reference.linkId}`).join(", ");
           const { place: _place, ...rest } = row;
           row = { ...rest, label: `P${this.partNumbers.get(item.part.id)!} link ${link.id}${item.part.direction === undefined ? "" : ` ${item.part.direction}`}${link.deferred === true ? " deferred" : ""}${link.drift === undefined ? "" : ` ${driftText(link.drift)}`}${reach === undefined ? "" : `; reach ${reach || "none"}`}${operations === undefined ? "" : `; calls changed operations ${operations} (not proof changed data is read)`}` };
-        } else if (item.part.kind === "file-dependency" && ["file-import", "file-use", "unresolved-file-name"].includes(relation.value.kind)) {
-          const { place: _place, children: _children, ...rest } = row;
-          row = { ...rest, label: `P${this.partNumbers.get(item.part.id)!} ${item.part.category} observation` };
         }
         const support = [...new Set(item.part.supports.map(item => this.read(item.read)))].join(", ");
         const attested = relation.attestations.length === 1 ? relation.attestations[0]!.reads.map(id => this.read(id)).join(", ") : undefined;
@@ -824,7 +927,7 @@ class CompositionPresentation {
       if (connection !== undefined) { append(byConnection, connection.id, item.row); continue; }
       ungrouped.push(item);
     }
-    const directEntities = new Set<EntityId>(byEntity.keys());
+    for (const entity of byEntity.keys()) directEntities.add(entity);
     const directAnchors = new Set<AnchorId>(byAnchor.keys());
     for (const entity of this.graph.entities) {
       if (asking.size === 0 || (entity.kind === "declaration" && entity.anchors.some(id => this.anchors.get(id)!.supports.some(support => asking.has(support.source))))) directEntities.add(entity.id);
@@ -845,36 +948,10 @@ class CompositionPresentation {
       if (identity.kind !== "ui-route") directEntities.add(identity.handler);
       else if (identity.component !== "unknown") directEntities.add(identity.component);
     }
-    const entityOwners = new Map<EntityId, RelationId>();
-    for (const relation of this.graph.relations) if (!directRelations.has(relation.id)) {
-      const value = relation.value;
-      const entities = value.kind === "serves-entrypoint" ? [value.entrypoint, value.handler] : value.kind === "symbol-dependence" ? [value.from, value.to] : value.kind === "workspace-match" ? [value.to.handler] : [];
-      for (const entity of entities) if (!directEntities.has(entity) && !entityOwners.has(entity)) entityOwners.set(entity, relation.id);
-    }
-    const partByKey = new Map(this.graph.parts.map(part => { const { id: _id, ...identity } = part; return [this.key(identity), part] as const; }));
-    for (const [relation, rows] of byRelation) if (!directRelations.has(relation)) {
-      const retained: Row[] = [];
-      for (const row of rows) {
-        const part = partByKey.get(row.key);
-        const entity = part?.kind === "entrypoint" ? this.partEntities.get(part.id) : undefined;
-        if (part?.kind === "entrypoint" && entity !== undefined && entityOwners.has(entity)) {
-          const rendered = this.partRow(part);
-          const namespace = (child: Row): Row => ({ ...child, key: `${row.key}\0${child.key}`, ...(child.children === undefined ? {} : { children: child.children.map(namespace) }) });
-          append(byEntity, entity, { ...rendered, key: row.key, children: rendered.children?.map(namespace) ?? [] });
-          append(ownedByEntity, entity, part);
-        } else retained.push(row);
-      }
-      byRelation.set(relation, retained);
-    }
-    const subjects = this.entityRows(byEntity, ownedByEntity, entityKinds, directEntities, entityOwners);
-    const contextualSubjects = new Map<RelationId, Row[]>();
-    subjects.forEach((row, index) => {
-      const owner = entityOwners.get(this.graph.entities[index]!.id);
-      if (owner !== undefined) append(contextualSubjects, owner, row);
-    });
+    const subjects = this.entityRows(byEntity, ownedByEntity, entityKinds);
     const anchors = this.unboundAnchorRows(byAnchor, anchorKinds);
     const anchorOwners = new Map(this.graph.anchors.map(anchor => { const { id, ...identity } = anchor; return [this.key(identity), id] as const; }));
-    const relations = this.relationRows(byRelation, directRelations, contextualSubjects, directEntities);
+    const relations = this.relationRows(byRelation, directRelations, directEntities);
     const connections = this.connectionRows(byConnection, relations, directConnections, directRelations);
     const sections: Section[] = [
       { id: "graph.snapshots", title: "snapshots", role: "answer", layout: "list", rows: snapshots },
@@ -883,12 +960,12 @@ class CompositionPresentation {
       { id: "graph.reads", title: "context", role: "answer", layout: "list", rows: contexts },
       { id: "graph.entities", title: "subjects", role: "answer", layout: "by-file", rows: [...subjects.filter((_, index) => directEntities.has(this.graph.entities[index]!.id)), ...outlineFiles] },
       { id: "graph.anchors", title: "unbound declarations", role: "answer", layout: "by-file", rows: anchors.filter(row => directAnchors.has(anchorOwners.get(row.key)!)) },
-      { id: "graph.entities", title: "other subjects", role: "context", layout: "by-file", rows: subjects.filter((_, index) => !directEntities.has(this.graph.entities[index]!.id) && !entityOwners.has(this.graph.entities[index]!.id)) },
+      { id: "graph.entities", title: "other subjects", role: "context", layout: "by-file", rows: subjects.filter((_, index) => !directEntities.has(this.graph.entities[index]!.id)) },
       { id: "graph.anchors", title: "other unbound declarations", role: "context", layout: "by-file", rows: anchors.filter(row => !directAnchors.has(anchorOwners.get(row.key)!)) },
       { id: "graph.connections", title: "connections", role: "answer", layout: "list", primary: true, rows: connections.rows.filter(row => !connections.contextKeys.has(row.key)) },
-      { id: "graph.relations", title: "relations", role: "answer", layout: "list", rows: relations.filter((_, index) => directRelations.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
+      { id: "graph.relations", title: "relations", role: "answer", layout: "list", rows: relations.filter((_, index) => directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
       { id: "graph.connections", title: "other connections", role: "context", layout: "list", rows: connections.rows.filter(row => connections.contextKeys.has(row.key)) },
-      { id: "graph.relations", title: "other relations", role: "context", layout: "list", rows: relations.filter((_, index) => !directRelations.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
+      { id: "graph.relations", title: "other relations", role: "context", layout: "list", rows: relations.filter((_, index) => !directRelations.has(this.graph.relations[index]!.id) && !restated.has(this.graph.relations[index]!.id) && !connections.mergedRelations.has(this.graph.relations[index]!.id)) },
       { id: "graph.parts", title: "observations", role: "answer", layout: "by-file", rows: ungrouped.filter(item => direct(item.part)).map(item => item.row) },
       { id: "graph.parts", title: "enumeration context", role: "context", layout: "by-file", rows: ungrouped.filter(item => !direct(item.part)).map(item => item.row) },
       { id: "coverage.issues", title: "issues", role: "completeness", layout: "list", rows: this.result.coverage.issues.map(issue => this.issueRow(issue)) },
@@ -910,7 +987,8 @@ class CompositionPresentation {
     ];
     const { coverage, verification } = this.result;
     const unmarked = [...this.primaryOrigins].filter(([repo]) => (this.originsByRepo.get(repo)?.size ?? 0) > 1).map(([repo, origin]) => `${repo} ${origin}`);
-    return { status: [`reads: ${coverage.reads.complete} complete, ${coverage.reads.partial} partial, ${coverage.reads.unknown} unknown`, ...(unmarked.length === 0 ? [] : [`unmarked: ${unmarked.join(", ")}`]), ...(verification.status === "unavailable" ? [`verification unavailable (${verification.reason})`] : [])], snapshots: [], sections };
+    const presented = this.originsByRepo.size === 1 ? sections.map(section => ({ ...section, rows: section.rows.map(withoutRepository) })) : sections;
+    return { status: [`reads: ${coverage.reads.complete} complete, ${coverage.reads.partial} partial, ${coverage.reads.unknown} unknown`, ...(unmarked.length === 0 ? [] : [`unmarked: ${unmarked.join(", ")}`]), ...this.restatedText(restated), ...(verification.status === "unavailable" ? [`verification unavailable (${verification.reason})`] : [])], snapshots: [], sections: presented };
   }
 }
 

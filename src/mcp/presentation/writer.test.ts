@@ -394,3 +394,32 @@ test("a page of an empty list says so, and a presentation without a list to page
   assert.equal(primaryCount(base([answer([row("a")])])), undefined);
   assert.equal(paged(answer([row("a")])), write(base([answer([row("a")])]), "summary").text);
 });
+
+const named = (key: string, names: string, place: Place, extra: Partial<Row> = {}) => row(key, place, { label: `call ${names}`, signature: { text: `${names}(${key})`, names, label: `call ${names}(${key})` }, ...extra });
+const signedIn = (sections: readonly Section[], mode: "summary" | "details", options = {}) => [...write(base(sections), mode, options).text.matchAll(/call \w+\((\w)\)/g)].map((match) => match[1]).toSorted();
+
+test("details prints a signature where a row has one, and summary only for declarations asked for or names one file holds twice", () => {
+  const rows = [
+    named("a", "save", { path: "src/a.ts", line: 1 }),
+    named("b", "save", { path: "src/a.ts", line: 9 }),
+    named("c", "load", { path: "src/a.ts", line: 20 }, { childrenAreAnswer: true, children: [named("d", "find", { path: "src/b.ts", line: 2 }, { entry: true })] }),
+    named("e", "save", { path: "src/b.ts", line: 5 }),
+    named("f", "find", { path: "src/b.ts", line: 7 }),
+    row("g", { path: "src/a.ts", line: 30 }),
+  ];
+  for (const layout of ["by-file", "list", "tree"] as const) {
+    assert.deepEqual(signedIn([answer(rows, layout)], "summary"), ["a", "b", "d", "f"], layout);
+    assert.deepEqual(signedIn([answer(rows, layout)], "details"), ["a", "b", "c", "d", "e", "f"], layout);
+    assert.deepEqual(signedIn([{ ...answer(rows, layout), signatures: true }], "summary"), ["a", "b", "c", "d", "e", "f"], layout);
+  }
+});
+
+test("a reply states the signature of a declaration once, at the first row it prints of it, and an overload at every row", () => {
+  const load = () => named("a", "load", { path: "src/a.ts", line: 20 });
+  const overloads = () => [named("b", "save", { path: "src/a.ts", line: 1 }), named("c", "save", { path: "src/a.ts", line: 9 })];
+  const seeds = (rows: readonly Row[]): Section => ({ ...answer(rows), id: "seeds", title: "seeds", role: "context" });
+  assert.deepEqual(signedIn([answer([load(), load(), ...overloads()]), seeds([load(), ...overloads()])], "details"), ["a", "b", "b", "c", "c"]);
+  const page = { offset: 0, limit: 1 };
+  assert.deepEqual(signedIn([{ ...answer([row("z", { path: "src/z.ts", line: 1 }), load()]), primary: true }, seeds([load()])], "details", { page }), ["a"], "the page leaves the first row out");
+  assert.deepEqual(signedIn([{ ...answer(overloads()), primary: true }], "summary", { page }), ["b"], "the other overload is on the next page");
+});

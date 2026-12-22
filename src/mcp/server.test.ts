@@ -2807,7 +2807,7 @@ test("a decisions summary names dependency gaps and their free-text policy", asy
 
   assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
   assert.match(text, /repository geo\.example\.com/);
-  assert.match(text, /repository @angular\/core \(1 place\)/);
+  assert.match(text, /repository @angular\/core \(named as dependency, 1 place\)/);
   await session.close();
 });
 
@@ -2817,7 +2817,7 @@ test("decisions details retain dependency evidence beside its free-text policy",
   const text = textOf(await session.callTool("ye_ast_decisions", { mode: "details" }));
 
   assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
-  assert.match(text, /repository @angular\/core\n +evidence: shop:package\.json:36/);
+  assert.match(text, /repository @angular\/core \(named as dependency\)\n +evidence: shop:package\.json:36/);
   await session.close();
 });
 
@@ -4584,7 +4584,7 @@ test("a refused hypothesis names the change entries each target takes, and an el
 
 test("contract consequences full mode delivers every answer with its chains and witnesses, whatever the text elides", async () => {
   const chain = [{ step: "call", evidence: { repo: "web", path: "src/client.ts", line: 3 } }];
-  const finding = { status: "complete", value: { repo: "web", link: { id: "l", basis: "exact", call: { file: "src/client.ts", line: 3, symbol: "load" }, handler: { repo: "shop", path: "src/Owner.java", symbol: "show", line: 9 } }, verdict: { kind: "incompatible", witness: "null", at: 1, failing: {}, capability: "member" }, operation: {}, path: "name", changed: "name", chain }, evidence: [{ repo: "web", path: "src/use.ts", line: 5 }] };
+  const finding = { status: "complete", value: { repo: "web", link: { id: "l", basis: "exact", call: { file: "src/client.ts", line: 3, symbol: "load" }, handler: { repo: "shop", path: "src/Owner.java", symbol: "show", line: 9 } }, verdict: { kind: "incompatible", witness: "null", at: 1, failing: {}, capability: "member" }, operation: { steps: [], end: { kind: "none" } }, path: "name", changed: "name", chain }, evidence: [{ repo: "web", path: "src/use.ts", line: 5 }] };
   const value = { repositorySnapshots: [{ repo: "shop", snapshot: base().snapshot }], answers: [{ hypothesis: HYPOTHESIS, oldContract: "present-and-non-null", status: "complete", findings: [finding] }, { hypothesis: { ...HYPOTHESIS, path: "/none" }, oldContract: "present-and-non-null", status: "unknown", reason: "no-project", detail: "served by no repository", findings: [] }] };
   const fact = { ...base(), status: "partial", cuts: [{ kind: "section", at: ["answers.1"], reason: "section-partial", reach: { kind: "anything" } }], value } as unknown as Fact<ConsequencesValue>;
   const { session } = await setup({ consequences: async () => ({ ok: true, value: fact }) });

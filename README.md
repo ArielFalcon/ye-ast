@@ -469,7 +469,7 @@ How to read it by mode:
 
 | `mode` | Returns |
 |---|---|
-| `summary`, `details` | Presentation text explaining findings, source states and every material limit, with a `composition-receipt` (version, mode, verification and the complete safe repeat queries) in `_meta["ye-ast/result"]` and `answer.json`. `S1` in the text names `requests[0]`, and so on. Connections come right after the sources, and a subject reference carries its name beside its label. `summary` opens with a `Joined:` line (connections per rule, the sources in no connection) and what each source holds. When a query declares a subject (`targets`, `files` or `changed`), `summary` counts, instead of listing, what only queries without one (`entrypoints`, `workspace` map) hold and no listed connection cites; unknown findings stay listed and `details` lists everything. |
+| `summary`, `details` | Presentation text explaining findings, source states and every material limit, with a `composition-receipt` (version, mode, verification and the complete safe repeat queries) in `_meta["ye-ast/result"]` and `answer.json`. `S1` in the text names `requests[0]`, and so on. Each declaration and entrypoint is one row labelled `N1`, with what every source observes of it under that row; connections (`C1`) and relations (`L1`) name those labels. A relation or connection that rests on one source is counted in the status line, since the rows of that source state it. When a query declares a subject (`targets`, `files` or `changed`), what only queries without one (`entrypoints`, `workspace` map) hold and no connection cites goes to separate context sections, which `summary` cuts at 25 rows each; unknown findings stay with the answer and `details` lists everything. |
 | `answer.json` (the answer folder) | `kind: "composition"` with normalized tables under `graph`, source states and issues under `coverage`, and repeat queries under `requests`. Every producer, engine, read and support is retained. |
 
 There is no `select` or pagination on compose: for more evidence about one source, run the original tool with its
@@ -558,6 +558,10 @@ Also:
   follow-up is a fresh read: compare its head and stateId with the earlier result; a past live state cannot be requested.
 - A place carries its span when its declaration is longer than one line: `src/a.ts:3-9`. An impacted symbol or a seed
   prints the same span (`3-9 A.seed`), so a read can name exactly the range it needs.
+- A declaration of a language with a signature reader (TypeScript, JavaScript, Java) prints its header in the place of
+  its name: always in `outline`, and wherever one file holds several declarations of that name; for the symbols of
+  `callers` and `impact`, entrypoint handlers and trace steps, in `details`. A reply states it once per declaration. A
+  bare name there means an earlier row stated it or no reader produced one, never that it takes no parameters.
 - A symbol reached through another one prints `via <file>:<symbol> at <lines>`: the lines are **inside the symbol itself**,
   the places where it depends on what reached it; a recorded dependency does not by itself prove a change is needed. When the store places no line for that dependence, the same slot names what it is instead: `(call)`,
   `(reference)`, `(contains)`, `(dispatch)`, `(relation)`, `(import)`; none of them is a missing answer. An `at` list with

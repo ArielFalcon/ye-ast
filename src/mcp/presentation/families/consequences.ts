@@ -2,7 +2,8 @@ import type { ChangeFrontier, ClassifiedDifference, ConsequenceFinding, Conseque
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { completeText, cutCounts, renderFactNarrowing, renderFactStatus, undecidedOf } from "../../presentation-context.ts";
-import type { Presentation, Row, Section } from "../model.ts";
+import type { UseEnd, UseOperation } from "../../../core/domain/contracts/use-operation.ts";
+import type { Place, Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
 import { cutSection, qualifiedEvidence } from "../rows.ts";
 
@@ -10,15 +11,41 @@ export const ROOT_PATH_TEXT = "(whole body)";
 const accessPath = (path: string) => path === "" ? ROOT_PATH_TEXT : path;
 const keyOf = (value: unknown) => canonicalJson(value);
 
+const placeKey = ({ repo, path, line, column }: Place): string => keyOf([repo ?? "", path, line ?? 0, column ?? 0]);
+
+/** What a use does with the value, as the code writes it: the accesses past the property, then how it ends. */
+function operationText({ steps, end }: UseOperation): string {
+  const accesses = steps.map((step) => `${step.optional ? "?." : step.kind === "member" ? "." : ""}${step.kind === "member" ? step.name : step.kind === "call" ? "()" : `[${step.key === undefined ? "" : JSON.stringify(step.key)}]`}`).join("");
+  return [accesses, endText(end)].filter((part) => part !== "").join(" ");
+}
+function endText(end: UseEnd): string {
+  switch (end.kind) {
+    case "none": return "";
+    case "iterate": return "iterated";
+    case "destructure": return `destructured ${end.shape}`;
+    case "compare": return `${end.operator}${end.literal === undefined ? "" : ` ${JSON.stringify(end.literal)}`}`;
+    case "coerce": return `coerced by ${end.operator}`;
+    case "consume": return `${end.as}${end.detail === undefined ? "" : ` ${end.detail}`}`;
+    case "unmodelled": return end.detail;
+  }
+}
+
 function findingRow(finding: ConsequenceFinding<UseConsequence | ProducerConsequence>, places: Map<string, number>): Row {
   const [first, ...others] = finding.evidence;
   const key = keyOf(finding);
-  const evidence = others.map(place => qualifiedEvidence(place));
-  if (finding.status === "unknown") return { key, label: `unknown (${finding.reason})`, ...(first === undefined ? {} : { place: qualifiedEvidence(first) }), evidence };
+  if (finding.status === "unknown") return { key, label: `unknown (${finding.reason})`, ...(first === undefined ? {} : { place: qualifiedEvidence(first) }), evidence: others.map(place => qualifiedEvidence(place)) };
   const { value } = finding;
   const verdict = value.verdict;
   const kind = "operation" in value ? "use" : "producer";
-  const path = "operation" in value ? `reads ${accessPath(value.path)}, changed ${accessPath(value.changed)}` : `writes ${accessPath(value.path)}`;
+  const operation = "operation" in value ? operationText(value.operation) : "";
+  const path = "operation" in value ? `reads ${accessPath(value.path)}${operation === "" ? "" : ` as ${operation}`}, changed ${accessPath(value.changed)}` : `writes ${accessPath(value.path)}`;
+  const steps = value.chain.map(({ step, evidence }) => ({ ...qualifiedEvidence(evidence), via: step }));
+  const guards = "guards" in verdict ? verdict.guards.map((guard) => ({ ...qualifiedEvidence(guard.evidence, value.repo), via: guard.kind })) : [];
+  const written = verdict.kind === "incompatible" && typeof verdict.witness !== "string" ? verdict.witness : undefined;
+  const conditions = (written?.conditions ?? []).map(({ expression, holds, at }) => ({ ...qualifiedEvidence(at, value.repo), via: `${holds ? "" : "not "}${expression}` }));
+  const writtenAt = written === undefined ? [] : [qualifiedEvidence(written.at, value.repo)];
+  const stated = new Set([...steps, ...guards, ...writtenAt].map(placeKey));
+  const evidence = [...steps, ...guards, ...conditions, ...others.map(place => qualifiedEvidence(place)).filter((place) => !stated.has(placeKey(place)))];
   const reason = verdict.kind === "review" ? ` (${verdict.reason})` : "";
   const witness = verdict.kind !== "incompatible" ? "" : typeof verdict.witness === "string" ? `; witness ${verdict.witness}` : `; witness ${verdict.witness.value}`;
   const { call, handler } = value.link;
@@ -36,8 +63,8 @@ function findingRow(finding: ConsequenceFinding<UseConsequence | ProducerConsequ
   };
   const callNumber = reference("call", callPlace, call.symbol);
   const handlerNumber = reference("handler", handlerPlace, handler.symbol);
-  if (verdict.kind === "incompatible" && typeof verdict.witness !== "string") children.push({ key: `${key}\0witness`, place: qualifiedEvidence(verdict.witness.at), label: `witness ${verdict.witness.value}` });
-  return { key, label: `${kind} ${verdict.kind}${reason}; ${path}${witness}; via call ${callNumber}, handler ${handlerNumber}`, ...(first === undefined ? {} : { place: qualifiedEvidence(first) }), evidence, children, childrenAreAnswer: true };
+  if (written !== undefined) children.push({ key: `${key}\0witness`, place: writtenAt[0]!, label: `witness ${written.value}` });
+  return { key, label: `${kind} ${verdict.kind}${reason}; ${path}${witness}; via call ${callNumber}, handler ${handlerNumber}`, qualifiers: [{ name: value.link.basis }], ...(first === undefined ? {} : { place: qualifiedEvidence(first) }), evidence, children, childrenAreAnswer: true };
 }
 
 function answerRow(answer: HypothesisAnswer, index: number, seen: Map<string, string>, places: Map<string, number>): Row {

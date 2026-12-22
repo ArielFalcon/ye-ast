@@ -27,6 +27,12 @@ export interface Row {
   place?: Place;
   /** What the fact is: `http-route GET /api/x`, `save [method]`. */
   label: string;
+  /**
+   * The header of the declaration the row names, as its source writes it: `names` is what the label calls the
+   * declaration, `label` the same label with the header in its place. No part of the key; the writer decides where it
+   * prints.
+   */
+  signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` only; `summary` counts them. */
   evidence?: readonly Place[];
@@ -47,6 +53,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** The rows are the declarations asked for, so both modes print their signatures. */
+  signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
   primary?: true;
 }

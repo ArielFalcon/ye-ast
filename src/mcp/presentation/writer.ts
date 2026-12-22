@@ -28,7 +28,7 @@ export interface WriteOptions {
 
 interface Rendered { lines: string[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
 /** A section with its entries in reading order, and the run of that order a reply prints when no bound cuts it. */
-interface Listing {
+interface Run {
   section: Section;
   entries: readonly Row[];
   tiers: ReadonlyMap<Row, number>;
@@ -37,11 +37,16 @@ interface Listing {
   /** `paged`: the run a page asks for, which states its position. `counted`: already given with the first page. */
   form: "listed" | "paged" | "counted";
 }
+interface Listing extends Run {
+  /** The rows of the reply whose label states a signature. */
+  signed: ReadonlySet<Row>;
+}
 interface Context {
   section: Section;
   mode: ResponseMode;
   /** The entries to print; the others only hold the place of the ones under them. */
   shown: ReadonlySet<Row>;
+  signed: ReadonlySet<Row>;
   /** The file the last printed place named; the contexts of one section share it. */
   previous: { file?: string };
   printed: PrintedRow[];
@@ -68,6 +73,7 @@ const groupKey = (row: Row) => row.place === undefined ? undefined : fileKey(row
 const tierOf = (row: Row) => row.tier ?? 0;
 /** A row with the entries of the section's list held under it, in print order. */
 const entriesOf = (row: Row): readonly Row[] => [row, ...(row.children ?? []).filter((child) => child.entry === true).flatMap(entriesOf)];
+const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).flatMap(withParts)];
 const qualifierText = ({ name, value }: Qualifier) => value === undefined ? name : `${name} ${value}`;
 const eachText = (shared: readonly string[]) => shared.length === 0 ? "" : ` (each ${shared.join(", ")})`;
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -147,13 +153,36 @@ export function primaryCount(presentation: Presentation): number | undefined {
 function listingsOf(presentation: Presentation, mode: ResponseMode, options: WriteOptions): Listing[] {
   const { listedItems = LISTED_ITEMS, page } = options;
   const isPaged = (section: Section) => page !== undefined && section.primary === true;
-  return ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((section) => {
+  const runs = ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((section): Run => {
     const tiers = new Map(readingOrder(section).flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
     const entries = [...tiers.keys()];
     if (isPaged(section)) return { section, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), form: "paged" };
     if (continues(options)) return { section, entries, tiers, start: 0, end: 0, form: "counted" };
     return { section, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
   });
+  const signed = signedRows(runs, mode);
+  return runs.map((run) => ({ ...run, signed }));
+}
+
+/**
+ * The rows whose label states a signature: those of a file that holds another declaration of the same name, always; and in
+ * `details`, and where declarations are what was asked, the first listed row of each declaration.
+ */
+function signedRows(runs: readonly Run[], mode: ResponseMode): ReadonlySet<Row> {
+  const stated = new Set<string>();
+  return new Set(runs.flatMap(({ section, entries, start, end }) => {
+    const named = section.rows.flatMap(withParts).filter((row) => row.signature !== undefined);
+    const linesOf = Map.groupBy(named, (row) => `${groupKey(row) ?? ""}\0${row.signature!.names}`);
+    const isOverloaded = (row: Row) => linesOf.get(`${groupKey(row) ?? ""}\0${row.signature!.names}`)!.some(({ place }) => place?.line !== row.place?.line);
+    const counted = new Set([...entries.slice(0, start), ...entries.slice(end)]);
+    return named.filter((row) => {
+      if (counted.has(row)) return isOverloaded(row);
+      const declaration = `${row.place === undefined ? "" : placeKey(row.place)}\0${row.signature!.text}`;
+      const isFirst = (mode === "details" || section.signatures === true) && !stated.has(declaration);
+      if (isFirst) stated.add(declaration);
+      return isFirst || isOverloaded(row);
+    });
+  }));
 }
 
 /** The order a section is read in when part of it is counted: by tier, and within a tier as the layout prints it. */
@@ -179,12 +208,12 @@ const shorter = (literal: Rendered, counted: Rendered): Rendered => preferShorte
 
 /** The entries of the reading order up to `end`, printed in the mapper's order, and the ones after them counted (W6). */
 function renderListing(listing: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
-  const { section, entries, start, form } = listing;
+  const { section, entries, signed, start, form } = listing;
   if (form === "counted") return { lines: [countLine(listing, 0)], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
-  const bare: Context = { section, mode, shown, previous: {}, printed: [], shared: new Set() };
+  const bare: Context = { section, mode, shown, signed, previous: {}, printed: [], shared: new Set() };
   const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
   const context: Context = { ...bare, shared: new Set(onTitle) };
   const position = form !== "paged" ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
@@ -273,7 +302,7 @@ function block(row: Row, level: number, context: Context, group?: string): { hea
 function headLine(row: Row, level: number, context: Context, group: string | undefined): string {
   context.printed.push({ section: context.section.id, key: row.key });
   const place = placeText(row.place, context, group);
-  return `${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${row.label}${factsText(row, context)}`;
+  return `${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${context.signed.has(row) ? row.signature!.label : row.label}${factsText(row, context)}`;
 }
 
 const isPart = (row: Row, context: Context) => context.nested === true && row.entry !== true;

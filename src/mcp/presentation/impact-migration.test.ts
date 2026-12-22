@@ -75,7 +75,10 @@ function resolver(answer: Fact<ImpactValue>): (section: string, key: string) => 
       if (section === "value.modules.origins") return value.modules?.origins.some((item) => key === ["", item.file, item.change].join("\0")) === true;
       if (section === "value.changedPaths") return value.changedPaths?.some((item) => key === `\0${item.path}`) === true;
       if (section === "value.changedEntrypoints") return value.changedEntrypoints?.some((item) => key === ["", item.kind, item.name, item.handler.path, item.handler.line].join("\0")) === true;
-      if (section === "value.changedContracts") return value.changedContracts?.some((item) => key === [item.document, item.line, item.method, item.path].join("\0")) === true;
+      if (section === "value.changedContracts") return value.changedContracts?.some((item) => {
+        const own = [item.document, item.line, item.method, item.path].join("\0");
+        return key === own || item.handlers?.some(({ path, line, symbol }) => key === [own, "handler", path, line, symbol].join("\0")) === true;
+      }) === true;
       if (section === "value.settled") return value.settled?.some((item) => key === JSON.stringify(item)) === true;
       return false;
   };

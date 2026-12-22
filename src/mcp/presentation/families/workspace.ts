@@ -6,7 +6,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { dependencyDiagnosticText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
+import { callSiteRow, cutSection, gatewaySection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 function candidateRow(candidate: Value["candidates"][number], value: Value): Row {
@@ -49,7 +49,7 @@ export function present(fact: Fact<Value>): Presentation {
         sections.push({ ...cuts, rows: cuts.rows.map(row => dependencies.has(row.key) ? { ...row, label: `${row.label}: ${dependencies.get(row.key)}` } : row) });
       }
     }
-    sections.push({ id: "value.candidates", title: "served by a local repository", role: "context", layout: "list", rows: value.candidates.map(candidate => candidateRow(candidate, value)) },
+    sections.push(gatewaySection(value.workspace.gateways), { id: "value.candidates", title: "served by a local repository", role: "context", layout: "list", rows: value.candidates.map(candidate => candidateRow(candidate, value)) },
       { id: "value.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.unserved.map(name => {
         const ref = available.get(canonicalJson(name));
         return ref === undefined ? { ...nameRow(name), key: canonicalJson(name) } : { key: canonicalJson(name), label: `outward ${ref.repo}[${ref.index}]` };

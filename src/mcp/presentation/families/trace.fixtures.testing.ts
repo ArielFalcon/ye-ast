@@ -21,7 +21,7 @@ const nestedSteps: TraceStep[] = [
   {
     id: 2, parent: 1, depth: 2, file: "src/tax.ts", symbol: "tax", kind: "function", line: 4, endLine: 9, at: { line: 14 }, deferred: true, via: "member",
     alternatives: [{ symbol: "tax", file: "src/flat-tax.ts", start: 3, end: 6 }],
-    effects: [{ kind: "message", line: 7, target: { protocol: "nats", destination: "orders.created", role: "publish" } }],
+    effects: [{ kind: "message", line: 7, target: { protocol: "nats", destination: "orders.created", role: "publish", exchange: "audit.topic" } }],
     unresolvedEffects: [{ path: "src/tax.ts", line: 8, symbol: "quote", transport: "http", reason: "unresolved", evidence: [at("src/config.ts", 7)], stated: { method: "GET", path: "/rates" } }],
   },
   { id: 3, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 7 }, seen: 1 },

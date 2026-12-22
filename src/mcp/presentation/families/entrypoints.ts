@@ -22,11 +22,12 @@ function baseRow(base: BaseFinding, routes: number): Row {
   const qualifiers: Qualifier[] = [{ name: "routes", value: String(routes) }];
   const key = ["base-path", canonicalJson(base)].join("\0");
   if (base.status === "unknown") return { key, label: `base path unknown (${base.reason})`, qualifiers, ...(evidence.length === 0 ? {} : { evidence }) };
-  const profiles = Object.keys(base.value.profiles).length;
+  const profiles = Object.entries(base.value.profiles);
   return {
     key,
     label: `base path defaults ${JSON.stringify(base.value.default)}`,
-    qualifiers: [...qualifiers, ...(profiles === 0 ? [] : [{ name: `${profiles} profile-specific settings` }])],
+    qualifiers: [...qualifiers, ...(profiles.length === 0 ? [] : [{ name: `${profiles.length} profile-specific settings` }])],
+    ...(profiles.length === 0 ? {} : { children: profiles.map(([profile, keys]) => ({ key: `${key}\0${profile}`, label: `profile ${profile} ${JSON.stringify(keys)}` })) }),
     ...(evidence.length === 0 ? {} : { evidence }),
   };
 }

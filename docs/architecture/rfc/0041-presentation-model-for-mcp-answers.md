@@ -91,8 +91,10 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save(account: Account): Observable<{}> [method]`. */
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
   label: string;
+  /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
+  signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` only. */
   evidence?: readonly Place[];
@@ -111,6 +113,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** The rows are the declarations asked for, so both modes print their signatures. */
+  signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
   primary?: true;
 }
@@ -179,6 +183,21 @@ arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `r
 `compose` maps its canonical normalized graph directly to rows, using the shared row builders where applicable. Its
 connections and attestations become rows whose evidence is shared, which rule W4 below states once. Owner decision,
 2026-12-01: map the graph directly and keep the public full contract unchanged.
+
+A composition is worth its call when it says less than the separate replies, so the mapper prints what sources say
+together and leaves each fact one place (built after U15; a test holds that `details` of overlapping queries is not
+larger than the separate `details` replies):
+
+| Fact | Where it is printed |
+|---|---|
+| A seed, a reach, a trace step, a changed entrypoint | Under the declaration it is about, whose name it does not repeat; a reach names the declarations it starts from |
+| An entrypoint one source states | On the row of the entrypoint, with its base path, guards and evidence; several sources, one row each under it |
+| A relation or connection that rests on one source | In the rows of that source; the status counts them. An import, a use, an unresolved name and a workspace link have no other row, so they stay |
+| A dependence two sources attest | One relation with its reads, its confidence and its sites; the reach rows point at it (`via L14`) |
+| The range to read of a trace step | On the step's declaration when the range is its span; otherwise a row |
+| The repository of a place | In the snapshots when the composition holds one repository |
+| The cost of a walk, an impact with nothing to compare | In `answer.json` (§3.11) |
+| The signature of a declaration | In `outline` and in `answer.json`; a composition names a declaration by its symbol and span |
 
 ### 3.4 The writer and the rules it owns
 
@@ -452,6 +471,14 @@ line:
 | Rows whose name is ambiguous in their group (overloads) in any family | yes | yes |
 | `callers`/`impact` symbols, entrypoint handlers, trace steps | no | yes |
 
+Built in U17b: the mappers give a row both labels and the writer alone chooses. Names are ambiguous when one file holds
+them, inside one section, at different lines. A qualified symbol stands where the signature has its last name (`public
+Dto OwnerController.show(int id)`), so the symbol a selection or a follow-up call takes is still in the row; a name
+that is not one word (`default`, `[Symbol.iterator]`) is written before the signature. A reply states a signature once,
+at the first row it prints of that declaration (rule 1 of §3.2): the handler, the seed and the class of a symbol already
+listed keep their bare names. An overload states it at every row. Without that rule the `details` of an impact of 200
+symbols grew 19 %; with it, 14 %.
+
 Cost: parameters and return type add about 30 to 50 bytes to a row that prints it. An outline of two files (25 rows)
 grows by about 1 KB, less than the envelope and repeated context it loses (§4). It is kept only if the evaluation
 shows reads after the answer fall (S4).
@@ -475,6 +502,31 @@ One rule decides what a reply prints and what stays in `answer.json`:
 | Evidence in `details`, by file | Evidence in `summary` (a count on the row) |
 | The signature where §3.10 says | Recovery recipe, result identity, digests, indices |
 | One closing pointer | The inventory of sections, the absolute folder |
+
+Built in U15: `presentation/coverage.test.ts` walks every value of the facts of every family and fails when `details`
+neither prints it nor has it on one of two lists, so a new field is a decision and not an omission. What the pass
+found, on the real answers of one repository and on the fixtures:
+
+| Family | Printed since U15, because the question asks for it |
+|---|---|
+| `contract_consequences` | The steps from the HTTP call to the use, the guards that make a use admit the change and the branches a producer writes under, as evidence that says what each place does; what the use does with the value; how the call was matched to the handler |
+| `impact` | The handlers that serve an altered or removed operation of a contract; the candidates of a requested range that holds no code; the line of a class a provider may inject instead |
+| `workspace` | The gateway prefixes in force, declared or inferred, as the workspace answers of `impact` already did |
+| `entrypoints` | The settings each profile puts before the routes, where only their number was printed |
+| `decisions` | What kind of outward name a repository gap is written as |
+| `trace`, workspace calls | The exchange a message is published to |
+
+| Left to `answer.json` | Why |
+|---|---|
+| Provenance: producer, engines, digests, trust, the reads behind a section | It identifies the run; the header prints the snapshot, the scope and the cuts |
+| `cost`, `testDependents`, the access sources read and unread | A property of the walk or of the tool; the description states the last two |
+| `via.derivation` of a dependence that is `proven` or `resolved` | The row marks the two that lower its value, `typed` and `name match` |
+| The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
+| The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
+| `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
+| The column of an issuing call, the sum of the reading plan | The line and the ranges are printed |
+
+None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
 
 Why this balance and not a smaller reply: the anatomy shows the waste is in bytes that state no fact (48 % of a
 `summary` reply at the median), while the facts themselves are under-printed (49 % of identities recognisable). So the

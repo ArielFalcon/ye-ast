@@ -47,7 +47,8 @@ source is added.
    already passes.
 5. In an MCP reply the signature replaces the bare name in the row label: on `outline` rows and on any row whose name
    is ambiguous in its group in both modes; on the symbols of `callers` and `impact`, entrypoint handlers and trace
-   steps in `details`.
+   steps in `details`. A reply states the signature of a declaration once, at the first row it prints of it; an
+   ambiguous name states it at every row.
 6. The text of a cited line is not added, on request or otherwise.
 7. Both units change behaviour under `src/core` and pass the corpus gate.
 8. The decision is kept only if the evaluation shows source reads after an answer fall; otherwise rule 5 narrows to
