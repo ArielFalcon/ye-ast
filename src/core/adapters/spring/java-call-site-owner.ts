@@ -15,7 +15,7 @@ import type { FieldLookup, Invocation } from "./java-invocations.ts";
 import { receiverOf } from "./java-invocations.ts";
 import { argumentsOf, descendants, typeNameOf } from "./java-members.ts";
 import { createResolver, provesBinding } from "./java-receiver-methods.ts";
-import { selectOverload } from "./java-overloads.ts";
+import { mayHaveUnwrittenConstructor, selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
 import type { UnparsedSource } from "./java-project.ts";
 import { annotationUses, isAnnotation } from "./request-mapping.ts";
@@ -91,7 +91,7 @@ function provenBodies(call: Invocation, project: JavaProject, proof: CallSitePro
   const held = ownerProofOf(project, proof);
   if (!held.proves) return new Set();
   const reading = readingOf(project);
-  const named = reading.resolver.methodOf(call.node, call.type.file);
+  const named = reading.resolver.settledMember(call.node, call.type.file);
   if (named === undefined || !("method" in named) || named.bound) return new Set();
   let answer = held.answers.get(named.method.node.id);
   if (answer === undefined) {
@@ -190,8 +190,9 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
       : call.node.childForFieldName("constructor")?.text === "super" ? project.classChain(call.type)[1] : call.type;
     if (typeof found !== "object" || found === null) return [];
     const arity = argumentsOf(call.node).length;
-    const selection = selectOverload(found.constructors.filter((method) => method.hasBody && method.parameterTypes.length === arity), call.node, call.type.file, readingOf(project).resolver.typing);
-    return selection.kind === "none" ? [] : selection.methods.map((method) => ({ method, receiver: found }));
+    const written = found.constructors.filter((method) => method.hasBody && method.parameterTypes.length === arity);
+    const selection = written.length > 1 || mayHaveUnwrittenConstructor(found) ? selectOverload(written, call.node, call.type.file, readingOf(project).resolver.typing) : undefined;
+    return (selection === undefined ? written : selection.kind === "none" ? [] : selection.methods).map((method) => ({ method, receiver: found }));
   }
   const object = call.node.childForFieldName("object");
   const held = object === null || object.type === "this" ? undefined : receiverOf(object, call, project, text);
@@ -214,7 +215,7 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   const name = call.node.childForFieldName("name")?.text;
   const arity = argumentsOf(call.node).length;
   const reading = readingOf(project);
-  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, call.type.file) : undefined;
+  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.settledMember(call.node, call.type.file) : undefined;
   const bound = binding !== undefined && "method" in binding ? binding.method : undefined;
   const { members } = reading.resolver.typing;
   return candidates.flatMap((receiver) => {

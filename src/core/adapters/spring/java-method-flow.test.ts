@@ -14,7 +14,7 @@ async function staged(source: string, member: string, proof?: CallSiteProof): Pr
   assert.ok(parsed.ok);
   try {
     const project = createJavaProject([describeFile("src/Controller.java", parsed.value.root)]);
-    const call = project.types.flatMap(invocationsOf).find((invocation) => invocation.node.childForFieldName("name")?.text === member);
+    const call = project.types.flatMap(invocationsOf).find(({ node }) => (node.childForFieldName("name") ?? node.childForFieldName("type"))?.text === member);
     assert.ok(call !== undefined, `the source calls ${member}`);
     return stagedSelections(call, project, {
       fieldOf: (owner, name) => {
@@ -190,4 +190,11 @@ class Util { void each(List<String> items) { items.removeIf(x -> true); } }`;
 
   assert.deepEqual(await staged(source, "send"), [["Sender.send(String)", false]], "no JDK declared: the function value may implement the port");
   assert.deepEqual(await staged(source, "send", { ...NO_PROOF, libraries: librariesOf() }), [["Sender.send(String)", true]]);
+});
+
+test("a construction its one written constructor cannot take selects none only where a constructor no source writes may take it", async () => {
+  const selected = async (declaration: string) => (await staged(`${declaration}
+class Caller { void run() { new Size(7); } }`, "Size")).map(([name]) => name);
+  assert.deepEqual(await selected("record Size(int value) { Size(int[] parts) { this(parts.length); } }"), []);
+  assert.deepEqual(await selected("class Size { Size(int value) {} }"), ["Size.Size(int)"]);
 });

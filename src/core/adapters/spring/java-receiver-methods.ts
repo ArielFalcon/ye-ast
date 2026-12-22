@@ -886,10 +886,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     ...(libraries === undefined ? {} : { libraries }),
     above: (type) => declaredHierarchy(type).types,
     ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
-    selected: (invocation, file) => {
-      const selected = methodNamed(invocation, file);
-      return selected !== undefined && ("method" in selected || "generated" in selected) ? selected : undefined;
-    },
+    selected: (invocation, file) => settledMember(invocation, file),
   });
   const receiverOf = (invocation: Node, file: JavaFile): { type: TypeDecl; args?: readonly TypeArgument[]; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
     const object = invocation.childForFieldName("object");
@@ -898,7 +895,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       return searched === "unproven" || searched === undefined ? searched : "outside" in searched ? undefined : { type: searched.type, bound: false, typeName: searched.typeName };
     }
     if (object.type === "method_invocation") {
-      const called = methodNamed(object, file);
+      const called = settledMember(object, file);
       if (called !== undefined && "generated" in called && called.generated.kind === "builder") return generatedResult(called.generated);
     }
     const answer = typing.typeOf(object, file);
@@ -956,7 +953,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * The one method of the name that the receiver's declared type offers for the call's arguments, or the declarations of
    * the call's arity it cannot single one out of.
    */
-  const methodNamed = (invocation: Node, file: JavaFile): { method: MethodDecl; bound: boolean; exact?: true } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
+  const methodNamed = (invocation: Node, file: JavaFile, runsBelow = true): { method: MethodDecl; bound: boolean; exact?: true } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
     const held = receiverOf(invocation, file);
     const name = invocation.childForFieldName("name")?.text;
     if (held === undefined || held === "unproven" || name === undefined) return undefined;
@@ -967,13 +964,19 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const caller = enclosingType(invocation, file, project);
     const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held, name, invocation, file);
     if (supplied !== undefined) return "method" in supplied ? { method: supplied.method, bound: false } : { generated: PROXIED };
-    const offered = memberOf(held, name, invocation, file, caller, held.typeName, held.exact !== true);
+    const offered = memberOf(held, name, invocation, file, caller, held.typeName, runsBelow && held.exact !== true);
     if (offered === undefined) {
       const made = generated && !held.bound ? generatedOf(held, name, argumentCount(invocation)) : undefined;
       return made === undefined ? undefined : { generated: made };
     }
     if ("candidates" in offered) return { candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
     return held.typeName && !offered.method.modifiers.includes("static") ? undefined : { method: offered.method, bound: held.exact === true ? false : held.bound, ...(held.exact === true && offered.method.hasBody ? { exact: true } : {}) };
+  };
+
+  /** The one member a call names, or none: a reader of it alone does not ask what the types below the receiver may run. */
+  const settledMember = (invocation: Node, file: JavaFile) => {
+    const named = methodNamed(invocation, file, false);
+    return named !== undefined && !("candidates" in named) ? named : undefined;
   };
 
   /**
@@ -1257,7 +1260,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     hasDeclaredReceiver: (invocation: Node, file: JavaFile): boolean => receiverOf(invocation, file) !== undefined,
     outsideReceiverOf,
     /** The method the call names through its declared receiver and one settled signature; dispatch decides its body separately. */
-    methodOf: methodNamed,
+    methodOf: (invocation: Node, file: JavaFile) => methodNamed(invocation, file),
+    settledMember,
     /**
      * Whether the call's receiver is a value the call reads, whose class the call's own place does not state: a variable
      * (a parameter, a local or a field, `this.f` included), a member read through another value (`a.b`), or what another

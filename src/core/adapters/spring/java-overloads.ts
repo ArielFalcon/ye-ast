@@ -118,7 +118,7 @@ function applicable(group: Group, args: readonly JavaExpressionType[], phase: Ov
 }
 
 /** Whether a constructor the sources do not write may stand beside a written one: a record's canonical one (JLS 8.10.4), or one an annotation's processor adds. */
-function mayHaveUnwrittenConstructor(type: TypeDecl): boolean {
+export function mayHaveUnwrittenConstructor(type: TypeDecl): boolean {
   const modifiers = type.node.namedChildren.find((child) => child?.type === "modifiers");
   return type.node.type === "record_declaration" || (modifiers?.namedChildren ?? []).some((modifier) => modifier?.type === "annotation" || modifier?.type === "marker_annotation");
 }
