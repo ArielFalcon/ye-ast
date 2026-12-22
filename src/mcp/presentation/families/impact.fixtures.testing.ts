@@ -1834,7 +1834,8 @@ export const IMPACT_FIXTURES: readonly ({name: string} & ({workspace: false; fac
             "operationId": "putItems",
             "document": "api.yaml",
             "line": 37,
-            "parts": ["request", "response"]
+            "parts": ["request", "response"],
+            "handlers": [{"path": "served.ts", "line": 44, "endLine": 52, "symbol": "Served.put"}]
           }
         ],
         "settled": [{"basis": "range", "file": "empty.ts", "start": 2, "end": 5, "reason": "no-token", "candidates": ["Empty"]}],

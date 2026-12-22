@@ -1,4 +1,4 @@
-import type { UnresolvedCallSite } from "../core/domain/topology/call-site.ts";
+import type { EventTarget, UnresolvedCallSite } from "../core/domain/topology/call-site.ts";
 import type { Link } from "../core/domain/topology/link.ts";
 import { z } from "zod";
 import type { Cut, Fact } from "../core/domain/shared/fact.ts";
@@ -31,12 +31,15 @@ export function dependencyDiagnosticText(dependency: NonNullable<Cut["dependency
   return `dependency ${dependency.name}: ${dependency.reason} (${dependency.candidates.join(", ")})`;
 }
 
+/** Where a message goes: its protocol, its destination and the exchange it is published to, when the code names one. */
+export const messageText = ({ protocol, destination, exchange }: EventTarget): string => `${protocol} ${destination}${exchange === undefined ? "" : ` exchange ${exchange}`}`;
+
 /** An effect as one phrase, with its operation, proven target and whether it runs later. */
 export function effectText(effect: TraceEffect): string {
   if (effect.kind === "data") return `data ${effect.access} ${effect.operation}${effect.target === undefined ? "" : ` ${effect.target.kind} ${effect.target.name}`}`;
   const later = effect.deferred ? " (deferred)" : "";
   if (effect.kind === "http") return `http ${effect.target.method} ${effect.target.path}${effect.target.base === undefined ? "" : ` base ${effect.target.base}`}${effect.authority === undefined ? "" : " base-url undecided"}${later}`;
-  return `message ${effect.target.protocol} ${effect.target.destination}${later}`;
+  return `message ${messageText(effect.target)}${later}`;
 }
 
 /** The request an unresolved site writes: its method, stated path and URL expressions, never a proven destination. */

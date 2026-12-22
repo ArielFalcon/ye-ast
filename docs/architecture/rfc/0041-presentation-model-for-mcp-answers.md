@@ -488,6 +488,31 @@ One rule decides what a reply prints and what stays in `answer.json`:
 | The signature where §3.10 says | Recovery recipe, result identity, digests, indices |
 | One closing pointer | The inventory of sections, the absolute folder |
 
+Built in U15: `presentation/coverage.test.ts` walks every value of the facts of every family and fails when `details`
+neither prints it nor has it on one of two lists, so a new field is a decision and not an omission. What the pass
+found, on the real answers of one repository and on the fixtures:
+
+| Family | Printed since U15, because the question asks for it |
+|---|---|
+| `contract_consequences` | The steps from the HTTP call to the use, the guards that make a use admit the change and the branches a producer writes under, as evidence that says what each place does; what the use does with the value; how the call was matched to the handler |
+| `impact` | The handlers that serve an altered or removed operation of a contract; the candidates of a requested range that holds no code; the line of a class a provider may inject instead |
+| `workspace` | The gateway prefixes in force, declared or inferred, as the workspace answers of `impact` already did |
+| `entrypoints` | The settings each profile puts before the routes, where only their number was printed |
+| `decisions` | What kind of outward name a repository gap is written as |
+| `trace`, workspace calls | The exchange a message is published to |
+
+| Left to `answer.json` | Why |
+|---|---|
+| Provenance: producer, engines, digests, trust, the reads behind a section | It identifies the run; the header prints the snapshot, the scope and the cuts |
+| `cost`, `testDependents`, the access sources read and unread | A property of the walk or of the tool; the description states the last two |
+| `via.derivation` of a dependence that is `proven` or `resolved` | The row marks the two that lower its value, `typed` and `name match` |
+| The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
+| The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
+| `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
+| The column of an issuing call, the sum of the reading plan | The line and the ranges are printed |
+
+None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
+
 Why this balance and not a smaller reply: the anatomy shows the waste is in bytes that state no fact (48 % of a
 `summary` reply at the median), while the facts themselves are under-printed (49 % of identities recognisable). So the
 program removes overhead and adds rows. Estimated result from the measured classes: `summary` median 3,485 to about

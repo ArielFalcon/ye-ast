@@ -1,4 +1,5 @@
 import type { ImpactedSymbol, ImpactValue, SettledChange } from "../../../core/domain/impact/impact-fact.ts";
+import type { ChangedContract } from "../../../core/domain/impact/changed-contracts.ts";
 import type { ReachedModule } from "../../../core/domain/impact/module-dependency.ts";
 import type { Fact, SnapshotRef } from "../../../core/domain/shared/fact.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
@@ -6,9 +7,10 @@ import { httpTargetOf, statedRequestsOf, type CallSite } from "../../../core/dom
 import type { ImpactedLink } from "../../../core/domain/topology/link.ts";
 import type { WorkspaceImpactValue } from "../../../core/ports/workspace-impact-queries.port.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
+import { messageText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, inheritedGapRow, linkRow, numberedRows, propagatedEvidence, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, gatewaySection, inheritedGapRow, linkRow, numberedRows, propagatedEvidence, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
 
 function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo);
@@ -22,7 +24,7 @@ function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
     qualifiers: [...(row.qualifiers ?? []), { name: "via", value: `${dependency}${places} (${via.basis})` }],
     children: (via.substitutes ?? []).map((substitute) => ({
       key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
-      label: `may be replaced by ${substitute.file}:${substitute.symbol}`,
+      label: `may be replaced by ${substitute.file}:${substitute.line} ${substitute.symbol}`,
       place: { path: substitute.at.file, line: substitute.at.line },
     })),
   };
@@ -48,6 +50,21 @@ function settledRow(change: SettledChange, repo?: string): Row {
   return {
     key: JSON.stringify(change), place: { ...(repo === undefined ? {} : { repo }), path: change.file },
     label: `${change.basis === "range" ? `${change.start}-${change.end}` : [base, head].filter((side) => side !== undefined).join(" -> ")} (${change.reason})`,
+    ...(change.basis === "hunk" || change.candidates.length === 0 ? {} : { qualifiers: [{ name: "candidates", value: change.candidates.join(", ") }] }),
+  };
+}
+
+/** A changed operation with the handlers that serve it: where the change of the contract meets the code. */
+function servedContractRow(change: ChangedContract, repo: string | undefined, sameSnapshot: boolean): Row {
+  const row = changedContractRow(change, repo, sameSnapshot);
+  if (change.handlers === undefined) return row;
+  return {
+    ...row, childrenAreAnswer: true,
+    children: change.handlers.map(({ path, line, endLine, symbol }) => ({
+      key: [row.key, "handler", path, line, symbol].join("\0"),
+      place: { ...(repo === undefined ? {} : { repo }), path, line, ...(endLine === undefined ? {} : { endLine }) },
+      label: `-> ${symbol}`,
+    })),
   };
 }
 
@@ -62,7 +79,7 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, sn
     section("seeds", "seeds", numberedRows(value.seeds.map((seed) => declarationRow(seed.file, seed, repo))), "context"),
     section("changedPaths", "changed paths", (value.changedPaths ?? []).map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
     section("changedEntrypoints", "changed entrypoints", (value.changedEntrypoints ?? []).map((change) => ({ ...entrypointRow({ ...change, seeds: [], depth: 0, confidence: 1 }, repo), qualifiers: [{ name: change.change }] }))),
-    section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => changedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
+    section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => servedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
     section("settled", "settled changes", (value.settled ?? []).map(change => settledRow(change, repo)), "context", "list"),
   ];
 }
@@ -90,7 +107,7 @@ function workspaceLinkRow(item: ImpactedLink, sameSnapshot: boolean): Row {
 
 function workspaceCallRow(site: CallSite): Row {
   const requests = statedRequestsOf(site).map(({ method, path }) => `${method} ${path}`);
-  const target = requests.length > 0 ? requests.join(", ") : site.target.status === "complete" && "destination" in site.target.value ? `${site.target.value.protocol} ${site.target.value.destination}` : "unknown";
+  const target = requests.length > 0 ? requests.join(", ") : site.target.status === "complete" && "destination" in site.target.value ? messageText(site.target.value) : "unknown";
   return {
     key: canonicalJson([site.repo, site.file, site.line, site.column, site.symbol, site.transport, site.target, site.stated]),
     place: { repo: site.repo, path: site.file, line: site.line, ...(site.column === undefined ? {} : { column: site.column }), ...(site.endLine === undefined ? {} : { endLine: site.endLine }) },
@@ -114,7 +131,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>): Presentation
   };
   const mapped: Section[] = [
     { id: "value.links", title: "links across and inside repositories", role: "answer", layout: "by-file", rows: value.links.map(item => workspaceLinkRow(item, sameSnapshot(item.link.to.repo))) },
-    { id: "value.workspace.gateways", title: "gateway prefixes", role: "context", layout: "list", rows: value.workspace.gateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo} (${gateway.basis})` })) },
+    gatewaySection(value.workspace.gateways),
     { id: "value.workspace.unmatchedGateways", title: "declared gateways that matched nothing", role: "context", layout: "list", rows: value.workspace.unmatchedGateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo}` })) },
     { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name })) },
     { id: "value.trigger", title: "bound repository", role: "context", layout: "list", rows: [{ key: canonicalJson(value.trigger), label: value.trigger.repo }] },

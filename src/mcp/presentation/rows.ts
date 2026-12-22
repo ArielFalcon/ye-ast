@@ -9,6 +9,7 @@ import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
 import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
 import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
+import type { Gateway } from "../../core/domain/topology/link-match.ts";
 import { linkIdentity, type Link, type UnlinkedCallSite } from "../../core/domain/topology/link.ts";
 import type { OutwardName } from "../../core/domain/topology/outward-name.ts";
 import { FIXED_LAYER_DIRECTORY } from "../../core/ports/fixed-layer-store.port.ts";
@@ -218,7 +219,7 @@ export function nameRow(source: OutwardName | Decision, repo?: string): Row {
     evidence,
     qualifiers: [
       ...(repo === undefined ? [] : [{ name: "repository", value: repo }]),
-      ...(decision === undefined ? [] : [...(decision.required ? [{ name: "required" }] : []), ...(decision.allowsFreeText ? [{ name: "free text allowed" }] : [])]),
+      ...(decision === undefined ? [] : [...(decision.outwardKinds === undefined ? [] : [{ name: "named as", value: decision.outwardKinds.join(", ") }]), ...(decision.required ? [{ name: "required" }] : []), ...(decision.allowsFreeText ? [{ name: "free text allowed" }] : [])]),
     ],
     ...(decision === undefined ? {} : { childrenAreAnswer: true, children: decision.options.map(option => ({
       key: [key, "option", option.value].join("\0"), label: option.value,
@@ -235,6 +236,12 @@ export function changedContractRow(change: Omit<ChangedContract, "handlers">, re
     label: `${change.change} ${change.method} ${change.path}${change.operationId === undefined ? "" : ` (${change.operationId})`}${change.parts === undefined ? "" : ` ${change.parts.join(" and ")}`}`,
   };
 }
+
+/** The gateway prefixes in force, declared or inferred, and the repository each leads to. */
+export const gatewaySection = (gateways: readonly Gateway[]): Section => ({
+  id: "value.workspace.gateways", title: "gateway prefixes", role: "context", layout: "list",
+  rows: gateways.map((gateway) => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo} (${gateway.basis})` })),
+});
 
 export function propagatedEvidence(repo: string, places: readonly PropagatedPlace[] | undefined): Place[] {
   return (places ?? []).map(place => ({ repo, path: place.file, line: place.line, column: place.column, via: place.kind }));
