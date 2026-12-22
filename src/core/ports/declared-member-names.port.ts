@@ -49,12 +49,13 @@ export interface HeldValue {
 
 /**
  * A write of `member`, or of members no name states, on an instance of the class whose name stands at a line of the
- * source, of the type a name states, on a variable of the source's top level, or on an object the syntax does not type.
+ * source, of the type a name states, on an object the source writes out, on a variable of the source's top level, or on
+ * an object the syntax does not type.
  */
 export interface MemberWrite {
   member?: string;
   line: number;
-  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "top-level" } | { kind: "any" };
+  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" } | { kind: "any" };
 }
 
 export interface DeclaredDeclaration {

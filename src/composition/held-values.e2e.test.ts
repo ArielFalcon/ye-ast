@@ -126,6 +126,11 @@ const FILES: Record<string, string> = {
     "export function replace(run: () => void): void { held = run; }",
     "export function goHeld(): void { held(); }",
     "export class Kept { title = ''; private run = (): void => { one(); }; constructor(key: string) { this.title = key; const other: Record<string, unknown> = {}; other[key] = 1; } go(): void { this.run(); } }",
+    "export class Holder { user = { name: '' }; constructor(from: { name: string }) { this.user.name = from.name; } name(): void { one(); } go(): void { this.name(); } }",
+    "export class Swapped { tag = { label: '' }; constructor(from: { label: string }) { this.tag = from; this.tag.label = from.label; } label(): void { one(); } go(): void { this.label(); } }",
+    "export const table = { load: (): void => { one(); } };",
+    "export function relay(load: () => void): void { table.load = load; }",
+    "export function goTable(): void { table.load(); }",
     "",
   ].join("\n"),
   "src/page.ts": [
@@ -244,6 +249,6 @@ test("a member or a variable something else writes is a step with a cut naming e
     assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
     return result.value.status === "partial" ? result.value.cuts.flatMap(({ reason, cause = [] }) => cause.map((at) => `${reason} ${at.replace("src/writes.ts:", "")}`)) : [];
   };
-  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [] };
+  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [], "Holder.go": [], "Swapped.go": [17], goTable: [19] };
   for (const [symbol, lines] of Object.entries(written)) assert.deepEqual(await cutsOf(symbol), lines.map((line) => `function-value ${line} reassignment`), symbol);
 });

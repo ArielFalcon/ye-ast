@@ -23,7 +23,7 @@ import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigat
 import { callEdgesOf, placeKey, valueEdgesOf, type OwnedCall, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { causeOfBinding, causeOfProof, causeOfReading, memberSiteOf, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
-import { provenKey, typedDeclaration } from "../navigation/proven-calls.ts";
+import { provenKey } from "../navigation/proven-calls.ts";
 import type { TypedPlace, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourceSpan } from "../../domain/shared/owning-body.ts";
 
@@ -1005,7 +1005,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   /**
    * What the type checker proves a call runs: the one declaration of the repository its receiver's own type states, or
    * library code, with each declaration of the repository the value called is read through. One the trace cannot place is
-   * left out only when what the library was handed there is plain data or stands in `body` itself, whose own step has it.
+   * left out only when the library was handed no function there, or in `body` itself, whose own step has it.
    */
   const typedRunOf = async ({ file, line, column, name }: BodyCall, body: TraceNode): Promise<{ to: ModelDeclaration } | LibraryValue | undefined> => {
     const callee = calleeOf(name);
@@ -1132,17 +1132,19 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       : on.kind === "type" ? store.declarationsNamed([on.name]).filter((symbol) => isClassKind(symbol.kind)) : []);
   /**
    * Where the sources may give a declaration another value than the one it states: a write of its name on an instance of
-   * its class or of one above or below it, or on an object nothing types; a write of members it does not name on such an
-   * instance; and a write of the variable itself.
+   * its class or of one above or below it, on an object written out for a member of one, or on an object nothing types; a
+   * write of members it does not name on such an instance; and a write of the variable itself.
    */
   const rewrittenAt = memoizedBy((node: TraceNode) => node.id, async (node): Promise<readonly string[]> => {
     const symbol = indexedDeclaration(node);
-    if (input.memberWrites === undefined || (await syntaxOf(node.file)).memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
+    const { memberWrites, declarations } = await syntaxOf(node.file);
+    if (input.memberWrites === undefined || memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
     const owner = symbol === undefined ? undefined : typeOf(symbol);
-    const isMember = owner !== undefined || symbol === undefined;
+    const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, span, placement }) => name === node.name && span.start.line === node.startLine && placement?.kind === "nested");
     const reaches = (write: PlacedWrite): boolean => {
       if (write.on.kind === "top-level") return !isMember && write.file === node.file;
       if (write.on.kind === "any") return isMember;
+      if (write.on.kind === "literal") return isMember && owner === undefined;
       return owner !== undefined && writtenClasses(write).some((written) => inLineage(written, owner) || inLineage(owner, written));
     };
     return sortedUnique((await input.memberWrites()).filter((write) => (write.member === undefined || write.member === node.name) && reaches(write)).map(({ file, line }) => placeAt(file, line, "reassignment")));

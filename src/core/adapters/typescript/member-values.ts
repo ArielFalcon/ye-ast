@@ -3,7 +3,7 @@ import type { HeldValue, MemberWrite } from "../../ports/declared-member-names.p
 import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { annotated, isFunctionValueNode } from "./function-value-calls.ts";
 import { writesIn } from "./member-writes.ts";
-import { isStatic, lineOf, ownBindings, propertyNameText, thisClass, unwrapped } from "./syntax.ts";
+import { isStatic, lineOf, ownBindings, propertyNameText, thisClass, unwrapped, type Binding } from "./syntax.ts";
 
 const LOGICAL: readonly ts.SyntaxKind[] = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken];
 
@@ -61,12 +61,17 @@ function isData(expression: ts.Expression): boolean {
  */
 export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   const writes: MemberWrite[] = [];
-  const variables = new Set(tree.statements.flatMap((statement) => (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) === 0 ? statement.declarationList.declarations.flatMap(({ name }) => (ts.isIdentifier(name) ? [name.text] : [])) : [])));
+  const variables = new Set(variablesOf(tree).flatMap((variable) => ((ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) === 0 && ts.isIdentifier(variable.name) ? [variable.name.text] : [])));
+  const found = writesIn(tree);
+  const stored = new Set(found.flatMap(({ expression, members }) => {
+    const target = unwrapped(expression);
+    return members !== undefined ? [] : ts.isPropertyAccessExpression(target) ? [target.name.text] : ts.isIdentifier(target) ? [target.text] : [];
+  }));
   const add = (object: ts.Expression, member: string | undefined, at: ts.Node): void => {
-    const on = holderOf(object, tree);
+    const on = holderOf(object, tree, stored);
     if (member !== undefined || on.kind !== "any") writes.push({ ...(member === undefined ? {} : { member }), line: lineOf(tree, at), on });
   };
-  for (const { expression, value, members } of writesIn(tree)) {
+  for (const { expression, value, members } of found) {
     if (value !== undefined && isData(value)) continue;
     const target = unwrapped(expression);
     if (members !== undefined) for (const member of members === "unstated" ? [undefined] : members) add(target, member, expression);
@@ -87,22 +92,36 @@ export function memberWritesOf(tree: ts.SourceFile): MemberWrite[] {
   return writes.sort((a, b) => a.line - b.line);
 }
 
-/** The object a write changes, by the class around `this`, or by the type a name's annotation or construction states. */
-function holderOf(expression: ts.Expression, tree: ts.SourceFile): MemberWrite["on"] {
+/** The variables of a source's top level. */
+const variablesOf = (tree: ts.SourceFile): readonly ts.VariableDeclaration[] => tree.statements.flatMap((statement) => (ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : []));
+
+/**
+ * The object a write changes, by the class around `this`, by the type the annotation or the construction of a name or a
+ * field of `this` states, or as the object literal written there while the source stores nothing else in it (`stored`).
+ */
+function holderOf(expression: ts.Expression, tree: ts.SourceFile, stored: ReadonlySet<string>): MemberWrite["on"] {
   const object = unwrapped(expression);
   if (object.kind === ts.SyntaxKind.ThisKeyword) {
     const owner = thisClass(object);
     return owner === undefined ? { kind: "any" } : { kind: "class", line: lineOf(tree, owner.name ?? owner) };
   }
+  const stated = (type: ts.TypeNode | undefined, initializer: ts.Expression | undefined, name: string): MemberWrite["on"] => {
+    const made = initializer === undefined ? undefined : unwrapped(initializer);
+    const named = annotated(type, tree)?.type ?? (made !== undefined && ts.isNewExpression(made) && ts.isIdentifier(made.expression) ? made.expression.text : undefined);
+    if (named !== undefined) return { kind: "type", name: named };
+    return type === undefined && made !== undefined && ts.isObjectLiteralExpression(made) && !stored.has(name) ? { kind: "literal" } : { kind: "any" };
+  };
+  if (ts.isPropertyAccessExpression(object) && unwrapped(object.expression).kind === ts.SyntaxKind.ThisKeyword) {
+    const field = thisClass(unwrapped(object.expression))?.members.find((member): member is ts.PropertyDeclaration => ts.isPropertyDeclaration(member) && propertyNameText(member.name) === object.name.text);
+    return field === undefined ? { kind: "any" } : stated(field.type, field.initializer, object.name.text);
+  }
   if (!ts.isIdentifier(object)) return { kind: "any" };
   for (let at: ts.Node = object.parent; at !== undefined; at = at.parent) {
-    const binding = ownBindings(at).get(object.text);
+    const variable = ts.isSourceFile(at) ? variablesOf(at).find(({ name }) => ts.isIdentifier(name) && name.text === object.text) : undefined;
+    const binding: Binding | undefined = variable === undefined ? ownBindings(at).get(object.text) : { declaration: variable, ...(variable.initializer === undefined ? {} : { initializer: variable.initializer }) };
     if (binding === undefined) continue;
     const { declaration, initializer } = binding;
-    const made = initializer === undefined ? undefined : unwrapped(initializer);
-    const type = ts.isParameter(declaration) || ts.isVariableDeclaration(declaration) ? annotated(declaration.type, tree)?.type : undefined;
-    const name = type ?? (made !== undefined && ts.isNewExpression(made) && ts.isIdentifier(made.expression) ? made.expression.text : undefined);
-    return name === undefined ? { kind: "any" } : { kind: "type", name };
+    return stated(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration) ? declaration.type : undefined, initializer, object.text);
   }
   return { kind: "any" };
 }

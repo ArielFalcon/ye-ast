@@ -52,13 +52,13 @@ export interface CallRuns {
   /** The library declaration that runs, when the library itself holds the code and the repository supplies none. */
   outside?: ts.Declaration;
   /** The declarations of the repository a value a call runs is read through, the one the call names first, the one that has the library make it last. */
-  through?: readonly HeldValue[];
+  through?: readonly HolderPlace[];
   /** `through` is of the value whose member is called, stated when what makes it was handed a function: the call runs the library's member, and that function when the library decides. */
   ofReceiver?: true;
 }
 
 /** A declaration that holds a library's value; `hands` when a function of the repository may be in what the value is made of. */
-export interface HeldValue extends MemberPlace {
+export interface HolderPlace extends MemberPlace {
   hands?: true;
 }
 
@@ -302,7 +302,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
    * own. A declaration of the repository is read through what it is initialized with while nothing writes it, and a
    * function or an accessor of the repository through the one value it returns.
    */
-  const madeOutside = (expression: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): readonly HeldValue[] | undefined => {
+  const madeOutside = (expression: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): readonly HolderPlace[] | undefined => {
     const value = unwrapped(expression);
     if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
       const declaration = checker.getResolvedSignature(value)?.declaration;
@@ -313,7 +313,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (ts.isIdentifier(value)) return throughSymbol(symbolAt(value), checker.getTypeAtLocation(value), undefined, seen);
     return ts.isPropertyAccessExpression(value) ? throughSymbol(symbolAt(value.name), checker.getTypeAtLocation(value), value.expression, seen) : undefined;
   };
-  const throughReturn = (declaration: { body?: ts.ConciseBody | undefined }, seen: ReadonlySet<ts.Node>): readonly HeldValue[] | undefined => {
+  const throughReturn = (declaration: { body?: ts.ConciseBody | undefined }, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const returned = returnedBy(declaration);
     return returned === undefined ? undefined : madeOutside(returned, seen);
   };
@@ -324,7 +324,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     return body.statements.length === 1 && ts.isReturnStatement(returned!) ? returned.expression : undefined;
   };
   /** `seenAs`: the type the program gives the value where it reads it; `holder`: the object the member is read of, an expression or the pattern that takes it apart. */
-  const throughSymbol = (symbol: ts.Symbol | undefined, seenAs: ts.Type, holder: ts.Expression | ts.BindingPattern | undefined, seen: ReadonlySet<ts.Node>): readonly HeldValue[] | undefined => {
+  const throughSymbol = (symbol: ts.Symbol | undefined, seenAs: ts.Type, holder: ts.Expression | ts.BindingPattern | undefined, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const declarations = (symbol?.declarations ?? []).filter((each) => !ts.isInterfaceDeclaration(each) && !ts.isModuleDeclaration(each));
     const [declaration, ...others] = declarations;
     if (declaration === undefined || seen.has(declaration)) return undefined;
@@ -350,12 +350,12 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (rest === undefined) return undefined;
     return [{ ...place, ...(initializer !== undefined && isHanded(initializer, next) ? { hands: true as const } : {}) }, ...rest];
   };
-  const throughElement = (element: ts.BindingElement, seen: ReadonlySet<ts.Node>): readonly HeldValue[] | undefined => {
+  const throughElement = (element: ts.BindingElement, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const name = element.propertyName ?? element.name;
     if (element.dotDotDotToken !== undefined || element.initializer !== undefined || !ts.isObjectBindingPattern(element.parent) || !ts.isIdentifier(name)) return undefined;
     return throughSymbol(checker.getPropertyOfType(checker.getTypeAtLocation(element.parent), name.text), checker.getTypeAtLocation(element), element.parent, seen);
   };
-  const madeByPattern = (pattern: ts.BindingPattern, seen: ReadonlySet<ts.Node>): readonly HeldValue[] | undefined => {
+  const madeByPattern = (pattern: ts.BindingPattern, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const holder = pattern.parent;
     if (ts.isBindingElement(holder)) return throughElement(holder, seen);
     return ts.isParameter(holder) ? (givenOutside(holder) ? [] : undefined) : holder.initializer === undefined ? undefined : madeOutside(holder.initializer, seen);
