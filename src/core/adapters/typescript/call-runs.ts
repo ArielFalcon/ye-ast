@@ -300,7 +300,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
    * The declarations a value a library makes is read through, and none for a value no reading proves to be one: the result
    * of its call or construction, a member its code declares, or an argument it hands a function, each under a type of its
    * own. A declaration of the repository is read through what it is initialized with while nothing writes it, and a
-   * function or an accessor of the repository through the one value it returns.
+   * function of the repository through the one value it returns. What an accessor returned is its reader's.
    */
   const madeOutside = (expression: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): readonly HolderPlace[] | undefined => {
     const value = unwrapped(expression);
@@ -312,6 +312,11 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     }
     if (ts.isIdentifier(value)) return throughSymbol(symbolAt(value), checker.getTypeAtLocation(value), undefined, seen);
     return ts.isPropertyAccessExpression(value) ? throughSymbol(symbolAt(value.name), checker.getTypeAtLocation(value), value.expression, seen) : undefined;
+  };
+  /** Whether reading an expression runs an accessor of the repository, which the library's code alone does not state. */
+  const readsAccessor = (expression: ts.Expression): boolean => {
+    const value = unwrapped(expression);
+    return ts.isPropertyAccessExpression(value) && ((symbolAt(value.name)?.declarations ?? []).some((declaration) => ts.isAccessor(declaration) && !outside(declaration)) || readsAccessor(value.expression));
   };
   const throughReturn = (declaration: { body?: ts.ConciseBody | undefined }, seen: ReadonlySet<ts.Node>): readonly HolderPlace[] | undefined => {
     const returned = returnedBy(declaration);
@@ -335,16 +340,12 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     if (others.length > 0) return undefined;
     if (ts.isBindingElement(declaration)) return throughElement(declaration, next);
     if (ts.isParameter(declaration)) return givenOutside(declaration) ? [] : undefined;
-    if (!ts.isVariableDeclaration(declaration) && !ts.isClassElement(declaration) && !ts.isTypeElement(declaration) && !ts.isObjectLiteralElement(declaration)) return undefined;
+    if (ts.isAccessor(declaration) || (!ts.isVariableDeclaration(declaration) && !ts.isClassElement(declaration) && !ts.isTypeElement(declaration) && !ts.isObjectLiteralElement(declaration))) return undefined;
     /** A member the repository states as plain data and the program calls is one the library that made the object put there. */
     if (!ts.isVariableDeclaration(declaration) && isData(checker, checker.getTypeAtLocation(declaration)) && !isData(checker, seenAs)) return isMade() ? [] : undefined;
     const name = ts.getNameOfDeclaration(declaration);
     const place = name === undefined ? undefined : placeAt(name, symbol!.name, fileOf);
     if (place === undefined || (!ts.isVariableDeclaration(declaration) && isWritten(checker.getTypeAtLocation(declaration.parent), symbol!.name))) return undefined;
-    if (ts.isGetAccessor(declaration)) {
-      const returned = throughReturn(declaration, next);
-      return returned === undefined ? undefined : [{ ...place, ...(isHanded(returnedBy(declaration)!, next) ? { hands: true as const } : {}) }, ...returned];
-    }
     const initializer = ts.isVariableDeclaration(declaration) ? ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 ? declaration.initializer : undefined)
       : (ts.isPropertyDeclaration(declaration) && ts.getDecorators(declaration) === undefined) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
     const rest = ts.isShorthandPropertyAssignment(declaration) ? throughSymbol(checker.getShorthandAssignmentValueSymbol(declaration), seenAs, undefined, next) : initializer === undefined ? undefined : madeOutside(initializer, next);
@@ -398,7 +399,7 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     return initializer !== undefined && isOnlyMadeBy(initializer, checker.getTypeAtLocation(initializer), new Set([...seen, declaration]));
   };
 
-  return (call) => {
+  const read = (call: ts.CallExpression): CallRuns | undefined => {
     const callee = unwrapped(call.expression);
     const signature = checker.getResolvedSignature(call)?.declaration;
     const value = checker.getTypeAtLocation(callee);
@@ -435,6 +436,10 @@ export function createCallRuns({ checker, isOutside, isLanguage, fileOf }: CallR
     const place = body === undefined || others.length > 0 || named.some((declaration) => declaration.parent !== body.parent) ? undefined : placeOfDeclaration(body, fileOf);
     const isOnly = place !== undefined && !isRewritten && candidates.every((candidate) => placeKey(candidate) === placeKey(place)) && (isBranded(receiver) || (declares(receiver, body!.parent) && isOnlyMadeBy(callee.expression, receiver)));
     return isOnly ? { candidates, step: place } : { candidates };
+  };
+  return (call) => {
+    const runs = read(call);
+    return runs?.outside !== undefined && readsAccessor(call.expression) ? { candidates: runs.candidates } : runs;
   };
 }
 

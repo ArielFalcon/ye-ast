@@ -33,15 +33,15 @@ export interface DeclaredMemberNames {
 }
 
 /**
- * What a call of a property, a variable or an accessor runs beside the declaration itself. `function`: the function it is
- * written as. `made`: whatever a call or a construction, at `maker`, returned. `returned`: whatever its getter returns.
- * `other`: the value of any other expression. Plain data is not listed.
+ * What a call of a property or a variable runs beside the declaration itself. `function`: the function it is written as.
+ * `made`: whatever a call or a construction, at `maker`, returned. `other`: the value of any other expression. Plain data
+ * is not listed, nor an accessor: reading it runs its body, and what it returned is its reader's.
  */
 export interface HeldValue {
   name: string;
   /** The whole declaration. */
   span: SourceSpan;
-  holds: "function" | "made" | "returned" | "other";
+  holds: "function" | "made" | "other";
   /** The function values a call of it runs: the ones it is, or the ones its maker is handed directly. */
   runs: readonly SourceSpan[];
   maker?: SourcePosition;

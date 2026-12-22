@@ -85,6 +85,23 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/getters.ts": [
+    "import { one } from './lib';",
+    "export class Feed {",
+    "  private rows: string[] = [];",
+    "  get all(): Promise<Response> { return fetch('/api/feed'); }",
+    "  get names(): string[] { one(); return this.rows; }",
+    "  set names(rows: string[]) { this.rows = rows; }",
+    "  load(): void { void this.all.then(() => undefined); }",
+    "  get last(): string[] { one(); return this.rows; }",
+    "  join(): string { return this.last.join(','); }",
+    "  joinNames(): string { return this.names.join(','); }",
+    "}",
+    "export function note(target: any): void { target.last = one; }",
+    "export function count(): number { const count = Number(one()); return count; }",
+    "export function recount(): number { return count(); }",
+    "",
+  ].join("\n"),
   "shelf/Shelf.java": [
     "package shelf;",
     "public class Shelf {",
@@ -219,8 +236,21 @@ test("a value read from another object is a step at each declaration it is read 
   assert.deepEqual(await traced("src/store.ts", "View.readCount"), ["count"]);
 });
 
-test("a call of a member also runs what its getter, its factory or its expression returned, which the declaration does not show", async () => {
-  for (const [symbol, member, line] of [["Late.runGetter", "go", 7], ["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
+test("a read of an accessor runs its body, whatever its reader does with the value it returned, and is never settled as the library's code alone", async () => {
+  for (const queries of [ask, askPlain]) {
+    assert.deepEqual(await traced("src/getters.ts", "Feed.load", queries), ["all", "all > /api/feed"]);
+    assert.deepEqual(await traced("src/getters.ts", "Feed.join", queries), ["last", "last > one"]);
+    assert.deepEqual(await traced("src/returned.ts", "Late.runGetter", queries), ["go"]);
+    assert.deepEqual(await traced("src/getters.ts", "Feed.joinNames", queries), ["CUT receiver-unproven src/getters.ts:10 this.names.join"]);
+  }
+});
+
+test("a function is not the constant of its name that it holds", async () => {
+  assert.deepEqual(await traced("src/getters.ts", "recount", askPlain), ["count", "count > one"]);
+});
+
+test("a call of a member also runs what its factory or its expression returned, which the declaration does not show", async () => {
+  for (const [symbol, member, line] of [["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
     assert.deepEqual((await traced("src/returned.ts", symbol, askPlain)).filter((entry) => entry.startsWith("CUT function-value")), [`CUT function-value src/returned.ts:${line} ${member}`]);
   }
 });

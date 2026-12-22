@@ -38,8 +38,11 @@ index, never for the calls the index left without a target.
      package declares (a signal);
    - the library makes the receiver: it is what the library's call or construction returns, what a member of its code
      holds, or an argument it hands a function, each under a type of its own. A bare type parameter is what the library
-     was given. The receiver is read through constants, fields nothing writes, and functions and getters of the repository
-     that return one value.
+     was given. The receiver is read through constants, fields nothing writes, and functions of the repository that return
+     one value.
+
+   A callee read through an accessor of the repository states no library code: the accessor runs too, and the library's
+   code alone would hide it.
 
    The shape of a library's type proves nothing: a parameter typed as a library's interface is a cut.
 3. **What supplies a member**: a class, with what it inherits; an object literal, with what it spreads; and an object the
@@ -71,7 +74,7 @@ index, never for the calls the index left without a target.
    of a source's top level that something else writes is a step with a `function-value` cut whose cause is each write,
    `path:line reassignment`. A write on an object literal the source stores nothing else over reaches members of literals
    alone. One on an object the syntax does not type reaches every member of the name it states, and one that states no
-   name there is left out: it says nothing of what it writes.
+   name there is left out: it says nothing of what it writes. An accessor is not replaced: a write of it runs its setter.
 10. A value an assertion or an `any` puts under a type it does not have, and a write through an object whose type states
     no member, are outside what types prove, as in ADR-0136.
 11. Two calls of one name in one chain that bind alike are one binding.

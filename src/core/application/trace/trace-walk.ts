@@ -22,7 +22,7 @@ import type { CallPlace, ReceiverProof } from "../navigation/call-binder.ts";
 import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { callEdgesOf, placeKey, valueEdgesOf, type OwnedCall, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { causeOfBinding, causeOfProof, causeOfReading, memberSiteOf, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
-import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
+import { indexedDeclaration, isWrittenAt, type ModelDeclaration } from "../navigation/declaration-model.ts";
 import { provenKey } from "../navigation/proven-calls.ts";
 import type { TypedPlace, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourceSpan } from "../../domain/shared/owning-body.ts";
@@ -1121,11 +1121,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     return { ...plan, render, handlers };
   }
 
+  /** Whether the syntax states a declaration as an accessor. */
+  const isAccessor = async (node: TraceNode): Promise<boolean> => (await syntaxOf(node.file)).declarations.some(({ name, kind, span }) => kind === "accessor" && name === node.name && isWrittenAt(declarationSpan(node), span));
   /** What the syntax states a declaration holds, for a call that runs it. */
-  async function heldBy(node: TraceNode): Promise<HeldValue | undefined> {
-    const named = ((await syntaxOf(node.file)).heldValues ?? []).filter(({ name, span }) => name === node.name && (containsPosition(span, { line: node.startLine, column: node.startColumn }) || containsPosition(declarationSpan(node), span.start)));
-    return owningBody(named.map(({ span, ...held }) => ({ ...span, held: { ...held, span } })), { line: node.startLine, column: node.startColumn })?.held ?? named[0];
-  }
+  const heldBy = async (node: TraceNode): Promise<HeldValue | undefined> => (await syntaxOf(node.file)).heldValues?.find(({ name, span }) => name === node.name && isWrittenAt(declarationSpan(node), span));
   /** The classes a write on an object may change an instance of: the one around `this`, or the ones of the type the object's name states. */
   const writtenClasses = memoizedBy((write: PlacedWrite) => JSON.stringify([write.file, write.on]), ({ file, on }): readonly GraphSymbol[] =>
     on.kind === "class" ? store.symbolsInFiles([file]).filter((symbol) => isClassKind(symbol.kind) && symbol.startLine <= on.line && on.line <= symbol.endLine).toSorted((a, b) => b.startLine - a.startLine).slice(0, 1)
@@ -1133,12 +1132,13 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   /**
    * Where the sources may give a declaration another value than the one it states: a write of its name on an instance of
    * its class or of one above or below it, on an object written out for a member of one, or on an object nothing types; a
-   * write of members it does not name on such an instance; and a write of the variable itself.
+   * write of members it does not name on such an instance; and a write of the variable itself. A write of an accessor
+   * runs its setter.
    */
   const rewrittenAt = memoizedBy((node: TraceNode) => node.id, async (node): Promise<readonly string[]> => {
     const symbol = indexedDeclaration(node);
     const { memberWrites, declarations } = await syntaxOf(node.file);
-    if (input.memberWrites === undefined || memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
+    if (input.memberWrites === undefined || memberWrites === undefined || (await isAccessor(node)) || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
     const owner = symbol === undefined ? undefined : typeOf(symbol);
     const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, kind, span }) => kind === "method" && name === node.name && span.start.line === node.startLine);
     const reaches = (write: PlacedWrite): boolean => {
@@ -1207,7 +1207,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       await visitNext(step, value, depth, joinPoint);
       return;
     }
-    if (callsValue && value === undefined && held?.holds !== "function" && held?.holds !== "returned" && (FIELD_KINDS as readonly string[]).includes(declaration.kind)) {
+    if (callsValue && value === undefined && held?.holds !== "function" && (FIELD_KINDS as readonly string[]).includes(declaration.kind)) {
       step.unsettled = true;
       cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
       return;
@@ -1403,8 +1403,8 @@ function rawTypeName(name: string): string {
 }
 
 /**
- * Whether a call of a declaration runs a function its body does not show: what a getter returns, or an expression or a
- * function of the repository that is no function written there. What a library's call returns runs what it was handed.
+ * Whether a call of a declaration runs a function its body does not show: what an expression or a function of the
+ * repository gives that is no function written there. What a library's call returns runs what it was handed.
  */
 function returnsUnread({ holds, maker }: HeldValue, body: Body): boolean {
   if (holds !== "made") return holds !== "function";

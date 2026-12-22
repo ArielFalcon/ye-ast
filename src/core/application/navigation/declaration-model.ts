@@ -83,7 +83,7 @@ function compatibleKind(indexed: string, written: DeclaredDeclaration["kind"]): 
  * Whether the syntax writes at `written` the declaration the index holds at `indexed`: both start together, or the
  * index starts after what it leaves out of the declaration (`export`, a decorator, a variable's name) and both end together.
  */
-function isWrittenAt(indexed: SourceSpan, written: SourceSpan): boolean {
+export function isWrittenAt(indexed: SourceSpan, written: SourceSpan): boolean {
   return comparePositions(indexed.start, written.start) === 0 || (containsPosition(written, indexed.start) && comparePositions(indexed.end, written.end) === 0);
 }
 

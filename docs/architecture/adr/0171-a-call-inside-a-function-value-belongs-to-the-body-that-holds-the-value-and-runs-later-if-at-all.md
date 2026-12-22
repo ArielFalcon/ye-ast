@@ -41,8 +41,10 @@ every function value, and the walk already said it of the calls beside the reque
    - a function: its body, whose own function values run later;
    - what a library's call returns: the functions that call was handed (`computed`, `rxMethod`, `debounce`), whose bodies
      run with the call. A call of a member of that value runs the library's, and those functions later, if at all;
-   - what a getter, a factory of the repository or another expression returned: a function the declaration does not show,
-     so the step has a `function-value` cut.
+   - what a factory of the repository or another expression returned: a function the declaration does not show, so the step
+     has a `function-value` cut.
+
+   An accessor holds no value: reading it runs its body, and what is done with the value it returned is its reader's.
 6. Building the object that holds the declaration runs its initializer and nothing of the function it holds: a member that
    is a function is no step of a construction, and the functions a library's call is handed there run later. A trace that
    builds a member and calls it states both runs, each with its marks, and an effect stands at the run that makes it.

@@ -7,7 +7,7 @@ import { isStatic, lineOf, ownBindings, propertyNameText, thisClass, unwrapped, 
 
 const LOGICAL: readonly ts.SyntaxKind[] = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken];
 
-/** What the properties, variables and accessors of a source hold, but for the plain data no call runs. */
+/** What the properties and variables of a source hold, but for the plain data no call runs. */
 export function heldValuesOf(tree: ts.SourceFile): HeldValue[] {
   const positionOf = (at: number): SourcePosition => {
     const { line, character } = tree.getLineAndCharacterOfPosition(at);
@@ -16,8 +16,7 @@ export function heldValuesOf(tree: ts.SourceFile): HeldValue[] {
   const spanOf = (node: ts.Node): SourceSpan => ({ start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) });
   const held: HeldValue[] = [];
   const visit = (node: ts.Node): void => {
-    const name = (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node) || ts.isAccessor(node)) ? propertyNameText(node.name) : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) ? node.name.text : undefined;
-    if (name !== undefined && ts.isGetAccessor(node)) held.push({ name, span: spanOf(node), holds: "returned", runs: [] });
+    const name = ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node) ? propertyNameText(node.name) : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) ? node.name.text : undefined;
     const initializer = ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node) || ts.isVariableDeclaration(node) ? node.initializer : undefined;
     if (name !== undefined && initializer !== undefined && !isData(initializer)) {
       const value = unwrapped(initializer);
