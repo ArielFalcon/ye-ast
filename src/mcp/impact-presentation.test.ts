@@ -115,6 +115,18 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
+test("a module both sides of the change reach is one row, with what only one side states under that side", () => {
+  const module = (snapshot: "base" | "head", file: string, depth: number, line: number) => ({ file, snapshot, depth, origins: [0], via: { file: "src/origin.ts", line, specifier: "./origin", kind: "import" as const, typeOnly: false } });
+  const modules = [module("base", "src/same.ts", 1, 4), module("base", "src/moved.ts", 1, 5), module("base", "src/gone.ts", 1, 6), module("head", "src/same.ts", 1, 4), module("head", "src/moved.ts", 2, 7)];
+  const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], modules: { origins: [{ file: "src/origin.ts", change: "modified" }], modules, cost: { expansionsUsed: 0 } } };
+  const rows = renderImpact({ ...fact, value }, "details").split("\n").filter((line) => /^ {2}src\/(?:same|moved|gone)/.test(line));
+  assert.deepEqual(rows, [
+    "  src/same.ts base and head (depth 1, via import origin.ts at line 4)",
+    "  src/moved.ts base and head (base depth 1, base via import origin.ts at line 5, head depth 2, head via import origin.ts at line 7)",
+    "  src/gone.ts base (depth 1, via import origin.ts at line 6)",
+  ]);
+});
+
 test("a type reached only because it contains a dependent is counted, and its dependent, a function that holds one and a type reached otherwise are rows", () => {
   const symbol = (name: string, kind: string, line: number, basis: "contains" | "call") => ({ file: "src/a.ts", symbol: name, kind, line, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.used", basis } });
   const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [symbol("A", "class", 1, "contains"), symbol("A.used", "method", 2, "call"), symbol("outer", "function", 9, "contains"), symbol("B", "class", 20, "call")] };

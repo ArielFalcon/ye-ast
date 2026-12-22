@@ -8,7 +8,8 @@ import type { ImpactedLink } from "../../../core/domain/topology/link.ts";
 import type { WorkspaceImpactValue } from "../../../core/ports/workspace-impact-queries.port.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { messageText } from "../../presentation.ts";
-import type { Place, Presentation, Row, Section } from "../model.ts";
+import { plainText } from "../file-names.ts";
+import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
 import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
 
@@ -31,6 +32,17 @@ function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   };
 }
 
+/** One row per module: what both sides of the change state alike once, and what they do not under the side that states it. */
+function moduleRows(modules: readonly ReachedModule[], origins: readonly ModuleOrigin[], repo?: string): Row[] {
+  const rows = modules.map((module) => moduleRow(module, origins, repo));
+  return [...Map.groupBy(rows, (_, index) => modules[index]!.file).values()].map((sides) => {
+    const [first] = sides;
+    const stated = sides.flatMap((side) => (side.qualifiers ?? []).map((qualifier) => ({ side: side.label, qualifier, text: `${qualifier.name} ${plainText(qualifier.value ?? "")}` })));
+    const qualifiers = [...Map.groupBy(stated, ({ text }) => text).values()].map((alike): Qualifier => alike.length === sides.length ? alike[0]!.qualifier : { ...alike[0]!.qualifier, name: `${alike[0]!.side} ${alike[0]!.qualifier.name}` });
+    return { ...first!, label: sides.map(({ label }) => label).join(" and "), qualifiers, tier: Math.min(...sides.map(({ tier }) => tier!)) };
+  });
+}
+
 function moduleRow(module: ReachedModule, origins: readonly ModuleOrigin[], repo?: string): Row {
   const inRepo = (path: string): Place => ({ ...(repo === undefined ? {} : { repo }), path });
   return {
@@ -40,7 +52,7 @@ function moduleRow(module: ReachedModule, origins: readonly ModuleOrigin[], repo
     qualifiers: [
       { name: "depth", value: String(module.depth) },
       ...(module.origins.length === 0 ? [] : [{ name: "origins", value: listed(module.origins.map((index) => origins[index] === undefined ? `#${index}` : inRepo(origins[index].file))) }]),
-      ...(module.via === undefined ? [] : [{ name: "via", value: words`${module.via.kind} ${inRepo(module.via.file)} at line ${module.via.line} in this module${module.via.typeOnly ? " (type-only)" : ""}` }]),
+      ...(module.via === undefined ? [] : [{ name: "via", value: words`${module.via.kind} ${inRepo(module.via.file)} at line ${module.via.line}${module.via.typeOnly ? " (type-only)" : ""}` }]),
     ],
     tier: Math.max(0, module.depth - 1),
   };
@@ -85,7 +97,7 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, sn
   return [
     { ...section("symbols", "impacted symbols", symbols), primary: true },
     section("entrypoints", "reached entrypoints", entrypointRows(value.entrypoints, repo, { seeds: value.seeds })),
-    section("modules.modules", "module dependencies (not symbol or entrypoint impact)", (value.modules?.modules ?? []).map((module) => moduleRow(module, value.modules!.origins, repo)), "answer", "list"),
+    section("modules.modules", "module dependencies (not symbol or entrypoint impact; a line is in the module of its row)", moduleRows(value.modules?.modules ?? [], value.modules?.origins ?? [], repo), "answer", "list"),
     section("modules.origins", "module origins", origins.map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: origin.file }, label: origin.change })), "context", "list"),
     section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)).filter(({ key }) => !stated.has(key)), "context"),
     section("changedPaths", "changed paths", changedPaths.map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),

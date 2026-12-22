@@ -546,6 +546,9 @@ found, on the real answers of one repository and on the fixtures:
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
 
+A module both sides of a change reach is one row of `impact`: what the two sides state alike is said once, and what only
+one states carries its side (`base depth 1, head depth 2`).
+
 A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
 W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
 
