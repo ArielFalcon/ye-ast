@@ -63,6 +63,26 @@ test("parser headers preceding indexed starts still join the same callable and i
   assert.equal((await model.select(FILE, "Box.n"))[0]?.path, "Box.n");
 });
 
+test("a signature joins the declaration the syntax places under its name, whatever kind the index gives it, and no other", async () => {
+  const place = (id: string, kind: string, line: number, columns: readonly [number, number], end = line) => ({ ...fakeNode(id, kind, FILE, line, end), startColumn: columns[0], endColumn: columns[1] });
+  const header = (name: string, kind: DeclaredDeclaration["kind"], start: readonly [number, number], end: readonly [number, number]): DeclaredDeclaration => ({ name, kind, placementOnly: true, invoked: false, signature: `${name} header`, span: { start: { line: start[0], column: start[1] }, end: { line: end[0], column: end[1] } } });
+  const store = rootedGraph([place("go", "function", 1, [18, 40]), place("handler", "method", 3, [4, 30]), place("Port", "interface", 5, [7, 1], 7), place("A", "class", 9, [0, 1], 14), place("around", "function", 16, [0, 1], 20), place("wrap", "function", 23, [2, 3], 24)], []);
+  const send: DeclaredDeclaration = { ...declared("send", 6), placement: { kind: "nested", container: { line: 5, column: 0 } } };
+  const constructor: DeclaredDeclaration = { ...declared("A", 11, 9), signature: "A()" };
+  const written = [
+    header("go", "value", [1, 13], [1, 40]), header("handler", "method", [3, 4], [3, 31]), header("Port", "type", [5, 0], [7, 1]), send, constructor,
+    { ...declared("around", 18), signature: "around(inner)" }, header("wrap", "method", [22, 0], [26, 1]),
+  ];
+
+  const model = createDeclarationModel({ store, declarationsIn: async () => written });
+  assert.deepEqual((await model.list(FILE)).map(({ name, symbol, signature }) => [name, symbol?.kind, signature]), [
+    ["go", "function", "go header"], ["handler", "method", "handler header"], ["Port", "interface", "Port header"], ["send", undefined, undefined], ["A", "class", undefined], ["A", undefined, "A()"], ["around", "function", undefined], ["wrap", "function", undefined],
+  ]);
+  const withoutTypes = createDeclarationModel({ store, declarationsIn: async () => written.filter(({ kind }) => kind !== "type") });
+  const placed = async (of: typeof model) => (await of.list(FILE)).map(({ name, path, placement }) => [name, path, placement]);
+  assert.deepEqual(await placed(model), await placed(withoutTypes), "a type read for its signature places nothing");
+});
+
 test("indexed overloads retain the existing declaration-set target semantics", async () => {
   const store = rootedGraph([fakeNode("A", "class", FILE, 1, 8), fakeNode("first", "method", FILE, 3, 3, "m"), fakeNode("second", "method", FILE, 5, 5, "m")], [
     { from: "A", to: "first", kind: "contains" }, { from: "A", to: "second", kind: "contains" },

@@ -7,6 +7,7 @@ import type { FileChange } from "../../domain/change/diff-reader.ts";
 import type { ImpactValue } from "../../domain/impact/impact-fact.ts";
 import type { FieldOrigin } from "../../domain/relations/field-origin.ts";
 import { relation, type Relation } from "../../domain/relations/relation.ts";
+import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
 import { sameIdentity, type Fact, type Finding } from "../../domain/shared/fact.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import type { Result } from "../../domain/shared/result.ts";
@@ -844,6 +845,41 @@ test("a requested symbol seeds the walk with the basis requested, and the value 
   assert.deepEqual(value?.symbols.map((symbol) => [symbol.symbol, symbol.depth]), [["f", 0], ["g", 1]]);
   assert.equal(value !== undefined && ("mergeBase" in value || "changedEntrypoints" in value), false);
   assert.deepEqual(answer.snapshot, { repo: "repo", kind: "sha", sha: HEAD });
+});
+
+/** A declaration that covers its lines whole, as `fakeNode` places one. */
+const signedDeclaration = (name: string, start: number, end: number, signature: string): DeclaredDeclaration => ({ name, kind: "method", invoked: true, signature, span: { start: { line: start, column: 0 }, end: { line: end, column: 10_000 } } });
+
+test("overloads of one name are told apart by their signatures, as seeds and as dependents", async () => {
+  const file = "src/A.java";
+  const nodes = [fakeNode("text", "method", file, 1, 3, "put"), fakeNode("count", "method", file, 5, 7, "put"), fakeNode("first", "method", file, 9, 11, "fill"), fakeNode("second", "method", file, 13, 15, "fill"), fakeNode("bare", "method", file, 17, 19)];
+  const edges: FakeEdge[] = [{ from: "first", to: "text", kind: "calls", line: 10 }, { from: "second", to: "count", kind: "calls", line: 14 }, { from: "bare", to: "count", kind: "calls", line: 18 }];
+  const declarations = [signedDeclaration("put", 1, 3, "put(String text)"), signedDeclaration("put", 5, 7, "put(int count)"), signedDeclaration("fill", 9, 11, "fill(List<String> texts)"), signedDeclaration("fill", 13, 15, "fill(int[] counts)")];
+  const answer = callersFact(await setup({ nodes, edges, sources: [{ path: file, content: "class A {}" }], syntaxDeclarations: { [file]: declarations } }).callers({ targets: [{ file, symbol: "put" }] }));
+
+  assert.ok(answer.status !== "unknown");
+  assert.deepEqual(answer.value.seeds.map(({ line, signature }) => [line, signature]), [[1, "put(String text)"], [5, "put(int count)"]]);
+  assert.deepEqual(answer.value.symbols.filter(({ depth }) => depth === 1).map((symbol) => [symbol.line, "signature" in symbol ? symbol.signature : "absent"]), [[9, "fill(List<String> texts)"], [13, "fill(int[] counts)"], [17, "absent"]]);
+});
+
+test("the handlers a change reaches, adds or alters carry their signature from the head, and a removed one none, its base unread", async () => {
+  const file = "src/A.java";
+  const route = (path: string, symbol: string, line: number): Finding<Entrypoint> => ({ status: "complete", evidence: [{ path: file, line }], value: { kind: "http-route", name: `GET ${path}`, method: "GET", path, handler: { path: file, symbol: `A.${symbol}`, line }, basePath: { status: "complete", value: { default: {}, profiles: {} }, evidence: [] } } });
+  const nodes = [fakeNode("list", "method", file, 1, 3), fakeNode("show", "method", file, 5, 7)];
+  const sources = { [HEAD]: [{ path: file, content: "head" }], [FORK]: [{ path: file, content: "base" }] };
+  const { deps } = setup({ nodes, changes: { ok: true, value: [change(file, { added: [{ start: 6, end: 6 }] })] }, snapshotSources: sources });
+  const read: string[] = [];
+  const queries = createImpactQueries({
+    ...deps,
+    extractor: { extract: async ([source]) => ({ findings: source?.content === "head" ? [route("/pets", "list", 1), route("/pets/{id}", "show", 5)] : [route("/pets", "list", 1), route("/gone", "drop", 9)], readingCuts: [] }) },
+    memberNames: { memberNames: async ({ content }) => (read.push(content), { ...NOTHING_DECLARED, declarations: [signedDeclaration("list", 1, 3, "list()"), signedDeclaration("show", 5, 7, "show(int id)"), signedDeclaration("drop", 9, 11, "drop()")] }) },
+  });
+  const answer = fact(await queries.ofChange({ repo: "/repo", repoId: "repo", base: "base", head: "head", revision: undefined } as AtRevision<ImpactOfChangeRequest>));
+
+  assert.ok(answer.status !== "unknown");
+  assert.deepEqual(answer.value.changedEntrypoints?.map(({ change, handler }) => [change, handler]), [["removed", { path: file, symbol: "A.drop", line: 9 }], ["added", { path: file, symbol: "A.show", line: 5, signature: "show(int id)" }]]);
+  assert.deepEqual(answer.value.entrypoints.map(({ handler }) => handler), [{ path: file, symbol: "A.show", line: 5, signature: "show(int id)" }]);
+  assert.deepEqual([...new Set(read)], ["head"]);
 });
 
 test("a repository-wide receiver cause makes callers partial while retaining the edge", async () => {

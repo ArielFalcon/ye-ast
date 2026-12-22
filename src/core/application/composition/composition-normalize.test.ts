@@ -604,11 +604,11 @@ test("workspace impact keeps reads with their kinds, call-site ancestors and sta
   assert.deepEqual(context?.family === "impact" && context.repositorySnapshots.map((e) => e.repo), ["web", "shop"], "the context keeps its original order");
 });
 
-function removedRouteLink(mergeBase: string | undefined): Tables {
+function removedRouteLink(mergeBase: string | undefined, described: { signature?: string } = {}): Tables {
   const workspace = workspaceImpactValue("impact");
   const removed = impactValue().changedEntrypoints![0]!;
   assert.equal(removed.change, "removed");
-  const link = { id: "link-removed", from: { repo: "web", file: "src/orders.service.ts", line: 30, symbol: "OrdersService.drop" }, to: { repo: "shop", kind: removed.kind, name: removed.name, handler: removed.handler }, transport: "http" as const, basis: "route-overlap" as const, confidence: 0.5 };
+  const link = { id: "link-removed", from: { repo: "web", file: "src/orders.service.ts", line: 30, symbol: "OrdersService.drop" }, to: { repo: "shop", kind: removed.kind, name: removed.name, handler: { ...removed.handler, ...described } }, transport: "http" as const, basis: "route-overlap" as const, confidence: 0.5 };
   const shop = workspace.sections.shop!;
   assert.ok(shop.status !== "unknown" && shop.value.impact !== undefined);
   const { mergeBase: _recorded, ...unrecorded } = shop.value.impact;
@@ -629,6 +629,12 @@ test("a link to a route the change removed lands in the handler the merge base h
   const origin = t.file(t.anchor(handler).file).origin;
   assert.deepEqual(origin.kind === "snapshot" && t.snapshot(origin.snapshot), shaRef("shop", MERGE_BASE));
   assert.equal(handler, change.handler, "one removed handler is one anchor");
+});
+
+test("a signature on one side of a removed handler describes it and never makes it another handler", () => {
+  const t = removedRouteLink(MERGE_BASE, { signature: "drop(long id)" });
+
+  assert.equal(t.list("/value/links", "workspace-link")[0]!.link.to.handler, t.list("/value/sections/shop/value/impact/changedEntrypoints", "entrypoint-change")[0]!.handler);
 });
 
 test("a link to a removed route without a recorded merge base keeps a coordinate local to the read", () => {

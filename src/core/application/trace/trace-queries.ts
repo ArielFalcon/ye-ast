@@ -32,6 +32,7 @@ import type { ModuleDependenciesReader } from "../../ports/module-dependencies.p
 import type { CallersTarget } from "../../ports/impact-queries.port.ts";
 import type { EntrypointTarget, TraceFault, TraceQueries, TraceTarget, UnknownEntrypointFault } from "../../ports/trace-queries.port.ts";
 import { distinctTargets, evidenceOfTarget, rangeChanges, requestedRanges, selectRoots, settledRangeChanges, targetKey, type RootSelection } from "../navigation/root-selection.ts";
+import { signaturesOf } from "../navigation/signatures.ts";
 import { heldPaths, snapshotFiles, type SnapshotFiles } from "../navigation/snapshot-files.ts";
 import { ABORTED } from "../snapshot/read-snapshot.ts";
 import { NOTHING_DECLARED } from "../navigation/edge-targets.ts";
@@ -193,7 +194,9 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
             ...(deferredValues === undefined ? {} : { deferredValuesOf: (file: string) => deferredValues.of(file) }),
           });
 
-          const { steps, ids } = traceSteps(walk.roots);
+          const { steps: walked, ids } = traceSteps(walk.roots);
+          const steps = await signedSteps(walked, ids, reading.declarations);
+          if (signal?.aborted) return ABORTED;
           const rootIds = new Map(roots.map((root, index) => [root.id, ids.get(walk.roots[index]!)!]));
           const settled = settledRangeChanges(selections.flatMap(({ selection }) => selection.settled));
           const value: TraceValue = {
@@ -215,9 +218,9 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
             ...edgeTargets.bindings.causeCuts(),
             ...effectCuts,
           ];
-          const walked: Asserted = { kind: "walk", files: [...new Set([...selections.flatMap(({ target }) => (isEntrypointTarget(target) ? [] : [target.file])), ...steps.map(({ file }) => file)])] };
+          const asserted: Asserted = { kind: "walk", files: [...new Set([...selections.flatMap(({ target }) => (isEntrypointTarget(target) ? [] : [target.file])), ...steps.map(({ file }) => file)])] };
           const base = withOutputs(head.base(content, true), typed.outputs);
-          return { ok: true, value: withCuts({ ...base, evidence: [...base.evidence, ...walk.evidence] }, value, cuts, walked) };
+          return { ok: true, value: withCuts({ ...base, evidence: [...base.evidence, ...walk.evidence] }, value, cuts, asserted) };
         } finally {
           indexed.close();
         }
@@ -334,6 +337,13 @@ async function declaringFiles(sources: readonly SourceFile[], declaredIn: (file:
 async function rangeRoots(changes: readonly FileChange[], sources: readonly SourceFile[], tokens: SourceTokens, snapshot: SnapshotFiles, isRoot: (symbol: GraphSymbol) => boolean, declarations: DeclarationModel): Promise<RootSelection> {
   const ranges = await requestedRanges(changes, sources, tokens, snapshot, declarations);
   return selectRoots(declarations, ranges.changes, [], NO_COMPONENTS, ranges.uncovered, isRoot, ranges.settled, ranges.tokens);
+}
+
+/** Each step with the signature of the declaration it walked. */
+async function signedSteps(steps: readonly TraceStep[], ids: ReadonlyMap<WalkedStep, number>, model: DeclarationModel): Promise<TraceStep[]> {
+  const walked = new Map([...ids].map(([{ declaration }, id]) => [id, { id: declaration.key, file: declaration.file }]));
+  const signatureOf = await signaturesOf(model, [...walked.values()]);
+  return steps.map((step) => ({ ...step, ...signatureOf(walked.get(step.id)!) }));
 }
 
 /** The steps as the reading plan reads them: a class walked as a construction spans only the lines its own body runs there. */

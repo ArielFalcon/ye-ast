@@ -18,7 +18,7 @@ import { changedPathsOf, type ChangedPath } from "../../domain/impact/changed-pa
 import { isSeedable, type ComponentRef, type SelectedSeed } from "../../domain/change/seeds.ts";
 import { changedContracts, servedContracts } from "../../domain/impact/changed-contracts.ts";
 import { EDGE_POLICY, isFileDependent, isJavaTypeKind } from "../../domain/impact/edge-policy.ts";
-import { changedEntrypoints } from "../../domain/impact/changed-entrypoints.ts";
+import { changedEntrypoints, type ChangedEntrypoint } from "../../domain/impact/changed-entrypoints.ts";
 import { attributedCallCuts, contradictedCallCuts, declarationAnchor, declarationUseKey, fileCut, nameOnlyCallCuts, reassignableCuts, reassignedPlaces, removalCandidates, removedDeclarationCuts, unheldCut, unplacedSupertypeCuts, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, unresolvedSpecifierCuts, type UnreadRelation, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique, type ImportersValue } from "../../domain/impact/importers-fact.ts";
 import { impactFact, impactWalk, type ImpactBudget, type ImpactedSymbol, type ImpactValue, type Seed } from "../../domain/impact/impact-fact.ts";
@@ -71,6 +71,7 @@ import { compactSpelling } from "../../domain/shared/call-place.ts";
 import type { ContractRoutes } from "../../ports/contract-routes.port.ts";
 import { createSyntaxOwners, NO_SYNTAX_OWNERS, type SyntaxOwners } from "./syntax-owners.ts";
 import { syntaxRootCuts, distinctTargets, evidenceOfTarget, missingTargets, rangeChanges, requestedRanges, selectRoots, settledRangeChanges, targetKey } from "../navigation/root-selection.ts";
+import { signaturesOf, signHandler, syntaxOncePerFile } from "../navigation/signatures.ts";
 import { absentFileEntries, heldPaths, snapshotFiles } from "../navigation/snapshot-files.ts";
 import { scopeNotice } from "../snapshot/scope-selection.ts";
 import { prepareCommit } from "../snapshot/prepared-snapshot.ts";
@@ -405,6 +406,13 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
     } });
   }
 
+  /** The changed entrypoints with the handlers the head serves signed; one the change removed is described by the base alone, which is not read for it. */
+  async function signedAtHead(changes: readonly ChangedEntrypoint[], { tree, prepared }: Pick<HeadReading, "tree" | "prepared">): Promise<readonly ChangedEntrypoint[]> {
+    if (deps.memberNames === undefined) return changes;
+    const syntaxOf = syntaxOncePerFile(deps.memberNames, new Map(tree.sources.map((source) => [source.path, source])), prepared?.facts);
+    return Promise.all(changes.map(async (change) => (change.change === "removed" ? change : { ...change, handler: await signHandler(change.handler, syntaxOf) })));
+  }
+
   /** Everything `ofChange` does once it holds the diff and both trees; a commit and the live tree differ only in how they got here. */
   async function readChange(input: { request: ImpactOfChangeRequest; radius: BlastRadius; head: HeadReading; baseTree: CommitExtraction; basePrepared?: PreparedCommit; sameTree: boolean; unreadable: string }): Promise<Answer> {
     const { request, radius, head, baseTree, sameTree } = input;
@@ -432,7 +440,8 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
         .map((file) => fileCut("no-extractor", file.path, cutsCompleteness(file.path, declared) ? "language" : "template-uncovered")),
     ];
     const entrypointSelected = pathSelection({ include: request.changed ?? [], exclude: [] }, deps.matcher.matches);
-    const entrypointChanges = changedEntrypoints(entrypointsOf(baseTree.findings), entrypointsOf(headTree.findings)).filter((change) => entrypointSelected(change.handler.path));
+    const entrypointChanges = await signedAtHead(changedEntrypoints(entrypointsOf(baseTree.findings), entrypointsOf(headTree.findings)).filter((change) => entrypointSelected(change.handler.path)), head);
+    if (signal?.aborted) return ABORTED;
     const changedPaths = new Set(radius.files.map((file) => file.path));
     const contracts = changedContracts(deps.contracts.operations(baseTree.sources), deps.contracts.operations(headTree.sources), (path) => changedPaths.has(path) && entrypointSelected(path));
     fixed.push(...contracts.cuts);
@@ -749,16 +758,23 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     ...input.unmodelled.map((file) => fileCut("no-extractor", file, "unmodelled")),
     ...(targets?.bindings?.causeCuts() ?? []),
   ], reassignedPlaces(reassignedUses ?? []));
+  const signatureOf = await signaturesOf(input.reading.declarations, [...seeds, ...selection.syntaxSeeds, ...walk.reached].map(({ symbol }) => symbol).filter(({ kind }) => !isFileDependent(kind)));
+  const { syntaxOf } = input.reading;
+  const entrypoints = reachedEntrypoints(
+    headTree.findings,
+    walk.reached.filter(({ symbol }) => !isFileDependent(symbol.kind)).map(({ symbol, depth, confidence, seeds: reaching }) => ({ file: symbol.file, name: symbol.name, startLine: symbol.startLine, endLine: symbol.endLine, depth, confidence, seeds: reaching })),
+  );
   const value: ImpactRead["value"] = {
     cost: walk.cost,
     testDependents: "excluded",
-    seeds: [...seeds, ...selection.syntaxSeeds].map(({ symbol, basis }): Seed => ({ file: symbol.file, symbol: symbol.name, line: symbol.startLine, ...declarationSpan(symbol.startLine, symbol.endLine), basis })),
+    seeds: [...seeds, ...selection.syntaxSeeds].map(({ symbol, basis }): Seed => ({ file: symbol.file, symbol: symbol.name, line: symbol.startLine, ...declarationSpan(symbol.startLine, symbol.endLine), ...signatureOf(symbol), basis })),
     symbols: walk.reached.map(({ symbol, depth, confidence, fanIn, via }): ImpactedSymbol => ({
       file: symbol.file,
       symbol: symbol.name,
       kind: symbol.kind,
       line: symbol.startLine,
       ...declarationSpan(symbol.startLine, symbol.endLine),
+      ...signatureOf(symbol),
       depth,
       confidence,
       fanIn,
@@ -776,10 +792,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
             },
           }),
     })),
-    entrypoints: reachedEntrypoints(
-      headTree.findings,
-      walk.reached.filter(({ symbol }) => !isFileDependent(symbol.kind)).map(({ symbol, depth, confidence, seeds: reaching }) => ({ file: symbol.file, name: symbol.name, startLine: symbol.startLine, endLine: symbol.endLine, depth, confidence, seeds: reaching })),
-    ),
+    entrypoints: syntaxOf === undefined ? entrypoints : await Promise.all(entrypoints.map(async (reached) => ({ ...reached, handler: await signHandler(reached.handler, syntaxOf) }))),
   };
   return { value, cuts };
 }

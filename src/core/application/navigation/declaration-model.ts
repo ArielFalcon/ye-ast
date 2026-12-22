@@ -1,7 +1,7 @@
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { branchesOf, declarationPath, declarationTree, selectedBySymbol, type DeclarationBranch } from "../../domain/shared/declaration-tree.ts";
-import { comparePositions, containsPosition, declarationSpan, owningBody, type SourcePosition } from "../../domain/shared/owning-body.ts";
+import { comparePositions, containsPosition, declarationSpan, owningBody, type SourcePosition, type SourceSpan } from "../../domain/shared/owning-body.ts";
 import type { CodeGraphReader, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { DeclaredDeclaration } from "../../ports/declared-member-names.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
@@ -20,6 +20,8 @@ export interface ModelDeclaration {
   endColumn: number;
   symbol?: GraphSymbol;
   path?: string;
+  /** The header the syntax states for it; absent when no reader produced one. */
+  signature?: string;
   invoked?: boolean;
   binding?: SourcePosition;
   bindingEvidence?: readonly Evidence[];
@@ -70,6 +72,14 @@ function compatibleKind(indexed: string, written: DeclaredDeclaration["kind"]): 
   if (written === "object" || written === "value") return ["variable", "constant", "property", "field"].includes(indexed);
   if (written === "accessor") return ["method", "property", "field"].includes(indexed);
   return ["method", "function"].includes(written) && ["method", "function"].includes(indexed);
+}
+
+/**
+ * Whether the syntax writes at `written` the declaration the index holds at `indexed`: both start together, or the
+ * index starts after what it leaves out of the declaration (`export`, a decorator, a variable's name) and both end together.
+ */
+function isWrittenAt(indexed: SourceSpan, written: SourceSpan): boolean {
+  return comparePositions(indexed.start, written.start) === 0 || (containsPosition(written, indexed.start) && comparePositions(indexed.end, written.end) === 0);
 }
 
 export function createDeclarationModel({ store, declarationsIn, bindingsIn, sources = [], facts }: DeclarationModelDeps): DeclarationModel {
@@ -123,11 +133,16 @@ function join(file: string, symbols: readonly GraphSymbol[], containment: { sour
     const aligned = candidates.filter(({ start, end }) => containsPosition(written.span, start) && comparePositions(end, written.span.end) === 0);
     const existing = owningBody(candidates, written.span.start)?.declaration ?? (aligned.length === 1 ? aligned[0]!.declaration : undefined);
     if (written.placementOnly && existing === undefined) continue;
-    const declaration: ModelDeclaration = existing ?? { id: `syntax:${file}:${written.span.start.line}:${written.span.start.column}`, file, name: written.name, kind: written.kind, startLine: written.span.start.line, startColumn: written.span.start.column, endLine: written.span.end.line, endColumn: written.span.end.column };
+    const declaration: ModelDeclaration = existing ?? { id: `syntax:${file}:${written.span.start.line}:${written.span.start.column}`, file, name: written.name, kind: written.kind, startLine: written.span.start.line, startColumn: written.span.start.column, endLine: written.span.end.line, endColumn: written.span.end.column, ...(written.signature === undefined ? {} : { signature: written.signature }) };
     if (!written.placementOnly) declaration.invoked = written.invoked;
     if (written.binding !== undefined) declaration.binding = written.binding;
     if (existing === undefined) declarations.push(declaration);
     joined.set(written, declaration);
+  }
+  for (const { name, span, signature } of syntax) {
+    if (signature === undefined) continue;
+    const declaration = named.get(name)?.find((candidate) => isWrittenAt(declarationSpan(candidate), span));
+    if (declaration !== undefined) declaration.signature = signature;
   }
   const fileRoots = new Set(pairs.filter(({ source }) => fileIds.includes(source)).map(({ target }) => target));
   const unplaced = new Set<string>();

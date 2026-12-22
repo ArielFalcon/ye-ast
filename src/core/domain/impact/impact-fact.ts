@@ -33,6 +33,8 @@ export interface Seed {
   line: number;
   /** The declaration's last line; absent when the declaration spans one line. */
   endLine?: number;
+  /** The declaration's header on one line, as its language's reader states it (ADR-0164); absent when no reader produced one. */
+  signature?: string;
   basis: SeedBasis;
 }
 
@@ -44,6 +46,8 @@ export interface ImpactedSymbol {
   line: number;
   /** The declaration's last line; absent when the declaration spans one line. */
   endLine?: number;
+  /** The declaration's header on one line, as its language's reader states it (ADR-0164); absent when no reader produced one. */
+  signature?: string;
   depth: number;
   confidence: number;
   /** The callers that call or instantiate the symbol, whether or not the walk followed them; the hub bound counts the same. */
