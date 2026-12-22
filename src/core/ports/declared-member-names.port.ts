@@ -28,6 +28,8 @@ export interface DeclaredMemberNames {
   functionValues: readonly SourceSpan[];
   /** What the declarations that hold a value hold, in source order; absent for a language whose calls run no value a member holds. */
   heldValues?: readonly HeldValue[];
+  /** The writes that may replace what a member or a variable holds, by line; absent as `heldValues`. */
+  memberWrites?: readonly MemberWrite[];
 }
 
 /**
@@ -43,6 +45,16 @@ export interface HeldValue {
   /** The function values a call of it runs: the ones it is, or the ones its maker is handed directly. */
   runs: readonly SourceSpan[];
   maker?: SourcePosition;
+}
+
+/**
+ * A write of `member`, or of members no name states, on an instance of the class whose name stands at a line of the
+ * source, of the type a name states, on a variable of the source's top level, or on an object the syntax does not type.
+ */
+export interface MemberWrite {
+  member?: string;
+  line: number;
+  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "top-level" } | { kind: "any" };
 }
 
 export interface DeclaredDeclaration {

@@ -54,6 +54,24 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/writes.ts": [
+    "import { one } from './lib';",
+    "function Input(): PropertyDecorator { return () => {}; }",
+    "export class Named { private run = (): void => { one(); }; constructor(run: () => void) { this.run = run; } go(): void { this.run(); } }",
+    "export class Taken { private run = (): void => { one(); }; constructor(from: { run: () => void }) { ({ run: this.run } = from); } go(): void { this.run(); } }",
+    "export class Joined { private run(): void { one(); } constructor(from: object) { Object.assign(this, from); } go(): void { this.run(); } }",
+    "export class Keyed { private run = (): void => { one(); }; constructor(key: string, value: unknown) { (this as any)[key] = value; } go(): void { this.run(); } }",
+    "export class Bound { @Input() run = (): void => { one(); }; go(): void { this.run(); } }",
+    "export class Patched { run = (): void => { one(); }; go(): void { this.run(); } }",
+    "export function patch(patched: Patched, from: object): void { Object.assign(patched, from); }",
+    "export class Base { run(): void { one(); } go(): void { this.run(); } }",
+    "export class Below extends Base { constructor(from: object) { super(); Object.assign(this, from); } }",
+    "export let held = (): void => { one(); };",
+    "export function replace(run: () => void): void { held = run; }",
+    "export function goHeld(): void { held(); }",
+    "export class Kept { title = ''; private run = (): void => { one(); }; constructor(key: string) { this.title = key; const other: Record<string, unknown> = {}; other[key] = 1; } go(): void { this.run(); } }",
+    "",
+  ].join("\n"),
   "src/page.ts": [
     "import { derived } from 'kit';",
     "import { one, two } from './lib';",
@@ -149,4 +167,14 @@ test("the function a library makes a value of runs with a call of the value", as
 
 test("an async function called where it is written runs as its body does", async () => {
   assert.deepEqual(await traced("src/page.ts", "poll", askPlain), ["/api/poll", "one"]);
+});
+
+test("a member or a variable something else writes is a step with a cut naming each write, wherever its name or the class it is written on reaches", async () => {
+  const cutsOf = async (symbol: string): Promise<string[]> => {
+    const result = await askPlain.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/writes.ts", symbol }] });
+    assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
+    return result.value.status === "partial" ? result.value.cuts.flatMap(({ reason, cause = [] }) => cause.map((at) => `${reason} ${at.replace("src/writes.ts:", "")}`)) : [];
+  };
+  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [] };
+  for (const [symbol, lines] of Object.entries(written)) assert.deepEqual(await cutsOf(symbol), lines.map((line) => `function-value ${line} reassignment`), symbol);
 });

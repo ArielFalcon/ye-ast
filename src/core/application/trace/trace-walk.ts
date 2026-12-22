@@ -11,7 +11,7 @@ import { boundCut, CAPABILITY_ABSENT, distinctEvidence, type CallCause, type Evi
 import { calleeOf, compactSpelling, compareOccurrence, receiverOf, type OrderedPlace } from "../../domain/shared/call-place.ts";
 import type { TraceVia } from "../../domain/trace/trace-fact.ts";
 import type { ExternalCall, TraceDeclaration, WalkedStep } from "../../domain/trace/trace-tree.ts";
-import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, HeldValue, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
+import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, HeldValue, MemberWrite, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { TraceBudget } from "../../ports/trace-queries.port.ts";
@@ -70,6 +70,8 @@ export interface TraceWalkInput {
    * record component), so a name only they declare still runs repository code.
    */
   memberDeclarations: () => Promise<ReadonlyMap<string, readonly string[]>>;
+  /** The writes that may give a member or a variable another function than its declaration states, over the in-scope sources. */
+  memberWrites?: () => Promise<readonly PlacedWrite[]>;
   /**
    * What a source's syntax states, read once per file: its callables, for each method the walk expands, and the member
    * calls whose receiver it binds to a function value, for a member call R6 reaches.
@@ -85,6 +87,8 @@ export interface TraceWalkInput {
   pages?: { roots: ReadonlySet<GraphNodeId>; of: (component: GraphSymbol) => Promise<PagePlan | undefined> };
   signal?: AbortSignal;
 }
+
+export type PlacedWrite = MemberWrite & { file: string };
 
 /** What a component runs as a page, beside its constructor and field initializers. */
 export interface PagePlan {
@@ -1105,6 +1109,27 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const named = ((await syntaxOf(node.file)).heldValues ?? []).filter(({ name, span }) => name === node.name && (containsPosition(span, { line: node.startLine, column: node.startColumn }) || containsPosition(declarationSpan(node), span.start)));
     return owningBody(named.map(({ span, ...held }) => ({ ...span, held: { ...held, span } })), { line: node.startLine, column: node.startColumn })?.held ?? named[0];
   }
+  /** The classes a write on an object may change an instance of: the one around `this`, or the ones of the type the object's name states. */
+  const writtenClasses = memoizedBy((write: PlacedWrite) => JSON.stringify([write.file, write.on]), ({ file, on }): readonly GraphSymbol[] =>
+    on.kind === "class" ? store.symbolsInFiles([file]).filter((symbol) => isClassKind(symbol.kind) && symbol.startLine <= on.line && on.line <= symbol.endLine).toSorted((a, b) => b.startLine - a.startLine).slice(0, 1)
+      : on.kind === "type" ? store.declarationsNamed([on.name]).filter((symbol) => isClassKind(symbol.kind)) : []);
+  /**
+   * Where the sources may give a declaration another value than the one it states: a write of its name on an instance of
+   * its class or of one above or below it, or on an object nothing types; a write of members it does not name on such an
+   * instance; and a write of the variable itself.
+   */
+  const rewrittenAt = memoizedBy((node: TraceNode) => node.id, async (node): Promise<readonly string[]> => {
+    const symbol = indexedDeclaration(node);
+    if (input.memberWrites === undefined || (await syntaxOf(node.file)).memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
+    const owner = symbol === undefined ? undefined : typeOf(symbol);
+    const isMember = owner !== undefined || symbol === undefined;
+    const reaches = (write: PlacedWrite): boolean => {
+      if (write.on.kind === "top-level") return !isMember && write.file === node.file;
+      if (write.on.kind === "any") return isMember;
+      return owner !== undefined && writtenClasses(write).some((written) => inLineage(written, owner) || inLineage(owner, written));
+    };
+    return sortedUnique((await input.memberWrites()).filter((write) => (write.member === undefined || write.member === node.name) && reaches(write)).map(({ file, line }) => placeAt(file, line, "reassignment")));
+  });
   const holdsValue = async (node: TraceNode): Promise<boolean> => (FIELD_KINDS as readonly string[]).includes(node.kind) || (await heldBy(node)) !== undefined;
 
   const expandedAt = new Map<string, WalkedStep>();
@@ -1194,6 +1219,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if ("bindingConflict" in node && node.bindingConflict) body.cuts.push(callCut(placeAt(node.file, node.startLine, node.name), (node.bindingEvidence ?? []).map(({ path, line, via }) => placeAt(path, line, via ?? node.name)), undefined, "binding-conflict"));
     if (value !== undefined) body.external.push(value.leaf);
     else if (callsValue && held !== undefined && returnsUnread(held, body)) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
+    if (step.via !== undefined && (step.via !== "member" || called !== undefined) && !isClassKind(declaration.kind)) {
+      const rewritten = await rewrittenAt(node);
+      if (rewritten.length > 0) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value", undefined, rewritten));
+    }
     if (page) {
       const plan = await pages!.of(symbol);
       if (plan === undefined) {
