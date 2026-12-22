@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ELEMENT_ENTRY_FORMS } from "./change.ts";
 import { formatHypothesis, parseHypothesis, type HypothesisInput } from "./hypothesis.ts";
 
 function input(overrides: Partial<HypothesisInput> = {}): HypothesisInput {
@@ -39,6 +40,7 @@ test("an element of an array changes its value, never its place, and only of a r
   assert.equal(read({ property: "[]", change: [{ type: "string" }, { meaning: "a code" }] }), 'GET /api/owners/{id} response [] [{"type":"string"},{"meaning":"a code"}]');
   for (const change of ["removed", "optional", { renamed: "people" }, { wrapped: "value" }, ["nullable", "optional"]]) assert.equal(read({ change }), "element-is-not-a-property", JSON.stringify(change));
   assert.equal(read({ target: "request", change: "non-nullable" }), "element-is-not-a-property");
+  assert.deepEqual(ELEMENT_ENTRY_FORMS, ["nullable", "{type}", "{values}", "{meaning}"]);
 });
 
 test("a request hypothesis states a rejection, and the response kinds are refused for it", () => {

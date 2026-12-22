@@ -389,11 +389,11 @@ test("the router gives nothing to a component that is known to have no input of 
 });
 
 test("a feature written in a router list is there while every use of the list spreads it or adds to it", async () => {
-  const follow = async (use: string, features = "[withComponentInputBinding()]", more: readonly { path: string; content: string }[] = []) => {
+  const follow = async (use: string, features = "[withComponentInputBinding()]", more: readonly { path: string; content: string }[] = [], page = "class Page { order = input(); }") => {
     const content = [
       "import { input } from '@angular/core'; import { provideRouter, withComponentInputBinding, withDebugTracing } from '@angular/router'; import { bootstrapApplication } from '@angular/platform-browser';",
       "export function load() { return {}; }",
-      "class Page { order = input(); }",
+      page,
       "const routes = [{ path: '', component: Page, resolve: { order: load } }];",
       `export const features = ${features}; ${use}`,
       "bootstrapApplication(Page, { providers: [provideRouter(routes, ...features)] });",
@@ -408,7 +408,8 @@ test("a feature written in a router list is there while every use of the list sp
   assert.deepEqual(await follow("if (debug) { features.push(withDebugTracing()); }"), bound);
   assert.deepEqual(await follow("features.unshift(withDebugTracing()); const copy = [...features];"), bound);
   assert.deepEqual(await follow("", undefined, other("import { features } from './a'; features.push(opaque());")), bound);
-  assert.deepEqual(await follow("if (debug) features.push(withComponentInputBinding());", "[]"), undecided);
+  assert.deepEqual(await follow("if (debug) features.push(withComponentInputBinding());", "[]", [], "class Page extends Base {}"), undecided);
+  assert.deepEqual(await follow("", "[]", [], "class Page extends Base {}"), [0, []]);
   for (const use of ["features.pop();", "features[0] = other();", "features.length = 0;", "keep(features);", "const alias = features;"]) assert.deepEqual(await follow(use), undecided, use);
   assert.deepEqual(await follow("", undefined, other("import { features } from './a'; features.splice(0);")), undecided);
   assert.deepEqual(await follow("", undefined, other("import * as config from './a'; config.features.pop();")), undecided);

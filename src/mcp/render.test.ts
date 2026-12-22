@@ -367,7 +367,8 @@ test("a use reached in several ways is one row, and the other ways are counted",
   const review = { kind: "review", reason: "consumed" };
   const another = useAt(1, review);
   const way = { ...another, value: { ...another.value, chain: [{ step: "return", evidence: { repo: "web", path: "src/way.ts", line: 8 } }] } };
-  const fact = consequences([another, way, useAt(2, review)]);
+  const elsewhere = { ...another, evidence: [{ repo: "web", path: "src/use-2.ts", line: 2 }] };
+  const fact = consequences([another, way, elsewhere]);
   for (const mode of ["summary", "details"] as const) {
     const answers = answersOf(fact, mode);
     assert.equal(answers.split("use review").length - 1, 2, mode);

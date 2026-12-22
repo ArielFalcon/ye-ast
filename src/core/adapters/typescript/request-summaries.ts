@@ -169,7 +169,8 @@ function sentByRequest(shape: RequestFileShape, call: ts.CallExpression): SentRe
   const given = first === undefined ? undefined : unwrap(first);
   const sent = given !== undefined && ts.isIdentifier(given) ? constantValue(given) : given;
   const built = sent !== undefined && ts.isNewExpression(sent) && isHttpPackageName(shape, sent.expression, "HttpRequest") ? sent.arguments : undefined;
-  if (built === undefined) return { path, method: literalMethod(first, undefined), body: optionsBody(options, 2), response: call.arguments.length === 1 ? EVENTS : responseOf(options) };
+  if (built === undefined && call.arguments.length === 1) return { path: undefined, method: { kind: "undecided" }, body: { kind: "unknown", argument: 0 }, response: EVENTS };
+  if (built === undefined) return { path, method: literalMethod(first, undefined), body: optionsBody(options, 2), response: responseOf(options) };
   const [verb, url, third, fourth] = built;
   const method = literalMethod(verb, undefined);
   const holdsBody = fourth !== undefined || (method.kind === "established" && !BODILESS.has(method.verb));
@@ -191,9 +192,7 @@ function optionsBody(options: ts.Expression | undefined, argument: number): Requ
 /** How the caller receives the response: `response` when the options state it, `body` when they state nothing else, and undefined when what the code writes does not decide it. */
 export function observedOf(response: ResponseRead): "body" | "response" | undefined {
   if (response.kind !== "options") return response.kind === "body" ? "body" : undefined;
-  const options = unwrap(response.expression);
-  if (ts.isIdentifier(options) && options.text === "undefined") return "body";
-  const object = objectOf(options);
+  const object = objectOf(response.expression);
   const observe = object === undefined ? undefined : memberOf(object, "observe");
   if (object === undefined || observe?.status === "undecided") return undefined;
   if (observe === undefined) return "body";

@@ -1707,19 +1707,21 @@ test("a field a repository function builds runs what every return of that functi
     "export const both = (value: any) => { if (value) return cell(value); return named(value) }",
     "export const plain = () => () => 1",
     "export const some = (value: any) => { if (value) return cell(value); return opaque() }",
+    "export const either = (value: any) => { if (value) return () => 1; return cell(value) }",
+    "export const given = (arrow: any) => arrow([])",
     "export const open = (value: any) => { let held = cell(value); held = opaque(); return held }",
     "export const loop = (value: any): any => loop(value)",
   ].join("\n"));
   const undecided = async (initializer: string) => {
     const file = source("cells-built.ts", [
-      CELL_IMPORTS + "import { arrow, named, twice, both, plain, some, open, loop } from './factory'",
+      CELL_IMPORTS + "import { arrow, named, twice, both, plain, some, either, given, open, loop } from './factory'",
       `class Store { items = ${initializer}; own() { return cell(1) } read() { return this.items() } }`,
       "class Page { constructor(private store: Store) {} click() { return this.store.read() } }",
     ].join("\n"));
     return unresolved(await cellReader.of([CELL_PACKAGE, factory, file], "repo")).map((site) => site.symbol);
   };
   for (const initializer of ["arrow([])", "named([])", "twice([])", "both([])", "plain()", "this.own()", "arrow([]).frozen()"]) assert.deepEqual(await undecided(initializer), [], initializer);
-  for (const initializer of ["some([])", "open([])", "loop([])", "missing([])"]) assert.deepEqual(await undecided(initializer), ["Page.click"], initializer);
+  for (const initializer of ["some([])", "either([])", "given([])", "open([])", "loop([])", "missing([])"]) assert.deepEqual(await undecided(initializer), ["Page.click"], initializer);
 });
 
 test("a request in the function a repository function returns is a request of the field that holds it", async () => {

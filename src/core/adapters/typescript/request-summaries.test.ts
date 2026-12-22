@@ -579,7 +579,9 @@ test("each method of the client takes its path, its body and the options that sa
   assert.deepEqual(read(`http.request('GET', url)`), ["GET", "url", "none", "body"]);
   assert.deepEqual(read(`http.request(new HttpRequest('POST', url, body, options))`), ["POST", "url", "body", "events"]);
   assert.deepEqual(read(`http.request(new HttpRequest('GET', url, options))`), ["GET", "url", "none", "events"]);
+  assert.deepEqual(read(`http.request(new HttpRequest('DELETE', url, body, options))`), ["DELETE", "url", "body", "events"]);
   assert.deepEqual(read(`http.request(new HttpRequest(options.verb, url, body))`), ["?", "url", "unknown", "events"]);
+  assert.deepEqual(read(`http.request(options)`), ["?", undefined, "unknown", "events"]);
 });
 
 test("a fetch or an httpResource the file binds itself is not a request, and the global fetch and the imported httpResource are", () => {
