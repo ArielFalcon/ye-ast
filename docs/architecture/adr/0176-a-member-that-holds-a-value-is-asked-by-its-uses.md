@@ -58,7 +58,8 @@ nobody.
 5. **What the index holds as a method keeps its calls.** The binder of the calls still owns them and their cuts, and
    ADR-0108 the writes that may replace what they run. A property whose initializer is or calls a function gains its other
    uses, and a method the calls its component's own template makes. A type that both holds a member and uses it is shown by
-   the use.
+   the use. In a change, where no request names the member, a place that only reads the name on a value nothing types is no
+   cut: a change asks who depends on the declaration, and the name alone ties nothing to it. A call there is one, as in a class.
 
 ## Alternatives considered
 

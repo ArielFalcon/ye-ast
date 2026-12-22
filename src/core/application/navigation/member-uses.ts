@@ -44,7 +44,10 @@ export interface MemberUsesDeps {
   /** The templates of the repository's components, and the bindings of their host elements. */
   templates: readonly ComponentTemplate[];
   hosts?: RelationExtraction["hosts"] | undefined;
-  /** Whether a request names the member. The component whose template names a method of its own holds it already (ADR-0017), so only an answer about that method says where. */
+  /**
+   * Whether a request names the member. The component whose template names a method of its own holds it already (ADR-0017),
+   * so only an answer about that method says where; and only such an answer asks who may read the member on a value nothing types.
+   */
   isNamed: (node: GraphSymbol) => boolean;
 }
 
@@ -114,7 +117,7 @@ export function createMemberUses({ store, navigation, binder, origins, places, t
         if (holdsValue) held.set(node.id, uses);
         else beside.push(...uses);
         /** A use the index holds no declaration for is a place all the same. */
-        const unplaced = [...open.filter(({ verdict }) => verdict === "open").map(({ use }) => use), ...bound.filter((use) => holderOf(use) === undefined)];
+        const unplaced = [...open.filter(({ use, verdict }) => verdict === "open" && (use.called === true || isNamed(node))).map(({ use }) => use), ...bound.filter((use) => holderOf(use) === undefined)];
         unsettled.push(...unplaced.map(({ file, line }) => ({ node, file, line, name: node.name })), ...unreadTemplatesOf(node));
       }
       return { held, beside, unsettled };
