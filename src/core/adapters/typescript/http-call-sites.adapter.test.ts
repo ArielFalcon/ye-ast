@@ -1669,6 +1669,41 @@ test("a derived cell whose callback issues a request still yields that request a
   }
 });
 
+test("a field a repository function builds runs what every return of that function holds", async () => {
+  const factory = source("factory.ts", [
+    "import { cell, derived } from 'cell-lib'",
+    "export const arrow = (value: any) => cell(value)",
+    "export function named(value: any) { const held = cell(value); return held }",
+    "export const twice = (value: any) => arrow(value)",
+    "export const both = (value: any) => { if (value) return cell(value); return named(value) }",
+    "export const plain = () => () => 1",
+    "export const some = (value: any) => { if (value) return cell(value); return opaque() }",
+    "export const open = (value: any) => { let held = cell(value); held = opaque(); return held }",
+    "export const loop = (value: any): any => loop(value)",
+  ].join("\n"));
+  const undecided = async (initializer: string) => {
+    const file = source("cells-built.ts", [
+      CELL_IMPORTS + "import { arrow, named, twice, both, plain, some, open, loop } from './factory'",
+      `class Store { items = ${initializer}; own() { return cell(1) } read() { return this.items() } }`,
+      "class Page { constructor(private store: Store) {} click() { return this.store.read() } }",
+    ].join("\n"));
+    return unresolved(await cellReader.of([CELL_PACKAGE, factory, file], "repo")).map((site) => site.symbol);
+  };
+  for (const initializer of ["arrow([])", "named([])", "twice([])", "both([])", "plain()", "this.own()", "arrow([]).frozen()"]) assert.deepEqual(await undecided(initializer), [], initializer);
+  for (const initializer of ["some([])", "open([])", "loop([])", "missing([])"]) assert.deepEqual(await undecided(initializer), ["Page.click"], initializer);
+});
+
+test("a request in the function a repository function returns is a request of the field that holds it", async () => {
+  const file = source("cells-returned.ts", [
+    CELL_IMPORTS + "const loader = () => () => fetch('/remote')",
+    "class Store { remote = loader(); read() { return this.remote() } }",
+  ].join("\n"));
+  const lookup = await createRequestCallLookup([CELL_PACKAGE, file], undefined, [], [CELLS]);
+  const summary = lookup.of(lookup.at({ file: "cells-returned.ts", line: 4, symbol: "Store.read" })!);
+  assert.ok(summary !== undefined && !("kind" in summary));
+  assert.deepEqual([summary.gaps, summary.shapes.map((shape) => `${shape.method} ${shape.path}`)], [[], ["GET /remote"]]);
+});
+
 test("a function field that code reassigns stays an undecided dispatch", async () => {
   const file = source("cells-reassigned.ts", [
     CELL_IMPORTS,

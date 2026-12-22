@@ -287,6 +287,12 @@ export function localVariable(identifier: ts.Identifier): ts.VariableDeclaration
   return undefined;
 }
 
+/** What a `const` a name denotes was initialized to. */
+export function constantValue(identifier: ts.Identifier): ts.Expression | undefined {
+  const variable = localVariable(identifier);
+  return variable?.initializer !== undefined && (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0 ? unwrapped(variable.initializer) : undefined;
+}
+
 /** Where every read of a name binding sits: the function or file around its scope, since a `var` reaches past its block. */
 export function searchRoot(binding: Binding): ts.Node {
   if (binding.kind === "member") return binding.scope;

@@ -265,6 +265,9 @@ entry, and S1 needs no edit in `http-call-sites.adapter.ts` to own it.
 3. **Edges.** A call whose callee resolves to another declaration is an edge, with its argument expressions. A call
    that resolves to nothing contributes neither a shape nor a gap: the pack cannot claim that an unread callee issues
    a request, and the operation-level `no-call-site` finding already covers it.
+   A call of a field runs what the field holds: the function or the value cell its initializer writes, or, when the
+   initializer calls a repository function, what every value that function returns runs. Returns that run different code,
+   or one the snapshot does not read, keep the dispatch undecided.
    Virtual calls retain their candidate declarations as one group, including empty or unread bodies; their request
    alternatives are compared after substitution at the first eligible call, with every candidate's evidence retained.
 4. **Forwarding calls.** The closed table `FORWARDING_ROWS: readonly ForwardingRow[]` (the contract's type) has one row

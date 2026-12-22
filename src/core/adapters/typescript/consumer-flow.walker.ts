@@ -9,6 +9,7 @@ import {
   assignedBinding,
   calleeName,
   chainPath,
+  constantValue,
   declaredBinding,
   declaredScope,
   discardsValue,
@@ -24,7 +25,6 @@ import {
   isModified,
   isNumericUnary,
   literalOf,
-  localVariable,
   mutatedTarget,
   mutationsWithin,
   staticObjectMethod,
@@ -645,8 +645,7 @@ export class Walker {
     const access = unwrapped(expression);
     if (!ts.isPropertyAccessExpression(access)) return undefined;
     const receiver = unwrapped(access.expression);
-    const variable = ts.isIdentifier(receiver) ? localVariable(receiver) : undefined;
-    const result = variable === undefined ? receiver : (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0 && variable.initializer !== undefined ? unwrapped(variable.initializer) : undefined;
+    const result = ts.isIdentifier(receiver) ? constantValue(receiver) : receiver;
     const created = result !== undefined && ts.isCallExpression(result) ? createdComponent(this.program, this.unit, result) : undefined;
     return created?.row.instance === access.name.text ? created.component : undefined;
   }
