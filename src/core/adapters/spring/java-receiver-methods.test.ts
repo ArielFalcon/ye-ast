@@ -204,6 +204,8 @@ test("a call of a method of Object names the redeclaration nearest up the class 
   const below = java("Below.java", ["package app;", "", "@lombok.ToString class Below extends Child {}"]);
   assert.deepEqual(await methodAt([base, child, below, onChild("child.toString()")], "toString"), unproven);
   assert.deepEqual(await methodAt([base, child, below, onChild("child.equals(other)")], "equals"), method(base, 5));
+  const overloading = java("Below.java", ["package app;", "", "@lombok.ToString class Below extends Child { String toString(int width) { return \"\"; } }"]);
+  assert.deepEqual(await methodAt([base, child, overloading, onChild("child.toString()")], "toString"), unproven);
 });
 
 test("a bare call of a method of Object in a class body the project does not place never names the enclosing class's", async () => {

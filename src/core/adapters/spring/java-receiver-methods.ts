@@ -1156,11 +1156,12 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const redeclaredObjectMethod = (type: TypeDecl, name: string, arity: number): { method: MethodDecl } | undefined => {
     const above = declaredHierarchy(type);
     if (type.kind === "interface" || hierarchyOpen(above, [])) return undefined;
-    const named = above.types.flatMap((owner) => owner.methods.filter((method) => method.name === name && method.parameterTypes.length === arity));
+    const isNamed = (method: MethodDecl): boolean => method.name === name && method.parameterTypes.length === arity;
+    const named = above.types.flatMap((owner) => owner.methods.filter(isNamed));
     if (!named.every(statesObjectSignature)) return undefined;
     const chain = project.classChain(type);
     const nearest = chain.findIndex((owner) => named.some((method) => method.owner === owner));
-    if (nearest < 0 || [...chain.slice(0, nearest), ...typesBelow(type)].some((owner) => mayGenerateObjectMethod(owner.node, name) && !owner.methods.some((method) => method.name === name))) return undefined;
+    if (nearest < 0 || [...chain.slice(0, nearest), ...typesBelow(type)].some((owner) => mayGenerateObjectMethod(owner.node, name) && !owner.methods.some(isNamed))) return undefined;
     return { method: named.find((method) => method.owner === chain[nearest])! };
   };
 
