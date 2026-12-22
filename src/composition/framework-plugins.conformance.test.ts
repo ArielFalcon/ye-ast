@@ -363,21 +363,55 @@ test("only router-bound feature imports enable input binding, including aliased 
   assert.equal(unknown.frontiers[0]?.reason, "unresolved");
 });
 
-test("mutated feature arrays are unresolved instead of being read from their initializer", async () => {
-  const template = [
-    "import { input } from '@angular/core'; import { provideRouter, withComponentInputBinding } from '@angular/router'; import { bootstrapApplication } from '@angular/platform-browser';",
-    "export function load() { return {}; }",
-    "class Page { order = input(); }",
-    "const routes = [{ path: '', component: Page, resolve: { order: load } }];",
-    "const features = [withComponentInputBinding()]; MUTATION",
-    "bootstrapApplication(Page, { providers: [provideRouter(routes, ...features)] });",
-  ].join("\n");
-  for (const mutation of ["features.pop();", "features[0] = other();"]) {
-    const readers = await createConsumerReaders([{ path: "a.ts", content: template.replace("MUTATION", mutation) }], "repo", undefined, composeFrameworkPlugins());
+test("the router gives nothing to a component that is known to have no input of the resolved name", async () => {
+  const follow = async (component: string) => {
+    const content = [
+      "import { Component, Input, input } from '@angular/core'; import { provideRouter, withComponentInputBinding } from '@angular/router'; import { bootstrapApplication } from '@angular/platform-browser';",
+      "export function load() { return {}; }",
+      component,
+      "const routes = [{ path: '', component: Page, resolve: { order: load } }];",
+      "bootstrapApplication(Page, { providers: [provideRouter(routes, withComponentInputBinding())] });",
+    ].join("\n");
+    const readers = await createConsumerReaders([{ path: "a.ts", content }], "repo", undefined, composeFrameworkPlugins());
+    const [entry, ...none] = readers.flow.follow({ site: { kind: "return", repo: "repo", file: "a.ts", symbol: "load", line: 2 }, path: [] }).next;
+    assert.deepEqual(none, []);
+    return entry === undefined ? "nothing" : readers.flow.follow(entry.carrier).frontiers.map(({ cause }) => cause).join() || "bound";
+  };
+  assert.equal(await follow("@Component({ template: '' }) class Page { other = input(); }"), "nothing");
+  assert.equal(await follow("@Component({ template: '' }) class Page { order = input(); }"), "bound");
+  for (const component of [
+    "@Component({ template: '' }) class Page extends Base { other = input(); }",
+    "@Component({ template: '', inputs: ['order'] }) class Page { order: any; }",
+    "@Component({ template: '', ...shared }) class Page { order: any; }",
+    "@Component(metadata) class Page { order: any; }",
+    "@Component({ template: '' }) class Page { @Input(names.order) other: any; }",
+  ]) assert.equal(await follow(component), "unsupported-binding", component);
+});
+
+test("a feature written in a router list is there while every use of the list spreads it or adds to it", async () => {
+  const follow = async (use: string, features = "[withComponentInputBinding()]", more: readonly { path: string; content: string }[] = []) => {
+    const content = [
+      "import { input } from '@angular/core'; import { provideRouter, withComponentInputBinding, withDebugTracing } from '@angular/router'; import { bootstrapApplication } from '@angular/platform-browser';",
+      "export function load() { return {}; }",
+      "class Page { order = input(); }",
+      "const routes = [{ path: '', component: Page, resolve: { order: load } }];",
+      `export const features = ${features}; ${use}`,
+      "bootstrapApplication(Page, { providers: [provideRouter(routes, ...features)] });",
+    ].join("\n");
+    const readers = await createConsumerReaders([{ path: "a.ts", content }, ...more], "repo", undefined, composeFrameworkPlugins());
     const result = readers.flow.follow({ site: { kind: "return", repo: "repo", file: "a.ts", symbol: "load", line: 2 }, path: [] });
-    assert.equal(result.next.length, 0);
-    assert.equal(result.frontiers[0]?.reason, "unresolved");
-  }
+    return [result.next.length, result.frontiers.map(({ reason }) => reason)];
+  };
+  const other = (content: string) => [{ path: "b.ts", content }];
+  const bound = [1, []];
+  const undecided = [0, ["unresolved"]];
+  assert.deepEqual(await follow("if (debug) { features.push(withDebugTracing()); }"), bound);
+  assert.deepEqual(await follow("features.unshift(withDebugTracing()); const copy = [...features];"), bound);
+  assert.deepEqual(await follow("", undefined, other("import { features } from './a'; features.push(opaque());")), bound);
+  assert.deepEqual(await follow("if (debug) features.push(withComponentInputBinding());", "[]"), undecided);
+  for (const use of ["features.pop();", "features[0] = other();", "features.length = 0;", "keep(features);", "const alias = features;"]) assert.deepEqual(await follow(use), undecided, use);
+  assert.deepEqual(await follow("", undefined, other("import { features } from './a'; features.splice(0);")), undecided);
+  assert.deepEqual(await follow("", undefined, other("import * as config from './a'; config.features.pop();")), undecided);
 });
 
 test("foreign router configuration cannot prove an Angular application root", async () => {

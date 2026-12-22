@@ -13,6 +13,8 @@ export interface InputSyntax {
 
 export interface AngularConsumerSyntax {
   inputs(file: string, owner: string): readonly InputSyntax[] | undefined;
+  /** Whether `inputs` lists every input the component has: its class extends no other, and its decorators name none beside the members. */
+  listsEveryInput(file: string, owner: string): boolean;
   readonly routes: readonly ResolverSyntax[];
   issues(file: string): readonly { at: Evidence; reason: UnknownReason }[];
   readonly uncertainFiles: readonly string[];

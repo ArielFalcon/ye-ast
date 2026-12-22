@@ -2,7 +2,7 @@ import ts from "typescript";
 import type { AngularConsumerSyntaxFactory, ExpressionHandle, InputSyntax, ResolverSyntax, RouteDataSyntax } from "../../ports/angular-consumer-syntax.port.ts";
 import type { ImportedName } from "../../ports/router-vocabulary.port.ts";
 import { TypeScriptReading } from "./consumer-readers.ts";
-import { lineOf, propertyOf, unwrapped } from "./syntax.ts";
+import { hasKnownPropertyNames, lineOf, propertyOf, unwrapped } from "./syntax.ts";
 import { memberSite } from "./consumer-flow.walker.ts";
 import type { Unit } from "./consumer-flow.index.ts";
 import { readAngularRouteFile } from "./angular-router.extractor.ts";
@@ -26,6 +26,38 @@ function typeNameOf(unit: Unit, name: ts.EntityName): ImportedName | undefined {
   if (ts.isIdentifier(name)) return importedNameOf(name, unit.imports, unit.declared, "type");
   const base = typeNameOf(unit, name.left);
   return base === undefined ? undefined : { ...base, members: [...base.members, name.right.text] };
+}
+
+/** What a `const` of the module is written as. */
+function moduleConstant({ tree }: Unit, name: string): ts.Expression | undefined {
+  for (const statement of tree.statements) {
+    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
+    const declared = statement.declarationList.declarations.find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name);
+    if (declared?.initializer !== undefined) return unwrapped(declared.initializer);
+  }
+  return undefined;
+}
+
+/** Every place that writes a name as a reference, its declaration and its imports apart. */
+function namesIn(tree: ts.SourceFile, name: string): ts.Identifier[] {
+  const found: ts.Identifier[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) return;
+    const { parent } = node;
+    const isMember = parent !== undefined && ((ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isPropertyAssignment(parent) && parent.name === node));
+    if (ts.isIdentifier(node) && node.text === name && !isMember && !(ts.isVariableDeclaration(parent) && parent.name === node)) found.push(node);
+    node.forEachChild(visit);
+  };
+  visit(tree);
+  return found;
+}
+
+/** What a use of an array does to the elements it already has: nothing, adds others beside them, or something else. */
+function listUse(use: ts.Node): "reads" | "adds" | "other" {
+  const { parent } = use;
+  if (ts.isSpreadElement(parent)) return "reads";
+  const added = ts.isPropertyAccessExpression(parent) && parent.expression === use && (parent.name.text === "push" || parent.name.text === "unshift");
+  return added && ts.isCallExpression(parent.parent) && parent.parent.expression === parent ? "adds" : "other";
 }
 
 export const createAngularConsumerSyntax: AngularConsumerSyntaxFactory = async (reading, repo, router) => {
@@ -112,14 +144,35 @@ export const createAngularConsumerSyntax: AngularConsumerSyntaxFactory = async (
         check(importer.unit.tree, importer.local, importer.unit);
       }
       if (mutated) return undefined;
-      for (const statement of source.tree.statements) if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const) !== 0) for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && declaration.name.text === origin.name && declaration.initializer !== undefined) return { unit: source, value: declaration.initializer };
-      }
-      return undefined;
+      const value = moduleConstant(source, origin.name);
+      return value === undefined ? undefined : { unit: source, value };
     };
     const result = inspect();
     initializers.set(key, result);
     return result;
+  };
+  /**
+   * The array a constant is written as, and whether code adds to it. Each element it is written with is in it while every
+   * use of its name spreads it or calls `push` or `unshift` on it.
+   */
+  const writtenList = (unit: Unit, name: string): { unit: Unit; array: ts.ArrayLiteralExpression; grows: boolean } | undefined => {
+    const origin = unit.imports.has(name) ? program.index.origin(unit.file, name) : { file: unit.file, name };
+    const source = origin === undefined || origin === "external" ? undefined : program.index.units.get(origin.file);
+    if (origin === undefined || origin === "external" || source === undefined || source.declared.get(origin.name) !== 1) return undefined;
+    const array = moduleConstant(source, origin.name);
+    if (array === undefined || !ts.isArrayLiteralExpression(array)) return undefined;
+    const importers = [...program.index.units.values()].flatMap((importer) => [...importer.imports].flatMap(([local, binding]) => {
+      const resolved = binding.imported === "*" ? undefined : program.index.origin(importer.file, local);
+      return resolved !== undefined && resolved !== "external" && resolved.file === origin.file && resolved.name === origin.name ? [{ unit: importer, local }] : [];
+    }));
+    const inNamespaces = namespaceImporters.get(`${origin.file}\0${origin.name}`) ?? [];
+    if ([...importers, ...inNamespaces].some((importer) => importer.unit.declared.has(importer.local))) return undefined;
+    const uses = [
+      ...[{ unit: source, local: origin.name }, ...importers].flatMap((held) => namesIn(held.unit.tree, held.local)),
+      ...inNamespaces.flatMap((held) => namesIn(held.unit.tree, held.local).map(({ parent }) => parent).filter((access) => ts.isPropertyAccessExpression(access) && access.name.text === origin.name)),
+    ];
+    const kinds = uses.map(listUse);
+    return kinds.includes("other") ? undefined : { unit: source, array, grows: kinds.includes("adds") };
   };
   const boundPath = (name: ImportedName | undefined, module: string): string | undefined => name?.binding?.module === module ? (name.binding.imported === "*" ? name.members : [name.binding.imported, ...name.members]).join(".") : undefined;
   const providers = (unit: Unit, expression: ts.Expression, bootstrap: { path: string; line: number; offset: number }, trail: ReadonlySet<string>, context: "config" | "providers"): void => {
@@ -211,11 +264,11 @@ export const createAngularConsumerSyntax: AngularConsumerSyntaxFactory = async (
       const value = ts.isSpreadElement(argument) ? unwrapped(argument.expression) : unwrapped(argument);
       if (ts.isCallExpression(value)) { features.push(nameOf(owner, value.expression) ?? "unreadable"); return; }
       if (ts.isSpreadElement(argument) && ts.isIdentifier(value)) {
-        const declared = initializer(owner, value.text);
-        const key = declared === undefined ? undefined : `${declared.unit.file}\0${declared.value.getStart(declared.unit.tree)}`;
-        const array = declared === undefined ? undefined : unwrapped(declared.value);
-        if (key !== undefined && declared !== undefined && array !== undefined && ts.isArrayLiteralExpression(array) && !seen.has(key)) {
-          for (const element of array.elements) featureOf(declared.unit, element as ts.Expression, new Set(seen).add(key));
+        const list = writtenList(owner, value.text);
+        const key = list === undefined ? undefined : `${list.unit.file}\0${list.array.getStart(list.unit.tree)}`;
+        if (list !== undefined && key !== undefined && !seen.has(key)) {
+          for (const element of list.array.elements) featureOf(list.unit, element, new Set(seen).add(key));
+          if (list.grows) features.push("unreadable");
           return;
         }
       }
@@ -315,6 +368,11 @@ export const createAngularConsumerSyntax: AngularConsumerSyntaxFactory = async (
     const walker = new Walker(repo, program, held.unit);
     walker.startExpression(held.node, path, hops);
     return { uses: walker.uses.map((one) => one.value), next: walker.next.map((one) => one.value), frontiers: walker.frontiers.map((one) => one.value) };
+  }, listsEveryInput(file, owner) {
+    const cls = program.index.units.get(file)?.classes.get(owner);
+    if (cls === undefined || cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return false;
+    const metadata = (ts.getDecorators(cls) ?? []).flatMap(({ expression }) => (ts.isCallExpression(expression) ? [...expression.arguments] : []));
+    return metadata.every((argument) => ts.isObjectLiteralExpression(argument) && hasKnownPropertyNames(argument) && propertyOf(argument, "inputs") === undefined);
   }, inputs(file, owner) {
     const unit = program.index.units.get(file);
     const cls = unit?.classes.get(owner);
