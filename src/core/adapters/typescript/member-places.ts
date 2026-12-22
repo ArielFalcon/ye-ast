@@ -33,6 +33,7 @@ export interface MemberPlacesReading {
 export function createMemberPlaces(fileOf: (file: ts.SourceFile) => string | undefined): MemberPlacesReading {
   const members = new Map<string, Omit<DeclaredMember, "same" | "above"> & { same: readonly string[]; above: readonly string[] }>();
   const places = new Map<string, Omit<MemberPlace, "of" | "mayBe"> & { of?: readonly string[]; mayBe?: readonly string[] }>();
+  const isOutside = (file: ts.SourceFile): boolean => fileOf(file) === undefined;
   const keyOf = (declaration: ts.Declaration): string | undefined => {
     const file = isMember(declaration) ? fileOf(declaration.getSourceFile()) : undefined;
     return file === undefined ? undefined : `${file}\0${declaration.pos}`;
@@ -64,18 +65,19 @@ export function createMemberPlaces(fileOf: (file: ts.SourceFile) => string | und
               const enclosed = ts.isPrivateIdentifier(node) || (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Private) !== 0;
               members.set(keyOf(declaration)!, { ...at(tree, node), name: node.text, same: keysOf(symbol?.declarations ?? []), above: keysOf(membersAbove(checker, holderOf(declaration), node.text)), ...(enclosed ? { enclosed } : {}), ...(isMethod(declaration) ? { method: true as const } : {}), ...(givesValue(node) ? { writes: true as const } : {}) });
             } else {
-              const denoted = denotedAt(checker, node);
+              const denoted = denotedAt(checker, node, isOutside);
               if (typeof denoted !== "object" || !denoted.of.every(isMethod)) hold({ ...at(tree, node), name: node.text, ...usedAs(node), ...(denoted === "open" ? throughField(node) : {}) }, denoted, denoted === undefined ? shapes.members(node) : []);
             }
           }
           if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression)) for (const property of keyedBy(checker, node)) hold({ ...at(tree, node.argumentExpression), name: property.name, ...usedAt(node) }, undefined, property.declarations ?? []);
+          for (const property of takenWhole(checker, node)) hold({ ...at(tree, node), name: property.name }, { of: property.declarations ?? [] });
           ts.forEachChild(node, visit);
         };
         for (const statement of own) visit(statement);
         for (const { component, read, node } of templates) {
           const name = nameRead(node.expression);
           const { written: _written, ...place } = read;
-          const denoted = name === undefined ? "open" : denotedAt(checker, name);
+          const denoted = name === undefined ? "open" : denotedAt(checker, name, isOutside);
           hold({ ...place, component, ...(denoted === "open" && name !== undefined ? throughField(name) : {}) }, denoted);
         }
       }
@@ -137,15 +139,18 @@ function membersAbove(checker: ts.TypeChecker, holder: ts.Node, name: string): t
 }
 
 /** What a name that declares nothing names, where it stands as the name of a member; `undefined` where it is proven to name no member. */
-function denotedAt(checker: ts.TypeChecker, name: Named): Denoted {
+function denotedAt(checker: ts.TypeChecker, name: Named, isOutside: (file: ts.SourceFile) => boolean): Denoted {
   const { parent } = name;
   const onType = (type: ts.Type): Denoted => {
     if (isUntyped(type)) return "open";
-    const properties = (type.isUnion() ? type.types : [type]).flatMap((part) => checker.getPropertyOfType(checker.getApparentType(part), name.text) ?? []);
+    const parts = (type.isUnion() ? type.types : [type]).filter((part) => (part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) === 0);
+    const properties = parts.flatMap((part) => checker.getPropertyOfType(checker.getApparentType(part), name.text) ?? []);
     /** A pattern nothing gives a type is the shape it writes, whose properties nothing declares. */
     if (properties.some(({ declarations }) => declarations === undefined)) return "open";
+    if (properties.length === 0) return parts.length > 0 && parts.every((part) => declaresNoOther(checker, checker.getApparentType(part), isOutside)) ? undefined : "open";
     return { of: properties.flatMap(({ declarations = [] }) => declarations) };
   };
+  if (ts.isPrivateIdentifier(name)) return privateNamed(name);
   if ((ts.isPropertyAccessExpression(parent) && parent.name === name) || (ts.isElementAccessExpression(parent) && parent.argumentExpression === name)) return onType(checker.getTypeAtLocation(parent.expression));
   if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent) && (parent.propertyName ?? parent.name) === name) return onType(checker.getTypeAtLocation(parent.parent));
   if (isLiteralKey(parent, name)) {
@@ -162,7 +167,23 @@ function denotedAt(checker: ts.TypeChecker, name: Named): Denoted {
   }
   if (ts.isStringLiteralLike(name) && isKeyArgument(checker, name)) return "open";
   if (ts.isStringLiteralLike(name)) return ts.isLiteralTypeNode(parent) && ts.isIndexedAccessTypeNode(parent.parent) && parent.parent.indexType === parent ? onType(checker.getTypeFromTypeNode(parent.parent.objectType)) : undefined;
-  return { of: checker.getSymbolAtLocation(name)?.declarations ?? [] };
+  const declarations = checker.getSymbolAtLocation(name)?.declarations;
+  return declarations === undefined && ts.isQualifiedName(parent) && parent.right === name ? "open" : { of: declarations ?? [] };
+}
+
+/** Whether a type that declares no member of a name gives it none of the repository's: its index signature takes any name, and a type declared outside the repository has no member of it. */
+function declaresNoOther(checker: ts.TypeChecker, type: ts.Type, isOutside: (file: ts.SourceFile) => boolean): boolean {
+  const declarations = type.symbol?.declarations ?? [];
+  return checker.getIndexInfosOfType(type).length > 0 || (declarations.length > 0 && declarations.every((declaration) => isOutside(declaration.getSourceFile())));
+}
+
+/** A `#name` is the one the innermost class around it that declares it gives it, whatever it is read on. */
+function privateNamed(name: ts.PrivateIdentifier): Denoted {
+  for (let around: ts.Node = name.parent; !ts.isSourceFile(around); around = around.parent) {
+    const declared = ts.isClassLike(around) ? around.members.filter((member) => member.name !== undefined && ts.isPrivateIdentifier(member.name) && member.name.text === name.text) : [];
+    if (declared.length > 0) return { of: declared };
+  }
+  return "open";
 }
 
 /** The members a key only running the code gives may name: those of the receiver's type its own type allows. */
@@ -172,6 +193,12 @@ function keyedBy(checker: ts.TypeChecker, { expression, argumentExpression }: ts
   const keys = key.isUnion() ? key.types : [key];
   const allows = (name: string): boolean => keys.some((part) => (part.isStringLiteral() ? part.value === name : (part.flags & (ts.TypeFlags.Any | ts.TypeFlags.String | ts.TypeFlags.Index | ts.TypeFlags.TypeParameter)) !== 0));
   return (receiver.isUnion() ? receiver.types : [receiver]).flatMap((part) => checker.getPropertiesOfType(checker.getApparentType(part))).filter(({ name }) => allows(name));
+}
+
+/** The members a spread of an object, or the rest of a pattern, reads without writing their names. */
+function takenWhole(checker: ts.TypeChecker, node: ts.Node): readonly ts.Symbol[] {
+  if (ts.isSpreadAssignment(node)) return checker.getPropertiesOfType(checker.getTypeAtLocation(node.expression));
+  return ts.isBindingElement(node) && node.dotDotDotToken !== undefined && ts.isObjectBindingPattern(node.parent) ? checker.getPropertiesOfType(checker.getTypeAtLocation(node.name)) : [];
 }
 
 /** Whether a string is given to a parameter its function declares as the key of a type. */

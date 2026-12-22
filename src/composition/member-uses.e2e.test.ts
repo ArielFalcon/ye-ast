@@ -76,12 +76,17 @@ const FILES: Record<string, string> = Object.fromEntries([
   ]),
   java("Purse", [
     "class Purse {",
-    "  long of(Object held) { return held instanceof Coin(long value, String[] labels) ? value : 0; }",
+    "  long of(Object held) { return held instanceof Coin(long value,",
+    "    String[] labels) ? value : 0; }",
+    "  long token(Object held) { return held instanceof Token(long value, String word) ? value : 0; }",
     "}",
   ]),
+  java("Token", ["record Token(long cents, String tags) {}"]),
   java("Titled", ["interface Titled { String getTitle(); }"]),
   java("Book", ["import lombok.Data;", "@Data", "class Book implements Titled {", "  private String title;", "  private String cover;", "}"]),
   java("Label", ["import lombok.Data;", "import lombok.With;", "import lombok.experimental.Accessors;", "@Data", "@Accessors(chain = true)", "class Label {", "  @With private String text;", "  private String size;", "}"]),
+  java("Memo", ["import lombok.Data;", "import lombok.experimental.Accessors;", "@Data", "@Accessors(chain = true)", "class Memo {", "  private String text;", "}"]),
+  java("Tick", ["import lombok.With;", "class Tick {", "  @With private String mark;", "}"]),
   java("Note", ["class Note {", "  String getText() { return \"\"; }", "}"]),
   java("Desk", [
     "import lib.Lib;",
@@ -90,7 +95,8 @@ const FILES: Record<string, string> = Object.fromEntries([
     "  String titled(Titled any) { return any.getTitle(); }",
     "  void text(Label label) { label.withText(\"x\").setSize(\"y\"); }",
     "  String far() { return Lib.make().getText(); }",
-    "  String note(Note note) { return note.getText(); }",
+    "  String note(Note note, Memo memo) { return note.getText() + memo.getText(); }",
+    "  Tick marked(Tick tick) { return tick.withMark(\"x\"); }",
     "}",
   ]),
   java("Op", ["enum Op {", "  ADD { int run() { return 1; } },", "  SUB;", "  int run() { return 0; }", "}"]),
@@ -140,6 +146,19 @@ const TS: Record<string, string> = {
     "import type { Vet } from \"./model\";",
     "export function loaded(): string { return load<Vet>().name; }",
     "export function tagged(): string { return tag().name; }",
+  ].join("\n") + "\n",
+  "web/cart.ts": [
+    "import { Base } from \"far\";",
+    "import type { Vet } from \"./model\";",
+    "export class Cart {",
+    "  #items = 0;",
+    "  add(other: Cart): void { this.#items += other.#items; }",
+    "  has(value: object): boolean { return #items in value; }",
+    "}",
+    "export class Far extends Base { own(): unknown { return this.name; } }",
+    "export function copied(vet: Vet): object { return { ...vet }; }",
+    "export function without(vet: Vet): object { const { name, ...others } = vet; return others; }",
+    "export function when(date: Date): unknown { return (date as Date & { [key: string]: unknown }).name ?? date.name; }",
   ].join("\n") + "\n",
   "web/keys.ts": [
     "import type { Vet } from \"./model\";",
@@ -259,7 +278,7 @@ test("a record component is read through its field and its accessor, and a compa
 
 test("a record pattern uses every component by its position, and its type; a component of any number of values is one", async () => {
   assert.deepEqual(await usersOf("Coin", "Coin.cents"), { status: "complete", users: ["of Purse.java:3"], open: [] });
-  assert.deepEqual(await usersOf("Coin", "Coin.tags"), { status: "complete", users: ["count Coin.java:3", "of Purse.java:3"], open: [] });
+  assert.deepEqual(await usersOf("Coin", "Coin.tags"), { status: "complete", users: ["count Coin.java:3", "of Purse.java:4"], open: [] });
   assert.deepEqual((await usersOf("Coin", "Coin")).users, ["Purse Purse.java:3"]);
 });
 
@@ -270,6 +289,7 @@ test("a generated accessor that implements a declared method uses its field, cal
 test("a field whose generator is not modelled opens every call its members may have, never one bound to another type", async () => {
   assert.deepEqual((await usersOf("Label", "Label.text")).open, ["Desk.java:6 text", "Desk.java:7 text"]);
   assert.deepEqual((await usersOf("Label", "Label.size")).open, ["Desk.java:6 size"]);
+  assert.deepEqual((await usersOf("Tick", "Tick.mark")).open, ["Desk.java:9 mark"]);
 });
 
 test("an enum constant with a body of its own is used where it is named", async () => {
@@ -283,12 +303,20 @@ test("a name a method and a field share asks for the method, and the field's own
 });
 
 test("a TypeScript property is used by a read, a destructuring, a typed object literal and an assignment, and a place the compiler types as nothing is a cut", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["page.ts:2 name", "far.ts:3 name", "far.ts:4 name", "use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "copied cart.ts:9", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14", "without cart.ts:10"], open: ["page.ts:2 name", "cart.ts:8 name","far.ts:3 name", "far.ts:4 name", "use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
   assert.deepEqual((await usersOf("web/model.ts", "Mode.On")).users, ["labelled use.ts:10"]);
 });
 
+test("a private name is the one its class declares, on any value and in a check of what holds it", async () => {
+  assert.deepEqual(await usersOf("web/cart.ts", "Cart.#items"), { status: "complete", users: ["add cart.ts:5=", "has cart.ts:6"], open: [] });
+});
+
+test("a spread and the rest of a pattern use the members they take without writing their names", async () => {
+  assert.deepEqual((await usersOf("web/model.ts", "Vet.id")).users.filter((user) => user.includes("cart.ts")), ["copied cart.ts:9", "without cart.ts:10"]);
+});
+
 test("a declared node_modules types what the sources alone cannot: a library's value of the member's type uses it, one of the library's own type is nothing", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Vet.name", "installed"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "loaded far.ts:3", "rename use.ts:5=", "taken use.ts:14"], open: ["use.ts:12 name", "use.ts:6 name"] });
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name", "installed"), { status: "partial", users: ["build use.ts:3=", "copied cart.ts:9", "first use.ts:4", "loaded far.ts:3", "rename use.ts:5=", "taken use.ts:14", "without cart.ts:10"], open: ["cart.ts:8 name", "use.ts:12 name", "use.ts:6 name"] });
 });
 
 test("a node_modules its lockfile contradicts types nothing: the places stay open, and the cut says why", async () => {

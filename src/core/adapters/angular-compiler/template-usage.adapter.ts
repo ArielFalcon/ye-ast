@@ -43,6 +43,7 @@ import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import type { Evidence, Finding, UnknownReason } from "../../domain/shared/fact.ts";
 import type { ScopeMember, TemplateEffects, TemplateBindingUse, TemplateEventCall, TemplateHandlerCall, TemplateMemberCall, TemplateOrigin, TemplatePropertyUse, TemplateSupply, TemplateUnit, TemplateUsage, TemplateUsageReader, TemplateWrite } from "../../ports/template-usage.port.ts";
 import { bindTemplate, parsedTemplate, TemplateVisitor } from "./template-binding.ts";
+import { unreadNames } from "./template-names.ts";
 
 /**
  * Templates parsed with ye-ast's own `@angular/compiler` (never the analysed repository's copy, which would run its
@@ -166,15 +167,18 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
   const writes: TemplateWrite[] = [];
   const reads: PropertyRead[] = [];
   const properties = new Map<number, TemplatePropertyUse>();
+  /** Where each name the walk placed stands, a template's own names included. */
+  const named = new Set<number>();
   /** A two-way binding states its place twice, as what it reads and as what it writes. */
   const nameProperty = (read: MemberRead, as?: "called" | "writes"): void => {
+    named.add(nameIn(read)?.offset ?? -1);
     const own = read instanceof PropertyRead && ownField(read) === read;
     if (!own && read instanceof PropertyRead && (read.receiver instanceof ImplicitReceiver || read.receiver instanceof ThisReceiver)) return;
-    const named = nameIn(read);
-    if (named === undefined) return;
-    const { line, column } = placeOf(named.offset);
+    const written = nameIn(read);
+    if (written === undefined) return;
+    const { line, column } = placeOf(written.offset);
     const origin = originOf(read, heldBy);
-    properties.set(named.offset, { ...properties.get(named.offset), line, column, name: named.name, own, ...(typeof origin === "string" ? {} : origin), ...(as === undefined ? {} : { [as]: true as const }) });
+    properties.set(written.offset, { ...properties.get(written.offset), line, column, name: written.name, own, ...(typeof origin === "string" ? {} : origin), ...(as === undefined ? {} : { [as]: true as const }) });
   };
   const nameWritten = (target: AST): void => {
     const written = peel(target);
@@ -297,6 +301,10 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     }
   })();
   for (const node of parsed.nodes) visitor.visit(node);
+  for (const { name, offset } of unreadNames(parsed.nodes, template.text, named)) {
+    const { line, column } = placeOf(offset);
+    properties.set(offset, { line, column, name, own: false });
+  }
   return {
     calls: calls.sort((a, b) => a.line - b.line || a.column - b.column),
     handlers: handlers.sort(byPlace),
