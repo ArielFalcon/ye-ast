@@ -232,7 +232,7 @@ arguments.
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
-| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by the shortest end of its path, at whole folders, that no other file of the reply has (`OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all. A path that is itself the end of another one of the reply starts with `./`, so it never reads as the short name of that one. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
+| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by `…/` and the shortest end of its path, at whole folders, that no other file of the reply has (`…/OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all, and in full where that is no longer. A reply knows its own files and not the snapshot's, so an end that is unique in it may be the path of another file: `…/` opens every shortened name, any other name is a path, and a call that receives a shortened name answers a fault that lists the snapshot paths with that end. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
 
 Total cost is linear in the rows plus the path bytes of the answer. Rendering is 3 to 58 ms per call today
 (RFC-0040 §2) and stays in that range.
@@ -242,7 +242,7 @@ environment and no map iteration order other than insertion.
 
 **Risk the evaluation must check.** W2 is the layout `callers`, `outline` and `importers` already use
 (`render.ts:564-584`), and agents cite from it correctly. W10 asks the reader to join a short name with the full path
-above it: it stays only if citation validity holds (§6).
+above it, and `…/` tells it which names need that: it stays only if citation validity holds (§6).
 
 ### 3.5 Modes: `details` is a superset of `summary`
 

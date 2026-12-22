@@ -119,7 +119,7 @@ test("every place, every file named and every evidence a reply prints is the row
     const whole = write(presentation, mode).text;
     const pages = [0, 3].map((offset) => write(presentation, mode, { page: { offset, limit: 3 }, continuation }).text);
     for (const text of [whole, writeWithin(presentation, mode, Math.floor(Buffer.byteLength(whole) / 2))?.text ?? "", ...pages]) {
-      shortened += text.match(/[ :](?:deep\/)?f\d\.ts\b/g)?.length ?? 0;
+      shortened += text.match(/…\/(?:deep\/)?f\d\.ts\b/g)?.length ?? 0;
       for (const { label, place, from, evidence } of read(text)) {
         const row = rows.get(label)!;
         const own = row.place === undefined ? undefined : written(row.place);
@@ -132,12 +132,12 @@ test("every place, every file named and every evidence a reply prints is the row
   assert.ok(shortened > 100);
 });
 
-test("a file is named by the shortest end no other file of the reply has, with its repository where that tells two apart, and from its root where it ends another path", () => {
-  const files: Place[] = [{ path: "api/src/orders/Owner.java", line: 1 }, { path: "api/src/pets/Owner.java", line: 2 }, { path: "api/src/pets/Pet.java", line: 3 }, { repo: "web", path: "api/src/pets/Pet.java", line: 4 }, { path: "api/pom.xml", line: 5 }, { path: "pom.xml", line: 6 }];
+test("a file named again is `…/` and the shortest end no other file of the reply has, with its repository where that tells two apart, and in full where that is no longer", () => {
+  const files: Place[] = [{ path: "api/src/orders/Owner.java", line: 1 }, { path: "api/src/pets/Owner.java", line: 2 }, { path: "api/src/pets/Pet.java", line: 3 }, { repo: "web", path: "api/src/pets/Pet.java", line: 4 }, { path: "api/pom.xml", line: 5 }, { path: "pom.xml", line: 6 }, { repo: "web", path: "a/b.ts", line: 7 }];
   const rows = [...files, ...files].map((place, index) => row(`${index}`, place));
   assert.deepEqual(write(base([answer(rows, "list")]), "summary").text.split("\n").slice(3).map((line) => line.trim().split(" ")[0]), [
-    "api/src/orders/Owner.java:1", "api/src/pets/Owner.java:2", "app:api/src/pets/Pet.java:3", "web:api/src/pets/Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
-    "orders/Owner.java:1", "pets/Owner.java:2", "app:Pet.java:3", "web:Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
+    "api/src/orders/Owner.java:1", "api/src/pets/Owner.java:2", "app:api/src/pets/Pet.java:3", "web:api/src/pets/Pet.java:4", "api/pom.xml:5", "pom.xml:6", "web:a/b.ts:7",
+    "…/orders/Owner.java:1", "…/pets/Owner.java:2", "app:…/Pet.java:3", "web:…/Pet.java:4", "api/pom.xml:5", "pom.xml:6", "…/b.ts:7",
   ]);
 });
 
@@ -171,7 +171,7 @@ test("a path is stated once per group however its rows interleave, and repeated 
   assert.deepEqual(grouped.printed.map((printed) => printed.key), ["1", "3", "2", "4"]);
   const list = write(base([answer(rows, "list")]), "summary").text;
   assert.equal(occurrences(list, "a.ts"), 3);
-  assert.match(list, /\n {2}app:a\.ts:9-12 label-3/);
+  assert.match(list, /\n {2}app:src\/a\.ts:9-12 label-3/);
 });
 
 test("evidence that repeats the row's place is not printed and its own file prints as lines", () => {
@@ -344,8 +344,8 @@ test("place identity keeps equal coordinates from different revisions and query 
   const rows = [row("change", headPlace, { evidence: [basePlace, headPlace, contextPlace, livePlace] }), row("other", basePlace)];
   const details = write(base([answer(rows)]), "details").text;
   assert.match(details, /@head api:openapi\.yaml/);
-  assert.match(details, /@base openapi\.yaml:12, @context-S1 openapi\.yaml:12, @live-V2 openapi\.yaml:12$/m);
-  assert.match(details, /^ {2}@base openapi\.yaml$/m);
+  assert.match(details, /@base api:openapi\.yaml:12, @context-S1 api:openapi\.yaml:12, @live-V2 api:openapi\.yaml:12$/m);
+  assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
   assert.equal(occurrences(details, "evidence:"), 1);
   const summary = write(base([answer(rows)]), "summary").text;
   assert.match(summary, /3 places/);

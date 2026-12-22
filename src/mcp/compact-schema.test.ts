@@ -48,6 +48,7 @@ test("catalogue advertises useful guides within budget", async () => {
     for (const rule of [
       /answer: answers\/<tool>\/<key>\*\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/,
       /unknown never means no impact/,
+      /as …\/ and the end of its path[^\n]*calls take the full path/,
       /head and stateId/,
       /merge-base commit/,
       /page \{limit, cursor\?\} alone pages/,

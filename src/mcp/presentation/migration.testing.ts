@@ -72,26 +72,27 @@ export function tokensOf(reply: string): Set<string> {
 
 interface ReadFile { repo: string; path: string; /** The name the reply first gave it. */ full: string }
 /**
- * What a file name a reply prints stands for, read as its reader must: against the names in full above it, where a name
- * is one of them or the end of exactly one of them. `home` is the repository of a name that states none.
+ * What a file name a reply prints stands for, read as its reader must: `…/` opens the end of exactly one of the names in
+ * full above it, and any other name is a path. `home` is the repository of a name that states none.
  */
 export function nameReader(home = ""): (name: string) => ReadFile {
   const above = new Map<string, ReadFile>();
   return (name) => {
-    const known = above.get(name);
-    if (known !== undefined) return known;
-    const [, repo, root, path] = /^(?:([^/:]+):)?(\.\/)?(.+)$/s.exec(name) as unknown as [string, string?, string?, string?];
-    const ending = root !== undefined ? [] : [...above.values()].filter((file) => (repo === undefined || file.repo === repo) && (file.path === path || file.path.endsWith(`/${path}`)));
-    const meant = ending.filter((file) => file.repo !== "" || !ending.some((other) => other !== file && other.path === file.path));
-    assert.ok(meant.length <= 1, `${name} may be ${meant.map((file) => file.path).join(" or ")}`);
-    const file = meant[0] ?? { repo: repo ?? home, path: path!, full: `${repo === undefined ? "" : `${repo}:`}${path}` };
-    if (meant.length === 0) above.set(name, file);
+    const [, repo, short, path] = /^(?:([^/:]+):)?(…\/)?(.+)$/s.exec(name) as unknown as [string, string?, string?, string?];
+    if (short !== undefined) {
+      const ending = [...above.values()].filter((file) => (repo === undefined || file.repo === repo) && file.path.endsWith(`/${path}`));
+      const meant = ending.filter((file) => file.repo !== "" || !ending.some((other) => other !== file && other.path === file.path));
+      assert.equal(meant.length, 1, `${name} may be ${meant.map((file) => file.path).join(" or ") || "no file above"}`);
+      return meant[0]!;
+    }
+    const file = above.get(name) ?? { repo: repo ?? home, path: path!, full: name };
+    above.set(name, file);
     return file;
   };
 }
 
-const NAME = "(?:[\\w-]+:)?(?:\\./)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
-const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
+const NAME = "(?:[\\w-]+:)?(?:…/)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
+const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:…])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
 const GROUP = new RegExp(`^ {2}(?:@\\S+ )?(${NAME})(?: \\(each .*\\))?$`);
 
 /** A reply with every place in full, as its reader resolves it: what a name stands for, and the file a `:line` belongs to. */

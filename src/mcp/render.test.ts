@@ -102,7 +102,7 @@ test("an option resting on exactly the places its decision prints says so once, 
   const text = renderDecisions({ ...base, status: "complete", value: { repositories: [], source: "request", decisions } } as never, "details");
   assert.equal(text.split("evidence-location.ts:7").length - 1, 1);
   assert.match(text, /orders \(link\)/);
-  assert.match(text, /orders-core \(artifact\)\n +evidence: a-long-repeated-supporting-evidence-location\.ts:11/);
+  assert.match(text, /orders-core \(artifact\)\n +evidence: …\/a-long-repeated-supporting-evidence-location\.ts:11/);
 });
 
 test("repeated free-text policy applies only to decisions that allow it", async () => {
@@ -374,7 +374,7 @@ test("a difference retains equal base and head coordinates from distinct snapsho
   assert.deepEqual(difference.places.base, difference.places.head);
   const details = renderContractConsequences(fact, "details");
   assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
-  assert.match(details, /evidence: @base openapi\.yaml:12$/m);
+  assert.match(details, /evidence: @base api:openapi\.yaml:12$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
   assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
@@ -401,7 +401,7 @@ test("derivation frontier places retain the revision side", () => {
   ];
   const details = renderContractConsequences(fact, "details");
   assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
-  assert.match(details, /^ {2}@head openapi\.yaml$/m);
+  assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
   assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);

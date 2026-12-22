@@ -120,9 +120,9 @@ test("a module both sides of the change reach is one row, with what only one sid
   const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], modules: { origins: [{ file: "src/origin.ts", change: "modified" }], modules, cost: { expansionsUsed: 0 } } };
   const rows = renderImpact({ ...fact, value }, "details").split("\n").filter((line) => /^ {2}src\/(?:same|moved|gone)/.test(line));
   assert.deepEqual(rows, [
-    "  src/same.ts base and head (depth 1, via import origin.ts at line 4)",
-    "  src/moved.ts base and head (base depth 1, base via import origin.ts at line 5, head depth 2, head via import origin.ts at line 7)",
-    "  src/gone.ts base (depth 1, via import origin.ts at line 6)",
+    "  src/same.ts base and head (depth 1, via import src/origin.ts at line 4)",
+    "  src/moved.ts base and head (base depth 1, base via import src/origin.ts at line 5, head depth 2, head via import src/origin.ts at line 7)",
+    "  src/gone.ts base (depth 1, via import src/origin.ts at line 6)",
   ]);
 });
 
@@ -135,7 +135,7 @@ test("a type reached only because it contains a dependent is counted, and its de
     assert.match(text, /^ {2}\+1 class that only contains a dependent: answer\.json value\.symbols$/m);
   }
   const seeded = renderImpact({ ...fact, value: { ...value, seeds: [{ file: "src/a.ts", symbol: "A", line: 1, basis: "requested" }] } }, "summary");
-  assert.match(seeded, /^seeds \(1\):\n {2}a\.ts\n {4}1 A \(requested\)$/m, "a seed that is only counted keeps its row");
+  assert.match(seeded, /^seeds \(1\):\n {2}src\/a\.ts\n {4}1 A \(requested\)$/m, "a seed that is only counted keeps its row");
 });
 
 test("rows name the seeds they start from and the full guide joins them to the recorded lists", () => {
@@ -303,6 +303,6 @@ test("a changed path that heads rows is not repeated, and one that heads none or
   ];
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value: { ...impact, seeds: [], entrypoints: [], symbols, changedPaths } as ImpactValue }, mode);
-    assert.deepEqual(/^changed paths \((\d+)\):\n((?: {2}.*\n?)+)/m.exec(text)!.slice(1), ["5", "  dep-1.ts walked, deleted\n  dep-2.ts walked; removed Gone\n  dep-3.ts settled\n  src/holder.ts walked\n  src/quiet.ts walked"], text);
+    assert.deepEqual(/^changed paths \((\d+)\):\n((?: {2}.*\n?)+)/m.exec(text)!.slice(1), ["5", "  src/dep-1.ts walked, deleted\n  src/dep-2.ts walked; removed Gone\n  src/dep-3.ts settled\n  src/holder.ts walked\n  src/quiet.ts walked"], text);
   }
 });
