@@ -13,12 +13,40 @@ test("Java method and constructor references name their referenced declarations"
 
 test("declarations retain method and constructor spans and their exact type containers", async () => {
   const answer = await read(["class Box {", "  Box() {}", "  void run() {}", "  interface Port { void send(); }", "}"]);
-  assert.deepEqual(answer.declarations.map(({ name, kind, span, container }) => [name, kind, span.start, container]), [
+  const callables = answer.declarations.filter(({ placementOnly }) => !placementOnly);
+  assert.deepEqual(callables.map(({ name, kind, span, container }) => [name, kind, span.start, container]), [
     ["Box", "method", { line: 2, column: 2 }, { line: 1, column: 0 }],
     ["run", "method", { line: 3, column: 2 }, { line: 1, column: 0 }],
     ["send", "method", { line: 4, column: 19 }, { line: 4, column: 2 }],
   ]);
-  assert.ok(answer.declarations.every(({ invoked, span }) => invoked && span.end.column > span.start.column));
+  assert.ok(callables.every(({ invoked, span }) => invoked && span.end.column > span.start.column));
+});
+
+/** Each form: its source, the declared name read, and the signature of every declaration of that name, in source order. */
+const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], name: string, signatures: readonly string[]])[] = [
+  ["a parameter list over several lines holds no comment, annotation or dropped modifier", [
+    "class A {",
+    "  @GetMapping(\"/owners\")",
+    "  public static final List<@NonNull /* never null */ Owner> find(",
+    "      @RequestParam(defaultValue = \"1\") final int page, // the page",
+    "      /* the names */ String... names",
+    "  ) throws IOException, app.Missing { return null; }",
+    "}",
+  ], "find", ["public static List<Owner> find(int page, String... names) throws IOException, app.Missing"]],
+  ["bounds and wildcards are spaced by their tokens, not by the source", ["interface A { <K,V extends Comparable<?  super V>&Serializable> Map . Entry<K,V> sort(Map<K,V>source); }"], "sort", ["<K, V extends Comparable<? super V> & Serializable> Map.Entry<K, V> sort(Map<K, V> source)"]],
+  ["array dimensions written after a name stay there", ["class A { int[] rows(A this, String cells[])[] { return null; } }"], "rows", ["int[] rows(String cells[])[]"]],
+  ["each overload has its own", ["class A { void put(int a) {} void put(String a, int b) {} }"], "put", ["void put(int a)", "void put(String a, int b)"]],
+  ["a class and its generic constructor", ["public abstract class Box<T> extends Base<T> implements Port, Other<T> { protected <U> Box(U value) {} }"], "Box", ["public abstract Box<T> extends Base<T> implements Port, Other<T>", "protected <U> Box(U value)"]],
+  ["a record states its components, and its compact constructor none", ["record Point<T>(@Min(1) int x, T... rest) implements Shape { public Point { } }"], "Point", ["Point<T>(int x, T... rest) implements Shape", "public Point"]],
+  ["an interface", ["class A { private interface Port<T> extends B, C<T> { int LIMIT = 1; } }"], "Port", ["private Port<T> extends B, C<T>"]],
+  ["an enum", ["public enum Color implements Paint { RED }"], "Color", ["public Color implements Paint"]],
+  ["an annotation type", ["public @interface Audited { String value() default \"x\"; }"], "Audited", ["public Audited"]],
+  ["a field has no declaration to carry one, whatever it holds", ["class A { private Supplier<Integer> supply = () -> 1; }"], "supply", []],
+];
+
+test("a declaration carries its header as its signature", async () => {
+  const signatures = await Promise.all(SIGNATURES.map(async ([form, lines, name]) => [form, (await read(lines)).declarations.filter((one) => one.name === name).map(({ signature }) => signature)]));
+  assert.deepEqual(signatures, SIGNATURES.map(([form, , , expected]) => [form, expected]));
 });
 
 test("methods and fields of classes, interfaces, local and anonymous classes are names", async () => {

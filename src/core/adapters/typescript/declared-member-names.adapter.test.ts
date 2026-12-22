@@ -17,7 +17,8 @@ test("declarations retain callable spans and exact containers without changing d
     "}",
     "interface Port { send(): void; }",
   ]);
-  assert.deepEqual(answer.declarations.filter(({ placementOnly }) => !placementOnly).map(({ name, kind, span, container }) => [name, kind, span.start, container]), [
+  const callables = answer.declarations.filter(({ placementOnly }) => !placementOnly);
+  assert.deepEqual(callables.map(({ name, kind, span, container }) => [name, kind, span.start, container]), [
     ["top", "function", { line: 1, column: 0 }, undefined],
     ["constructor", "method", { line: 3, column: 2 }, { line: 2, column: 0 }],
     ["run", "method", { line: 4, column: 2 }, { line: 2, column: 0 }],
@@ -26,7 +27,48 @@ test("declarations retain callable spans and exact containers without changing d
     ["send", "method", { line: 8, column: 17 }, { line: 8, column: 0 }],
   ]);
   assert.deepEqual(answer.callables.map(({ name }) => name), ["top", "constructor", "run", "send"]);
-  assert.ok(answer.declarations.every(({ invoked, span }) => invoked && span.end.column > span.start.column));
+  assert.ok(callables.every(({ invoked, span }) => invoked && span.end.column > span.start.column));
+});
+
+/** Each form: its source, the declared name read, and the signature of every declaration of that name, in source order. */
+const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], name: string, signatures: readonly (string | undefined)[]])[] = [
+  ["a parameter list over several lines holds no comment, decorator or default value", [
+    "class A {",
+    "  @Get('/owners')",
+    "  public async list(",
+    "    @Query('page') page: number = 1, // the page",
+    "    /* the size */ size?: number,",
+    "    ...ids: string[]",
+    "  ): Promise<void> { return run(); }",
+    "}",
+  ], "list", ["public async list(page: number, size?: number, ...ids: string[]): Promise<void>"]],
+  ["a type is one line whatever its layout, without its comments and with its literals", [
+    "class A { static pick<K extends keyof Row>(mode: 'a  b' | \"c\", options: {",
+    "  /** documented */",
+    "  deep: boolean // noted",
+    "  pair?: [string,number]",
+    "}): asserts mode is \"c\" {} }",
+  ], "pick", ["static pick<K extends keyof Row>(mode: 'a  b' | \"c\", options: { deep: boolean; pair?: [string, number]; }): asserts mode is \"c\""]],
+  ["a destructured parameter keeps its names and drops their defaults", ["function take({ a = 1, b: { c } = {}, ...rest }: Options, [first = 2, , last]: number[], {}: Unread) {}"], "take", ["take({ a, b: { c }, ...rest }: Options, [first, , last]: number[], {}: Unread)"]],
+  ["each overload has its own", ["export function pick(a: string): string;", "export function pick(a: number, b?: Mode): number;", "export function pick(a: any): any { return a; }"], "pick", ["pick(a: string): string", "pick(a: number, b?: Mode): number", "pick(a: any): any"]],
+  ["a constructor's parameter properties are its parameters", ["class A { protected constructor(private readonly store: Store) {} }"], "constructor", ["protected constructor(store: Store)"]],
+  ["accessors of one name are told apart", ["class A { get size(): number { return 1; } set size(value: number) {} }"], "size", ["get size(): number", "set size(value: number)"]],
+  ["a class states its bounds and its heritage", ["export default abstract class Box<T extends Item, U = string> extends Base<T> implements Port, ns.Other<U> { run() {} }"], "Box", ["abstract Box<T extends Item, U = string> extends Base<T> implements Port, ns.Other<U>"]],
+  ["a computed heritage keeps the names it is computed from, never a value", ["class Jwt extends Strategy(Base, { secret: 'x' })<User> {}"], "Jwt", ["Jwt extends Strategy(Base, ...)<User>"]],
+  ["an interface", ["export interface Port<T> extends A, B<T> { size: number }"], "Port", ["Port<T> extends A, B<T>"]],
+  ["an alias has no more than its name and type parameters", ["type Page<T> = { items: T[] };"], "Page", ["Page<T>"]],
+  ["an enum", ["export const enum Color { Red = 'r' }"], "Color", ["Color"]],
+  ["a function value is the header of the variable holding it", ["const run = (async <T,>(a: T): Promise<T> => a) as Runner;"], "run", ["async run<T>(a: T): Promise<T>"]],
+  ["a function value is the header of the class property holding it", ["class A { private static handler = async (event: Event) => {}; }"], "handler", ["private static async handler(event: Event)"]],
+  ["a function value is the header of the literal property holding it", ["const o = { [Key.Run]: function (a: string) {} };"], "[Key.Run]", ["[Key.Run](a: string)"]],
+  ["a computed name keeps the literal it is written with", ["class A { ['run-all']() {} }"], "['run-all']", ["['run-all']()"]],
+  ["a plain variable has none", ["const plain: Row = read();"], "plain", [undefined]],
+  ["a plain field has no declaration to carry one", ["class A { plain: Row = read(); }"], "plain", []],
+];
+
+test("a declaration carries its header as its signature", async () => {
+  const signatures = await Promise.all(SIGNATURES.map(async ([form, lines, name]) => [form, (await read(lines)).declarations.filter((one) => one.name === name).map(({ signature }) => signature)]));
+  assert.deepEqual(signatures, SIGNATURES.map(([form, , , expected]) => [form, expected]));
 });
 
 test("object literal callables retain their holder while returned literals have no binding", async () => {

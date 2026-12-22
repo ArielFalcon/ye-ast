@@ -354,6 +354,20 @@ Both return it as `signature?: string` on `DeclaredDeclaration` (`core/ports/dec
 runs collapse to one space, so the value depends on the tokens only. A language with no reader has no signature; a
 plugin that adds a language carries conformance fixtures for it (AGENTS.md testing rule 5).
 
+The form of the parts:
+
+- The declaration keyword (`class`, `function`, `record`) is not written, since the kind beside the name states it;
+  `get` and `set` are, since the kind does not tell two accessors of one name apart.
+- A class, an interface, a record (with its components), an enum, an annotation type and a type alias have one. The
+  type an alias stands for is its body, so it is left out.
+- A function value a TypeScript variable or property holds has the header of the function under the holder's name. A
+  plain variable or field has none, and neither has a Java field that holds a lambda: its type says what it takes.
+- A value inside a header expression is written `...`: `extends Strategy(Base, { secret: "x" })` is
+  `extends Strategy(Base, ...)`.
+- A type and a function a class property holds are reported for their signature only: marked `placementOnly`, with no
+  container, they neither add a declaration to the model nor place one. Such a type has kind `type`. A TypeScript
+  class keeps its kind `class` and its placement.
+
 **How it reaches a fact.** The declaration model (`core/application/navigation/declaration-model.ts`) already joins a
 `DeclaredDeclaration` to its graph symbol by position; `ModelDeclaration` gains `signature`. One application helper,
 `signaturesOf(model, places)`, answers the signatures of a set of declaration places, reading only the files of those

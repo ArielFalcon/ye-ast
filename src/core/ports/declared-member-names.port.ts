@@ -30,8 +30,16 @@ export interface DeclaredMemberNames {
 
 export interface DeclaredDeclaration {
   name: string;
-  kind: "method" | "function" | "accessor" | "initializer" | "anonymous-class" | "object" | "class" | "value";
+  /** `type`: a type declaration read for its `signature` alone; the index states its kind and its place. */
+  kind: "method" | "function" | "accessor" | "initializer" | "anonymous-class" | "object" | "class" | "value" | "type";
+  /** Describes a declaration the index holds and never adds one. */
   placementOnly?: true;
+  /**
+   * The header of a callable or a type on one line: visibility, `static`, `abstract` and `async`, name, type
+   * parameters, parameters with their types, return type, heritage and `throws`. Never a body, a default value, a
+   * decorator, an annotation or a comment. Absent when no reader produced one, never for an empty parameter list.
+   */
+  signature?: string;
   span: SourceSpan;
   invoked: boolean;
   /** A proven enclosing declaration, by its source position. */
