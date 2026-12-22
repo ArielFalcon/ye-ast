@@ -19,7 +19,7 @@ import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
 import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, settlesGeneratedMembers, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, isObjectMethod, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -873,12 +873,14 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     generatedMember(type, project, name, argumentCount(invocation)) !== undefined;
 
   /**
-   * The one type the single-static-imports of `name` in the file import it from: a repository type, searched by its name,
+   * The one type the static imports of the file import `name` from, by its single-static-imports, which shadow the
+   * on-demand ones (JLS 6.4.1), else by the only on-demand one: a repository type, searched by its name,
    * or a type outside the repository, which the sources declare neither under its qualified name nor under one of its
    * qualifiers; `unproven` otherwise.
    */
   const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" => {
-    const classes = new Set(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
+    const single = file.staticImports.filter(({ member }) => member === name).map(({ className }) => className);
+    const classes = new Set(single.length > 0 ? single : file.staticOnDemandImports);
     const [imported] = classes.size === 1 ? [...classes] : [];
     if (imported === undefined) return "unproven";
     const type = project.typesDeclaring(imported)[0];
@@ -1126,7 +1128,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    */
   const memberOf = (receiver: OverloadReceiver, name: string, invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName = false, virtual = true): { method: MethodDecl } | { candidates: readonly MethodDecl[]; open?: true } | undefined => {
     const { type } = receiver;
-    if (OBJECT_METHODS.has(name)) return typeName ? undefined : redeclaredObjectMethod(type, name, argumentCount(invocation));
+    if (isObjectMethod(name, argumentCount(invocation))) return typeName ? undefined : redeclaredObjectMethod(type, name, argumentCount(invocation));
     const above = declaredHierarchy(type);
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     const runnable = (offered: readonly MethodDecl[]) => (virtual && !typeName ? runnableAmong(type, offered, name, argumentCount(invocation)) : { candidates: offered });
@@ -1249,18 +1251,19 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   /**
    * What a construction of `type` with `arity` arguments runs where the language supplies its constructor: `generated` for
    * a record's canonical constructor that no source writes, which only assigns the components (JLS 8.10.4), and
-   * `supplied`, at `type`'s place, for the default constructor of a concrete class that writes none and holds no
-   * annotation by which a processor may add one (JLS 8.8.9); none for any other construction.
+   * `supplied`, at `type`'s place, for the default constructor of a class that writes none and holds no annotation by
+   * which a processor may add one (JLS 8.8.9); none for any other construction. An abstract class is constructed only as
+   * the superclass of a class body.
    */
-  const suppliedConstruction = (type: TypeDecl, arity: number): ReceiverMethod | undefined => {
+  const suppliedConstruction = (type: TypeDecl, arity: number, asSuperclass = false): ReceiverMethod | undefined => {
     if (type.node.type === "record_declaration") return arity === recordComponents(type.node) && !type.constructors.some((constructor) => constructorArity(constructor) === arity) ? GENERATED : undefined;
-    return type.node.type === "class_declaration" && !type.isAbstract && arity === 0 && type.constructors.length === 0 && !mayGenerateConstructors(type.node) ? { kind: "supplied", ...typePlace(type) } : undefined;
+    return type.node.type === "class_declaration" && (asSuperclass || !type.isAbstract) && arity === 0 && type.constructors.length === 0 && !mayGenerateConstructors(type.node) ? { kind: "supplied", ...typePlace(type) } : undefined;
   };
 
   /**
    * What `new T(...)` runs where the language or a library type supplies `T`'s constructor; none for a qualified creation
-   * or any other type. A class body on a library type runs that type's constructor and then its own initializers (JLS
-   * 15.9.5, 12.5); one that declares a method or a type holds code the construction does not run, which leaves none.
+   * or any other type. A class body runs `T`'s constructor and then its own initializers (JLS 15.9.5, 12.5); one that
+   * declares a method or a type holds code the construction does not run, which leaves none.
    */
   const creationOf = (creation: Node, file: JavaFile): ReceiverMethod | undefined => {
     const written = creation.childForFieldName("type");
@@ -1269,9 +1272,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (body != null && !body.namedChildren.every((member) => member !== null && INITIALIZER_MEMBERS.has(member.type))) return undefined;
     const typed = typing.writtenType(written, file);
     if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
-    if (body != null) return undefined;
     const type = repositoryType(written, file, written);
-    return type === undefined ? undefined : suppliedConstruction(type, argumentCount(creation));
+    return type === undefined ? undefined : suppliedConstruction(type, argumentCount(creation), body != null);
   };
 
   /** What `T::new` runs where `T` writes no constructor, so the language supplies its only one. */

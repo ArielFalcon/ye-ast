@@ -1104,4 +1104,10 @@ export function packageOf(fqn: string): string {
 }
 
 /** Methods every class inherits from `Object` (JLS 4.3.2): a call of one of these names may resolve to `Object`'s. */
-export const OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"]);
+const OBJECT_ARITIES: ReadonlyMap<string, readonly number[]> = new Map([["clone", [0]], ["equals", [1]], ["finalize", [0]], ["getClass", [0]], ["hashCode", [0]], ["notify", [0]], ["notifyAll", [0]], ["toString", [0]], ["wait", [0, 1, 2]]]);
+export const OBJECT_METHODS: ReadonlySet<string> = new Set(OBJECT_ARITIES.keys());
+
+/** Whether `Object` declares a method of the name and arity, which every class and interface has as a member (JLS 4.3.2, 9.2). */
+export function isObjectMethod(name: string, arity: number): boolean {
+  return OBJECT_ARITIES.get(name)?.includes(arity) === true;
+}

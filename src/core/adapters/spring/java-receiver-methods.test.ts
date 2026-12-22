@@ -1070,13 +1070,32 @@ test("a bare call names the outside type its one static import names, unless a c
   assert.deepEqual(await answer(importing("class Use", "max(1, 2)", "", "app.Holder.Made"), "max", [holder]), unproven);
 });
 
-test("a class body on a library type runs that type's constructor where it holds only what the construction runs", async () => {
+test("a class body runs the constructor of its type where it holds only what the construction runs", async () => {
   const made = (body: string, type = "java.util.ArrayList<String>") => methodAt([use(`new ${type}() ${body}`, [], "")], type.split("<")[0]!.split(".").at(-1)!);
   const outside = { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true };
   assert.deepEqual(await made("{ /* filled */ String first = \"\"; { add(first); } }"), outside);
   assert.deepEqual(await made("{ { add(\"\"); } public int size() { return 0; } }"), { kind: "unknown" });
   assert.deepEqual(await made("{ class Inner { void go() {} } }"), { kind: "unknown" });
-  assert.deepEqual(await made("{ { hashCode(); } }", "Use"), { kind: "unknown" });
+  const base = java("Base.java", ["package app;", "", "abstract class Base {}"]);
+  const extended = (body: string) => methodAt([base, use(`new Base() ${body}`, [], "")], "Base");
+  assert.deepEqual(await extended("{ { hashCode(); } }"), { kind: "supplied", ...place(base, 3) });
+  assert.deepEqual(await extended("{ void go() {} }"), { kind: "unknown" });
+});
+
+test("a method that shares only its name with one of Object is a member like any other", async () => {
+  const plain = java("Plain.java", ["package app;", "", "class Plain {", "  static Plain clone(Object other) { return null; }", "  String toString(int width) { return \"\"; }", "}"]);
+  const onPlain = (call: string) => use(call, [], "Plain plain, Object other");
+  assert.deepEqual(await methodAt([plain, onPlain("Plain.clone(other)")], "clone"), method(plain, 4));
+  assert.deepEqual(await methodAt([plain, onPlain("plain.toString(3)")], "toString"), method(plain, 5));
+  assert.deepEqual(await methodAt([plain, onPlain("plain.clone()")], "clone"), { kind: "unproven" });
+});
+
+test("a bare call names the type the only static import on demand names, which a single import of the name shadows", async () => {
+  const importing = (...imports: string[]) => methodAt([java("Use.java", ["package app;", imports.map((name) => `import static ${name};`).join(" "), "class Use {", "  void go() { max(1, 2); }", "}"])], "max");
+  const outside = { kind: "outside", type: "java.lang.Math", module: "java.lang", exact: true };
+  assert.deepEqual(await importing("java.lang.Math.*"), outside);
+  assert.deepEqual(await importing("com.lib.Other.*", "java.lang.Math.max"), outside);
+  assert.deepEqual(await importing("com.lib.Other.*", "java.lang.Math.*"), { kind: "unproven" });
 });
 
 test("a call on a value of a library class its class file states final runs exactly that class's member", async () => {
