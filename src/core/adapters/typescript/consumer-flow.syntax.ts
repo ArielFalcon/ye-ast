@@ -144,8 +144,10 @@ export function replacementOf(expression: ts.Expression): Replacement {
 
 export function isAsyncOrGenerator(fn: FunctionNode): "async" | "generator" | undefined {
   if (hasModifier(fn, ts.SyntaxKind.AsyncKeyword)) return "async";
-  return "asteriskToken" in fn && fn.asteriskToken !== undefined ? "generator" : undefined;
+  return isGenerator(fn) ? "generator" : undefined;
 }
+
+export const isGenerator = (fn: FunctionNode): boolean => "asteriskToken" in fn && fn.asteriskToken !== undefined;
 
 /** A place that only tests or drops the value it holds, so no guard there decides anything. */
 export function discardsValue(top: ts.Expression): boolean {

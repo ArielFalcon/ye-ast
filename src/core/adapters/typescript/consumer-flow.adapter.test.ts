@@ -306,7 +306,7 @@ test("an argument to a repository function reaches its parameter, same file or i
   assert.deepEqual(next(result), ["parameter render#0@7 owner", "parameter show#0@1 owner"].map((line) => line));
 });
 
-const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs'";
+const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs';";
 const inService = (...members: readonly string[]) => source("a.ts", [COMBINED, "class OrderService {", "  items = signal([])", "  constructor(private http: HttpClient) {}", ...members, "}"]);
 const found = async (path: string, ...members: readonly string[]) => {
   const result = await follow([inService(...members)], callSite("a.ts", 5, "OrderService.load"), path);
@@ -317,6 +317,17 @@ test("a flattening operator hands the value to its projection and goes on with w
   assert.deepEqual(await found("id", "  load() { this.http.get('/o').pipe(switchMap((order) => this.other(order.id.value))).subscribe((other) => show(other.id.value)) }"), { uses: ["5 id.value|id []"], next: [], frontiers: [] });
   assert.deepEqual((await found("id", "  load() { this.ids.pipe(exhaustMap((id) => this.http.get('/o')), tap(log)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"]);
   assert.deepEqual((await found("id", "  load() { this.http.get('/o').pipe(switchMap(async (order) => order)).subscribe((order) => show(order.id.value)) }")).uses, ["5 id.value|id []"], "it waits for a promise, as map does not");
+});
+
+test("an operator is followed only in the call its table states: any other loses the value at the operator", async () => {
+  const lost = async (load: string, path: string) => (await found(path, `  load() { ${load}.subscribe((order) => show(order.id.value)) }`)).frontiers;
+  const get = "this.http.get('/o')";
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((order) => [order]))`, "id"), ["5 unmodelled-flow:switchMap projection"], "the operator takes an array apart");
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((orders) => orders))`, "[].id"), ["5 unmodelled-flow:switchMap projection"]);
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((orders) => of(orders)))`, "[].id"), [], "a stream that holds an array emits the array");
+  assert.deepEqual(await lost(`${get}.pipe(switchMap((order) => of(1), (order) => order))`, "id"), ["5 unmodelled-flow:switchMap projection"], "a second function selects the result");
+  assert.deepEqual(await lost(`combineLatest([of(1), ${get}], (one, order) => order)`, "id"), ["5 unmodelled-sink:combineLatest"]);
+  assert.deepEqual(await lost(`forkJoin([...this.others, ${get}])`, "id"), ["5 unmodelled-sink:forkJoin"]);
 });
 
 test("a combination of streams keeps each value at its own place, and one built elsewhere does not say which", async () => {
@@ -338,8 +349,23 @@ test("an argument a function gathers in its rest parameter is one of its element
 });
 
 test("the elements of a combination are told apart by their place, and a test of one says nothing certain of another", async () => {
-  const result = await found("id", "  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { show(all[0].id.value, all[1].id.name); if (all[1].id) show(all[1].id.city); all.sort(byId)[0].id.zip }) }");
-  assert.deepEqual(result.uses, ["5 [1].id.name|[1].id []", "5 [1].id.city|[1].id [case]", "5 [].id.zip|[].id []"]);
+  const result = await found("id", "  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { show(all[0].id.value, all[1].id.name); if (all[1].id) show(all[1].id.city) }) }");
+  assert.deepEqual(result.uses, ["5 [1].id.name|[1].id []", "5 [1].id.city|[1].id [case]"]);
+});
+
+test("a place holds only while nothing moves the elements: past that the value is lost there, and no other place is taken for it", async () => {
+  const inside = async (body: string) => {
+    const result = await found("id", `  load() { forkJoin([this.users(), this.http.get('/o')]).subscribe((all) => { ${body} }) }`);
+    return [result.uses, result.frontiers, result.next];
+  };
+  assert.deepEqual(await inside("all.reverse(); show(all[0].id.zip, all[1].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show(all.slice(1)[0].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show([...all][0].id.zip)"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("show(all[this.at].id.zip)"), [[], ["5 dynamic-access"], []]);
+  assert.deepEqual(await inside("this.items = all"), [[], ["5 unmodelled-flow:array place"], []]);
+  assert.deepEqual(await inside("all.forEach((one) => show(one.id.zip))"), [["5 id.zip|id []"], [], []], "a callback runs on every element");
+  const passed = await found("id", "  load() { this.http.get('/o').subscribe((order) => this.add(...this.first, order)) }", "  add(...items) { show(items[1].id.value) }");
+  assert.deepEqual([passed.next, passed.frontiers], [[], ["5 unmodelled-flow:parameter position"]]);
 });
 
 test("the current value of a signal reaches the callback that updates it, and what the callback returns is the signal's next value", async () => {

@@ -21,6 +21,7 @@ import {
   exits,
   isAsyncOrGenerator,
   isFunctionNode,
+  isGenerator,
   isNullishLiteral,
   isModified,
   isNumericUnary,
@@ -45,7 +46,7 @@ import { importedNameOf } from "./imported-name.ts";
 import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-sites.adapter.ts";
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
-import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
+import { isStream, resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
 import { baseOf, createdComponent, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 import { observedOf } from "./request-summaries.ts";
@@ -101,8 +102,10 @@ const KEEPING_OPERATORS: ReadonlySet<string> = new Set([
   "observeOn",
   "subscribeOn",
 ]);
-/** The operators that emit what their projection returns, or what a container it returns holds. */
-const PROJECTING_OPERATORS: ReadonlySet<string> = new Set(["map", "switchMap", "mergeMap", "concatMap", "exhaustMap"]);
+/** The operators that emit what the stream or promise their projection returns holds; an array it returns is taken apart. */
+const FLATTENING_OPERATORS: ReadonlySet<string> = new Set(["switchMap", "mergeMap", "concatMap", "exhaustMap"]);
+/** The operators that emit what their projection returns, called with that one function: a second one selects another result. */
+const PROJECTING_OPERATORS: ReadonlySet<string> = new Set(["map", ...FLATTENING_OPERATORS]);
 const CALLBACK_OPERATORS: ReadonlySet<string> = new Set(["tap", "filter", "first", "last", "takeWhile", "skipWhile"]);
 /** The operators that emit only values their predicate returned a truthy value for. */
 const SELECTING_OPERATORS: ReadonlySet<string> = new Set(["filter", "first", "last"]);
@@ -506,7 +509,7 @@ export class Walker {
     if (ts.isStringLiteralLike(key)) return key.text;
     const expected = t.origin[q.length];
     if (ts.isNumericLiteral(key)) return isPosition(expected) ? elementAt(Number(key.text)) : ELEMENT;
-    if (expected !== undefined && !isElement(expected) && relatePaths(q, t.origin) === "contains") {
+    if (expected !== undefined && (!isElement(expected) || isPosition(expected)) && relatePaths(q, t.origin) === "contains") {
       this.frontier(access, "dynamic-access", undefined, t);
       return undefined;
     }
@@ -561,9 +564,18 @@ export class Walker {
         else this.passToCallback(unwrapped(callback), index, call, held);
       }
     }
-    if (row.result === "same") this.read(call, this.hopped(guarded(anywhere(attached), kept, [ELEMENT]), "pipe", call));
+    if (row.result === "none") return true;
+    if (this.lostPlace(call, attached)) return true;
+    if (row.result === "same") this.read(call, this.hopped(guarded(attached, kept, [ELEMENT]), "pipe", call));
     else if (row.result === "element") this.read(call, guarded(element, kept));
-    else if ((row.result === "returns" || row.result === "flattened-returns") && (callback === undefined || !isFunctionNode(callback))) this.frontier(call, "unmodelled-flow", "callback result", attached);
+    else if (callback === undefined || !isFunctionNode(callback)) this.frontier(call, "unmodelled-flow", "callback result", attached);
+    return true;
+  }
+
+  /** Whether the value is one of a combination and the array that holds it no longer says which: the others are not the value, so none is taken for it. */
+  private lostPlace(node: ts.Node, t: Trail): boolean {
+    if (!isPosition(t.origin[0])) return false;
+    this.frontier(node, "unmodelled-flow", "array place", t);
     return true;
   }
 
@@ -580,7 +592,7 @@ export class Walker {
     if (ts.isCallExpression(parent)) return this.argument(top, parent, t);
     if (ts.isPropertyAssignment(parent) && parent.initializer === top) return this.property(parent, parent.name, t);
     if (ts.isShorthandPropertyAssignment(parent)) return this.property(parent, parent.name, t);
-    if (ts.isArrayLiteralExpression(parent)) return this.read(parent, this.rewrapped(t, [this.combinerOf(parent) === undefined ? ELEMENT : elementAt(parent.elements.indexOf(top))]));
+    if (ts.isArrayLiteralExpression(parent)) return this.read(parent, this.rewrapped(t, [this.placeIn(parent, top)]));
     if (ts.isSpreadElement(parent)) return this.spread(parent, t);
     if (ts.isSpreadAssignment(parent)) return this.copied(parent, parent.parent, parent.parent.properties.slice(parent.parent.properties.indexOf(parent) + 1), t);
     if (ts.isForOfStatement(parent) && parent.expression === top) return this.iterate(parent, t);
@@ -654,7 +666,8 @@ export class Walker {
   private assignedToMember(member: string, cls: ts.ClassLikeDeclaration | undefined, at: ts.Node, t: Trail, unit = this.unit): void {
     const owner = cls?.name?.text;
     if (cls === undefined || owner === undefined) return this.frontier(at, "unmodelled-flow", "member of an anonymous class", t);
-    this.leave(at, memberSite(this.repo, unit, cls, owner, member), { ...t, origin: t.origin.map((segment) => (isElement(segment) ? ELEMENT : segment)) });
+    if (t.origin.some(isPosition)) return this.frontier(at, "unmodelled-flow", "array place", t);
+    this.leave(at, memberSite(this.repo, unit, cls, owner, member), t);
   }
 
   private leave(at: ts.Node, site: CarrierSite, t: Trail): void {
@@ -671,10 +684,11 @@ export class Walker {
   private spread(spread: ts.SpreadElement, t: Trail): void {
     const holder = spread.parent;
     if (t.origin.length === 0) return this.use(spread, t, [], { steps: [], end: ITERATE }, t.guards);
-    if (ts.isArrayLiteralExpression(holder) && isElement(t.origin[0])) return this.read(holder, anywhere(t));
+    if (this.lostPlace(spread, t)) return;
+    if (ts.isArrayLiteralExpression(holder) && isElement(t.origin[0])) return this.read(holder, t);
     const index = ts.isCallExpression(holder) ? holder.arguments.indexOf(spread) : -1;
-    const target = ts.isCallExpression(holder) && index >= 0 && isElement(t.origin[0]) ? this.resolveFunction(unwrapped(holder.expression)) : undefined;
-    if (target?.kind === "function" && receiptOf(target.named.node, index).rest !== undefined) return this.enter(target, receiptOf(target.named.node, index).rest!, holder, this.hopped(anywhere(t), "argument", holder));
+    const target = ts.isCallExpression(holder) && index >= 0 && isElement(t.origin[0]) && !followsSpread(holder, index) ? this.resolveFunction(unwrapped(holder.expression)) : undefined;
+    if (target?.kind === "function" && receiptOf(target.named.node, index).rest !== undefined) return this.enter(target, receiptOf(target.named.node, index).rest!, holder, this.hopped(t, "argument", holder));
     this.frontier(spread, "unmodelled-flow", "spread", t);
   }
 
@@ -719,10 +733,9 @@ export class Walker {
   private lambdaResult(fn: FunctionNode, at: ts.Node, t: Trail): boolean {
     const row = this.callbackResults.get(fn) ?? this.arrayCallback(fn);
     if (row !== undefined) {
-      if (row === "returns" || row === "flattened-returns") {
-        const collected = row === "flattened-returns" && isElement(t.origin[0]) ? anywhere(t) : this.rewrapped(t, [ELEMENT]);
-        this.read(fn.parent as ts.CallExpression, this.hopped(collected, "map", at));
-      }
+      const flattened = row === "flattened-returns" && isElement(t.origin[0]);
+      if ((row !== "returns" && row !== "flattened-returns") || (flattened && this.lostPlace(at, t))) return true;
+      this.read(fn.parent as ts.CallExpression, this.hopped(flattened ? t : this.rewrapped(t, [ELEMENT]), "map", at));
       return true;
     }
     const holder = fn.parent;
@@ -737,9 +750,9 @@ export class Walker {
         const imported = this.unit.imports.get(callee.text);
         if (imported === undefined) return false;
         if (isModule(imported.module, "rxjs") && PROJECTING_OPERATORS.has(imported.imported)) {
-          const kind = imported.imported === "map" ? isAsyncOrGenerator(fn) : undefined;
-          if (kind !== undefined) {
-            this.frontier(fn, "unmodelled-flow", `${kind} projection`, t);
+          const unread = this.unreadProjection(imported.imported, holder, fn, at, t);
+          if (unread !== undefined) {
+            this.frontier(fn, "unmodelled-flow", `${unread} projection`, t);
             return true;
           }
           const pipe = holder.parent;
@@ -774,6 +787,16 @@ export class Walker {
     return true;
   }
 
+  /** What keeps the value `fn` returns from being what the operator emits; undefined when the operator emits it. */
+  private unreadProjection(name: string, operator: ts.CallExpression, fn: FunctionNode, at: ts.Node, t: Trail): string | undefined {
+    const kind = isAsyncOrGenerator(fn);
+    if (projectionOf(operator) !== fn) return name;
+    if (!FLATTENING_OPERATORS.has(name) || isGenerator(fn)) return kind;
+    if (kind === "async" || (t.origin.length > 0 && !isElement(t.origin[0]))) return undefined;
+    const returned = ts.isReturnStatement(at) ? at.expression : (at as ts.Expression);
+    return returned !== undefined && isStream(this.program, this.unit, this.requests, returned) ? undefined : name;
+  }
+
   /** What an array method does with what `fn` returns when it is the callback the method's row names, for a value that comes back into it from a call. */
   private arrayCallback(fn: FunctionNode): MethodResult | undefined {
     const call = fn.parent;
@@ -791,16 +814,19 @@ export class Walker {
     return this.resolveFunction(callee)?.kind === "function" ? undefined : replacements;
   }
 
-  /** The call that combines the containers a literal lists or names, when the literal is its argument. */
-  private combinerOf(literal: ts.Expression): ts.CallExpression | undefined {
-    const call = literal.parent;
-    return ts.isCallExpression(call) && call.arguments[0] === literal && this.importedRow(call)?.combines === true ? call : undefined;
+  /** The element of a list `element` is: the one at its place when the list is what a call combines and no spread moves it, any one otherwise. */
+  private placeIn(list: ts.ArrayLiteralExpression, element: ts.Expression): string {
+    const call = list.parent;
+    const at = list.elements.indexOf(element);
+    const placed = ts.isCallExpression(call) && call.arguments[0] === list && this.importedRow(call)?.combines === true && !list.elements.slice(0, at).some(ts.isSpreadElement);
+    return placed ? elementAt(at) : ELEMENT;
   }
 
   private importedRow(call: ts.CallExpression): FunctionRow | undefined {
     const callee = unwrapped(call.expression);
     const imported = ts.isIdentifier(callee) ? this.unit.imports.get(callee.text) : undefined;
-    return imported === undefined ? undefined : FUNCTIONS.find((row) => row.name === imported.imported && isModule(imported.module, row.module));
+    const row = imported === undefined ? undefined : FUNCTIONS.find((candidate) => candidate.name === imported.imported && isModule(imported.module, candidate.module));
+    return row?.combines === true && call.arguments.length !== 1 ? undefined : row;
   }
 
   private applyPipe(pipe: ts.CallExpression, from: number, t: Trail): void {
@@ -808,8 +834,8 @@ export class Walker {
       const name = this.operatorName(operator);
       if (name === undefined) return this.frontier(operator, "unmodelled-flow", "pipe operator", t);
       if (PROJECTING_OPERATORS.has(name) && ts.isCallExpression(operator)) {
-        const [callback] = operator.arguments;
-        if (callback !== undefined && isFunctionNode(callback)) this.bindLambda(callback, 0, this.hopped(t, "map", operator));
+        const projection = projectionOf(operator);
+        if (projection !== undefined && isFunctionNode(projection)) this.bindLambda(projection, 0, this.hopped(t, "map", operator));
         else this.frontier(operator, "unmodelled-flow", `${name} projection`, t);
         return;
       }
@@ -947,6 +973,7 @@ export class Walker {
   private passTo(callee: ts.Expression, index: number, call: ts.Node, t: Trail): void {
     const target = this.resolveFunction(callee);
     if (target?.kind === "function") {
+      if (ts.isCallExpression(call) && followsSpread(call, index)) return this.frontier(call, "unmodelled-flow", "parameter position", t);
       const inherited = ts.isPropertyAccessExpression(callee) && unwrapped(callee.expression).kind === ts.SyntaxKind.SuperKeyword;
       for (const run of inherited ? [target] : implementationsOf(this.program, target.file, target.named)) {
         const { parameter, rest, hidden } = receiptOf(run.named.node, index);
@@ -985,6 +1012,8 @@ export class Walker {
     const trail: Trail = { origin: t.origin, hops: t.hops, guards: t.guards, binding, ...(t.controls === undefined ? {} : { controls: t.controls }) };
     const { reads, dynamic } = referencesOf(binding);
     const { reachable, uncertain } = from === undefined ? { reachable: reads, uncertain: undefined } : this.reachedFrom(binding, from, reads, t);
+    const moving = reachable.find(movesElements);
+    if (moving !== undefined && this.lostPlace(moving, t)) return;
     const altered = reachable.length === 0 ? undefined : this.firstAlteration(binding, from?.end ?? 0, t);
     const since = [uncertain, altered].filter((node) => node !== undefined).sort((a, b) => a.pos - b.pos)[0];
     for (const reference of reachable) this.read(reference, since !== undefined && reference.pos >= since.end ? { ...trail, guards: [...trail.guards, this.untested("reassigned", t.origin, since)] } : trail);
@@ -1294,6 +1323,22 @@ const MEMBERSHIP_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.
 
 const WRITE_TO_MEMBER = "write to a member";
 
+/** The function an operator projects with, in a call that gives it nothing else. */
+function projectionOf(operator: ts.CallExpression): ts.Expression | undefined {
+  return operator.arguments.length === 1 ? operator.arguments[0] : undefined;
+}
+
+/** Whether a spread before the argument at `index` leaves its position untold. */
+const followsSpread = (call: ts.CallExpression, index: number): boolean => call.arguments.slice(0, index).some(ts.isSpreadElement);
+
+/** Whether a read of an array calls a method that moves its elements in place. */
+function movesElements(read: ts.Expression): boolean {
+  let top: ts.Node = read;
+  while (isTransparent(top.parent) || ts.isNonNullExpression(top.parent)) top = top.parent;
+  const access = top.parent;
+  return ts.isPropertyAccessExpression(access) && access.expression === top && ts.isCallExpression(access.parent) && access.parent.expression === access && METHODS.get(access.name.text)?.moves === true;
+}
+
 /** Whether a class names a base the snapshot does not resolve, so what it inherits is unknown. */
 const baseUnresolved = (program: Program, ref: ClassRef): boolean => ref.cls.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword) === true && baseOf(program, ref) === undefined;
 
@@ -1335,9 +1380,6 @@ const patternShape = (pattern: ts.BindingPattern): "object" | "array" => (ts.isO
 
 /** Whether a segment is an element whose place is known. */
 const isPosition = (segment: string | undefined): boolean => isElement(segment) && segment !== ELEMENT;
-
-/** The trail once its array may have moved its elements: the change sits in some element. */
-const anywhere = (t: Trail): Trail => ({ ...t, origin: [ELEMENT, ...t.origin.slice(1)] });
 
 /** The value with guards that hold on the part of it at `prefix`. */
 const guarded = (t: Trail, guards: readonly Guard[], prefix: AccessPath = []): Trail => ({ ...t, guards: [...t.guards, ...guards.map((guard) => ({ ...guard, covers: [...prefix, ...guard.covers] }))] });
