@@ -14,6 +14,17 @@ const RELEASE_DEPENDENT_NAMES: ReadonlySet<string> = new Set([
   ..."FormatProcessor HexFormat SequencedCollection SequencedMap SequencedSet".split(" ").map((name) => `java.util.${name}`),
 ]);
 
+/** The classes of `PLATFORM_TYPE_NAMES` that every Java SE release from 8 to 25 declares final, read from the `lib/ct.sym` of JDK 25. */
+const FINAL_NAMES: ReadonlySet<string> = new Set([
+  ..."Boolean Byte Character Class Double Float Integer Long Math ProcessBuilder RuntimePermission Short StackTraceElement StrictMath String StringBuffer StringBuilder System Void".split(" ").map((name) => `java.lang.${name}`),
+  ..."Currency Formatter Locale Objects Optional OptionalDouble OptionalInt OptionalLong PropertyPermission Scanner ServiceLoader Spliterators SplittableRandom StringJoiner UUID".split(" ").map((name) => `java.util.${name}`),
+]);
+
+/** Whether the platform type is a class nothing extends in any release from 8 to 25; `false` where that is not known without a declared JDK. */
+export function everyReleaseFinal(fqn: string): boolean {
+  return FINAL_NAMES.has(fqn);
+}
+
 /** Whether every release from 8 to 25 declares the listed platform type, so no other package a compiling file imports on demand offers its simple name. */
 export function everyReleaseDeclares(fqn: string): boolean {
   const dot = fqn.lastIndexOf(".");
