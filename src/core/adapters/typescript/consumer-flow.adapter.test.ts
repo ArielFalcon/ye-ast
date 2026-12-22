@@ -259,6 +259,17 @@ test("httpResource and a resource loader put the change under value", async () =
   assert.deepEqual(next(loaded), ["member Page.other@4 value.owner"]);
 });
 
+test("the body an httpResource hands to its parse option is lost there, beside what its value still holds", async () => {
+  const read = async (options: string) => {
+    const result = await follow([source("a.ts", ["class Page {", `  order = httpResource<Order>(() => '/orders/1'${options})`, "}"])], callSite("a.ts", 2, "Page.order"), "owner");
+    return [next(result), frontiers(result)];
+  };
+  const held = ["member Page.order@2 value.owner"];
+  assert.deepEqual(await read(", { parse: (order) => order.owner.name }"), [held, ["2 unmodelled-flow:resource parse"]]);
+  assert.deepEqual(await read(", options"), [held, ["2 unmodelled-flow:resource parse"]]);
+  assert.deepEqual(await read(", { defaultValue: null }"), [held, []]);
+});
+
 test("a returned value hands back the return carrier of the function as written", async () => {
   const file = source("a.ts", SERVICE("this.http.get<Order>('/orders/1').pipe(map((o) => o.owner))"));
   const result = await follow([file], callSite("a.ts", 3, "OrderService.find"), "owner");

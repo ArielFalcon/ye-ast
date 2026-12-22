@@ -49,8 +49,8 @@ import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { isStream, resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
 import { baseOf, createdComponent, holdsSignal, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
-import { lineOf, thisClass, unwrapped } from "./syntax.ts";
-import { observedOf } from "./request-summaries.ts";
+import { lineOf, objectOf, thisClass, unwrapped } from "./syntax.ts";
+import { memberOf, observedOf } from "./request-summaries.ts";
 import { isRewritten } from "./request-escapes.ts";
 
 /** A value being followed: where the changed property sits in it, the steps taken, and the guards that hold on it. */
@@ -161,7 +161,10 @@ export class Walker {
     if (result?.kind !== "body") return this.frontier(call, "unmodelled-flow", `request-summary:${result?.kind === "unknown" ? result.cause : "unknown"}`, start);
     if (result.observed === "response") start = this.hopped(this.rewrapped(start, ["body"]), "response-body", call, [{ from: [], to: ["body"] }]);
     if (summary?.bodyAccess === "json") start = this.hopped(this.rewrapped(start, ["json"]), "response-body", call, [{ from: [], to: ["json"] }]);
-    if (result.container === "resource") start = this.hopped(this.rewrapped(start, ["value"]), "resource", call);
+    if (result.container === "resource") {
+      if (mayParse(call.arguments[1])) this.frontier(call, "unmodelled-flow", "resource parse", start);
+      start = this.hopped(this.rewrapped(start, ["value"]), "resource", call);
+    }
     this.read(call, start);
   }
 
@@ -1352,6 +1355,13 @@ const HTTP_MESSAGES: ReadonlySet<string> = new Set(["HttpRequest", "HttpResponse
 function isWholeResponse({ origin, hops, projected = [] }: Trail): boolean {
   const last = hops.findLast(({ rewrite }) => rewrite !== undefined);
   return projected.length === 0 && origin[0] === "body" && last?.step === "response-body" && last.rewrite?.[0]?.to[0] === "body";
+}
+
+/** Whether the options of an `httpResource` may state the function that reads the body before the resource holds what it returns. */
+function mayParse(options: ts.Expression | undefined): boolean {
+  if (options === undefined) return false;
+  const written = objectOf(options);
+  return written === undefined || memberOf(written, "parse") !== undefined;
 }
 
 /** The function an operator projects with, in a call that gives it nothing else. */
