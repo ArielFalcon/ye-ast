@@ -193,7 +193,7 @@ function unimportedLibraryName(type: Node, head: string, rest: readonly string[]
   if ("imported" in origin) return [origin.imported, ...rest].join(".");
   const named = [...new Set(origin.containers)].map((container) => [container, head, ...rest].join("."));
   const held = named.filter((fqn) => signaturesOf(sources, file)?.typeOf(fqn) !== undefined);
-  if (held.length === 1) return held[0];
+  if (held.length > 0) return held.length === 1 ? held[0] : undefined;
   const identity = sources.project.typeIdentity(head, scope);
   return origin.containers.some((container) => `${container}.${head}` === identity) ? [identity, ...rest].join(".") : undefined;
 }

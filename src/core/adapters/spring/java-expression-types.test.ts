@@ -346,6 +346,7 @@ test("a simple name beside an on-demand import is the platform type that offers 
 
   assert.deepEqual(await typeAt([use("vendor")], "id"), { kind: "library", fqn: "java.lang.Long", basis: "named" });
   assert.deepEqual(await typeAt([use("java.util")], "pair"), { kind: "library", fqn: "java.util.Map.Entry", basis: "named" });
+  assert.deepEqual(await typeAt([use("vendor.*;import java.util")], "pair"), { kind: "library", fqn: "java.util.Map.Entry", basis: "named" });
   assert.deepEqual(await typeAt([use("vendor")], "pair"), unresolved);
   assert.deepEqual(await typeAt([use("vendor"), java("Long.java", ["package app;", "public class Long {}"])], "id"), { kind: "repository", type: "app.Long" });
   assert.deepEqual(await typeAt([use("vendor", "class Use extends com.lib.Base")], "id"), unresolved);

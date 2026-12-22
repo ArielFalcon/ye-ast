@@ -2,7 +2,7 @@ import { LIBRARY_ROOT } from "../../domain/topology/library-source.ts";
 import type { Node } from "web-tree-sitter";
 import { charLiteralValue, integerLiteralValue, stringLiteralValue, type LiteralValue } from "./java-literals.ts";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
-import { PLATFORM_TYPE_NAMES, RELEASE_DEPENDENT_LANG_NAMES } from "./java-platform-type-names.ts";
+import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { questions } from "./java-declaration-questions.ts";
 
@@ -136,8 +136,9 @@ export interface JavaProject {
   unreadable: readonly JavaFile[];
   lookupType(name: string, scope: Scope): TypeLookup;
   /**
-   * Signature identity: a declaration name or an equal unresolved context; no target or external proof. A name every
-   * release of `java.lang` offers is that type beside on-demand packages the sources do not hold (ADR-0070 decision 2).
+   * Signature identity: a declaration name or an equal unresolved context; no target or external proof. A name
+   * `java.lang` or a platform package the file imports on demand offers in every release is that type beside on-demand
+   * packages the sources do not hold (ADR-0070 decisions 1 and 2).
    */
   typeIdentity(name: string, scope: Scope): string | undefined;
   /**
@@ -458,7 +459,8 @@ export function createJavaProject(files: readonly JavaFile[], build: ProjectBuil
     const staticOffers = file.staticOnDemandImports.map((container) => demandIdentity(container, head, true));
     const offers = [...typeOffers, ...staticOffers];
     if (new Set(offers.filter((offer) => offer !== undefined && offer !== "")).size > 1) return undefined;
-    if (offers.includes(undefined) && !staticOffers.includes(undefined) && typeOffers[0] !== undefined && typeOffers[0] !== "" && !RELEASE_DEPENDENT_LANG_NAMES.has(head)) return extendIdentity(typeOffers[0], rest);
+    const platform = typeOffers.find((offer) => offer !== undefined && everyReleaseDeclares(offer));
+    if (platform !== undefined && offers.includes(undefined) && !staticOffers.includes(undefined)) return extendIdentity(platform, rest);
     if (offers.includes(undefined)) return rest.length === 0
       ? `context:${file.packageName}|${[...file.onDemandImports].sort().join(",")}|${[...file.staticOnDemandImports].sort().join(",")}|${head}`
       : undefined;

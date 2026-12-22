@@ -8,5 +8,14 @@ export const PLATFORM_TYPE_NAMES: ReadonlyMap<string, ReadonlySet<string>> = new
   ["java.util", new Set("AbstractCollection AbstractList AbstractMap AbstractQueue AbstractSequentialList AbstractSet ArrayDeque ArrayList Arrays Base64 BitSet Calendar Collection Collections Comparator ConcurrentModificationException Currency Date Deque Dictionary DoubleSummaryStatistics DuplicateFormatFlagsException EmptyStackException EnumMap EnumSet Enumeration EventListener EventListenerProxy EventObject FormatFlagsConversionMismatchException FormatProcessor Formattable FormattableFlags Formatter FormatterClosedException GregorianCalendar HashMap HashSet Hashtable HexFormat IdentityHashMap IllegalFormatCodePointException IllegalFormatConversionException IllegalFormatException IllegalFormatFlagsException IllegalFormatPrecisionException IllegalFormatWidthException IllformedLocaleException InputMismatchException IntSummaryStatistics InvalidPropertiesFormatException Iterator LinkedHashMap LinkedHashSet LinkedList List ListIterator ListResourceBundle Locale LongSummaryStatistics Map MissingFormatArgumentException MissingFormatWidthException MissingResourceException NavigableMap NavigableSet NoSuchElementException Objects Observable Observer Optional OptionalDouble OptionalInt OptionalLong PrimitiveIterator PriorityQueue Properties PropertyPermission PropertyResourceBundle Queue Random RandomAccess ResourceBundle Scanner SequencedCollection SequencedMap SequencedSet ServiceConfigurationError ServiceLoader Set SimpleTimeZone SortedMap SortedSet Spliterator Spliterators SplittableRandom Stack StringJoiner StringTokenizer TimeZone Timer TimerTask TooManyListenersException TreeMap TreeSet UUID UnknownFormatConversionException UnknownFormatFlagsException Vector WeakHashMap".split(" "))],
 ]);
 
-/** Names of `java.lang` that at least one Java SE release from 8 to 25 does not declare, read from the `lib/ct.sym` of JDK 25. */
-export const RELEASE_DEPENDENT_LANG_NAMES: ReadonlySet<string> = new Set("Compiler IO IllegalCallerException LayerInstantiationException MatchException Module ModuleLayer ProcessHandle Record ScopedValue StableValue StackWalker StringTemplate WrongThreadException".split(" "));
+/** Names of `PLATFORM_TYPE_NAMES` that at least one Java SE release from 8 to 25 does not declare, read from the `lib/ct.sym` of JDK 25. */
+const RELEASE_DEPENDENT_NAMES: ReadonlySet<string> = new Set([
+  ..."Compiler IO IllegalCallerException LayerInstantiationException MatchException Module ModuleLayer ProcessHandle Record ScopedValue StableValue StackWalker StringTemplate WrongThreadException".split(" ").map((name) => `java.lang.${name}`),
+  ..."FormatProcessor HexFormat SequencedCollection SequencedMap SequencedSet".split(" ").map((name) => `java.util.${name}`),
+]);
+
+/** Whether every release from 8 to 25 declares the listed platform type, so no other package a compiling file imports on demand offers its simple name. */
+export function everyReleaseDeclares(fqn: string): boolean {
+  const dot = fqn.lastIndexOf(".");
+  return PLATFORM_TYPE_NAMES.get(fqn.slice(0, dot))?.has(fqn.slice(dot + 1)) === true && !RELEASE_DEPENDENT_NAMES.has(fqn);
+}

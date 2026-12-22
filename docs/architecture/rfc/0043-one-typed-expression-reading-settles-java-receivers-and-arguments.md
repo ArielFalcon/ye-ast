@@ -251,15 +251,14 @@ then below the declared bound too (JLS 5.1.10), a type the sources do not write.
 A simple name the declared signatures do not settle. `java.lang` is one of the compilation unit's on-demand imports
 (JLS 7.3), and a name two on-demand imports offer does not compile where it is used (JLS 6.4.1, 7.5.2). So a name that no
 type variable, member type, single import, compilation-unit type, package type or repository on-demand import binds, and
-that `java.lang` offers, is `java.lang`'s, whatever unread packages the file also imports (ADR-0070 decision 2). The
-names are `PLATFORM_TYPE_NAMES` (`java-platform-type-names.ts`: Java SE 8, 11, 17, 21 and 25). A name of another listed
-package is that package's where every on-demand import of the file is of a listed or a repository package. What stays
-`type-unresolved`:
+that `java.lang` or a listed platform package the file imports offers, is that package's, whatever unread packages the
+file also imports (ADR-0070 decisions 1 and 2). The names are `PLATFORM_TYPE_NAMES` (`java-platform-type-names.ts`: Java
+SE 8, 11, 17, 21 and 25). What stays `type-unresolved`:
 
 | Case | Why |
 |---|---|
-| A `java.lang` name some release from 8 to 25 does not declare (`Record`, `Module`), beside an unread on-demand import | On a release without it, the unread package offers it |
-| A `java.util` name beside an unread on-demand import | ADR-0070 decision 1 names the packages read this way, and `java.util` is not one |
+| A name some release from 8 to 25 does not declare (`Record`, `Module`, `SequencedMap`), beside an unread on-demand import | On a release without it, the unread package offers it |
+| A name two imported packages of the declared JDK hold (`java.awt.List`, `java.util.List`) | The use does not compile against that JDK, so neither is chosen |
 | A name below a supertype outside the repository, in a file without declared signatures | The supertype may declare a member type of the name; ADR-0064 assumes it does not only for a name the declared JDK holds or a single-type import binds |
 | A name beside a static on-demand import of a type the repository does not declare | ADR-0070 decision 2 keeps the identity open |
 
