@@ -1,5 +1,4 @@
 import type { Node } from "web-tree-sitter";
-import { configuresLombok } from "./java-generated-members.ts";
 import { declarationAnchor, fileCut, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import { sortFindings } from "../../domain/entrypoints/finding-order.ts";
 import { isJvmTestFile } from "../../domain/languages/java.ts";
@@ -75,7 +74,7 @@ function advisedRelations(files: readonly JavaFile[], project: JavaProject): { r
   return { relations, cuts };
 }
 
-function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declared, options: { incomplete: boolean; configured: boolean; signal?: AbortSignal | undefined }): FileRelations {
+function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declared, options: { incomplete: boolean; signal?: AbortSignal | undefined }): FileRelations {
   const { incomplete } = options;
   const relations: Finding<Relation>[] = [];
   const unresolved: UnresolvedUse[] = [];
@@ -136,7 +135,7 @@ function relationsOfFile(file: JavaFile, project: JavaProject, declared: Declare
     if (owner !== undefined && name.segments.slice(1).some((segment) => declared.declaresConstant(segment))) for (const constant of constantsOfQualifiedName(name, file, owner, project, locals)) readConstant(constant);
   }
   for (const node of javaValueFieldReads(file.root)) if (declared.declaresConstant(node.childForFieldName("field")?.text ?? "")) readConstant(constantOfFieldRead(node, file, project));
-  const imports = staticImportsOf(file, (fqn) => project.typesDeclaring(fqn), options.configured);
+  const imports = staticImportsOf(file, (fqn) => project.typesDeclaring(fqn));
   const open: { owner: TypeDecl | undefined; node: Node; type: TypeDecl }[] = [];
   for (const name of javaSimpleNames(file.root)) {
     stop();
@@ -174,7 +173,7 @@ async function keptByReads(
   facts: DerivedFacts,
   build: ProjectBuild,
   cutsOf: (unparsed: readonly UnparsedSource[], unreadable: readonly string[]) => Cut[],
-  options: { incomplete: boolean; configured: boolean; signal: AbortSignal | undefined; unreadJvm: boolean },
+  options: { incomplete: boolean; signal: AbortSignal | undefined; unreadJvm: boolean },
 ): Promise<LanguageRelations> {
   const index = javaDeclarationIndex(facts, await parser(), hold.keep(sources), { generatesInterfaces: build.generatesInterfaces === true, unreadJvm: options.unreadJvm });
   const unread = index.unread();
@@ -188,7 +187,7 @@ async function keptByReads(
   const results: FileRelations[] = [];
   try {
     for (const { path } of sources) {
-      const subject = { path, content: index.answer(questions.file(path)), incomplete: options.incomplete, configured: options.configured, generatesInterfaces: build.generatesInterfaces === true };
+      const subject = { path, content: index.answer(questions.file(path)), incomplete: options.incomplete, generatesInterfaces: build.generatesInterfaces === true };
       results.push(await facts.ofReads(RELATIONS_SLOT, subject, index, async (record) => {
         const { project, files } = await heldOver();
         const asked = (question: string): string => {
@@ -229,11 +228,10 @@ export function createJavaRelations(parser: () => Promise<JavaParser>): Language
         return cuts;
       };
       const incomplete = options.completeSource === false;
-      const configured = configuresLombok(paths);
       const derivedOver = (files: readonly JavaFile[], project: JavaProject, declared: Declared): LanguageRelations => {
         const results: FileRelations[] = [];
         try {
-          for (const file of files) results.push(relationsOfFile(file, project, declared, { incomplete, configured, signal: options.signal }));
+          for (const file of files) results.push(relationsOfFile(file, project, declared, { incomplete, signal: options.signal }));
         } catch (error) {
           if (!(error instanceof Aborted)) throw error;
         }
@@ -248,7 +246,7 @@ export function createJavaRelations(parser: () => Promise<JavaParser>): Language
         const cuts = cutsOf(unparsed, project.unreadable.map((file) => file.path));
         return cuts.length > 0 ? { relations: [], cuts, unresolved: [] } : derivedOver(files, project, ofProject(project));
       };
-      if (options.hold !== undefined && options.facts !== undefined) return keptByReads(parser, sources, options.hold, options.facts, build, cutsOf, { incomplete, configured, signal: options.signal, unreadJvm: missing.some(isUncoveredJvmSource) });
+      if (options.hold !== undefined && options.facts !== undefined) return keptByReads(parser, sources, options.hold, options.facts, build, cutsOf, { incomplete, signal: options.signal, unreadJvm: missing.some(isUncoveredJvmSource) });
       if (options.hold !== undefined) {
         const held = await heldJavaProject(options.hold, parser, sources, [], build);
         return derive(held.files.filter(({ owned }) => owned).map(({ file }) => file), held.project, held.unparsed);

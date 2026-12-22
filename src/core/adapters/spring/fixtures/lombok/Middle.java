@@ -1,8 +1,5 @@
 package app;
-import lombok.Getter;
 import lombok.experimental.Accessors;
-@Getter
-@Accessors(prefix = "m")
+@Accessors(chain = true)
 public class Middle extends Base {
-  private String mOther;
 }

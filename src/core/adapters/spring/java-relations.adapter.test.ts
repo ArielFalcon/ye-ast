@@ -240,14 +240,6 @@ test("a static method a repository type declares or inherits is called through i
   assert.deepEqual(importedUnplaced(bounded), ["fx/use/Calls.java:4 fx.store.Sub fx.store.Sub", "fx/use/Calls.java:5 fx.store.Sub fx.store.Sub", "fx/use/Single.java:3 fx.store.Store fx.store.Store"]);
 });
 
-test("a method an annotation may add to a class around the call leaves the static import of its name unsettled", async () => {
-  const calling = (annotation: string) => qualified("fx/use/Money.java", `import static fx.store.Store.helper;\n${annotation} class Money { String amount; Object zero() { return helper(); } }`);
-  const generating = await createJavaRelations(createJavaParser).extract([STORE, calling('@lombok.AllArgsConstructor(staticName = "helper")')]);
-  assert.deepEqual([referencesIn(generating), importedUnplaced(generating)], [["helper->CACHE:4"], ["fx/use/Money.java:3 fx.store.Store fx.store.Store"]]);
-  const plain = await createJavaRelations(createJavaParser).extract([STORE, calling('@lombok.AllArgsConstructor(staticName = "of")')]);
-  assert.deepEqual([referencesIn(plain), importedUnplaced(plain)], [["Money->Store:3", "helper->CACHE:4"], []]);
-});
-
 test("a parameter, a local, a lambda, loop or pattern variable in its scope, an own or inherited field, or an own, inherited or record accessor method hides the member a static import brings", async () => {
   const answer = await createJavaRelations(createJavaParser).extract([STORE, PARENT, qualified("fx/use/Shadows.java", [
     "import static fx.store.Store.*;",

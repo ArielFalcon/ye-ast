@@ -13,12 +13,11 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
-import { importedStaticMethod } from "./java-ambiguous-names.ts";
 import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
-import { addedMethods, builderMember, configuresLombok, generatedMember, mayAddMethod, mayGenerateConstructors, mayGenerateObjectMethod, type AddedMethods, type GeneratedMember } from "./java-generated-members.ts";
+import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, isObjectMethod, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { everyReleaseDeclares, everyReleaseFinal, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
@@ -47,6 +46,7 @@ const NAMES: ReadonlySet<string> = new Set(["identifier", "field_access", "this"
 const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
 const NO_CHAIN: ImplicitChain = { kind: "none" };
 const PROXIED: GeneratedMember = { kind: "proxied" };
+const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
 const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
@@ -72,7 +72,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const unreadJvmPaths = paths.filter(isUncoveredJvmSource).toSorted();
   const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
-  const generated = !configuresLombok(paths);
+  const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
   const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
     const basis = libraries.of(path)?.basis;
     return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
@@ -704,19 +704,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return known;
   };
 
-  const addedBy = new Map<number, AddedMethods>();
-  /** Whether a processor may add a method of the name, and of the arity where one is given, to a class body itself (`addedMethods`). */
-  const mayBeAdded = (declaration: Node, file: JavaFile, name: string, arity?: number): boolean => {
-    let added = addedBy.get(declaration.id);
-    if (added === undefined) {
-      added = addedMethods(declaration, file, !generated);
-      addedBy.set(declaration.id, added);
-    }
-    return mayAddMethod(added, name, arity);
-  };
-  /** Whether a processor may add one to the type or to a class above it. */
-  const mayGain = (type: TypeDecl, name: string, arity?: number): boolean => project.classChain(type).some((owner) => mayBeAdded(owner.node, owner.file, name, arity));
-
   /** The supertype names of a file's anonymous and local classes, with the scope each is read in. */
   const unplacedSupertypes = (file: JavaFile): readonly { supertype: Node; scope: TypeDecl | undefined }[] => {
     const placed = new Set(project.typesOf(file).map((type) => type.node.id));
@@ -805,9 +792,9 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   const runnableAmong = (type: TypeDecl, offered: readonly MethodDecl[], name: string, arity: number): { candidates: readonly MethodDecl[] } | undefined => {
     const below = typesBelow(type);
     if ([type, ...below].some(hasUnplacedBelow)) return undefined;
-    const above = new Set(declaredHierarchy(type).types);
-    if (below.some((subtype) => (subtype.kind === "other" && !isPlainEnum(subtype)) || !openOnlyOutside(declaredHierarchy(subtype)) || project.classChain(subtype).some((owner) => !above.has(owner) && mayBeAdded(owner.node, owner.file, name, arity)))) return undefined;
+    if (below.some((subtype) => (subtype.kind === "other" && !isPlainEnum(subtype)) || !openOnlyOutside(declaredHierarchy(subtype)) || generatedMember(subtype, project, name, arity) !== undefined)) return undefined;
     if ([type, ...below].some(mayBeFunctional) && isReferenced(name)) return undefined;
+    const above = new Set(declaredHierarchy(type).types);
     const runnable = new Set(offered);
     for (const subtype of below) {
       for (const owner of declaredHierarchy(subtype).types) {
@@ -849,11 +836,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       if (holder === null) return undefined;
       const held = project.typesOf(file).find((type) => type.node.id === holder.id);
       if (held !== undefined && (!outward || name === undefined || hierarchyOpen(declaredHierarchy(held), []) || hasMember(held, name, invocation))) return { type: held, typeName: false };
-      if (held !== undefined) {
-        if (mayGain(held, name!)) return "unproven";
-        continue;
-      }
-      if (outward && name !== undefined && mayBeAdded(holder, file, name)) return "unproven";
+      if (held !== undefined) continue;
       if (holder.type === "enum_constant") {
         const constant = thisType(holder, file, project);
         return constant === undefined || (name !== undefined && declaredMethods(body, name) > 0) ? "unproven" : { type: constant, typeName: false };
@@ -875,10 +858,9 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const own = declaredMethods(body, name);
       if (own > 0) return own === 1 && offering.length === 0 ? undefined : "unproven";
       if (offering.length === 1 && supertypes.length === 1) return { type: offering[0]!, typeName: false };
-      if (offering.length > 0 || !outward || OBJECT_METHODS.has(name) || supertypes.some((type) => mayGain(type, name))) return "unproven";
+      if (offering.length > 0 || !outward || OBJECT_METHODS.has(name)) return "unproven";
     }
-    if (name === undefined) return undefined;
-    return staticallyImported(name, file);
+    return name === undefined ? undefined : staticallyImported(name, file);
   };
 
   /**
@@ -891,34 +873,12 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     declaredHierarchy(type).types.some((ancestor) => ancestor.methods.some((method) => method.name === name && (ancestor === type || !(method.modifiers.includes("private") || (ancestor.kind === "interface" && method.modifiers.includes("static")))))) ||
     generatedMember(type, project, name, argumentCount(invocation)) !== undefined;
 
-  /**
-   * The one type a static import of the file may bring a method of `name` from, which a bare call no type around it
-   * declares binds to under the repository-compiles assumption (JLS 7.5.3, 7.5.4, 15.12.1): a single import that brings
-   * one shadows every on-demand one (JLS 6.4.1), and otherwise each import that may bring one stands beside the others. A
-   * repository type, searched by its name, or a type outside the repository, which the sources declare neither under its
-   * qualified name nor under one of its qualifiers; `unproven` otherwise.
-   */
-  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | { outside: string } | "unproven" => {
-    const offers = (classNames: readonly string[]) => classNames.map((className) => ({ className, brings: bringsStaticMethod(className, name, file) })).filter(({ brings }) => brings !== "no");
-    const single = offers(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
-    const offered = single.some(({ brings }) => brings === "yes") ? single : [...single, ...offers(file.staticOnDemandImports)];
-    const [only, ...others] = new Set(offered.map(({ className }) => className));
-    if (only === undefined || others.length > 0) return "unproven";
-    const types = project.typesDeclaring(only);
-    const [type] = types;
-    if (type !== undefined) return types.length === 1 && (type.kind === "class" || type.kind === "interface") ? { type, typeName: true } : "unproven";
-    const segments = only.split(".");
-    return segments.some((_, end) => project.typesDeclaring(segments.slice(0, end).join(".")).length > 0) ? "unproven" : { outside: only };
-  };
-
-  /** Whether a static import of the type brings a static method of the name, by its sources or its signatures; `maybe` where neither states its members or a processor may add one. */
-  const bringsStaticMethod = (className: string, name: string, file: JavaFile): "yes" | "maybe" | "no" => {
-    const types = project.typesDeclaring(className);
-    if (types.length > 1) return "maybe";
-    if (types[0] !== undefined) return importedStaticMethod(types[0], name, file, project, !generated);
-    const closure = heldLibraryTypes(className, file);
-    if (closure === undefined) return "maybe";
-    return closure.some((type, index) => (index === 0 || type.kind !== "interface") && type.members.some((member) => member.static && member.name === name)) ? "yes" : "no";
+  /** The one repository type the single-static-imports of `name` in the file import it from, searched by its name; `unproven` otherwise. */
+  const staticallyImported = (name: string, file: JavaFile): { type: TypeDecl; typeName: boolean } | "unproven" => {
+    const classes = new Set(file.staticImports.filter(({ member }) => member === name).map(({ className }) => className));
+    const [imported] = classes.size === 1 ? [...classes] : [];
+    const type = imported === undefined ? undefined : project.typesDeclaring(imported)[0];
+    return type !== undefined && (type.kind === "class" || type.kind === "interface") ? { type, typeName: true } : "unproven";
   };
 
   /**
@@ -1013,7 +973,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (qualified === undefined || outside.size !== 1) return undefined;
     const arity = argumentCount(invocation);
     if (above.types.some((owner) => owner.methods.some((method) => method.name === name && (method.parameterTypes.length === arity || hasVarargs(method))))) return undefined;
-    if (mayGain(type, name, arity) || runnableAmong(type, [], name, arity)?.candidates.length !== 0) return undefined;
+    if (generatedMember(type, project, name, arity) !== undefined || runnableAmong(type, [], name, arity)?.candidates.length !== 0) return undefined;
     return qualified;
   };
 
@@ -1164,11 +1124,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const above = declaredHierarchy(type);
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     const runnable = (offered: readonly MethodDecl[]) => (virtual && !typeName ? runnableAmong(type, offered, name, argumentCount(invocation)) : { candidates: offered });
-    if (mayRival(type, named, name, argumentCount(invocation))) {
-      const offered = offeredAmong(type, named, invocation, file, caller);
-      const runs = offered === undefined ? undefined : runnable(offered);
-      return runs === undefined || runs.candidates.length === 0 ? undefined : { ...runs, open: true };
-    }
     if (hierarchyOpen(above, named)) {
       const selected = openMemberOf(receiver, above, named, invocation, file, caller, typeName);
       if (selected !== undefined && ("method" in selected || typeName)) return "method" in selected ? selected : { ...selected, open: true };
@@ -1181,18 +1136,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (selected === undefined || "method" in selected) return selected;
     const overrider = typeName ? undefined : concreteOverrider(type, above, named, invocation, file, caller);
     return overrider === undefined ? runnable(selected.candidates) : { method: overrider };
-  };
-
-  /**
-   * Whether a processor may add to `type`, or to a class above it, a method the call binds in place of the ones `named`
-   * declares: an overload where the call has arguments, or, where it has none, an override in a class nearer than the
-   * declared body.
-   */
-  const mayRival = (type: TypeDecl, named: readonly MethodDecl[], name: string, arity: number): boolean => {
-    if (named.length === 0) return false;
-    const chain = project.classChain(type);
-    const nearest = chain.findIndex((owner) => named.some((method) => method.owner === owner && method.hasBody && method.parameterTypes.length === arity));
-    return chain.some((owner, distance) => (arity > 0 || distance < nearest) && mayBeAdded(owner.node, owner.file, name, arity));
   };
 
   /**

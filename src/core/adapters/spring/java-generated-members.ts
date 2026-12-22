@@ -1,8 +1,6 @@
 import type { Node } from "web-tree-sitter";
-import { LOMBOK_ANNOTATIONS, LOMBOK_METHODLESS } from "./data-vocabulary.ts";
 import { resolve } from "./java-declared-types.ts";
-import { stringLiteralValue } from "./java-literals.ts";
-import { annotationsOf, externalNames, isTypeDeclaration, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
+import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 
 /**
  * A member the sources do not declare but a record or a Lombok annotation on the class adds (ADR-0067), or one a Spring
@@ -35,15 +33,10 @@ const ACCESSOR_TYPES: ReadonlySet<string> = new Set([GETTER, SETTER, "lombok.Dat
 const BUILDER = "lombok.Builder";
 const SUPER_BUILDER = "lombok.experimental.SuperBuilder";
 const BUILDER_DEFAULT = "lombok.Builder.Default";
-const ACCESSORS = "lombok.experimental.Accessors";
-const TOLERATE = "lombok.experimental.Tolerate";
-const TO_STRING: readonly AddedMethod[] = [{ name: "toString", arity: 0 }];
-const EQUALITY: readonly AddedMethod[] = [{ name: "equals", arity: 1 }, { name: "hashCode", arity: 0 }, { name: "canEqual", arity: 1 }];
-const CALLABLES: ReadonlySet<string> = new Set(["method_declaration", "constructor_declaration", "compact_constructor_declaration"]);
 const ACCESS_LEVEL = "lombok.AccessLevel.";
 const ACCESS_LEVELS: ReadonlySet<string> = new Set(["PUBLIC", "MODULE", "PROTECTED", "PACKAGE", "PRIVATE", "NONE"]);
 /** Annotations by which Lombok changes the names or the shape of what it generates, which the vocabulary below does not model. */
-const UNMODELLED: ReadonlySet<string> = new Set([ACCESSORS, "lombok.Singular", "lombok.experimental.FieldNameConstants"]);
+const UNMODELLED: ReadonlySet<string> = new Set(["lombok.experimental.Accessors", "lombok.Singular", "lombok.experimental.FieldNameConstants"]);
 
 /** A Lombok annotation of the modelled vocabulary on a declaration; `none` when its access level is `AccessLevel.NONE`, which generates nothing. */
 interface LombokUse {
@@ -79,170 +72,25 @@ function recordAccessor(type: TypeDecl, name: string, arity: number): GeneratedM
   return component === undefined ? undefined : { kind: "accessor", type: component.childForFieldName("type") ?? undefined, file: type.file };
 }
 
-/** The nearest class of the chain that generates the accessor; none once a class of it may add the method in a form the vocabulary does not model. */
+/** The nearest class of the chain that generates the accessor; none once a class of it leaves its members unsettled. */
 function inheritedAccessor(type: TypeDecl, project: JavaProject, name: string, arity: number): GeneratedMember | undefined {
   for (const owner of project.classChain(type)) {
     const made = accessorOf(owner, project, name, arity);
     if (made !== undefined) return made;
-    if (mayAddMethod(addedMethods(owner.node, owner.file, false), name, arity)) return undefined;
+    if (!isSettled(owner, project)) return undefined;
   }
   return undefined;
 }
 
-/** A method an annotation may add to a class; without `arity`, one of any. */
-interface AddedMethod {
-  name: string;
-  arity?: number;
-}
-
-/** Every method the annotations of one class may add to it, or `unsettled` where one of them does not state the names. */
-export type AddedMethods = readonly AddedMethod[] | "unsettled";
-
-const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
-
-/** Whether the snapshot holds a `lombok.config`, which may rename the members Lombok adds. */
-export function configuresLombok(paths: readonly string[]): boolean {
-  return paths.some((path) => LOMBOK_CONFIG.test(path));
-}
-
-export function mayAddMethod(added: AddedMethods, name: string, arity?: number): boolean {
-  return added === "unsettled" || added.some((method) => method.name === name && (arity === undefined || method.arity === undefined || method.arity === arity));
-}
-
-/**
- * The methods a class body has that no source writes, an anonymous or a local class's included: a record's accessors
- * (JLS 8.10.3) and those a processor adds. Only Lombok adds any, since a processor of the language's own interface
- * creates files and changes no class a source declares (JSR 269). Each Lombok annotation on the declaration, its fields,
- * components, methods and constructors either adds none (`LOMBOK_METHODLESS`) or states here the names it gives; any
- * other leaves the class `unsettled`, and so does an accessor whose name a `prefix` or a `lombok.config` (`configured`)
- * decides. A method the body declares withholds the one Lombok would add under its name, ignoring case, and its arity,
- * but for a static constructor or beside `@Tolerate`.
- */
-export function addedMethods(declaration: Node, file: JavaFile, configured: boolean): AddedMethods {
-  const fields = fieldsOf(declaration);
-  const callables = membersIn(declaration).filter((member) => CALLABLES.has(member.type));
-  const carrying: { annotations: readonly Node[]; covered: readonly Field[] }[] = [
-    { annotations: annotationsOf(declaration), covered: fields.filter((field) => !field.isStatic) },
-    ...fields.map((field) => ({ annotations: field.annotations, covered: [field] })),
-    ...callables.map((callable) => ({ annotations: annotationsOf(callable), covered: [] })),
-  ];
-  const styles = [...(configured ? ["unsettled" as const] : []), ...accessorStylesAround(declaration, file)];
-  const added: AddedMethod[] = declaration.type === "record_declaration" ? fields.filter((field) => !field.isStatic).map((field) => ({ name: field.name, arity: 0 })) : [];
-  for (const { annotations, covered } of carrying) {
-    for (const annotation of annotations) {
-      const fqn = lombokNameOf(annotation, file);
-      if (fqn === undefined || LOMBOK_METHODLESS.has(fqn)) continue;
-      const methods = methodsAddedBy(fqn, annotation, covered, (field) => styleAmong([...styles, ...accessorStylesIn(field.annotations, file)]));
-      if (methods === "unsettled") return "unsettled";
-      added.push(...methods);
-    }
-  }
-  const declared = callables.filter((callable) => callable.type === "method_declaration" && !annotationsOf(callable).some((annotation) => lombokNameOf(annotation, file) === TOLERATE));
-  const isDeclared = ({ name, arity }: AddedMethod): boolean => arity !== undefined && declared.some((method) => method.childForFieldName("name")?.text.toLowerCase() === name.toLowerCase() && parameterCount(method) === arity);
-  return added.filter((method) => !isDeclared(method));
-}
-
-/** How the accessors of a field are named: as beans, by the field's own name, or by a rule the annotation or a configuration changes. */
-type AccessorStyle = "bean" | "fluent" | "unsettled";
-
-function methodsAddedBy(fqn: string, annotation: Node, covered: readonly Field[], styleOf: (field: Field) => AccessorStyle): AddedMethods {
-  const named = (names: (field: Field, style: AccessorStyle) => string, arity: number, among = covered): AddedMethods => {
-    const styled = among.map((field) => ({ field, style: styleOf(field) }));
-    return styled.some(({ style }) => style === "unsettled") ? "unsettled" : styled.map(({ field, style }) => ({ name: names(field, style), arity }));
-  };
-  const getters = () => named((field, style) => (style === "fluent" ? field.name : accessorNames(field).getter), 0);
-  const setters = () => named((field, style) => (style === "fluent" ? field.name : accessorNames(field).setter), 1, covered.filter((field) => !field.isFinal));
-  const withers = (suffix: string) => named((field) => `${accessorNames(field).setter.replace(/^set/, "with")}${suffix}`, 1);
-  const stated = (key: string, fallback: string | undefined, arity?: number): AddedMethods => {
-    const name = stringArgument(annotation, key) ?? fallback;
-    return name === "unsettled" ? name : name === undefined || name === "" ? [] : [{ name, ...(arity === undefined ? {} : { arity }) }];
-  };
-  switch (fqn) {
-    case GETTER:
-      return getters();
-    case SETTER:
-      return setters();
-    case "lombok.With":
-    case "lombok.experimental.Wither":
-      return withers("");
-    case "lombok.experimental.WithBy":
-      return withers("By");
-    case "lombok.ToString":
-      return TO_STRING;
-    case "lombok.EqualsAndHashCode":
-      return EQUALITY;
-    case "lombok.Data":
-      return union([getters(), setters(), TO_STRING, EQUALITY, stated("staticConstructor", undefined)]);
-    case "lombok.Value":
-      return union([getters(), TO_STRING, EQUALITY, stated("staticConstructor", undefined)]);
-    case "lombok.NoArgsConstructor":
-    case "lombok.RequiredArgsConstructor":
-    case "lombok.AllArgsConstructor":
-      return stated("staticName", undefined);
-    case BUILDER:
-    case SUPER_BUILDER:
-      return union([stated("builderMethodName", "builder", 0), argumentOf(annotation, "toBuilder") === undefined ? [] : [{ name: "toBuilder", arity: 0 }]]);
-    case BUILDER_DEFAULT:
-      return covered.map((field) => ({ name: `$default$${field.name}`, arity: 0 }));
-    default:
-      return "unsettled";
-  }
-}
-
-function union(parts: readonly AddedMethods[]): AddedMethods {
-  const settled = parts.filter((part) => part !== "unsettled");
-  return settled.length < parts.length ? "unsettled" : settled.flat();
-}
-
-/** The styles `@Accessors` on the class or on a type around it states for the accessors of its fields. */
-function accessorStylesAround(declaration: Node, file: JavaFile): AccessorStyle[] {
-  const styles: AccessorStyle[] = [];
-  for (let around: Node | null = declaration; around !== null; around = around.parent) if (isTypeDeclaration(around)) styles.push(...accessorStylesIn(annotationsOf(around), file));
-  return styles;
-}
-
-function accessorStylesIn(annotations: readonly Node[], file: JavaFile): AccessorStyle[] {
-  return annotations.filter((annotation) => lombokNameOf(annotation, file) === ACCESSORS).map((annotation) => {
-    const fluent = argumentOf(annotation, "fluent")?.text ?? "false";
-    if (argumentOf(annotation, "prefix") !== undefined) return "unsettled";
-    return fluent === "true" ? "fluent" : fluent === "false" ? "bean" : "unsettled";
-  });
-}
-
-/** Lombok merges the styles stated around a field, so two that differ leave its accessors' names unsettled. */
-function styleAmong(styles: readonly AccessorStyle[]): AccessorStyle {
-  const [stated = "bean", ...others] = new Set(styles);
-  return others.length === 0 ? stated : "unsettled";
-}
-
-/** The qualified name of the Lombok annotation a use names by the imports of its file; none where another package offers the name. */
-function lombokNameOf(annotation: Node, file: JavaFile): string | undefined {
-  const written = annotation.childForFieldName("name")?.text.replace(/\s+/g, "");
-  if (written === undefined) return undefined;
-  const offered = externalNames(written, file, false);
-  return offered.find((fqn) => LOMBOK_ANNOTATIONS.has(fqn)) ?? (offered.every((fqn) => fqn.startsWith(LOMBOK)) ? offered[0] : undefined);
-}
-
-/** The value a named argument of an annotation states. */
-function argumentOf(annotation: Node, key: string): Node | undefined {
-  const pair = annotation.childForFieldName("arguments")?.namedChildren.find((argument) => argument.type === "element_value_pair" && argument.childForFieldName("key")?.text === key);
-  return pair?.childForFieldName("value") ?? undefined;
-}
-
-function stringArgument(annotation: Node, key: string): string | undefined {
-  const value = argumentOf(annotation, key);
-  if (value === undefined) return undefined;
-  return (value.type === "string_literal" ? stringLiteralValue(value.text) : undefined) ?? "unsettled";
-}
-
-function parameterCount(method: Node): number {
-  return (method.childForFieldName("parameters")?.namedChildren ?? []).filter((child) => child.type === "formal_parameter" || child.type === "spread_parameter").length;
+/** Whether every Lombok annotation of the class and of its fields is one the vocabulary models. */
+function isSettled(type: TypeDecl, project: JavaProject): boolean {
+  return lombokAnnotations(type.node, type, project) !== undefined && fieldsOf(type).every((field) => lombokAnnotations(field.annotations, type, project) !== undefined);
 }
 
 function accessorOf(type: TypeDecl, project: JavaProject, name: string, arity: number): GeneratedMember | undefined {
   const classLevel = lombokAnnotations(type.node, type, project);
   if (classLevel === undefined) return undefined;
-  const fields = fieldsOf(type.node);
+  const fields = fieldsOf(type);
   const fieldLevel = new Map<Field, LombokUse[]>();
   for (const field of fields) {
     const uses = lombokAnnotations(field.annotations, type, project);
@@ -281,7 +129,7 @@ function builderFields(type: TypeDecl, project: JavaProject): Field[] | undefine
   for (const owner of chain) {
     const uses = lombokAnnotations(owner.node, owner, project);
     if (owner.node.type !== "class_declaration" || uses === undefined || !uses.some((use) => use.fqn === marker) || owner.members.has(`${owner.name}Builder`)) return undefined;
-    const declared = fieldsOf(owner.node);
+    const declared = fieldsOf(owner);
     const read = declared.map((field) => lombokAnnotations(field.annotations, owner, project));
     if (read.includes(undefined)) return undefined;
     declared.forEach((field, index) => {
@@ -296,33 +144,25 @@ function builderFields(type: TypeDecl, project: JavaProject): Field[] | undefine
 function accessorNames(field: Field): { getter: string; setter: string } {
   const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   if (field.type?.text === "boolean") {
-    const prefixed = /^is\P{Ll}/u.test(field.name);
+    const prefixed = /^is[A-Z]/.test(field.name);
     return { getter: prefixed ? field.name : `is${upper(field.name)}`, setter: `set${prefixed ? field.name.slice(2) : upper(field.name)}` };
   }
   return { getter: `get${upper(field.name)}`, setter: `set${upper(field.name)}` };
 }
 
-/** The members of a class body, those after an enum's constants included. */
-function membersIn(declaration: Node): readonly Node[] {
-  const body = declaration.childForFieldName("body") ?? declaration.namedChildren.find((child) => child.type === "class_body");
-  return (body?.namedChildren ?? []).flatMap((member) => (member.type === "enum_body_declarations" ? member.namedChildren : [member]));
-}
-
-/** The fields of a class body, and a record's components, each a final field of its own (JLS 8.10.3). */
-function fieldsOf(declaration: Node): Field[] {
-  const components = declaration.type === "record_declaration" ? (declaration.childForFieldName("parameters")?.namedChildren ?? []).filter((child) => child.type === "formal_parameter") : [];
-  return [...components, ...membersIn(declaration)].flatMap((member) => {
-    if (member.type !== "field_declaration" && member.type !== "formal_parameter") return [];
+function fieldsOf(type: TypeDecl): Field[] {
+  const body = type.node.childForFieldName("body");
+  return (body?.namedChildren ?? []).flatMap((member) => {
+    if (member.type !== "field_declaration") return [];
     const modifiers = member.namedChildren.find((child) => child.type === "modifiers");
     const words = modifiers?.children.map((child) => child?.text) ?? [];
-    const declarators = member.type === "formal_parameter" ? [member] : member.namedChildren.filter((child) => child.type === "variable_declarator");
-    return declarators.map((declarator): Field => ({
+    return member.namedChildren.filter((child) => child.type === "variable_declarator").map((declarator): Field => ({
       name: declarator.childForFieldName("name")?.text ?? "",
       type: member.childForFieldName("type") ?? undefined,
       isStatic: words.includes("static"),
-      isFinal: words.includes("final") || member.type === "formal_parameter",
+      isFinal: words.includes("final"),
       hasInitializer: declarator.childForFieldName("value") !== null,
-      annotations: annotationsOf(member),
+      annotations: modifiers?.namedChildren ?? [],
     }));
   });
 }
