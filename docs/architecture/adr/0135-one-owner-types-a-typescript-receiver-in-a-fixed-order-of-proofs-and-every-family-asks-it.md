@@ -19,10 +19,9 @@
   [ADR-0090](0090-a-typescript-call-on-this-binds-through-the-hierarchy-of-the-class-it-is-written-in.md),
   ADR-0108, ADR-0133 (the external-call rule, proposed beside this one),
   [ADR-0136](0136-the-type-checker-types-a-typescript-receiver-over-the-repositorys-own-sources-only-where-its-answer-names-a-repository-declaration-or-a-language-global.md)
-- Supersedes: ADR-0079 decision 7 ("TypeScript adds no rule") for a receiver other than `this` and `super`; the
+- Supersedes: the first form of ADR-0079 decision 7 ("TypeScript adds no rule") for a receiver other than `this` and `super`; the
   sentence of ADR-0133 "TypeScript: its pack never marks `noFunctionValue`" (decision 6 below states when it does).
-  ADR-0029 decision 9 is not superseded: `declaredTypes` keeps its rule; decision 7 below extends its accepted
-  limitation to every declared answer of the owner
+  ADR-0029 decision 9 keeps its rule for `declaredTypes`, as amended by ADR-0079 decision 7
 
 **In short:** one module of the TypeScript adapters decides the type of a member call's receiver, by the first of
 four proofs that settles, and answers through the receiver reading every family already asks. `trace` stops typing
