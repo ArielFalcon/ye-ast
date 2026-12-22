@@ -80,10 +80,10 @@ An external call states what runs: nothing of the repository. ADR-0079 resolved 
    a library interface that narrows another, with a repository lambda converted to it and passed where `T` is
    declared, would run that lambda under a call this rule reports as external. The lambda's body is still a deferred
    step where it is written (RFC-0013 R8).
-5. **Without declared signatures a virtual call keeps its cut.** A type the signatures do not hold (no JDK declared for
-   the file, or a library that is not the JDK) is never marked `noFunctionValue`. Its call is a cut whose candidates
-   are the declarations the name closure keeps; with none left it is a cut with no candidate. RFC-0043's last unit
-   counts these cuts to schedule ADR-0073.
+5. **Without declared signatures a virtual call R6 does not prove away keeps its cut.** A type the signatures do not hold (no JDK declared for
+   the file, or a library that is not the JDK) is never marked `noFunctionValue`. A call RFC-0013 R6 proves away stays
+   an external call (decisions 9 and 10); any other is a cut whose candidates are the declarations the name closure
+   keeps, and with none left it is a cut with no candidate. RFC-0043's last unit counts these cuts to schedule ADR-0073.
 6. **What an external call is listed under.** The pack states the module of the type (for Java, its package); the
    call is `{ kind: "import", module, name }`, the shape a rooted call already has. An answer without a module is
    listed `unnamed`.
