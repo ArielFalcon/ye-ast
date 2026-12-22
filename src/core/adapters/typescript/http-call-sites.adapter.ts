@@ -15,7 +15,7 @@ import type { FrameworkValueFactory, FrameworkValues } from "../../ports/framewo
 import type { CellFactory, FrameworkValueCells } from "../../ports/framework-cells.port.ts";
 import { declarationCounts } from "./syntax-names.ts";
 import { defaultExportOf } from "./import-bindings.ts";
-import { bindingNames, constructorParameters, lineOf, objectOf, ownBindings, propertyOf, sourceBindings, thisClass, typeName, unwrapped } from "./syntax.ts";
+import { bindingNames, constructorParameters, hasModifier, lineOf, objectOf, ownBindings, propertyOf, sourceBindings, thisClass, typeName, unwrapped } from "./syntax.ts";
 import { leafResultOf, memberOf, requestCallOf, requestGapCalls, requestShapeTrace, requestShapeUrls, resultBodyAccess, summariesOf, type RequestCall, type RequestMethod, type SummaryResolver } from "./request-summaries.ts";
 import { requestValueSyntax } from "./request-value-syntax.ts";
 import { readRequestValue, valueHasParameter, valueUnknown, type RequestValue } from "./request-values.ts";
@@ -523,6 +523,12 @@ function methodDeclared(declaration: ts.ClassDeclaration, name: string): ReturnT
   return implementations[0] ?? functions[0];
 }
 
+/** The methods of one name a call can run: an abstract declaration only stands for the ones that implement it, so it is left alone where the snapshot holds none. */
+function implementing(methods: readonly HeldMethod[]): readonly HeldMethod[] {
+  const written = methods.filter(({ method }) => !hasModifier(method, ts.SyntaxKind.AbstractKeyword));
+  return written.length === 0 ? methods : written;
+}
+
 function parameterNames(parameters: readonly ts.ParameterDeclaration[]): RunTime {
   return new Set(parameters.flatMap((parameter) => bindingNames(parameter.name)));
 }
@@ -812,7 +818,7 @@ class Reader {
     }
     if (method === "ambiguous" || overrides === undefined) return gap;
     if (method === undefined) return undefined;
-    const candidates = [method, ...overrides].map((item) => {
+    const candidates = implementing([method, ...overrides]).map((item) => {
       const owner = ownClassDeclaration(item.method);
       return owner?.name === undefined ? undefined : { key: `${item.shape.source.fileName}\0${owner.name.text}.${name}`, file: item.shape.source.fileName, body: item.method.body };
     });
@@ -1056,15 +1062,22 @@ class Reader {
 
   private async request(shape: FileShape, call: ts.CallExpression, pathExpression: ts.Expression | undefined, method: HttpTarget["method"] | undefined, scope = scopeOfCall(call)): Promise<ReadTarget> {
     const read = pathExpression === undefined ? UNDECIDABLE : await this.evaluate(shape, pathExpression, scope);
-    const stated = method === undefined ? {} : { stated: { method } };
-    if (read.status === "undecided") return { ...unresolvedAt(shape, call, read), ...stated };
-    const path = textOf(read);
-    if (path === undefined || method === undefined || !startsSegments(path)) return { ...unresolvedAt(shape, call), ...stated };
+    const path = read.status === "undecided" ? undefined : textOf(read);
+    if (path === undefined || method === undefined || !startsSegments(path)) {
+      const why = read.status === "undecided" ? read : UNDECIDABLE;
+      return { ...unresolvedAt(shape, call, why), ...(method === undefined ? {} : { stated: { method, ...(pathExpression === undefined ? {} : await this.partsOf(pathExpression)) } }) };
+    }
     const own = callUrl(path);
     const base = own.origin === undefined ? await this.baseUrl(shape, call) : undefined;
     if (base?.status === "undecided") return { ...unresolvedAt(shape, call, base), stated: { method, path: namedHoles(own.path) } };
     const url = base === undefined ? own : joinedCallUrl(base.value, path);
     return { target: { status: "complete", value: { method, path: urlText({ ...url, path: namedHoles(url.path) }) }, evidence: [placeOf(shape, call)] } };
+  }
+
+  /** The parts of a URL the snapshot does not decide whole, when the code writes a text among them. */
+  private async partsOf(expression: ts.Expression): Promise<Pick<StatedRequest, "expressions">> {
+    const { url, alternatives = [url] } = readRequestValue(await this.valueOf(expression));
+    return alternatives.some((parts) => parts.some((part) => part.kind === "text")) ? { expressions: alternatives } : {};
   }
 
   /** The base URL the call's options declare: undefined when they declare none. */
@@ -1469,7 +1482,7 @@ class Reader {
     if (inherited === undefined || inherited === "ambiguous") return UNDECIDABLE;
     const overrides = receiver.virtual ? await this.overrides(receiver.declaration, callee.name.text, new Set()) : [];
     if (overrides === undefined) return UNDECIDABLE;
-    const methods = [inherited, ...overrides];
+    const methods = implementing([inherited, ...overrides]);
     let agreed: Read | undefined;
     for (const { shape: held, method } of methods) {
       const visited = `${held.source.fileName}\0method ${method.pos}`;

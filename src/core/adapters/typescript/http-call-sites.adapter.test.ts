@@ -833,6 +833,19 @@ test("a request sent as an HttpRequest takes its method and path from the reques
   assert.deepEqual(sites(await reader.of([component("    this.http.request(new HttpRequest('DELETE', '/orders/7'))")], "shop-web")), ["DELETE /orders/7@src/app/app.component.ts:6"]);
 });
 
+test("a request object a constant holds is read as the one it constructs", async () => {
+  const sent = async (declared: string) => sites(await reader.of([component(`    ${declared} request = new HttpRequest('DELETE', '/orders/7')`, "    this.http.request(request)")], "shop-web"));
+  assert.deepEqual(await sent("const"), ["DELETE /orders/7@src/app/app.component.ts:7"]);
+  assert.deepEqual(await sent("let"), ["unknown unresolved@src/app/app.component.ts:7"]);
+});
+
+test("a request whose URL is undecided states its verb and the parts of the URL it writes, where no function wraps it", async () => {
+  const stated = async (url: string) => (await reader.of([component("    const root = this.base.substring(1)", `    this.http.get(${url})`)], "shop-web")).map((site) => [site.stated?.method, site.stated?.expressions?.map((parts) => parts.map((part) => (part.kind === "text" ? part.text : part.kind)))]);
+  assert.deepEqual(await stated("`${root}/health/${method}`"), [["GET", [["unknown", "/health/", "runtime"]]]]);
+  assert.deepEqual(await stated("`${root}health/ping`"), [["GET", [["unknown", "health/ping"]]]]);
+  assert.deepEqual(await stated("root"), [["GET", undefined]]);
+});
+
 test("an httpResource is a call site: a URL its function returns is a GET, a request object states its method", async () => {
   const found = await reader.of([component("    httpResource(() => `/orders/${method}`)", "    httpResource.text(() => ({ url: '/receipts', method: 'POST' }))")], "shop-web");
 
@@ -1473,11 +1486,27 @@ test("virtual candidates compare the final URL after applying each request base"
   assert.deepEqual(sites(await reader.of([file], "repo")), ["GET /api/items/{}@dispatch-base.ts:4"]);
 });
 
+test("an abstract declaration is no candidate beside the methods that implement it, for a request and for the text of its URL", async () => {
+  const file = source("dispatch-abstract.ts", [
+    "import { HttpClient } from '@angular/common/http'",
+    "abstract class Base { constructor(protected http: HttpClient) {}",
+    "  abstract get(id: string): any",
+    "  abstract root(): string",
+    "  all() { return this.http.get(this.root()) } }",
+    "class Child extends Base {",
+    "  get(id: string) { return this.http.get(`/items/${id}`) }",
+    "  root() { return '/items' } }",
+    "class Page { constructor(private service: Base) {}",
+    "  load(id: string) { return this.service.get(id) } }",
+  ].join("\n"));
+  assert.deepEqual(sites(await reader.of([file], "repo")), ["GET /items@dispatch-abstract.ts:5", "GET /items/{}@dispatch-abstract.ts:10"]);
+});
+
 test("an unread virtual candidate retains a source-not-read gap at the caller", async () => {
   const file = source("dispatch-unread.ts", [
     "import { HttpClient } from '@angular/common/http'",
     "class Base { constructor(protected http: HttpClient) {} get(id: string) { return this.http.get(`/items/${id}`) } }",
-    "abstract class Child extends Base { abstract override get(id: string): any }",
+    "declare class Child extends Base { override get(id: string): any }",
     "class Page { constructor(private service: Base) {} load(id: string) { return this.service.get(id) } }",
     "class Root { constructor(private page: Page) {} run() { return this.page.load('7') } }",
   ].join("\n"));
@@ -1493,7 +1522,7 @@ test("an independent unread call on the same line is not hidden by a handled vir
   const file = source("dispatch-separate.ts", [
     "import { HttpClient } from '@angular/common/http'",
     "class Base { constructor(protected http: HttpClient) {} get(id: string) { return this.http.get(`/items/${id}`) } }",
-    "abstract class Child extends Base { abstract override get(id: string): any }",
+    "declare class Child extends Base { override get(id: string): any }",
     "abstract class Other { abstract run(): any }",
     "class Page { constructor(private service: Base, private other: Other) {} load(id: string) { this.service.get(id); return this.other.run() } }",
     "class Root { constructor(private page: Page) {} run() { return this.page.load('7') } }",

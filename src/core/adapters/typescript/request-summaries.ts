@@ -10,6 +10,7 @@ import { recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
 import { known, undecided, type Evaluated } from "../../domain/topology/evaluated.ts";
 import { RUN_TIME_HOLE } from "../../domain/topology/path-template.ts";
 import type { BodySource, ForwardingRow, PathCondition, RequestShape, RequestSummary, ResultShape, SummaryCause, SummaryGap } from "../../domain/topology/request-summary.ts";
+import { constantValue } from "./consumer-flow.syntax.ts";
 import { sourceTree } from "./source-tree.ts";
 import { requestSummaryGraph } from "./request-summary-graph.ts";
 import { applyRequestValue, readRequestValue, valueUnknown, UNKNOWN_VALUE, type RequestValue } from "./request-values.ts";
@@ -165,7 +166,9 @@ function sentByVerb(call: ts.CallExpression, verb: string): SentRequest {
 /** `client.request(method, url, options)`, whose options carry the body, or `client.request(new HttpRequest(method, url, body, options))`. */
 function sentByRequest(shape: RequestFileShape, call: ts.CallExpression): SentRequest {
   const [first, path, options] = call.arguments;
-  const built = first !== undefined && ts.isNewExpression(first) && isHttpPackageName(shape, first.expression, "HttpRequest") ? first.arguments : undefined;
+  const given = first === undefined ? undefined : unwrap(first);
+  const sent = given !== undefined && ts.isIdentifier(given) ? constantValue(given) : given;
+  const built = sent !== undefined && ts.isNewExpression(sent) && isHttpPackageName(shape, sent.expression, "HttpRequest") ? sent.arguments : undefined;
   if (built === undefined) return { path, method: literalMethod(first, undefined), body: optionsBody(options, 2), response: call.arguments.length === 1 ? EVENTS : responseOf(options) };
   const [verb, url, third, fourth] = built;
   const method = literalMethod(verb, undefined);
