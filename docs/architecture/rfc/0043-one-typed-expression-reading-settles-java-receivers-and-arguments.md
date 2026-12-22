@@ -246,10 +246,11 @@ wrapper that a call returns or a nested conditional has, since a generic method 
 
 `writtenType` rules: a primitive keyword is that primitive; `array_type` is `array` of its element, once per
 dimension; a name that is a type variable in scope (`typeVariableAround`) with exactly one bound is the bound's type
-with `bound: true` and `atMost: true`, otherwise `type-variable`; inside the bound of a type parameter that its own bound
-comes back to, it is `recursive`. A type written where the value is read (V1, V3, V4, V6
-to V9, T8, T10) drops `atMost`: its variables are in scope there, and a variable is below exactly what its bound is below
-(JLS 4.10.2). A class nothing extends (a `final` class, a record, an enum, `String`, a wrapper) never takes `atMost`. `var` is `declaration-untyped`; a name `resolve(node, file, project,
+with `bound: true` and `atMost: true`, otherwise `type-variable`; inside the bound of a type parameter that its own
+bound comes back to, it is `recursive`. A type written where the value is read (V1, V3, V4, V6 to V9, T8, T10) drops
+`atMost`: its variables are in scope there, and a variable is below exactly what its bound is below (JLS 4.10.2). A
+class nothing extends (a `final` class, a record, an enum, `String`, a wrapper) never takes `atMost`. `var` is
+`declaration-untyped`; a name `resolve(node, file, project,
 enclosingType, node, true)` answers `repository` for is that repository type; one it answers `platform` or `library`
 for is a library type, `declared-jdk` when the file's signatures hold it and `named` otherwise; a name the strict
 reading leaves unresolved is read through `importedTypeSources` under ADR-0064 as `libraryClassOf` and
