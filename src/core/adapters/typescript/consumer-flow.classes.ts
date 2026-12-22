@@ -1,7 +1,8 @@
 import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
-import { declaringScope, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { injectedClass } from "./angular-injection.ts";
+import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
+import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { angularCoreExport, injectedClass } from "./angular-injection.ts";
 import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -65,6 +66,20 @@ export function methodDeclared(cls: ts.ClassLikeDeclaration, name: string): Name
   return fn === undefined ? undefined : namedFunction(fn);
 }
 
+/** Whether a class of the snapshot below the one that declares a method declares its name again, so an instance may run another. */
+export function isOverridden(program: Program, method: ts.Node): boolean {
+  const member = ts.isMethodDeclaration(method) ? method : method.parent;
+  const owner = member.parent;
+  if (!ts.isClassDeclaration(owner) || !ts.isClassElement(member) || member.name === undefined) return false;
+  const name = propertyNameText(member.name);
+  return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
+}
+
+/** A class and the classes of the snapshot below it. */
+function familyOf(program: Program, cls: ts.ClassDeclaration): ClassRef[] {
+  return [...program.index.units.values()].flatMap((unit) => [...unit.classes.values()].map((candidate) => ({ unit, cls: candidate }))).filter((ref) => lineage(program, ref).some((above) => above.cls === cls));
+}
+
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {
   const receiver = unwrapped(access.expression);
@@ -79,11 +94,27 @@ export function memberReceiver(program: Program, unit: Unit, access: ts.Property
  * parameter property of a decorated class, or a local `const x = inject(X)`. A declared type alone is no provenance.
  */
 export function injectedInstance(program: Program, unit: Unit, receiver: ts.Expression): ClassRef | undefined {
-  const bare = unwrapped(receiver);
-  let name: string | undefined;
-  if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) name = injectedField(unit, thisClass(bare), bare.name.text);
-  else if (ts.isIdentifier(bare)) name = injectedLocal(unit, bare);
+  const name = injectedName(unit, receiver);
   return name === undefined ? undefined : classNamed(program, unit, name);
+}
+
+/** The name `unit` gives the class of the instance `receiver` denotes when the framework injects it. */
+function injectedName(unit: Unit, receiver: ts.Expression): string | undefined {
+  const bare = unwrapped(receiver);
+  if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) return injectedField(unit, thisClass(bare), bare.name.text);
+  return ts.isIdentifier(bare) ? injectedLocal(unit, bare) : undefined;
+}
+
+/** The component of the snapshot that a call of an injected library service creates, and the row that says how the caller reaches its instance. */
+export function createdComponent(program: Program, unit: Unit, call: ts.CallExpression): { component: ClassRef; row: ComponentRow } | undefined {
+  const callee = unwrapped(call.expression);
+  const created = call.arguments[0];
+  if (!ts.isPropertyAccessExpression(callee) || created === undefined || !ts.isIdentifier(created) || declaringScope(created) !== unit.tree) return undefined;
+  const service = injectedName(unit, callee.expression);
+  const imported = service === undefined ? undefined : unit.imports.get(service);
+  const row = COMPONENTS.find((candidate) => candidate.method === callee.name.text && candidate.service === imported?.imported && isModule(imported.module, candidate.module));
+  const component = row === undefined ? undefined : classNamed(program, unit, created.text);
+  return row === undefined || component === undefined ? undefined : { component, row };
 }
 
 function injectedField(unit: Unit, cls: ts.ClassLikeDeclaration | undefined, field: string): string | undefined {
@@ -96,13 +127,66 @@ function injectedField(unit: Unit, cls: ts.ClassLikeDeclaration | undefined, fie
 }
 
 function injectedLocal(unit: Unit, identifier: ts.Identifier): string | undefined {
-  const scope = declaringScope(identifier);
-  const statements = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) ? scope.statements : [];
-  for (const statement of statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (ts.isIdentifier(declaration.name) && declaration.name.text === identifier.text && declaration.initializer !== undefined) return injectedClass(declaration.initializer, unit);
-    }
-  }
-  return undefined;
+  const initializer = localVariable(identifier)?.initializer;
+  return initializer === undefined ? undefined : injectedClass(initializer, unit);
+}
+
+/** The decorators of `@angular/core` that only let the framework build an instance: every other one binds the members of the class to a template, a host or a hook. */
+const INJECTABLE_DECORATORS: ReadonlySet<string> = new Set(["Injectable", "Service"]);
+
+function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
+  const name = angularCoreExport(ts.isCallExpression(expression) ? expression.expression : expression, unit);
+  return name !== undefined && INJECTABLE_DECORATORS.has(name);
+}
+
+/**
+ * Whether only a written call runs a method. The member carries no decorator, and for its class and each class below it,
+ * whose instances run it too: no decorator does more than make it injectable, no type above it is one of a library,
+ * whose code would call the members it declares, and it is never handed to code that could build and drive an instance of
+ * it. A class is handed on by any value use but the ones that only obtain or register an instance: `inject(X)`,
+ * `X.member`, `instanceof X` and an element of a `providers` list.
+ */
+export function runsWhereWritten(program: Program, ref: ClassRef, name: string): boolean {
+  const member = memberDeclaration(ref.cls, name);
+  const decorated = member !== undefined && ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0;
+  return !decorated && familyOf(program, ref.cls).every(({ unit, cls }) =>
+    cls.name !== undefined && !handedOn(program).has(cls.name.text) && (ts.getDecorators(cls) ?? []).every((decorator) => onlyInjectable(unit, decorator)) && ownHierarchy(program, unit, cls, new Set()));
+}
+
+/** Whether every type above a declaration is one the snapshot declares. */
+function ownHierarchy(program: Program, unit: Unit, declaration: ts.ClassDeclaration | ts.InterfaceDeclaration, seen: Set<ts.Node>): boolean {
+  if (seen.has(declaration)) return true;
+  seen.add(declaration);
+  return (declaration.heritageClauses ?? []).flatMap(({ types }) => [...types]).every(({ expression }) => {
+    if (!ts.isIdentifier(expression)) return false;
+    const origin = unit.imports.has(expression.text) ? program.index.origin(unit.file, expression.text) : { file: unit.file, name: expression.text };
+    const owner = origin === undefined || origin === "external" ? undefined : program.index.units.get(origin.file);
+    const above = owner?.tree.statements.find((statement): statement is ts.ClassDeclaration | ts.InterfaceDeclaration => (ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement)) && statement.name?.text === (origin as { name: string }).name);
+    return owner !== undefined && above !== undefined && ownHierarchy(program, owner, above, seen);
+  });
+}
+
+const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();
+
+/** The names the sources write in value position where the value goes on, whatever they name. */
+function handedOn(program: Program): ReadonlySet<string> {
+  const held = HANDED_ON.get(program);
+  if (held !== undefined) return held;
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
+    if (ts.isIdentifier(node) && !obtains(node)) names.add(node.text);
+    node.forEachChild(visit);
+  };
+  for (const unit of program.index.units.values()) visit(unit.tree);
+  HANDED_ON.set(program, names);
+  return names;
+}
+
+function obtains(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
+  if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
+  if (ts.isCallExpression(parent)) return parent.expression === node || (ts.isIdentifier(parent.expression) && parent.expression.text === "inject");
+  return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
 }

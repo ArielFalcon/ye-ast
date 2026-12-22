@@ -76,22 +76,26 @@ interface PlaceValues {
 export interface Reading<C> {
   change(place: PlaceValues): Result<C, ChangeRefusal> | undefined;
   answers: ReadonlySet<ShapeDelta>;
+  /** A hypothesis of this side can name an element of an array. */
+  elements: boolean;
 }
 
 /** A response breaks its readers with what it introduces. */
 export const RESPONSE_READING: Reading<Change> = Object.freeze({
   change: ({ delta }: PlaceValues) => (delta === undefined ? undefined : derivedChange(delta)),
   answers: new Set<ShapeDelta>(["removed", "undeclared", "introduced-absence", "introduced-null", "introduced-class", "literals-added", "literals-retired"]),
+  elements: true,
 });
 
 /** A request breaks its writers with what the server stops accepting. */
 export const REQUEST_READING: Reading<RequestChange> = Object.freeze({
   change: ({ base, head }: PlaceValues) => derivedRequestChange(base, head),
   answers: new Set<ShapeDelta>(["retired-absence", "retired-null", "retired-class", "literals-retired", "added-required", "added-optional"]),
+  elements: false,
 });
 
 /** A reading that lists the differences and derives no change: no reader follows the place. */
-export const LISTING: Reading<never> = Object.freeze({ change: () => undefined, answers: new Set<ShapeDelta>() });
+export const LISTING: Reading<never> = Object.freeze({ change: () => undefined, answers: new Set<ShapeDelta>(), elements: false });
 
 type Entry =
   | { kind: "place"; path: AccessPath; values: PlaceValues; undeclared?: true; added?: true }
@@ -136,7 +140,7 @@ export function deriveChanges<C>(base: Shape, head: Shape, reading: Reading<C> =
       if (entry.added !== true) differences.push(...namedDifferences(entry).map((difference) => ({ path: entry.path, ...difference })));
       const change = reading.change(entry.values);
       if (change === undefined) continue;
-      if (entry.path.length === 0 || entry.path.at(-1) === ELEMENT) frontiers.push({ path: entry.path, kind: "unsupported-delta" });
+      if (entry.path.length === 0 || (entry.path.at(-1) === ELEMENT && !reading.elements)) frontiers.push({ path: entry.path, kind: "unsupported-delta" });
       else if (!change.ok) frontiers.push({ path: entry.path, kind: "unsupported-delta", detail: change.fault.kind });
       else derived.push({ property: entry.path, change: change.value });
     }

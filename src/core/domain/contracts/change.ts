@@ -240,6 +240,12 @@ function statesOtherKind(entries: readonly ChangeEntry[]): boolean {
   return stated !== undefined && listed !== undefined && [...listed.values.added, ...listed.values.removed].some((literal) => typeof literal !== stated.type);
 }
 
+/** The kinds that say where a property is or whether it is there; an array has no place without an element. */
+const KINDS_OF_PLACE: ReadonlySet<ChangeKind> = new Set(["optional", "removed", "renamed", "wrapped"]);
+
+/** Whether the change says something of the place of the value and not only of the value. */
+export const changesPlace = ({ entries }: Change): boolean => entries.some((entry) => KINDS_OF_PLACE.has(kindOf(entry)));
+
 const isList = (input: ChangeInput): input is readonly ChangeEntryInput[] => Array.isArray(input);
 
 function refuse(kind: ChangeRefusal["kind"], written: ChangeInput): Result<never, ChangeRefusal> {

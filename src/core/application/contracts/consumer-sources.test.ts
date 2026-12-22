@@ -4,6 +4,7 @@ import { type Hypothesis, parseHypothesis } from "../../domain/contracts/hypothe
 import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
 import type { HttpRoute } from "../../domain/entrypoints/http-route.ts";
 import type { CallSite } from "../../domain/topology/call-site.ts";
+import type { SummaryCause } from "../../domain/topology/call-site-diagnostic.ts";
 import type { Carrier } from "../../domain/contracts/consumer-flow.ts";
 import type { HypothesisAnswer } from "../../domain/contracts/consequence-fact.ts";
 import type { MemberUseOrigin } from "../../domain/relations/member-use.ts";
@@ -189,19 +190,27 @@ test("a call site two routes of one repository take equally is ambiguous for the
   assert.deepEqual(answer, { ambiguous: ["3 api"], links: 0 });
 });
 
-test("a call site whose base is undecided consumes the operation its stated path reaches, and stays unresolved", async () => {
-  const undecidedBase: CallSite = {
-    ...call("web", "/orders", 3),
+test("a call site whose base is undecided is linked where its stated path lands, and is a doubt only for the addresses the join linked nowhere", async () => {
+  const undecidedBase = (line: number, cause: SummaryCause, ...texts: string[]): CallSite => ({
+    ...call("web", "/orders", line),
     target: { status: "unknown", reason: "unresolved", evidence: [] },
-    stated: { method: "GET", expressions: [[{ kind: "unknown", cause: "destination-undecidable", evidence: [] }, { kind: "text", text: "/orders" }]] },
-  };
-  const orders: Entrypoint = { ...route("GET /orders", "/orders"), basePath: { status: "complete", value: { default: {}, profiles: {} }, evidence: [] } } as Entrypoint;
-  const bench = workbench({ routes: { api: [orders] }, calls: { web: [undecidedBase] } });
-  const answer = await bench.withWorkspace(async (workspace) => {
-    const session = await settled(workspace.session(hypothesis("/orders")));
-    return { links: session.links.filter((link) => isCallOf(link, "GET /orders")).map(({ basis, authority }) => `${basis} ${authority}`), unresolved: session.unresolvedCalls.map(({ line }) => line) };
+    diagnostic: { cause },
+    stated: { method: "GET", expressions: texts.map((text) => [{ kind: "unknown", cause: "destination-undecidable", evidence: [] }, { kind: "text", text }]) },
   });
-  assert.deepEqual(answer, { links: ["suffix undecided"], unresolved: [3] });
+  const served = (path: string): Entrypoint => ({ ...route(`GET ${path}`, path), basePath: { status: "complete", value: { default: {}, profiles: {} }, evidence: [] } }) as Entrypoint;
+  const sites = [undecidedBase(3, "destination-undecidable", "/orders"), undecidedBase(4, "destination-undecidable", "/orders", "/elsewhere"), undecidedBase(5, "dispatch-disagreement", "/orders")];
+  const bench = workbench({ routes: { api: [served("/orders"), served("/items")] }, calls: { web: sites } });
+  const answer = await bench.withWorkspace(async (workspace) => {
+    const asked = async (path: string) => {
+      const session = await settled(workspace.session(hypothesis(path)));
+      return {
+        links: session.links.filter((link) => isCallOf(link, `GET ${path}`)).map(({ from, basis, authority }) => `${from.line} ${basis} ${authority}`),
+        open: session.unresolvedCalls.filter(({ reach, addresses }) => !session.excludes(reach!, addresses)).map(({ line }) => line),
+      };
+    };
+    return { orders: await asked("/orders"), items: await asked("/items") };
+  });
+  assert.deepEqual(answer, { orders: { links: ["3 suffix undecided", "4 suffix undecided", "5 suffix undecided"], open: [5] }, items: { links: [], open: [5] } });
 });
 
 test("an operation a contract declares is served by the route the join links calls to: by path or by the context path, and no route or two repositories are answers of their own", async () => {
@@ -345,7 +354,7 @@ function readingWorkbench(layout: ReadingLayout): { withWorkspace: Workbench["wi
     } as never,
     heads: heads as never,
     digest: { of: () => "d" },
-    consumerReaders: async () => ({ flow: { follow: () => ({ uses: [], next: [], frontiers: [] }) }, origins: { ofBody: async () => [], ofArgument: async () => ({ kind: "omitted" }) } }),
+    consumerReaders: async () => ({ flow: { follow: () => ({ uses: [], next: [], frontiers: [], calledOnlyWhereWritten: true }) }, origins: { ofBody: async () => [], ofArgument: async () => ({ kind: "omitted" }) } }),
     metadata: { read: async () => ({ classes: [] }) } as never,
     templateFlow: { follow: () => ({ uses: [], next: [], frontiers: [] }) },
     relations,
@@ -353,6 +362,7 @@ function readingWorkbench(layout: ReadingLayout): { withWorkspace: Workbench["wi
     importOrigins: layout.importOrigins ?? (() => importOrigins),
     memberNames: { memberNames: async (file) => layout.syntax[file.path] ?? NOTHING_DECLARED },
     ...(layout.typeAnswer === undefined ? {} : { typeBindings: { of: async () => layout.typeAnswer! } }),
+    callSites: { placed: async () => [] },
     checkerInputs: { resolve: async () => ({ ok: true, value: sha }), filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) },
     ...(layout.declaredOutputs === undefined ? {} : { declaredOutputs: () => layout.declaredOutputs }),
   });

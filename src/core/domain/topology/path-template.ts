@@ -140,6 +140,32 @@ export function unify(call: readonly TemplateSegment[], route: readonly Template
   return could ? COULD_MATCH : { outcome: "matches", literals, parity };
 }
 
+/**
+ * What a call states of a path it does not decide, in order: a whole segment, the text one `starts` with, or a `gap`, an
+ * undecided value that may hold any number of segments, none included.
+ */
+export type StatedSegment = TemplateSegment | { kind: "starts"; text: string } | { kind: "gap" };
+
+/** Whether some values of the gaps make the stated path the route's: only what the call states can say no. */
+export function mayUnify(call: readonly StatedSegment[], route: readonly TemplateSegment[], unifySegment: SegmentRule = unifyPathSegment): boolean {
+  const [first, ...rest] = call;
+  const [next, ...others] = route;
+  if (next?.kind === "any-tail") return call.some((segment) => segment.kind === "gap") || call.length >= tailMinimum(next);
+  if (first === undefined) return next === undefined;
+  if (first.kind === "gap") return mayUnify(rest, route, unifySegment) || (next !== undefined && mayUnify(call, others, unifySegment));
+  if (next === undefined) return false;
+  const agrees = first.kind === "starts" ? mayStart(next, first.text) : unifySegment(first, next).outcome !== "cannot-match";
+  return agrees && mayUnify(rest, others, unifySegment);
+}
+
+/** Whether a route segment could start with a text: one of the two texts starts with the other where the segment holds a value after it. */
+function mayStart(route: TemplateSegment, text: string): boolean {
+  if (route.kind !== "parts") return true;
+  const [head] = route.parts;
+  if (head?.kind !== "text") return true;
+  return head.text.startsWith(text) || (route.parts.length > 1 && text.startsWith(head.text));
+}
+
 function tailMinimum(segment: TemplateSegment): number {
   return segment.kind === "any-tail" ? (segment.minimum ?? 0) : 0;
 }

@@ -22,7 +22,8 @@ value reaches each one.
 - **Hypothesis.** An operation (HTTP method and path as its handler declares them), the response, a property path
   (`a.b`, `[]` for an array element: `[].owner.name`) and a change: `nullable`, `optional`, `removed`,
   `{ "renamed": "<name>" }`, `{ "type": "<kind>" }`, `{ "wrapped": "<property>" }`, or a non-empty list of them on the
-  same property. The old guarantee is "present and
+  same property. An array element of the response takes the changes of its value (`nullable`, `type`, `values`,
+  `meaning`): it has no name to change and is never absent from its array. The old guarantee is "present and
   non-null" and the answer states that assumption. Changes are data: a change is the set of values it introduces,
   normalized once per hypothesis (see "Change algebra"), never a code path per case.
 - **Chain.** Operation → qualified link → call site → flow steps → use. Each step carries its evidence and its path
@@ -54,16 +55,22 @@ A value is followed only through these steps; anything else it flows into is a f
 | Step | Path effect |
 |---|---|
 | HTTP call site on a qualified link; `observe: 'response'` | the body; with `observe: 'response'` the body sits under `body` |
-| a call whose declaration's summary states a response body | the body, through the container the summary names |
+| a call that runs the request inside other functions, however they wrap it | the value starts at the call that issues the request, entered through each call on the way, and returns to those calls |
 | a conditional inside the path a request writes, on one of the function's own parameters (`all ? '/items' : '/items/' + id`) | one request shape per branch, each carrying the test it holds under; a literal argument decides it, and an undecided one keeps both |
 | `return` of the value; each proven call occurrence continues, and a function entered through an argument returns only to the call that passed it | none |
 | `pipe(...)`: pass-through operators listed as data (`catchError`, `tap`, `filter`, `take`, `first`, `finalize`, `shareReplay`, `takeUntil`, ...) | none |
 | `map(p => e)` where `e` is an access path on `p` or an object literal of access paths | projection or property-wise rename |
 | `map(p => { ... return e })`: each `return` of a block body | as for an expression body |
+| a flattening operator (`switchMap`, `mergeMap`, `concatMap`, `exhaustMap`) | the value is the projection's parameter; what the projection returns, or its inner stream holds, goes on |
+| `forkJoin`, `combineLatest`, `zip` of an array or object literal | each value at its own place (`[1]`, a property), so a destructured name or an index takes its own element only |
 | `subscribe(p => ...)`, `subscribe({ next: p => ... })`, `await firstValueFrom/lastValueFrom(...)`, `toSignal(...)` | bound to the parameter, variable or signal |
 | `httpResource(...)`; the value a `resource`/`rxResource` `loader`/`stream` returns | the resource's `value()` signal |
 | assignment to a field, a local, or `signal.set(...)`; `e ?? f`, `e \|\| f` with the value on the left | bound to the holder |
-| argument of a call to a function or method declared in the repository | the parameter at that position |
+| argument of a call to a function or method declared in the repository, on the class or the nearest of the classes it extends | the parameter at that position; an argument a rest parameter gathers is the element at its place, a spread argument some element of it |
+| the callback of a signal's `update` | bound to its parameter; what it returns is what the signal holds |
+| `x.clone({ ...replacements })` of a library value | the copy: the replacements, and the properties they do not name |
+| a property given to a component of the snapshot that a library service creates (`COMPONENTS` in `consumer-flow.callees.ts`): a member of the instance the call hands back, read from the call or a constant (`ref.componentInstance.x = v`), or a property of the option the library assigns to the instance (`open(C, { context: { x } })`) | the member of that component |
+| an argument of the platform's `console`, or of a request the client sends (its body or its options) | none: a use of the changed property (`shown`, `handed-on`), since no code of the repository reads it there |
 | route resolver registered under `resolve: { key }`, when every root router of the repository binds component inputs (`withComponentInputBinding()` passed to `provideRouter(...)` directly or in a spread array of features, or `RouterModule.forRoot(..., { bindToComponentInputs: true })`; routes under `forChild` or lazy loading inherit it) | the component input whose public name is `key` |
 | a component input by its public name: `@Input()`, `@Input('alias')`, `input()`, `input.required()`, `model()` with `alias` | the member that declares it; no such input is a frontier |
 | the same resolver, read in that route's component through `ActivatedRoute` `data` (`data.subscribe(({ key }) => ...)`, `snapshot.data[key]`) | bound to the destructured or read value |
@@ -73,7 +80,7 @@ A value is followed only through these steps; anything else it flows into is a f
 A zero-argument call is a signal read only when the callee is the carried value itself or a resource's `value`; calling
 the changed value is a dereference; a resource member that only reports or replaces its state (`isLoading`, `error`,
 `hasValue`, `status`, `reload`, `set`, ...) is no loss; any other method call on a container of the changed property
-(`update(fn)` included), a pipe other than `async`, an `async` projection and a function passed by reference are
+(`update` of a function passed by reference included), a pipe other than `async`, an `async` projection and a function passed by reference are
 frontiers.
 
 ## F0 guards
@@ -82,7 +89,13 @@ Recognized when they test the path up to and including the changed segment, or i
 a condition on the value (truthiness, an equality with an absence or a literal, `typeof`, `Array.isArray`) in `@if`,
 `*ngIf`, `if`, `&&`, `?:`; an early `return` or `throw` on the negation in the same block; `??` or `||` directly on the
 changed value with any right side, which replaces the values its test rejects; a destructuring default (`{ x = [] }`),
-which replaces `undefined` only; a `switch` clause on the covered path (see "Change algebra", Guards). Each guard states the test it applies and where the use runs; what a guard rejects is
+which replaces `undefined` only; a `switch` clause on the covered path (see "Change algebra", Guards); the predicate of an
+array's `filter`, `find` or `findLast`, or of the operators `filter`, `first` and `last`, on what it keeps: the conditions
+that hold where it returns the value it keeps by, and what that value tests. A predicate that is not written in place,
+or keeps by more than one `return`, is a test not read. A guarded value handed to another function, a member or a
+caller stops there: a change whose every introduced value its guards keep out is decided at the hand-over (`admits`,
+or `review` for a property that is gone), and any other is a lost flow, since what follows does not know the guards.
+Each guard states the test it applies and where the use runs; what a guard rejects is
 derived by evaluating the test, never listed. A guard on one element (`items[0]`) protects only reads of that same index. A read after
 a write to the guarded path or a prefix of it reads the written value, and one that only a guard outside its closure
 would protect is not decided where the closure runs: both are frontiers. A caller edge the code graph only guesses, or matched by name alone on a value receiver no source proof binds
@@ -365,8 +378,9 @@ place, and is not followed: a branch that tested for it may now be dead, which t
 nothing is introduced or retired derives no hypothesis; what else it may differ in is classified by P6. `renamed`, `wrapped` and `meaning` are never derived. The derived change is built
 normalized, as the parser builds a declared one; the parser stays the input of a written hypothesis, and its refusal of
 two `type` entries or of a literal outside a new type guards written input only. The base value set is the old
-guarantee the answer states, replacing the assumed one. A delta at the response root or at an array element itself (a
-path ending in `[]`) is an `unsupported-delta` frontier at its contract place until the hypothesis can address them.
+guarantee the answer states, replacing the assumed one. A delta at an array element of the response (a path ending in
+`[]`) derives a hypothesis of that element; one at the response root, or at an array element of a request, is an
+`unsupported-delta` frontier at its contract place until the hypothesis can address them.
 
 **Shared schemas.** Each pair of base and head schema nodes is compared once, and its relative delta is reported under
 every path that reaches it (`billing.city` and `shipping.city` both). A path that re-enters a pair it is already inside
@@ -462,11 +476,12 @@ literal with a substitution) or a frontier with its reason. Only an exact origin
 | a literal; a template literal whose substitutions are literals | that value |
 | a template literal with any other substitution | approximate: some string |
 | an array or object literal at the end of the path | its class (the path ends there) |
-| an object literal | its own writes in source order: a later definite write replaces earlier ones (a written `undefined` included); an uncertain later write (a spread whose presence is unknown, a spread of a parameter, a non-literal computed key, a getter or `__proto__`) may overwrite the earlier writes, so they stop being exact; they stay exact only past a spread proven to lack the property; no write and no uncertain member is absence |
+| an object literal | its own writes in source order: a later definite write replaces earlier ones (a written `undefined` included); an uncertain later write (a spread whose presence is unknown, a spread of a parameter over an earlier write, a non-literal computed key, a getter or `__proto__`) may overwrite the earlier writes, so they stop being exact; they stay exact only past a spread proven to lack the property; no write and no uncertain member is absence |
 | `a.b` | `a` at `b` followed by the rest of the path |
 | `c ? a : b` | each branch, under its condition |
 | `a ?? b`, `a \|\| b` | the left values that pass the operator's test, and the right only when the left can fail it; a left side whose test is undecidable keeps the uncertainty and proves nothing about the right |
 | a parenthesis, `as`, `!`, `satisfies` | the operand |
+| a call of a function or method of the repository whose block ends in its only `return`, or whose body is an expression | what it returns, with this call's arguments; an `async` or generator function, one a subclass overrides and a recursion end in `call-result` |
 | a local binding, or a name destructured from an object (`const { a } = x`, no default, rest or nested pattern, read as `x.a`) | its initializer, only when it reaches the read unchanged: no reassignment between them and, for an object, no write to it, no alias, and no call or closure it escapes to; otherwise a frontier |
 | a parameter | the argument of each proven call, in that call's context; its default when the argument is omitted or `undefined` (never `null`); missing or unresolved callers are a frontier, and no caller is never "no origin"; destructuring, spread arguments, rest parameters and `arguments` are a frontier; a parameter written, aliased or handed to a call that may run before the request is serialized is `mutated`; a parameter met again on its own path is a located `recursion` frontier |
 | a call through a wrapper method (the P1.5 fixpoint) | the forwarding chain the fixpoint records, followed through every wrapper method down to the `HttpClient` body, arguments bound at each hop, each call kept apart |
@@ -490,8 +505,10 @@ prototype set with `__proto__:`, or a spread of an object carrying one answers f
 later write of a property never settles it. `JSON.stringify(x)` is the body's own serialization only along the chain that is the body
 itself (bindings, parameters, conditionals, `??`); inside an object property it is a string, so a deeper path is a
 frontier. Angular serializes the body when the request is subscribed, so a value handed to a call before that may be
-changed by it, wherever the call sits in the statement. A hand-off ends exact provenance with `mutated` unless the
-callee is a function or method the snapshot resolves and its body, while it runs, neither writes, aliases nor passes
+changed by it, wherever the call sits in the statement. Only what can replace the asked property matters: a write, an
+alias or a hand-off of another part of the value, or of the property's own value, reaches no object that holds it, and a
+spread copies the properties and shares only the objects below them. A request of the client reads the value and changes
+nothing of it. Any other hand-off ends exact provenance with `mutated` unless the callee is a function or method the snapshot resolves and its body, while it runs, neither writes, aliases nor passes
 the parameter on to code that does; a closure the callee only returns does not run then. A callee held in a field,
 imported from a package or otherwise unresolved is never proven.
 
@@ -560,8 +577,8 @@ difference is a delta with its place: a hypothesis's own (`removed`, `introduced
 stops declaring, and for everything below it, instead of one difference per class it then admits), a retired value (`retired-absence`,
 `retired-null`, `retired-class`), a property only the head declares (`added-required`, `added-optional`; nothing below
 it is compared), and a keyword the value set does not state. A difference at the body root or at an array element is
-listed too; a hypothesis cannot name that place, so it is also an `unsupported-delta` frontier when a reading would
-derive one there:
+listed too; a hypothesis cannot name the root, nor an element of a request, so it is also an `unsupported-delta` frontier
+when a reading would derive one there:
 
 | Keyword | Delta |
 |---|---|
@@ -675,13 +692,29 @@ of an `incompatible` one; the guards of an `admits` one, whose places join its e
 repository they are in and the link they came through (its id, basis, call site and handler); frontiers
 are `unknown` findings with a reason and evidence, every place with its repository. Each HTTP call site is matched once
 over every repository of the workspace, its own included: a call two repositories serve is an ambiguous frontier. The
-call sites whose target no read could evaluate are always listed as one `unknown` item, since any of them may call the
-operation; when no call site links, that item also names the handler. Output is
+call sites whose target no read could evaluate and that may call the operation are listed as one `unknown` item; when no
+call site links, that item also names the handler. A call site is left out of it only by what it states ("Requests that
+cannot be the operation"). An answer is `partial` with one cut at each place a consumer may stand behind, and lists in
+`uncalled` the client functions the value ends at because nobody calls them (ADR-0174). Output is
 sorted and reproducible; the hypothesis is echoed as normalized (a single change as written, a combined one as its
 list), with its assumed old guarantee and, for a rename, the property's new path, for a wrapped array, the path of its
 elements, once. F0 had no MCP, CLI or protocol surface; the family is exposed on every surface by
 [RFC-0023](0023-consequences-surfaces.md) under [ADR-0033](../adr/0033-contract-consequences-as-one-query-family.md),
 as `ye_ast_contract_consequences` ([ADR-0034](../adr/0034-name-contract-consequences-explicitly.md)).
+
+### Requests that cannot be the operation
+
+A request whose address is not fully decided still states a part of it: its method, the text before, between and after
+the values nobody decided, and the run-time values that fill one segment. The topology matcher (`excludedFrom`) compares
+that part with the routes of the operation over the rungs of a decided call, with a gap for each undecided value that may
+hold any number of segments, none included. The call site is out of the question only when no filling of the gaps lands
+on the operation, for every address it may be sent to:
+
+- a text belongs to the path from the segment it starts; what it glues to an undecided value is part of that value;
+- a text with `&` or `=` after an undecided value may sit in the query that value opened, so it states no path;
+- a method the code does not state, an address with no text and a call whose callee is the undecided part exclude nothing;
+- an address the join linked (a stated path after an undecided base, ADR-0054) is reported at the operation it reaches
+  with its basis, and is no doubt at any other.
 
 ## Ownership
 

@@ -60,16 +60,17 @@ test("a later definite write replaces earlier ones, a written undefined included
 
 test("a spread whose presence is unknown may overwrite the earlier write, so only the frontier remains", async () => {
   assert.deepEqual(show(await body(PAGE("this.http.post('/v', { id: null, ...load() })"), POST_AT, "id")), ["frontier call-result@4"]);
-  assert.deepEqual(show(await body(PAGE("const overrides = () => ({ id: 1 })", "this.http.post('/v', { id: null, ...overrides() })"), 5, "id")), ["frontier call-result@5"]);
+  assert.deepEqual(show(await body(PAGE("const overrides = () => ({ id: 1 })", "this.http.post('/v', { id: null, ...overrides() })"), 5, "id")), ["1@4"], "a function the walk can read says what it carries");
 });
 
 test("a spread proven to lack the property on one branch keeps the earlier write beside the other branch's frontier", async () => {
   assert.deepEqual(show(await body(PAGE("this.http.post('/v', { id: null, ...(flag ? {} : load()) })"), POST_AT, "id")), ["null@4", "frontier call-result@4"]);
 });
 
-test("a spread of a parameter is a frontier, since the callers may or may not carry the property", async () => {
+test("a spread of a parameter over an earlier write is a frontier, since the callers may or may not carry the property", async () => {
   const lines = ["class Page {", "  constructor(private http: HttpClient) {}", "  add(extra: Vet) {", "    return this.http.post('/v', { id: null, ...extra })", "  }", "}"];
   assert.deepEqual(show(await body(lines, 4, "id", "Page.add")), ["frontier untracked@4"]);
+  assert.deepEqual(show(await body(lines, 4, "name", "Page.add")), ["parameter add#0 name@3"], "nothing written before it can stay");
 });
 
 test("a computed key, a getter, a method and a prototype make the property uncertain, and a toJSON makes the whole value a frontier", async () => {
@@ -250,7 +251,6 @@ test("a call that receives the value is a mutation when its body writes, aliases
     ["result.id = 1; return (error: unknown) => of(result)", []],
     ["this.last = result; return (error: unknown) => of(result)", []],
     ["delete result.id; return (error: unknown) => of(result)", []],
-    ["result.count += 1; return (error: unknown) => of(result)", []],
     ["const copy = result; return (error: unknown) => of(copy)", []],
     ["audit(result); return (error: unknown) => of(result)", []],
     ["return of(result)", []],
@@ -261,6 +261,35 @@ test("a call that receives the value is a mutation when its body writes, aliases
   }
   const unresolved = ["class Page {", "  constructor(private http: HttpClient) {}", "  add(vet: Vet) {", "    return this.http.post('/v', vet).pipe(catchError(handle('add', vet)))", "  }", "}"];
   assert.deepEqual(show(await body(unresolved, 4, "id", "Page.add")), ["frontier mutated@4"]);
+});
+
+test("only what can replace the asked property is a mutation of it: a write, an alias or a call that takes another part of the value, or the property's own value, is none", async () => {
+  const kept = async (statement: string, path = "owner.id") => show(await body(PAGE("const vet = { id: 1, owner: { id: null }, type: {} }", statement, "this.http.post('/v', vet)"), 6, path));
+  assert.deepEqual(await kept("vet.type.name = 'x'"), ["null@4"]);
+  assert.deepEqual(await kept("touch(vet.id, vet.type)"), ["null@4"]);
+  assert.deepEqual(await kept("touch(vet.owner.id)"), ["null@4"]);
+  assert.deepEqual(await kept("this.key(vet)", "owner.id"), ["frontier mutated@6"]);
+  assert.deepEqual(await kept("touch(vet.owner)"), ["frontier mutated@6"]);
+  assert.deepEqual(await kept("vet.owner = other"), ["frontier mutated@6"]);
+  assert.deepEqual(await kept("const copy = { ...vet }", "id"), ["1@4"], "a copy holds the properties, never the object that holds them");
+  assert.deepEqual(await kept("const copy = { ...vet }"), ["frontier mutated@6"], "but it shares the objects below them");
+  const key = ["class Page {", "  constructor(private http: HttpClient) {}", "  key(vet: Vet) { return encode(vet.id) }", "  add(vet: Vet) {", "    return this.http.put('/v/' + this.key(vet), vet)", "  }", "}"];
+  assert.equal((await body(key, 5, "name", "Page.add"))[0]?.kind, "parameter");
+});
+
+test("a request of the client reads the body it sends and changes nothing of it", async () => {
+  assert.deepEqual(show(await body(PAGE("const vet = { id: null }", "this.http.post('/audit', vet).subscribe()", "this.http.post('/v', vet)"), 6, "id")), ["null@4"]);
+});
+
+test("a value a repository function builds is what its one return writes, with this call's arguments", async () => {
+  const from = (...members: string[]) => ["class Page {", "  constructor(private http: HttpClient) {}", "  save() { const draft = { id: 7, name: 'x' };", "    this.http.post('/v', this.convert(draft))", "  }", ...members, "}"];
+  assert.deepEqual(show(await body(from("  convert(vet) { return { ...vet, name: null } }"), 4, "name")), ["null@6"]);
+  assert.deepEqual(show(await body(from("  convert = (vet) => ({ ...vet, name: null })"), 4, "id")), ["7@3"]);
+  assert.deepEqual(show(await body(from("  convert(vet) { const copy = { ...vet }; copy.id = null; return copy }"), 4, "id")), ["frontier mutated@6"]);
+  assert.deepEqual(show(await body(from("  convert(vet) { if (vet.id) return vet; return { id: null } }"), 4, "id")), ["frontier call-result@4"]);
+  assert.deepEqual(show(await body(from("  async convert(vet) { return vet }"), 4, "id")), ["frontier call-result@4"]);
+  assert.deepEqual(show(await body(from("  convert(vet) { return this.convert(vet) }"), 4, "id")), ["frontier call-result@6"]);
+  assert.deepEqual(show(await body([...from("  convert(vet) { return { id: null } }"), "class Other extends Page { convert(vet) { return vet } }"], 4, "id")), ["frontier call-result@4"]);
 });
 
 test("a use of the value before the request, or in code after it, is told apart", async () => {
@@ -307,6 +336,15 @@ test("a call through a wrapper method follows the wrapped call's body with its p
   assert.deepEqual(await origins(9, "Page.two", "id"), ["2@9"]);
   assert.deepEqual(await origins(10, "Page.three", "id"), ["3@10"]);
   assert.deepEqual(await origins(10, "Page.three", "kind"), ['"v"@4']);
+});
+
+test("of two requests on one line, each is read at its column", async () => {
+  const line = "  save(vet: Vet) { this.http.post('/v', { id: 1 }).subscribe(() => this.http.post('/w', { id: 2 })) }";
+  const reader = readerOf([source("a.ts", ["class Page {", "  constructor(private http: HttpClient) {}", line, "}"])]);
+  const origins = async (column?: number) => show(await reader.ofBody({ file: "a.ts", line: at(3), symbol: "Page.save", ...(column === undefined ? {} : { column }) }, ["id"]));
+  assert.deepEqual(await origins(line.indexOf("this.http") + 1), ["1@3"]);
+  assert.deepEqual(await origins(line.lastIndexOf("this.http") + 1), ["2@3"]);
+  assert.deepEqual(await origins(), ["frontier untracked@3"]);
 });
 
 test("a chain of wrapper methods is followed through every forwarding call down to the HttpClient body", async () => {

@@ -4,6 +4,7 @@ import type { Listener } from "../../domain/entrypoints/entrypoint.ts";
 import type { HttpRoute } from "../../domain/entrypoints/http-route.ts";
 import type { CallSite, EventTarget, HttpTarget } from "../../domain/topology/call-site.ts";
 import type { RepositoryEntrypoints } from "../../domain/topology/link-match.ts";
+import type { RequestUrlPart } from "../../domain/topology/request-url.ts";
 import { excludedFrom, inferGateways, inferHosts, matchCallSite, matchDeclaredOperation, matchEventCallSite, matchHttpCallSite, prefixOf, similarRoutes } from "../../domain/topology/link-match.ts";
 
 function route(method: HttpRoute["method"], path: string, handler = { path: "src/main/java/app/Orders.java", symbol: "Orders.orders", line: 10 }, basePath = {}): HttpRoute {
@@ -508,6 +509,33 @@ test("a call site is excluded only by positive route proof, keeping an unknown p
   assert.equal(excludedFrom("GET /absent", routes, [])({ kind: "call-site", transport: "http", method: "POST" }), false);
   assert.equal(excludedFrom("ANY /orders", repositories([route("ANY", "/orders")]), [])({ kind: "call-site", transport: "http", method: "POST" }), false);
   assert.equal(excludes({ kind: "call-site", transport: "http", template: "/invoices" }), false);
+});
+
+test("a call whose address is stated only in part is excluded from the operations what it states cannot be, and from no other", () => {
+  const unknown: RequestUrlPart = { kind: "unknown", cause: "destination-undecidable", evidence: [] };
+  const address = (...parts: (string | RequestUrlPart)[]): RequestUrlPart[] => parts.map((part) => (typeof part === "string" ? { kind: "text", text: part } : part));
+  const id: RequestUrlPart = { kind: "runtime" };
+  const reaches = (served: HttpRoute, addresses: RequestUrlPart[][], gateways: Parameters<typeof excludedFrom>[2] = []) =>
+    !excludedFrom(served.name, repositories([served]), gateways)({ kind: "call-site", transport: "http", method: "GET" }, addresses);
+  const order = route("GET", "/shop/api/orders/{id}");
+
+  assert.equal(reaches(order, [address(unknown, "/orders/", id)]), true);
+  assert.equal(reaches(order, [address(unknown, "/orders/", id, "/lines")]), false, "it ends in a segment the route does not end in");
+  assert.equal(reaches(order, [address(unknown, "/invoices/", id)]), false);
+  assert.equal(reaches(order, [address(unknown, "/invoices/", id), address(unknown, "/orders/", id)]), true, "one of its alternatives may be the operation");
+  assert.equal(reaches(order, [address(unknown, "s/", id)]), true, "a text glued to an undecided value is part of that value");
+  assert.equal(reaches(order, [address("/api/orders", unknown)]), true);
+  assert.equal(reaches(order, [address("/api/invoices", unknown)]), false);
+  assert.equal(reaches(route("GET", "/orders"), [address("/orders", unknown, "&next=/home")]), true, "an undecided value may open the query");
+  assert.equal(reaches(route("GET", "/orders"), [address("/api/", unknown)]), true, "a prefix the server does not serve may be a deployment's");
+  assert.equal(reaches(order, [address("https://pay.example.test/orders/", unknown)]), false, "a call that states its host states its path from the root");
+  assert.equal(reaches(order, [address("/api/session/", unknown, "/template/", unknown)]), false);
+  assert.equal(reaches(route("GET", "/files/**"), [address(unknown, "/orders/", id)]), true);
+  assert.equal(reaches(order, [address(unknown)]), true);
+  assert.equal(reaches(order, []), true, "an address nobody read excludes nothing");
+  const behind = [{ prefix: "gw", repo: "orders", basis: "gateway-prefix" as const }];
+  assert.equal(reaches(route("GET", "/{kind}/list"), [address("/gw/orders/", unknown)], behind), true);
+  assert.equal(reaches(route("GET", "/{kind}/list"), [address("/gw/orders/", unknown)], [{ ...behind[0]!, repo: "billing" }]), false);
 });
 
 test("a possible competing route prevents attribution at every matching rung", () => {

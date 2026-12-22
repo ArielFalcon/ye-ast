@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatAccessPath, parseAccessPath, relatePaths, rewritePath } from "./access-path.ts";
+import { elementAt, formatAccessPath, parseAccessPath, relatePaths, rewritePath } from "./access-path.ts";
 
 const path = (text: string) => {
   const parsed = parseAccessPath(text);
@@ -25,6 +25,16 @@ test("a read relates to the changed path as exact, beyond it, containing it, or 
   assert.equal(relatePaths(path("name"), changed), "disjoint");
   assert.equal(relatePaths(path("addresses"), changed), "disjoint");
   assert.equal(relatePaths(path("[].address"), path("address")), "disjoint");
+});
+
+test("an element at one place is any element and no element at another place", () => {
+  const second = [elementAt(1), "name"];
+  assert.equal(formatAccessPath(["items", ...second]), "items[1].name");
+  assert.equal(relatePaths(path("[].name"), second), "exact");
+  assert.equal(relatePaths(second, path("[].name")), "exact");
+  assert.equal(relatePaths([elementAt(1)], second), "contains");
+  assert.equal(relatePaths([elementAt(0), "name"], second), "disjoint");
+  assert.deepEqual(rewritePath(second, [{ from: path("[]"), to: [] }]), [path("name")]);
 });
 
 test("a rewrite carries the changed path to where the projection puts it, and drops it when the projection leaves it out", () => {

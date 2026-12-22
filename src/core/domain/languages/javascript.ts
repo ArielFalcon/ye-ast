@@ -1,4 +1,4 @@
-import { ELEMENT } from "../contracts/access-path.ts";
+import { isElement } from "../contracts/access-path.ts";
 import type { ValueClass } from "../contracts/change.ts";
 import type { AccessStep, EqualityOperator, JsonValue, Literal, Predicate, Replacement, UseEnd, UseOperation } from "../contracts/use-operation.ts";
 import { ARRAY_PROTOTYPE, BOOLEAN_PROTOTYPE, NUMBER_PROTOTYPE, OBJECT_PROTOTYPE, STRING_PROTOTYPE, type MemberKind } from "./javascript-prototypes.ts";
@@ -172,7 +172,7 @@ export function testSubject(test: Predicate, holds: boolean, subject: Subject, s
   return result === undefined ? "undecided" : result === holds ? "passes" : "rejects";
 }
 
-const readOf = (segment: string): AccessStep => (segment === ELEMENT ? { kind: "keyed", optional: false } : { kind: "member", name: segment, optional: false });
+const readOf = (segment: string): AccessStep => (isElement(segment) ? { kind: "keyed", optional: false } : { kind: "member", name: segment, optional: false });
 
 type Followed = { kind: "throws"; at: number; capability: Capability } | { kind: "reached"; subject: Subject } | { kind: "undecided" };
 

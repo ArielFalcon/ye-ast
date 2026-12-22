@@ -4,6 +4,7 @@ import type { CallSiteReach, Cut, DeclaredConfig, Evidence, FactBase, SnapshotRe
 import type { Result } from "../domain/shared/result.ts";
 import type { PlacedCallSite } from "../domain/topology/call-site.ts";
 import type { Link } from "../domain/topology/link.ts";
+import type { RequestUrlPart } from "../domain/topology/request-url.ts";
 import type { ConsumerFlowReader } from "./consumer-flow.port.ts";
 import type { ConsumerTemplateReader } from "./consumer-template.port.ts";
 import type { RequestOriginReader } from "./request-origins.port.ts";
@@ -71,15 +72,20 @@ export interface ConsumerSession {
   serving: readonly { repo: string; handler: Handler }[];
   /** When nothing serves the operation: the names of the routes of the workspace with its verb whose path ends with the one asked, or the one asked ends with; how a contract spelled differently is served. */
   similar: readonly string[];
-  /** The HTTP call sites whose destination remains uncertain, with any independently established reach and causal evidence. */
-  unresolvedCalls: readonly { repo: string; file: string; line: number; symbol: string; reach?: CallSiteReach; evidence?: readonly Evidence[] }[];
+  /**
+   * The HTTP call sites whose destination remains uncertain, with any independently established reach and causal evidence.
+   * `addresses` are the URLs the call may be sent to, each as far as the code decides it, but those the join linked;
+   * absent when the code does not state them all.
+   */
+  unresolvedCalls: readonly { repo: string; file: string; line: number; symbol: string; reach?: CallSiteReach; addresses?: readonly (readonly RequestUrlPart[])[]; evidence?: readonly Evidence[] }[];
   /** The HTTP call sites that reach a route of the operation in more than one repository, which the join does not pick between. */
   ambiguousCalls: readonly { from: Link["from"]; repos: readonly string[] }[];
   /**
    * Whether the join's ladder, over the routes of the operation asked about and the workspace's gateways, links no call
-   * with that reach to it. A known method may exclude incompatible operations without a template.
+   * with that reach to it. A known method may exclude incompatible operations without a template, and so may the
+   * addresses a call states in part.
    */
-  excludes(site: CallSiteReach): boolean;
+  excludes(site: CallSiteReach, addresses?: readonly (readonly RequestUrlPart[])[]): boolean;
   /** The callers of a function of a repository: the code graph's, with the calls made through injected fields and locals. */
   callers(declaration: { repo: string; file: string; symbol: string; line: number }): ConsumerCallers;
   /** The places a member of a class of a repository is read, with the receiver each goes through. */

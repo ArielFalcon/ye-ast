@@ -52,7 +52,7 @@ async function ask(...args: string[]): Promise<{ status: string; cuts?: Cut[] }>
 
 const specifiers = (fact: { cuts?: Cut[] }): string[] => (fact.cuts ?? []).filter(({ reason }) => reason === "specifier").map(({ at }) => at[0]!);
 
-test("impact drops a specifier no path of the snapshot could be the target of, since it is no edge into a walked module, and keeps one a build could replace in", async () => {
+test("impact is cut by a specifier no file resolves only where a build could replace a changed file in", async () => {
   commit({
     "tsconfig.json": TSCONFIG,
     "src/a.ts": "export function a() { return 1; }\n",
@@ -62,7 +62,9 @@ test("impact drops a specifier no path of the snapshot could be the target of, s
     "src/auth.ts": `import { environment } from "@/environments/environment";\nexport const auth = environment;\n`,
   });
   commit({ "src/a.ts": "export function a() { return 2; }\n" });
+  assert.deepEqual(specifiers(await ask("impact", "--base", "HEAD~1")), []);
 
+  commit({ "src/environments/environment.prod.ts": "export const environment = { production: true };\n" });
   const fact = await ask("impact", "--base", "HEAD~1");
 
   assert.equal(fact.status, "partial");

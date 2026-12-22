@@ -105,11 +105,19 @@ export interface FlowUse {
   hops: readonly Hop[];
 }
 
+/** A call that entered a function a value is inside, and that function; the value goes back to the result of that very call when the function returns it. */
+export interface EnteredCall {
+  at: Evidence;
+  callee: { file: string; symbol: string; line: number };
+}
+
 /** The value continues at another boundary; `carrier.path` is already in that value's coordinates. */
 export interface FlowNext {
   carrier: Carrier;
   hops: readonly Hop[];
   evidence?: readonly Evidence[];
+  /** The calls that entered the functions the carrier starts inside, outermost first: a request wrapped in other functions is followed from the call that issues it. */
+  entered?: readonly EnteredCall[];
   /** Where the value comes back when the method it enters returns it and no graph edge knows the call: the template expression that called a component method. */
   returnsTo?: Extract<CarrierSite, { kind: "template-call-result" }>;
 }
@@ -139,6 +147,8 @@ export interface FlowFrontier {
   /** What the cause alone does not say, such as the link basis. */
   detail?: string;
   hops: readonly Hop[];
+  /** The guarded hand-over the walk stops at: a change whose every introduced value the guards keep out goes no further than here. */
+  guarded?: FlowUse;
 }
 
 /** What one reader found at one carrier. Every list is in source order; nothing is sorted across readers. */
@@ -146,6 +156,8 @@ export interface FlowResult {
   uses: readonly FlowUse[];
   next: readonly FlowNext[];
   frontiers: readonly FlowFrontier[];
+  /** On a return carrier: only the calls the sources write run the function, so with none of them nobody receives the value. */
+  calledOnlyWhereWritten?: true;
 }
 
 export const NO_FLOW: FlowResult = { uses: [], next: [], frontiers: [] };

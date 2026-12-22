@@ -2,14 +2,14 @@ import { withCuts } from "../../domain/shared/question.ts";
 import { formatAccessPath, relatePaths, type AccessPath } from "../../domain/contracts/access-path.ts";
 import { consequencesFact, OLD_ACCEPTANCE, OLD_GUARANTEE, type AnswerBody, type ConsequenceFinding, type ConsequencesValue, type HypothesisAnswer, type LocatedHop, type ProducerConsequence, type UseConsequence } from "../../domain/contracts/consequence-fact.ts";
 import { writtenChange } from "../../domain/contracts/change.ts";
-import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type Hop } from "../../domain/contracts/consumer-flow.ts";
+import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse, type Hop } from "../../domain/contracts/consumer-flow.ts";
 import { formatHypothesis, parseHypothesis, type Hypothesis, type RequestHypothesis, type ResponseHypothesis } from "../../domain/contracts/hypothesis.ts";
 import { writtenRequestChange } from "../../domain/contracts/request-change.ts";
 import { decideProducer, firstRejectedWrite, type Origin, type SettledOrigin } from "../../domain/contracts/request-origin.ts";
-import { decideUse } from "../../domain/contracts/verdict.ts";
+import { decideUse, type Decision, type Verdict } from "../../domain/contracts/verdict.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
-import { type CallSiteReach, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
+import { ANYTHING, type CallSiteReach, type Cut, type CutReason, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
 import type { Link, LinkBasis } from "../../domain/topology/link.ts";
 import { callSiteReach, type PlacedCallSite } from "../../domain/topology/call-site.ts";
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
@@ -19,6 +19,7 @@ import type { RequestOriginReader } from "../../ports/request-origins.port.ts";
 import type { Result } from "../../domain/shared/result.ts";
 import { isCallOf } from "./consumer-sources.ts";
 import { httpRouteName } from "../../domain/entrypoints/http-route.ts";
+import { placeAt } from "../../domain/impact/impact-cuts.ts";
 
 /** The bases that say the call reaches this operation; the others say it may, and are reported where they stop. */
 const QUALIFIED_BASES: ReadonlySet<LinkBasis> = new Set(["exact", "base-path"]);
@@ -33,10 +34,8 @@ export interface ContractConsequencesQueriesDeps {
  * The call that handed the value to a function through an argument, and the function it entered. A template expression
  * that handed it to a component method also names where the method's result goes back to, and the method by its name only.
  */
-interface Entry {
+interface Entry extends EnteredCall {
   repo: string;
-  at: Evidence;
-  callee: { file: string; symbol: string; line: number };
   returnsTo?: Extract<CarrierSite, { kind: "template-call-result" }>;
 }
 
@@ -113,23 +112,47 @@ export async function answerOn(workspace: PreparedWorkspace, base: FactBase, hyp
   const selected = selectCalls(session.value, operation);
   if (!selected.ok) return unknown("unresolved", selected.fault);
   const followed = hypothesis.target === "response" ? await consequencesOf(session.value, selected.value, hypothesis) : await producersOf(session.value, selected.value, hypothesis);
-  const body: AnswerBody = { ...stated, ...followed };
-  const remaining = [...workspace.cuts.flatMap((cut) => (cut.reason === "section-partial" ? workspace.sectionCuts[cut.at[0]!] ?? [cut] : [cut])), ...session.value.cutsAfterWalk()];
+  const { lost, ...found } = followed;
+  const body: AnswerBody = { ...stated, ...found };
+  const remaining = [...workspace.cuts.flatMap((cut) => (cut.reason === "section-partial" ? workspace.sectionCuts[cut.at[0]!] ?? [cut] : [cut])), ...session.value.cutsAfterWalk(), ...cutsAt("join-unsettled", selected.value.open), ...cutsAt("use-unproven", lost)];
   const sealed = withCuts(base, body, remaining, { kind: "operation", transport: "http", excludes: session.value.excludes });
   return { answer: sealed.status === "partial" ? { ...body, status: "partial", cuts: sealed.cuts } : { ...body, status: "complete" }, sites: selected.value.sites.toSorted(compareEvidence) };
 }
 
-/** The HTTP call sites that call an operation: the qualified links to follow, and everything else about the join as items of its own. */
+/** What one hypothesis was answered with, and the places a value was lost at, behind which a consumer may stand. */
+type Followed = Pick<AnswerBody, "findings" | "silent" | "uncalled"> & { lost: readonly Unread[] };
+
+/** An item of the answer that may hide a consumer or a producer. */
+type Unread = Extract<ConsequenceFinding<UseConsequence | ProducerConsequence>, { status: "unknown" }>;
+
+/** A cut per item, where it stopped: every undecided request of it, or the last place its value was seen at. */
+function cutsAt(reason: CutReason, items: readonly Unread[]): Cut[] {
+  const cuts = items.map(({ evidence }): Cut => {
+    const requests = evidence.filter((place) => place.via === UNRESOLVED_CALL);
+    const at = (requests.length > 0 ? requests : evidence.slice(-1)).map(({ path, line }) => placeAt(path, line));
+    return { kind: "unresolved-link", at: [...new Set(at)], reason, reach: ANYTHING };
+  });
+  return [...new Map(cuts.map((cut) => [canonicalJson(cut), cut])).values()];
+}
+
+const UNRESOLVED_CALL = "unresolved-call-site";
+
+/**
+ * The HTTP call sites that call an operation: the qualified links to follow, the requests that may be the operation as
+ * open items, and the handlers of an operation no request of the given repositories calls or may call.
+ */
 interface CallSelection {
   qualified: Link[];
-  findings: ConsequenceFinding<UseConsequence | ProducerConsequence>[];
+  open: Unread[];
+  unlinked: Unread[];
   sites: RepositoryEvidence[];
 }
 
 /** An operation no repository serves has no contract to change, so the hypothesis is unknown rather than a fault. */
 function selectCalls(session: ConsumerSession, operation: string): Result<CallSelection, string> {
   if (session.serving.length === 0) return { ok: false, fault: `no repository of the workspace serves ${operation}${session.similar.length === 0 ? "" : `; served routes it could mean: ${session.similar.join(", ")}`}` };
-  const findings: CallSelection["findings"] = [];
+  const open: Unread[] = [];
+  const unlinked: Unread[] = [];
   const qualified: Link[] = [];
   const sites: RepositoryEvidence[] = [];
   const links = session.links
@@ -140,39 +163,41 @@ function selectCalls(session: ConsumerSession, operation: string): Result<CallSe
     const at = { path: from.file, line: from.line };
     sites.push(located(at, from.repo));
     if (QUALIFIED_BASES.has(basis)) qualified.push(link);
-    else findings.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: basis, hops: [] }, [], from.repo));
+    else open.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: basis, hops: [] }, [], from.repo));
   }
   for (const { from, repos } of session.ambiguousCalls) {
     const at = { path: from.file, line: from.line };
     sites.push(located(at, from.repo));
-    findings.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: `ambiguous:${repos.join("|")}`, hops: [] }, [], from.repo));
+    open.push(frontierItem({ at, cause: "link-basis", reason: "unresolved", detail: `ambiguous:${repos.join("|")}`, hops: [] }, [], from.repo));
   }
 
   const unresolved = [...new Map(session.unresolvedCalls
-    .filter((call) => call.reach === undefined || !session.excludes(call.reach))
+    .filter((call) => call.reach === undefined || !session.excludes(call.reach, call.addresses))
     .flatMap((call) => [
-      located({ path: call.file, line: call.line, via: "unresolved-call-site" }, call.repo),
+      located({ path: call.file, line: call.line, via: UNRESOLVED_CALL }, call.repo),
       ...(call.evidence ?? []).filter((place) => place.path !== call.file || place.line !== call.line).map((place) => located(place, call.repo)),
     ])
     .map((place) => [canonicalJson(place), place])).values()].sort(compareEvidence);
   if (links.length === 0 && session.ambiguousCalls.length === 0) {
     for (const { repo, handler } of session.serving) {
       const evidence = [...unresolved, located({ path: handler.path, line: handler.line, via: "no-call-site" }, repo)];
-      findings.push({ status: "unknown", reason: "unresolved", evidence });
+      (unresolved.length > 0 ? open : unlinked).push({ status: "unknown", reason: "unresolved", evidence });
     }
   } else if (unresolved.length > 0) {
-    findings.push({ status: "unknown", reason: "unresolved", evidence: unresolved });
+    open.push({ status: "unknown", reason: "unresolved", evidence: unresolved });
   }
-  return { ok: true, value: { qualified, findings, sites } };
+  return { ok: true, value: { qualified, open, unlinked, sites } };
 }
 
-async function consequencesOf(session: ConsumerSession, selected: CallSelection, hypothesis: ResponseHypothesis): Promise<Pick<AnswerBody, "findings" | "silent">> {
-  const { findings } = selected;
+async function consequencesOf(session: ConsumerSession, selected: CallSelection, hypothesis: ResponseHypothesis): Promise<Followed> {
+  const uses: ConsequenceFinding<UseConsequence>[] = [];
+  const lost: Unread[] = [];
+  const uncalled: RepositoryEvidence[] = [];
   const placed = await placedSitesOf(session, selected.qualified);
   const queue: Pending[] = [];
   for (const link of selected.qualified) {
     const start = startOf(link, hypothesis, placed, session.excludes);
-    if (start.kind === "ambiguous") findings.push(start.finding);
+    if (start.kind === "ambiguous") lost.push(start.finding);
     else queue.push(start.pending);
   }
   let silent = 0;
@@ -194,7 +219,7 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     const key = `${link.id}\0${carrierKey(carrier.site)}\0${canonicalJson(entries)}`;
     const before = seen.get(key);
     if (before !== undefined && relatePaths(before, carrier.path) !== "exact") {
-      findings.push(frontierItem({ at: placeOf(carrier, chain), cause: "path-conflict", reason: "unresolved", hops: [] }, chain, repo, carried));
+      lost.push(frontierItem({ at: placeOf(carrier, chain), cause: "path-conflict", reason: "unresolved", hops: [] }, chain, repo, carried));
       continue;
     }
     if (trail.includes(key)) continue;
@@ -207,13 +232,7 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     const flowKey = canonicalJson(carrier);
     const result = flows.get(flowKey) ?? read(session, carrier);
     flows.set(flowKey, result);
-    for (const use of result.uses) {
-      const verdict = decideUse(use, hypothesis.change);
-      if (verdict === undefined) continue;
-      if (verdict.kind === "silent") {
-        silent++;
-        continue;
-      }
+    const report = (use: FlowUse, verdict: Verdict): void => {
       const evidence = [use.site, ...(verdict.kind === "admits" ? verdict.guards.map((guard) => guard.evidence) : []), ...carried].map((place) => located(place, repo));
       const value: UseConsequence = {
         repo,
@@ -224,12 +243,21 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
         changed: formatAccessPath(use.changed),
         chain: locatedHops([...chain, ...use.hops], repo),
       };
-      findings.push({ status: "complete", evidence, value });
+      uses.push({ status: "complete", evidence, value });
+    };
+    for (const use of result.uses) {
+      const verdict = decideUse(use, hypothesis.change);
+      if (verdict?.kind === "silent") silent++;
+      else if (verdict !== undefined) report(use, verdict);
     }
-    for (const frontier of result.frontiers) findings.push(frontierItem(frontier, chain, repo, carried));
+    for (const frontier of result.frontiers) {
+      const verdict = frontier.guarded === undefined ? undefined : decideUse(frontier.guarded, hypothesis.change);
+      if (verdict !== undefined && isKeptOut(verdict)) report(frontier.guarded!, verdict);
+      else lost.push(frontierItem(frontier, chain, repo, carried));
+    }
     for (const next of result.next) {
       const entered = entriesAfter(carrier, next, entries);
-      if (entered === "recursion") findings.push(frontierItem({ at: next.hops.at(-1)?.evidence ?? placeOf(carrier, chain), cause: "unmodelled-flow", reason: "unresolved", detail: "recursion", hops: [] }, chain, repo, [...carried, ...(next.evidence ?? [])]));
+      if (entered === "recursion") lost.push(frontierItem({ at: next.hops.at(-1)?.evidence ?? placeOf(carrier, chain), cause: "unmodelled-flow", reason: "unresolved", detail: "recursion", hops: [] }, chain, repo, [...carried, ...(next.evidence ?? [])]));
       else queue.push({ carrier: next.carrier, chain: [...chain, ...next.hops], link, entries: entered, trail: nextTrail, evidence: [...carried, ...(next.evidence ?? [])] });
     }
     if (carrier.site.kind === "member") {
@@ -237,18 +265,22 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
       const found = members.get(memberKey) ?? session.memberOccurrences(carrier.site);
       members.set(memberKey, found);
       const readers = readersOfMember(found, carrier.site, carrier.path, chain);
-      for (const frontier of readers.frontiers) findings.push(frontierItem(frontier, chain, repo, carried));
+      for (const frontier of readers.frontiers) lost.push(frontierItem(frontier, chain, repo, carried));
       queue.push(...readers.next.map((next) => ({ ...next, link, trail: nextTrail, evidence: carried })));
     }
     if (carrier.site.kind === "return") {
       const returned = returnsOf(readCallers, carrier.site, carrier.path, chain, entries, result);
-      for (const frontier of returned.frontiers) findings.push(frontierItem(frontier, chain, repo, carried));
+      for (const frontier of returned.frontiers) lost.push(frontierItem(frontier, chain, repo, carried));
+      if (returned.uncalled !== undefined) uncalled.push(located(returned.uncalled, repo));
       queue.push(...returned.next.map((next) => ({ ...next, link, trail: nextTrail, evidence: carried })));
     }
   }
 
-  return { ...(hypothesis.change.values === undefined ? {} : { silent }), findings: findings.sort(compareFindings) };
+  return { ...(hypothesis.change.values === undefined ? {} : { silent }), ...uncalledOf(uncalled), findings: [...selected.open, ...selected.unlinked, ...uses, ...lost].sort(compareFindings), lost };
 }
+
+/** Whether the guards of a use keep every value the change introduces from it, so nothing of the change goes on. */
+const isKeptOut = (verdict: Decision): verdict is Verdict => verdict.kind === "admits" || (verdict.kind === "review" && verdict.reason === "removed-behind-guard");
 
 /** The placed sites of each repository a qualified link starts in, read once per repository by the session that holds it. */
 async function placedSitesOf(session: ConsumerSession, links: readonly Link[]): Promise<ReadonlyMap<string, ConsumerPlacedSites>> {
@@ -257,7 +289,7 @@ async function placedSitesOf(session: ConsumerSession, links: readonly Link[]): 
 }
 
 /** Where a qualified link's value is followed from: one boundary, or an ambiguity frontier when its issuing call is not established. */
-type Start = { kind: "start"; pending: Pending } | { kind: "ambiguous"; finding: ConsequenceFinding<UseConsequence> };
+type Start = { kind: "start"; pending: Pending } | { kind: "ambiguous"; finding: Unread };
 
 interface IssuingCall {
   file: string;
@@ -356,23 +388,30 @@ const linkOf = (link: Link): UseConsequence["link"] => ({ id: link.id, basis: li
  * The producers of a request body: each qualified HTTP call site that sends the operation's request, with what it can
  * write at the changed property, followed backward from the call through the callers of the functions that pass it on.
  */
-async function producersOf(session: ConsumerSession, selected: CallSelection, hypothesis: RequestHypothesis): Promise<Pick<AnswerBody, "findings">> {
-  const { findings } = selected;
-  for (const link of selected.qualified) findings.push(...(await producerOf(session, link, hypothesis, session.requestOrigins(link.from.repo))));
-  return { findings: findings.sort(compareFindings) };
+async function producersOf(session: ConsumerSession, selected: CallSelection, hypothesis: RequestHypothesis): Promise<Followed> {
+  const findings: AnswerBody["findings"][number][] = [...selected.open, ...selected.unlinked];
+  const uncalled: RepositoryEvidence[] = [];
+  for (const link of selected.qualified) findings.push(...(await producerOf(session, link, hypothesis, session.requestOrigins(link.from.repo), uncalled)));
+  return { ...uncalledOf(uncalled), findings: findings.sort(compareFindings), lost: [] };
 }
 
-async function producerOf(session: ConsumerSession, link: Link, hypothesis: RequestHypothesis, reader: RequestOriginReader | undefined): Promise<ConsequenceFinding<ProducerConsequence>[]> {
+/** The functions nobody of the given repositories calls, once each: the value ends there. */
+function uncalledOf(places: readonly RepositoryEvidence[]): Pick<AnswerBody, "uncalled"> {
+  const distinct = [...new Map(places.map((place) => [canonicalJson(place), place])).values()];
+  return distinct.length === 0 ? {} : { uncalled: distinct.sort((a, b) => compareText(a.repo, b.repo) || compareEvidence(a, b)) };
+}
+
+async function producerOf(session: ConsumerSession, link: Link, hypothesis: RequestHypothesis, reader: RequestOriginReader | undefined, uncalled: RepositoryEvidence[]): Promise<ConsequenceFinding<ProducerConsequence>[]> {
   const { from, basis } = link;
   const repo = from.repo;
   const call: Hop = { step: "http-call", evidence: { path: from.file, line: from.line, via: `basis:${basis}` } };
   const unreadable: Origin = { kind: "frontier", reason: "untracked", detail: "no-origin-reader", at: { path: from.file, line: from.line }, hops: [], conditions: [] };
-  const start: Origin[] = reader === undefined ? [unreadable] : [...(await reader.ofBody({ file: from.file, line: from.line, symbol: from.symbol }, hypothesis.property))];
+  const start: Origin[] = reader === undefined ? [unreadable] : [...(await reader.ofBody({ file: from.file, line: from.line, symbol: from.symbol, ...(from.column === undefined ? {} : { column: from.column }) }, hypothesis.property))];
   const work: OriginStep[] = start.map((origin) => ({ origin, through: [] }));
   const settled: SettledOrigin[] = [];
   for (let index = 0; index < work.length; index++) {
     const { origin, through } = work[index]!;
-    if (origin.kind === "parameter") work.push(...(await resolveParameter(session, reader!, repo, origin, through)));
+    if (origin.kind === "parameter") work.push(...(await resolveParameter(session, reader!, repo, origin, through, uncalled)));
     else settled.push(origin);
   }
   const { rejected, unread } = hypothesis.change;
@@ -397,8 +436,8 @@ interface OriginStep {
   through: readonly string[];
 }
 
-/** What a parameter holds at each proven caller of its function; a caller the graph cannot prove, a function nobody calls and a recursion are frontiers. */
-async function resolveParameter(session: ConsumerSession, reader: RequestOriginReader, repo: string, origin: Extract<Origin, { kind: "parameter" }>, through: readonly string[]): Promise<OriginStep[]> {
+/** What a parameter holds at each proven caller of its function; a caller the graph cannot prove, a function a library may call and a recursion are frontiers, and one nobody calls sends nothing. */
+async function resolveParameter(session: ConsumerSession, reader: RequestOriginReader, repo: string, origin: Extract<Origin, { kind: "parameter" }>, through: readonly string[], uncalled: RepositoryEvidence[]): Promise<OriginStep[]> {
   const { parameter } = origin;
   const key = canonicalJson([parameter.file, parameter.symbol, parameter.line, parameter.index, parameter.path, parameter.body]);
   const lost = (at: Evidence, detail: string): OriginStep => ({ origin: { kind: "frontier", reason: "unresolved-callers", detail, at, hops: origin.hops, conditions: origin.conditions }, through });
@@ -407,7 +446,12 @@ async function resolveParameter(session: ConsumerSession, reader: RequestOriginR
   const found = session.callers({ repo, file: parameter.file, symbol: parameter.symbol, line: parameter.line });
   if (found.kind === "unavailable") return [lost(declaration, "graph-unavailable")];
   if (found.kind === "unresolved") return [lost(declaration, "unresolved")];
-  if (found.callers.length === 0) return [lost(declaration, "no-caller")];
+  if (found.callers.length === 0) {
+    const run = session.flow.follow({ site: { kind: "return", repo, file: parameter.file, symbol: parameter.symbol, line: parameter.line }, path: parameter.path });
+    if (run.calledOnlyWhereWritten !== true) return [lost(declaration, "no-caller")];
+    uncalled.push(located(declaration, repo));
+    return [];
+  }
   const resolved: OriginStep[] = [];
   for (const caller of found.callers) {
     const at: Evidence = { path: caller.resource ?? caller.file, line: caller.at ?? caller.line };
@@ -455,7 +499,7 @@ function readersOfMember(found: ReturnType<ConsumerSession["memberOccurrences"]>
  * Where a value goes when its function returns it. A value that entered the function through an argument leaves at the
  * result of that very call; any other return continues at the places that depend on the function, each occurrence on its own.
  */
-function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSite, { kind: "return" }>, path: AccessPath, chain: readonly Hop[], entries: readonly Entry[], flowed: FlowResult): { next: Omit<Pending, "link">[]; frontiers: FlowFrontier[] } {
+function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSite, { kind: "return" }>, path: AccessPath, chain: readonly Hop[], entries: readonly Entry[], flowed: FlowResult): { next: Omit<Pending, "link">[]; frontiers: FlowFrontier[]; uncalled?: Evidence } {
   const declaration = { path: site.file, line: site.line };
   const entry = entries.at(-1);
   if (entry?.returnsTo !== undefined) {
@@ -464,13 +508,16 @@ function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSit
   }
   if (entry !== undefined) {
     if (entry.callee.file !== site.file || entry.callee.symbol !== site.symbol || entry.callee.line !== site.line) return { next: [], frontiers: [{ at: declaration, cause: "unmodelled-flow", reason: "unresolved", detail: "return-context", hops: [] }] };
-    const call = { kind: "call-result" as const, repo: entry.repo, file: entry.at.path, line: entry.at.line, callee: site.symbol };
+    const call = { kind: "call-result" as const, repo: entry.repo, file: entry.at.path, line: entry.at.line, ...(entry.at.column === undefined ? {} : { column: entry.at.column }), callee: site.symbol };
     return { next: [{ carrier: { site: call, path }, chain: [...chain, { step: "caller", evidence: { path: entry.at.path, line: entry.at.line } }], entries: entries.slice(0, -1) }], frontiers: [] };
   }
   const found = callers(site);
   if (found.kind === "unavailable") return { next: [], frontiers: [{ at: declaration, cause: "graph-unavailable", reason: "index-unavailable", hops: [] }] };
   if (found.kind === "unresolved") return { next: [], frontiers: [{ at: declaration, cause: "unresolved-caller", reason: "unresolved", hops: [] }] };
-  if (found.callers.length === 0) return { next: [], frontiers: flowed.next.length > 0 ? [] : [{ at: declaration, cause: "no-caller", reason: "unresolved", hops: [] }] };
+  if (found.callers.length === 0) {
+    if (flowed.next.length > 0) return { next: [], frontiers: [] };
+    return flowed.calledOnlyWhereWritten ? { next: [], frontiers: [], uncalled: declaration } : { next: [], frontiers: [{ at: declaration, cause: "no-caller", reason: "unresolved", hops: [] }] };
+  }
 
   const registered = new Set([...flowed.next.flatMap(({ hops }) => hops), ...flowed.frontiers.flatMap(({ hops }) => hops), ...flowed.uses.flatMap(({ hops }) => hops)].filter((hop) => hop.step === "resolver-input").map(({ evidence }) => `${evidence.path}:${evidence.line}`));
   const next: Omit<Pending, "link">[] = [];
@@ -491,8 +538,9 @@ function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSit
   return { next, frontiers };
 }
 
-/** The calls that entered the functions a value is inside once it continues at `next`; a parameter pushes one, a return keeps them, anything else leaves every function. */
-function entriesAfter({ site }: Carrier, { carrier, hops, returnsTo }: FlowNext, entries: readonly Entry[]): readonly Entry[] | "recursion" {
+/** The calls that entered the functions a value is inside once it continues at `next`; a parameter pushes one, a request inside wrappers states its own, a return keeps them, anything else leaves every function. */
+function entriesAfter({ site }: Carrier, { carrier, hops, returnsTo, entered }: FlowNext, entries: readonly Entry[]): readonly Entry[] | "recursion" {
+  if (entered !== undefined) return entered.map((call) => ({ ...call, repo: site.repo }));
   if (carrier.site.kind === "return" || carrier.site.kind === "call-result") return entries;
   let entry: Entry;
   if (carrier.site.kind === "method-parameter") {
@@ -507,7 +555,7 @@ function entriesAfter({ site }: Carrier, { carrier, hops, returnsTo }: FlowNext,
   return entries.some((held) => canonicalJson(held) === canonicalJson(entry)) ? "recursion" : [...entries, entry];
 }
 
-function frontierItem(frontier: FlowFrontier, chain: readonly Hop[], repo: string, evidence: readonly Evidence[] = []): ConsequenceFinding<UseConsequence> {
+function frontierItem(frontier: FlowFrontier, chain: readonly Hop[], repo: string, evidence: readonly Evidence[] = []): Unread {
   const via = frontier.detail === undefined ? frontier.cause : `${frontier.cause}:${frontier.detail}`;
   return { status: "unknown", reason: frontier.reason, evidence: chainEvidence([...chain, ...frontier.hops], { ...frontier.at, via }, repo, evidence) };
 }

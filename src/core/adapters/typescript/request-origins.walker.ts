@@ -4,19 +4,22 @@ import type { Hop } from "../../domain/contracts/consumer-flow.ts";
 import type { BranchCondition, Origin, OriginFrontierReason, OriginTrail, OriginValue } from "../../domain/contracts/request-origin.ts";
 import { keepsLeft, wireOf, type WrittenValue } from "../../domain/languages/javascript.ts";
 import type { ArgumentOrigins } from "../../ports/request-origins.port.ts";
-import { memberDeclaration } from "./consumer-flow.classes.ts";
+import { isOverridden, memberDeclaration } from "./consumer-flow.classes.ts";
+import { resolveFunction } from "./consumer-flow.resolution.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 import type { Program } from "./consumer-flow.index.ts";
 import {
   assignedBinding,
   declaredBinding,
   declaredScope,
+  isAsyncOrGenerator,
   isDynamicName,
   isFunctionNode,
   isNullishLiteral,
   isUndeclaredName,
   literalOf,
   namedFunction,
+  onlyReturn,
   propertyNameText,
   receiptOf,
   referencesOf,
@@ -92,11 +95,11 @@ export class OriginWalker {
   private readonly memo = new WeakMap<ts.Node, Map<string, readonly Found[]>>();
   private readonly active = new Set<string>();
   private readonly nodes = new WeakMap<ts.Node, number>();
-  private readonly escapes: (read: ts.Expression) => boolean;
+  private readonly escapes: (read: ts.Expression, path: AccessPath) => boolean;
   private numbered = 0;
 
-  constructor(program: Program) {
-    this.escapes = createEscapes(program);
+  constructor(private readonly program: Program, isClientRequest: (call: ts.CallExpression) => boolean) {
+    this.escapes = createEscapes(program, isClientRequest);
   }
 
   /** The origins of the body a request call sends, at `path`. */
@@ -209,7 +212,19 @@ export class OriginWalker {
       }
       if (callee.name.text === "getRawValue" || (callee.name.text === "get" && isFormModel(receiver))) return [frontier(node, "form-value")];
     }
+    const built = this.builtBy(node, frame);
+    if (built !== undefined) return extend(this.walk(built.value, path, { id: `${frame?.id ?? ""}/${this.nodeId(node)}`, function: built.function, call: node, parent: frame }, body), { hop: { step: "return", evidence: placeOf(node) } });
     return [frontier(node, "call-result", ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined)];
+  }
+
+  /** The function of the repository a call runs, whatever class the instance is of, and the value its one return writes; a call it makes of itself has none. */
+  private builtBy(call: ts.CallExpression, frame: Frame | undefined): { function: FunctionNode; value: ts.Expression } | undefined {
+    const unit = this.program.index.units.get(call.getSourceFile().fileName);
+    const target = unit === undefined ? undefined : resolveFunction(this.program, unit, call.expression);
+    if (target?.kind !== "function" || isAsyncOrGenerator(target.named.node) !== undefined || isOverridden(this.program, target.named.node)) return undefined;
+    for (let held = frame; held !== undefined; held = held.parent) if (held.function === target.named.node) return undefined;
+    const value = onlyReturn(target.named.node);
+    return value === undefined ? undefined : { function: target.named.node, value };
   }
 
   private object(node: ts.ObjectLiteralExpression, path: AccessPath, frame: Frame | undefined): readonly Found[] {
@@ -252,11 +267,13 @@ export class OriginWalker {
 
   /**
    * A spread replaces what it carries; the earlier writes survive only where the spread is proven to lack the property.
-   * One whose presence is unknown, or that the callers decide, may overwrite them, so they are no longer exact.
+   * One whose presence is unknown, or that the callers decide, may overwrite them, so they are no longer exact; with no
+   * earlier write, what the callers decide is the property.
    */
   private spread(member: ts.SpreadAssignment, state: readonly Found[], path: AccessPath, frame: Frame | undefined): readonly Found[] {
     if (isNullishLiteral(member.expression)) return state;
-    const carried = this.walk(member.expression, path, frame, false).map((item) => (item.kind === "parameter" ? frontier(member, "untracked", "spread parameter") : item));
+    const replaces = state.some((item) => item.kind !== "lacks");
+    const carried = this.walk(member.expression, path, frame, false).map((item) => (item.kind === "parameter" && replaces ? frontier(member, "untracked", "spread parameter") : item));
     return [...(carried.some((item) => item.kind === "lacks") ? state : []), ...carried.filter((item) => item.kind !== "lacks")];
   }
 
@@ -282,20 +299,20 @@ export class OriginWalker {
     if (declaration !== undefined && ts.isParameter(declaration)) return this.parameter(node, declaration, path, frame, body);
     if (declaration !== undefined && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)) return this.local(node, declaration, declaration.name, declaration.initializer, path, frame, body);
     const destructured = declaration !== undefined && ts.isBindingElement(declaration) ? destructuring(declaration) : undefined;
-    if (destructured !== undefined) return this.local(node, destructured.variable, destructured.name, destructured.variable.initializer, [destructured.key, ...path], frame, body);
+    if (destructured !== undefined) return this.local(node, destructured.variable, destructured.name, destructured.variable.initializer, path, frame, body, [destructured.key]);
     return [frontier(node, "untracked", declaration === undefined ? "declaration" : ts.SyntaxKind[declaration.kind])];
   }
 
   /** A variable is its initializer (or a property of it, when destructured) only when nothing can have changed it between the declaration and the read. */
-  private local(read: ts.Identifier, declaration: ts.VariableDeclaration, name: ts.Identifier, initializer: ts.Expression | undefined, path: AccessPath, frame: Frame | undefined, body: boolean): readonly Found[] {
+  private local(read: ts.Identifier, declaration: ts.VariableDeclaration, name: ts.Identifier, initializer: ts.Expression | undefined, path: AccessPath, frame: Frame | undefined, body: boolean, within: AccessPath = []): readonly Found[] {
     const binding = declaredBinding(name, declaredScope(declaration));
     const root = searchRoot(binding);
     const { reads, dynamic } = referencesOf(binding);
     const primitive = initializer !== undefined && ts.isIdentifier(declaration.name) && writtenValue(unwrapped(initializer)) !== undefined;
-    if (isRewritten(root, binding)) return [frontier(read, "mutated", "written")];
-    if (dynamic.length > 0 || (!primitive && reads.some((other) => other !== read && this.escapes(other)))) return [frontier(read, "mutated", "escapes")];
+    if (isRewritten(root, binding, path)) return [frontier(read, "mutated", "written")];
+    if (dynamic.length > 0 || (!primitive && reads.some((other) => other !== read && this.escapes(other, path)))) return [frontier(read, "mutated", "escapes")];
     if (initializer === undefined) return [frontier(read, "untracked", "no initializer")];
-    return extend(this.walk(initializer, path, frame, body), { hop: { step: "assign", evidence: placeOf(declaration) } });
+    return extend(this.walk(initializer, [...within, ...path], frame, body), { hop: { step: "assign", evidence: placeOf(declaration) } });
   }
 
   private parameter(read: ts.Identifier, declaration: ts.ParameterDeclaration, path: AccessPath, frame: Frame | undefined, body: boolean): readonly Found[] {
@@ -304,8 +321,8 @@ export class OriginWalker {
     const index = fn.parameters.indexOf(declaration);
     if (receiptOf(fn, index).hidden) return [frontier(read, "untracked", "arguments")];
     const binding = declaredBinding(declaration.name, fn);
-    if (isRewritten(fn, binding)) return [frontier(read, "mutated", "written")];
-    if (referencesOf(binding).reads.some((other) => other !== read && this.escapes(other))) return [frontier(read, "mutated", "escapes")];
+    if (isRewritten(fn, binding, path)) return [frontier(read, "mutated", "written")];
+    if (referencesOf(binding).reads.some((other) => other !== read && this.escapes(other, path))) return [frontier(read, "mutated", "escapes")];
     for (let held = frame; held !== undefined; held = held.parent) {
       if (held.function === fn) return this.bound(held, declaration, index, path, body);
     }

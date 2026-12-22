@@ -341,7 +341,21 @@ test("a link that is not qualified is not followed: it is an unknown item that n
 
   assert.deepEqual(followed, []);
   assert.deepEqual(verdictsOf(fact), ["link-basis:suffix"]);
-  assert.equal(fact.status, "complete");
+});
+
+test("an answer is cut at each place a consumer may stand behind: a request that may be the operation and a response lost on its way, but not where no request is in doubt nor where only a producer's write is unread", async () => {
+  const cutsOf = ({ value }: Awaited<ReturnType<ReturnType<typeof setup>["ask"]>>) => (value.status === "partial" ? value.cuts.map(({ kind, at, reason }) => [kind, at, reason]) : value.status);
+  const lost = { uses: [use(20)], next: [], frontiers: [31, 32, 32].map((line) => ({ at: { path: "src/page.ts", line }, cause: "unmodelled-sink" as const, reason: "unresolved" as const, hops: [{ step: "assign" as const, evidence: { path: "src/page.ts", line: 30 } }] })) };
+  const unresolvedCalls = [{ repo: "web", file: "src/x.ts", line: 4, symbol: "load", evidence: [{ path: "src/base.ts", line: 9 }] }, { repo: "web", file: "src/a.ts", line: 9, symbol: "save" }];
+
+  assert.deepEqual(cutsOf(await setup({ flow: { [carrierKey(siteOf())]: lost }, unresolvedCalls }).ask()), [
+    ["unresolved-link", ["src/a.ts:9", "src/x.ts:4"], "join-unsettled"],
+    ["unresolved-link", ["src/page.ts:31"], "use-unproven"],
+    ["unresolved-link", ["src/page.ts:32"], "use-unproven"],
+  ]);
+  assert.deepEqual(cutsOf(await setup({ links: [link({ basis: "suffix" })] }).ask()), [["unresolved-link", ["src/owner.service.ts:10"], "join-unsettled"]]);
+  assert.equal(cutsOf(await setup({ links: [] }).ask()), "complete");
+  assert.equal(cutsOf(await setup({ target: "request", method: "get", change: "required" }).ask()), "complete");
 });
 
 test("every qualified basis is followed", async () => {
@@ -383,8 +397,16 @@ test("a caller that is not a proven call, has no position, or sits in a template
   assert.deepEqual(followed.map((carrier) => carrier.site.kind), ["call-site", "return"]);
 });
 
-test("a function nothing calls, or one in a repository without a graph, is a frontier: an empty answer is never safe", async () => {
-  assert.deepEqual(verdictsOf(await setup({ flow: returning() }).ask()), ["no-caller"]);
+test("a response whose function nobody calls has no consumer when only written calls run the function, and is a frontier when a library may", async () => {
+  const written = await setup({ flow: { ...returning(), [carrierKey(returnOf())]: { ...NO_FLOW, calledOnlyWhereWritten: true } } }).ask();
+
+  assert.deepEqual([written.value.status, written.value.findings], ["complete", []]);
+  assert.deepEqual(written.value.uncalled, [{ repo: "web", path: "src/owner.service.ts", line: 8 }]);
+  const fact = await setup({ flow: returning() }).ask();
+  assert.deepEqual([verdictsOf(fact), fact.value.uncalled], [["no-caller"], undefined]);
+});
+
+test("an answer in a repository without a graph is a frontier: an empty answer is never safe", async () => {
   assert.deepEqual(verdictsOf(await setup({ flow: returning(), callers: { find: { kind: "unavailable" } } }).ask()), ["graph-unavailable"]);
 });
 
@@ -522,6 +544,29 @@ test("a value that entered a function through an argument leaves it at the resul
   assert.deepEqual(followed.filter((carrier) => carrier.site.kind === "call-result").map((carrier) => carrier.site.kind === "call-result" && [carrier.site.file, carrier.site.line]), [["src/a.ts", 12]]);
   assert.deepEqual(asked, []);
   assert.deepEqual(verdictsOf(fact), ["incompatible"]);
+});
+
+test("a request issued inside other functions returns through each call that entered them, never to another caller of one", async () => {
+  const issued = { kind: "call-site" as const, repo: "web", file: "src/api.ts", line: 3, column: 9, symbol: "Api.get" };
+  const get = { file: "src/api.ts", symbol: "get", line: 2 };
+  const load = { file: "src/owner.service.ts", symbol: "load", line: 20 };
+  const entered = [{ at: { path: "src/owner.service.ts", line: 10, column: 5 }, callee: load }, { at: { path: "src/owner.service.ts", line: 21, column: 12 }, callee: get }];
+  const returned = (callee: { file: string; symbol: string; line: number }): FlowResult => ({ uses: [], next: [{ carrier: { site: { kind: "return", repo: "web", ...callee }, path: path("address") }, hops: [] }], frontiers: [] });
+  const inner = carrierKey({ kind: "call-result", repo: "web", file: "src/owner.service.ts", line: 21, column: 12, callee: "get" });
+  const outer = carrierKey({ kind: "call-result", repo: "web", file: "src/owner.service.ts", line: 10, column: 5, callee: "load" });
+  const { ask, asked } = setup({
+    flow: {
+      [carrierKey(siteOf())]: { uses: [], next: [{ carrier: { site: issued, path: path("address") }, hops: [], entered }], frontiers: [] },
+      [carrierKey(issued)]: returned(get),
+      [inner]: returned(load),
+      [outer]: { uses: [use(13, { operation: READ })], next: [], frontiers: [] },
+    },
+  });
+
+  const fact = await ask();
+
+  assert.deepEqual(verdictsOf(fact), ["incompatible"]);
+  assert.deepEqual(asked, []);
 });
 
 test("the same function entered from two call sites follows both returns", async () => {
@@ -949,6 +994,29 @@ test("each producer call site of a request is judged on its own, with the witnes
   assert.deepEqual(first.value.chain.map((hop) => hop.step), ["http-call"]);
 });
 
+test("two requests written on one line are read each at its own column", async () => {
+  const placedAt = (column: number, id: string) => ({ ...postLink(10), id, from: { ...postLink(10).from, column } });
+  const reader: RequestOriginReader = { ofBody: async ({ column }) => [literalOrigin(column === 5 ? null : "ok", 10)], ofArgument: async () => ({ kind: "omitted" }) };
+
+  const fact = await requestSetup({ links: [placedAt(5, "first"), placedAt(40, "second")], reader }).ask();
+
+  assert.deepEqual(producers(fact).sort(), ["admits@10", "incompatible@10"]);
+});
+
+test("a guarded value handed over a boundary is decided there when its guards keep the change out, and is a lost flow otherwise", async () => {
+  const answered = async (change: string, test = NOT_NULL) => {
+    const handed = use(30, { operation: { steps: [], end: { kind: "consume", as: "handed-on" } }, path: path("address"), guards: [guard({ test })] });
+    const flow = { [carrierKey(siteOf())]: { uses: [], next: [], frontiers: [{ at: handed.site, cause: "unmodelled-flow" as const, reason: "unresolved" as const, detail: "guard", hops: [], guarded: handed }] } };
+    const fact = await setup({ flow, property: "address", change }).ask();
+    return [verdictsOf(fact), fact.value.status];
+  };
+
+  assert.deepEqual(await answered("nullable"), [["admits"], "complete"]);
+  assert.deepEqual(await answered("optional"), [["unmodelled-flow:guard"], "partial"]);
+  assert.deepEqual(await answered("removed"), [["unmodelled-flow:guard"], "partial"]);
+  assert.deepEqual(await answered("removed", NOT_UNDEFINED), [["review"], "complete"]);
+});
+
 test("the answer echoes the normalized request hypothesis and the old acceptance it assumes", async () => {
   const { reader } = readerFor({});
 
@@ -1020,6 +1088,14 @@ test("an argument a caller omits takes the parameter's default", async () => {
   assert.deepEqual(producers(fact), ["incompatible@10"]);
 });
 
+test("a request whose parameter nobody can pass, because only written calls run the function and there are none, has no producer behind it", async () => {
+  const flow = { [carrierKey({ kind: "return", repo: "web", file: SERVICE, symbol: "add", line: 9 })]: { ...NO_FLOW, calledOnlyWhereWritten: true as const } };
+  const fact = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader, flow }).ask();
+
+  assert.deepEqual(producers(fact), ["review@10"]);
+  assert.deepEqual(fact.value.uncalled, [{ repo: "web", path: SERVICE, line: 9 }]);
+});
+
 test("a function with no callers, unresolved callers or an unproven caller is a frontier, never an absent origin", async () => {
   const caller = { file: "src/page.ts", line: 5, at: 7, kind: "call" as const, provenance: "heuristic" as const, confidence: 0.5 };
   const none = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader }).ask();
@@ -1027,6 +1103,7 @@ test("a function with no callers, unresolved callers or an unproven caller is a 
   const unproven = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader, callers: { add: { kind: "found", callers: [{ ...caller, proven: false }] } } }).ask();
 
   assert.deepEqual(producers(none), ["unknown unresolved-callers:no-caller@9", "review@10"]);
+  assert.equal(none.value.uncalled, undefined);
   assert.deepEqual(producers(unresolved), ["unknown unresolved-callers:unresolved@9", "review@10"]);
   assert.deepEqual(producers(unproven), ["unknown unresolved-callers:ambiguous-caller@7", "review@10"]);
 });

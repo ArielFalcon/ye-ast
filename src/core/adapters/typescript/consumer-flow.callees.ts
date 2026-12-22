@@ -17,12 +17,17 @@ export interface CallbackParameter {
 export interface MethodRow {
   callback?: { argument: number; parameters: readonly CallbackParameter[] };
   result: MethodResult;
+  /** The method itself reads the value of the elements: it compares them or writes them as text. */
+  reads?: true;
+  /** The result holds only elements the callback returned a truthy value for. */
+  keeps?: true;
 }
 
 const array = (result: MethodResult, callback?: MethodRow["callback"]): MethodRow => ({ result, ...(callback === undefined ? {} : { callback }) });
 const iteratee = { argument: 0, parameters: [{ index: 0, holds: "element" }, { index: 2, holds: "array" }] } as const satisfies MethodRow["callback"];
 const comparator = { argument: 0, parameters: [{ index: 0, holds: "element" }, { index: 1, holds: "element" }] } as const satisfies MethodRow["callback"];
 const predicate = array("none", iteratee);
+const reading: MethodRow = { result: "none", reads: true };
 
 /**
  * The methods of the language's arrays, read when the carried value is an array that holds the change in its elements:
@@ -32,11 +37,11 @@ const predicate = array("none", iteratee);
 export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow>([
   ["map", array("returns", iteratee)],
   ["flatMap", array("flattened-returns", iteratee)],
-  ["filter", array("same", iteratee)],
+  ["filter", { ...array("same", iteratee), keeps: true }],
   ["sort", array("same", comparator)],
   ["toSorted", array("same", comparator)],
-  ["find", array("element", iteratee)],
-  ["findLast", array("element", iteratee)],
+  ["find", { ...array("element", iteratee), keeps: true }],
+  ["findLast", { ...array("element", iteratee), keeps: true }],
   ["findIndex", predicate],
   ["findLastIndex", predicate],
   ["some", predicate],
@@ -51,10 +56,10 @@ export const METHODS: ReadonlyMap<string, MethodRow> = new Map<string, MethodRow
   ["at", array("element")],
   ["pop", array("element")],
   ["shift", array("element")],
-  ["indexOf", array("none")],
-  ["lastIndexOf", array("none")],
-  ["includes", array("none")],
-  ["join", array("none")],
+  ["indexOf", reading],
+  ["lastIndexOf", reading],
+  ["includes", reading],
+  ["join", reading],
   ["push", array("none")],
   ["unshift", array("none")],
 ]);
@@ -64,6 +69,8 @@ export interface FunctionRow {
   module: string;
   name: string;
   step?: FlowStep;
+  /** Its argument is an array or an object of containers, and its result holds what each of them held at the same place. */
+  combines?: true;
 }
 
 export const FUNCTIONS: readonly FunctionRow[] = [
@@ -71,6 +78,26 @@ export const FUNCTIONS: readonly FunctionRow[] = [
   { module: "rxjs", name: "lastValueFrom" },
   { module: "rxjs", name: "of" },
   { module: "@angular/core", name: "toSignal", step: "to-signal" },
+  { module: "rxjs", name: "forkJoin", combines: true },
+  { module: "rxjs", name: "combineLatest", combines: true },
+  { module: "rxjs", name: "zip", combines: true },
+];
+
+/**
+ * A method of a library service that creates the component its first argument names. The caller reaches the instance as
+ * the `instance` member of the call's result, or gives the instance its properties in the `properties` option.
+ */
+export interface ComponentRow {
+  module: string;
+  service: string;
+  method: string;
+  instance?: string;
+  properties?: string;
+}
+
+export const COMPONENTS: readonly ComponentRow[] = [
+  { module: "@ng-bootstrap/ng-bootstrap", service: "NgbModal", method: "open", instance: "componentInstance" },
+  { module: "@nebular/theme", service: "NbDialogService", method: "open", properties: "context" },
 ];
 
 export const isModule = (actual: string | undefined, module: string): boolean => actual === module || actual?.startsWith(`${module}/`) === true;

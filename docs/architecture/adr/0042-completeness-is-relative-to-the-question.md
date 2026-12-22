@@ -259,6 +259,9 @@ implement as absent capabilities. Four of its effects reach this ADR:
    Contract consequences take from the listed items, as findings, the ones whose transport can carry the operation, and
    the workspace's remaining cuts only through decision 5. Trace, callers, impact, workspace callers and workspace
    impact are unchanged by this decision.
+   For contract consequences this decision and the next are amended by
+   [ADR-0174](0174-a-contract-is-followed-from-its-request-and-says-where-a-consumer-may-still-stand.md): a finding that
+   may hide a consumer is where a walk stopped, so it is a cut.
 7. **Undecided items are stated; a collection with `unknown` items stays `complete`.** RFC-0002 rule 2 stands: a
    collection that reached every place that could hold an item is `complete`, even with `unknown` items. Making it
    `partial` (option D) was refused: `partial` would mean both "not reached" and "reached and undecided", and it would
