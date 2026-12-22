@@ -46,7 +46,7 @@ import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
-import { baseOf, createdComponent, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
+import { baseOf, createdComponent, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 import { observedOf } from "./request-summaries.ts";
 import { isRewritten } from "./request-escapes.ts";
@@ -941,10 +941,13 @@ export class Walker {
   private passTo(callee: ts.Expression, index: number, call: ts.Node, t: Trail): void {
     const target = this.resolveFunction(callee);
     if (target?.kind === "function") {
-      const { parameter, rest, hidden } = receiptOf(target.named.node, index);
-      if (hidden || (parameter === undefined && rest === undefined)) this.frontier(call, "unmodelled-flow", "parameter position", t);
-      if (rest !== undefined) this.enter(target, rest, call, this.rewrapped(t, [elementAt(index - rest)]));
-      else if (parameter !== undefined) this.enter(target, index, call, t);
+      const inherited = ts.isPropertyAccessExpression(callee) && unwrapped(callee.expression).kind === ts.SyntaxKind.SuperKeyword;
+      for (const run of inherited ? [target] : implementationsOf(this.program, target.file, target.named)) {
+        const { parameter, rest, hidden } = receiptOf(run.named.node, index);
+        if (hidden || (parameter === undefined && rest === undefined)) this.frontier(call, "unmodelled-flow", "parameter position", t);
+        if (rest !== undefined) this.enter(run, rest, call, this.rewrapped(t, [elementAt(index - rest)]));
+        else if (parameter !== undefined) this.enter(run, index, call, t);
+      }
       return;
     }
     if (this.isConsole(callee)) return this.consumed(call, t, { kind: "consume", as: "shown" });
@@ -954,7 +957,7 @@ export class Walker {
   }
 
   /** The value is what the parameter at `index` of a function of the repository holds. */
-  private enter({ file, named }: Extract<Resolved, { kind: "function" }>, index: number, call: ts.Node, t: Trail): void {
+  private enter({ file, named }: { file: string; named: NamedFunction }, index: number, call: ts.Node, t: Trail): void {
     const owner = this.program.index.units.get(file);
     if (owner === undefined) return this.frontier(call, "unmodelled-flow", "callee source", t);
     this.leave(call, { kind: "parameter", repo: this.repo, file, symbol: named.name, line: lineOf(owner.tree, named.declaration), index }, t);

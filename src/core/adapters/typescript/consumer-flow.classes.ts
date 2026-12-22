@@ -3,7 +3,7 @@ import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
-import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
+import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
 export interface ClassRef {
@@ -75,10 +75,40 @@ export function isOverridden(program: Program, method: ts.Node): boolean {
   return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
 }
 
+const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
+
 /** A class and the classes of the snapshot below it. */
-function familyOf(program: Program, cls: ts.ClassDeclaration): ClassRef[] {
-  return [...program.index.units.values()].flatMap((unit) => [...unit.classes.values()].map((candidate) => ({ unit, cls: candidate }))).filter((ref) => lineage(program, ref).some((above) => above.cls === cls));
+function familyOf(program: Program, cls: ts.ClassDeclaration): readonly ClassRef[] {
+  const held = FAMILIES.get(program) ?? familiesOf(program);
+  FAMILIES.set(program, held);
+  return held.get(cls) ?? [];
 }
+
+function familiesOf(program: Program): ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]> {
+  const families = new Map<ts.ClassDeclaration, ClassRef[]>();
+  for (const unit of program.index.units.values()) for (const cls of unit.classes.values()) {
+    for (const above of lineage(program, { unit, cls })) families.set(above.cls, [...(families.get(above.cls) ?? []), { unit, cls }]);
+  }
+  return families;
+}
+
+/**
+ * The functions a call of a method on an instance can run: the declaration the call names, unless it is abstract, and
+ * each one a class below declares under its name. An abstract declaration no class of the snapshot implements stands alone.
+ */
+export function implementationsOf(program: Program, file: string, method: NamedFunction): { file: string; named: NamedFunction }[] {
+  const member = ts.isMethodDeclaration(method.node) ? method.node : method.node.parent;
+  const own = { file, named: method };
+  if (!ts.isClassElement(member) || !ts.isClassDeclaration(member.parent)) return [own];
+  const owner = member.parent;
+  const below = familyOf(program, owner).flatMap(({ unit, cls }) => {
+    const named = cls === owner ? undefined : methodDeclared(cls, method.name);
+    return named === undefined || isAbstract(named) ? [] : [{ file: unit.file, named }];
+  });
+  return isAbstract(method) && below.length > 0 ? below : [own, ...below];
+}
+
+const isAbstract = ({ node }: NamedFunction): boolean => ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword);
 
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
 export function memberReceiver(program: Program, unit: Unit, access: ts.PropertyAccessExpression): ClassRef | undefined {

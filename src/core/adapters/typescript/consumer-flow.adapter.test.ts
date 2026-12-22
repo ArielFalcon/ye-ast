@@ -1427,6 +1427,19 @@ test("statements after the switch get nothing from it", async () => {
   assert.deepEqual(await switchGuards(["switch (order.owner) {", "  case 'A': show(order.owner.a); break", "}", "show(order.owner.after)"]), { a: ['condition one-of "A" true'], after: [] });
 });
 
+test("a value passed to a method of an instance reaches the nearest declaration that has a body and every override below it", async () => {
+  const base = (declaration: string) => source("base.ts", ["export abstract class Base {", "  constructor(protected http: HttpClient) {}", "  load() { this.http.get('/o').subscribe((order) => { this.show(order) }) }", `  ${declaration}`, "}"]);
+  const page = source("page.ts", ["import { Base } from './base'", "export class Page extends Base {", "  show(order: Order) { order.owner.name }", "  again() { this.http.get('/o').subscribe((order) => { super.show(order) }) }", "}"]);
+  const wide = source("wide.ts", ["import { Page } from './page'", "class Wide extends Page {", "  show(order: Order) { order.owner.id }", "}"]);
+  const entered = async (declaration: string, site = callSite("base.ts", 3, "Base.load")) => {
+    const result = await follow([base(declaration), page, wide], site, "owner");
+    return [result.next.map(({ carrier: { site: at } }) => ("file" in at ? at.file : "")), frontiers(result)];
+  };
+  assert.deepEqual(await entered("show(order: Order) {}"), [["base.ts", "page.ts", "wide.ts"], []]);
+  assert.deepEqual(await entered("abstract show(order: Order): void"), [["page.ts", "wide.ts"], []]);
+  assert.deepEqual(await entered("show(order: Order) {}", callSite("page.ts", 4, "Page.again")), [["base.ts"], []]);
+});
+
 test("a value given to the component a library creates is what the member of that component holds", async () => {
   const dialog = source("dialog.ts", ["export class OrderDialog {", "  order?: Order", "}"]);
   const ends = async (body: string) => {
