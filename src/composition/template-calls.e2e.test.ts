@@ -15,7 +15,7 @@ const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", dependencies: { "@angular/core": "20.0.0", "@angular/forms": "20.0.0", "@angular/router": "20.0.0", "@angular/platform-browser": "20.0.0" } }),
   "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, target: "es2022", module: "es2022", moduleResolution: "bundler", experimentalDecorators: true }, include: ["src"] }),
   "src/main.ts": "import { bootstrapApplication } from '@angular/platform-browser';\nimport { provideRouter } from '@angular/router';\nimport { routes } from './routes';\nimport { Panel } from './panel';\n\nbootstrapApplication(Panel, { providers: [provideRouter(routes)] });\n",
-  "src/routes.ts": "import { Routes } from '@angular/router';\nimport { Panel } from './panel';\nimport { Locals } from './locals';\nimport { Fields } from './fields';\nimport { Host } from './host';\n\nexport const routes: Routes = [\n  { path: 'panel', component: Panel },\n  { path: 'locals', component: Locals },\n  { path: 'fields', component: Fields },\n  { path: 'host', component: Host },\n];\n",
+  "src/routes.ts": "import { Routes } from '@angular/router';\nimport { Panel } from './panel';\nimport { Locals } from './locals';\nimport { Fields } from './fields';\nimport { Host } from './host';\nimport { Live } from './live';\n\nexport const routes: Routes = [\n  { path: 'panel', component: Panel },\n  { path: 'live', component: Live },\n  { path: 'locals', component: Locals },\n  { path: 'fields', component: Fields },\n  { path: 'host', component: Host },\n];\n",
   "src/base.ts": "export function remove(): void {\n  console.log('remove');\n}\n\nexport function makeHook(): () => void {\n  return remove;\n}\n\nexport class Base {\n  inherited(): void {\n    remove();\n  }\n}\n",
   "src/panel.ts": component("Panel", "templateUrl: './panel.html'", "  protected form = new FormGroup();\n  loading = signal(false);", " extends Base"),
   "src/panel.html": "<p>{{ form.get('name')?.hasError('required') }}</p>\n<p>{{ loading() }}</p>\n<button (click)=\"inherited()\">Remove</button>\n",
@@ -34,14 +34,16 @@ const FILES: Record<string, string> = {
   "src/fields.ts": component("Fields", "templateUrl: './fields.html'", "  hook = makeHook();\n  arrow = (): void => {\n    makeHook();\n  };"),
   "src/fields.html": '<button (click)="hook()">Hook</button>\n<button (click)="arrow()">Arrow</button>\n',
   "src/host.ts": component("Host", "template: '{{ kept.load() }}{{ kept.count() }}'", "  @Input() kept!: Kept;").replace("\n@Component", "import { type Kept } from '@angular/forms';\n\n@Component"),
+  "src/live.ts": component("Live", "templateUrl: './live.html'", "  total = computed(() => remove());\n  list = resource(() => remove());\n  clear = (): void => { remove(); };").replace("signal }", "computed, resource }").replace("makeHook }", "remove }"),
+  "src/live.html": '<p>{{ total() }}</p>\n<p>{{ list.value() }}</p>\n<button (click)="clear()">Clear</button>\n',
   "src/outer.ts": component("Outer", `template: '<app-host [kept]="{ load: load, count: 1 }" />'`, "  load = (): string => '';"),
 };
 
 const MODULES: Record<string, string> = {
   "@angular/core/package.json": JSON.stringify({ name: "@angular/core", version: "20.0.0", types: "index.d.ts" }),
-  "@angular/core/index.d.ts": "export declare function Component(options: unknown): ClassDecorator;\nexport declare function Input(): PropertyDecorator;\nexport interface WritableSignal<T> {\n  (): T;\n  set(value: T): void;\n}\nexport declare function signal<T>(value: T): WritableSignal<T>;\n",
+  "@angular/core/index.d.ts": "export declare function Component(options: unknown): ClassDecorator;\nexport declare function Input(): PropertyDecorator;\nexport declare const SIGNAL: unique symbol;\nexport interface ResourceRef<T> {\n  readonly [SIGNAL]: T;\n  value(): T;\n}\nexport declare function resource<T>(read: () => T): ResourceRef<T>;\nexport declare function computed<T>(read: () => T): WritableSignal<T>;\nexport interface WritableSignal<T> {\n  (): T;\n  readonly [SIGNAL]: T;\n  set(value: T): void;\n}\nexport declare function signal<T>(value: T): WritableSignal<T>;\n",
   "@angular/forms/package.json": JSON.stringify({ name: "@angular/forms", version: "20.0.0", types: "index.d.ts" }),
-  "@angular/forms/index.d.ts": "export declare class AbstractControl {\n  hasError(code: string): boolean;\n  get<P extends string>(path: P): AbstractControl | null;\n  has(name: string): boolean;\n}\nexport declare class FormGroup extends AbstractControl {\n  rows(): FormGroup[];\n}\nexport interface Kept {\n  load(): string;\n  count(): number;\n}\n",
+  "@angular/forms/index.d.ts": "export declare class AbstractControl {\n  hasError(code: string): boolean;\n  get<P extends string>(path: P): AbstractControl | null;\n  has(name: string): boolean;\n}\nexport declare class FormGroup extends AbstractControl {\n  rows(): FormGroup[];\n}\nexport declare class Kept {\n  load(): string;\n  count(): number;\n}\n",
 };
 
 let root: string;
@@ -80,9 +82,9 @@ async function pageOf(route: string, typed = true): Promise<{ steps: string[]; e
   assert.ok(answer.ok && answer.value.status !== "unknown", JSON.stringify(answer));
   const { value, cuts = [] } = answer.value as PartialFact<TraceValue>;
   return {
-    steps: value.steps.slice(1).map(({ symbol, via }) => `${via} ${symbol}`),
+    steps: value.steps.slice(1).map(({ symbol, via, deferred }) => `${via} ${symbol}${deferred ? " later" : ""}`),
     external: (value.steps[0]!.external ?? []).map((call) => `${call.kind === "import" ? call.module : call.kind} ${call.names.join(", ")}`),
-    cuts: cuts.filter(({ reason }) => reason === "page-unplanned").map(({ at, subReason }) => `${at[0]!.replace(/^.*:/, "")}${subReason === undefined ? "" : ` (${subReason})`}`),
+    cuts: cuts.filter(({ reason }) => reason === "page-unplanned" || reason === "function-value").map(({ at, subReason }) => `${at[0]!.replace(/^.*:/, "")}${subReason === undefined ? "" : ` (${subReason})`}`),
   };
 }
 
@@ -105,8 +107,16 @@ test("a call that needs a name only the template holds is a cut that says so, wh
   });
 });
 
-test("a call of a field that holds a function of the repository is a cut, and one of a field that is the function runs it", async () => {
-  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "member arrow"], external: ["@angular/core Component"], cuts: ["1 hook"] });
+test("a call of a field that holds what a function of the repository returned is a step at the field with a cut, and one of a field that is the function runs it", async () => {
+  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "template hook", "member arrow"], external: ["@angular/core Component"], cuts: ["7 hook"] });
+});
+
+test("a function a member holds runs with the template's call of the member, and one a library was handed runs later when only a member of its value is called", async () => {
+  assert.deepEqual(await pageOf("/live"), {
+    steps: ["member total", "call remove", "member clear", "call remove", "member list", "call remove later"],
+    external: ["@angular/core Component, list.value"],
+    cuts: [],
+  });
 });
 
 test("a member an object of a template supplies is not the library's where a value of its type is called", async () => {

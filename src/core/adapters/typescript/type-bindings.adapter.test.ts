@@ -136,6 +136,14 @@ test("a template's call binds at its place what the same call in its class binds
   assert.equal((await bindingsOf([templateOf("List", "src/shared.html"), templateOf("List", "src/shared.html")])).filter(({ file }) => file === "src/shared.html").length, 1);
 });
 
+test("a template callee that is no call of the language leaves itself untyped, never another call", async () => {
+  const kit = declared({ "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": "export interface Reader { get(key: string): string }\n" });
+  const list = "import type { Reader } from 'kit';\nexport class List {\n  held!: Reader;\n  load() { this.held.get('a'); }\n}\n";
+  const calls = ["5.get", "this.held.get(); this.held", "this.held.get } {", "this.held.get"].map((callee, index) => ({ file: "src/list.html", line: index + 1, column: 1, callee }));
+  const answer = await createTypeBindings({ trees: kit, digest: DIGEST }).of(sources({ "tsconfig.json": CONFIG, "src/list.ts": list }), [OUTPUT], undefined, undefined, [{ component: { path: "src/list.ts", symbol: "List", line: 2 }, calls, supplies: [] }]);
+  assert.deepEqual(bound(answer).bindings.filter(({ name }) => name === "get").map(({ file, line }) => [file, line]), [["src/list.html", 4], ["src/list.ts", 4]]);
+});
+
 test("a source takes the options of the configuration that owns it through references, one no configuration owns is named, and a test file is not bound", async () => {
   const answer = await createTypeBindings({ digest: DIGEST, trees: declared({}) }).of(
     sources({

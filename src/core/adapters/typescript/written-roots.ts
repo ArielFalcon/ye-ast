@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { bindFile, type LexicalBinding } from "./lexical-bindings.ts";
 import { unwrapped } from "./syntax.ts";
+import { writesIn, type Write } from "./member-writes.ts";
 import { packageOf } from "./module-resolver.ts";
 
 /**
@@ -16,15 +17,6 @@ export interface WrittenRoots {
 /** Names that hold the global object itself, so `globalThis.Math.max = f` writes through `Math`. */
 export const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
-/** How a writing call states the members it writes: its second argument as a key, the keys of its later arguments, or not at all. */
-type MemberForm = "key" | "keys" | "unstated";
-
-/** Calls that write through their first argument. */
-const WRITING_CALLS: ReadonlyMap<string, ReadonlyMap<string, MemberForm>> = new Map([
-  ["Object", new Map<string, MemberForm>([["defineProperty", "key"], ["defineProperties", "keys"], ["assign", "keys"], ["setPrototypeOf", "unstated"]])],
-  ["Reflect", new Map<string, MemberForm>([["set", "key"], ["defineProperty", "key"], ["deleteProperty", "key"], ["setPrototypeOf", "unstated"]])],
-]);
-
 /** Links that reach a prototype no name states, so the write may replace a member of any global. */
 const PROTOTYPE_LINKS: ReadonlySet<string> = new Set(["__proto__", "constructor", "getPrototypeOf()"]);
 
@@ -33,12 +25,6 @@ const ALIAS_DEPTH = 8;
 
 /** A link no name states: a computed key or index. */
 const COMPUTED = "*";
-
-interface Target {
-  expression: ts.Expression;
-  /** The members a writing call states; absent for a store, whose member is its path's last link. */
-  members?: readonly string[] | "unstated";
-}
 
 /** A member path: the expression it starts at and the links below it, `Array` then `prototype`, `push`. */
 interface Path {
@@ -64,65 +50,20 @@ type BindingOf = (identifier: ts.Identifier) => LexicalBinding;
  * writes `*.prototype` and what follows, and one through a value that holds globals writes under each of them.
  */
 export function addWrittenRoots(path: string, text: string, parsed: ts.SourceFile, into: WrittenRoots, isGlobalName: (name: string) => boolean): void {
-  if (!targetsOf(parsed).some((target) => mayWriteRoot(target, isGlobalName))) return;
+  if (!writesIn(parsed).some((target) => mayWriteRoot(target, isGlobalName))) return;
   const { tree, bindingOf } = bindFile(path, text);
-  for (const target of targetsOf(tree)) for (const landed of landing(pathOf(target.expression), bindingOf, 0, target.members !== undefined)) record(landed, target, into);
+  for (const target of writesIn(tree)) for (const landed of landing(pathOf(target.expression), bindingOf, 0, target.members !== undefined)) record(landed, target, into);
 }
 
 /**
  * Records where a write lands. A store writes its path, a path's every member when it ends at the global object or a
  * prototype; a writing call writes the members it states below its path, or every member when it states none.
  */
-function record(landed: Landing, target: Target, into: WrittenRoots): void {
+function record(landed: Landing, target: Write, into: WrittenRoots): void {
   if (landed.kind === "package") return void into.packages.add(landed.name);
   const { path } = landed;
   const written = target.members === undefined ? [path.length === 0 || path.at(-1) === "prototype" ? [...path, COMPUTED] : path] : target.members === "unstated" ? [[...path, COMPUTED]] : target.members.map((member) => [...path, member]);
   for (const segments of written) into.paths.set(segments.join("\u0000"), segments);
-}
-
-function targetsOf(tree: ts.SourceFile): Target[] {
-  const targets: Target[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) targets.push(...assigned(node.left));
-    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) targets.push({ expression: node.operand });
-    if (ts.isDeleteExpression(node)) targets.push({ expression: node.expression });
-    if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) targets.push(...assigned(node.initializer));
-    if (ts.isCallExpression(node) && node.arguments[0] !== undefined) {
-      const callee = unwrapped(node.expression);
-      const form = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) ? WRITING_CALLS.get(callee.expression.text)?.get(callee.name.text) : undefined;
-      if (form !== undefined) targets.push({ expression: node.arguments[0], members: statedMembers(form, node.arguments.slice(1)) });
-    }
-    node.forEachChild(visit);
-  };
-  visit(tree);
-  return targets;
-}
-
-/** The members a writing call names: its literal key, or the static keys of its object literals; unstated otherwise. */
-function statedMembers(form: MemberForm, rest: readonly ts.Expression[]): readonly string[] | "unstated" {
-  const values = rest.map(unwrapped);
-  if (form === "key") return values[0] !== undefined && (ts.isStringLiteralLike(values[0]) || ts.isNumericLiteral(values[0])) ? [values[0].text] : "unstated";
-  if (form === "unstated" || values.length === 0) return "unstated";
-  const keys: string[] = [];
-  for (const value of values) {
-    if (!ts.isObjectLiteralExpression(value)) return "unstated";
-    for (const property of value.properties) {
-      if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name) || ts.isPrivateIdentifier(property.name)) return "unstated";
-      keys.push(property.name.text);
-    }
-  }
-  return keys;
-}
-
-/** The expressions a store writes: itself, or each element of a destructuring pattern. */
-function assigned(target: ts.Expression): Target[] {
-  const inner = unwrapped(target);
-  if (ts.isArrayLiteralExpression(inner)) return inner.elements.flatMap((element) => assigned(ts.isSpreadElement(element) ? element.expression : element));
-  if (ts.isObjectLiteralExpression(inner)) {
-    return inner.properties.flatMap((property) => (ts.isPropertyAssignment(property) ? assigned(property.initializer) : ts.isSpreadAssignment(property) ? assigned(property.expression) : ts.isShorthandPropertyAssignment(property) ? [{ expression: property.name }] : []));
-  }
-  if (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.EqualsToken) return assigned(inner.left);
-  return [{ expression: inner }];
 }
 
 /** An expression's member path: `*` for a computed link, `name()` for a call. */
@@ -145,7 +86,7 @@ function isCall(link: string): boolean {
 }
 
 /** Whether a target's syntax alone may write a global or an import, so the source is worth binding. */
-function mayWriteRoot(target: Target, isGlobalName: (name: string) => boolean): boolean {
+function mayWriteRoot(target: Write, isGlobalName: (name: string) => boolean): boolean {
   const { start, links } = pathOf(target.expression);
   if (links.some((link) => PROTOTYPE_LINKS.has(link))) return true;
   if (links.some(isCall) || start.kind === ts.SyntaxKind.ThisKeyword || start.kind === ts.SyntaxKind.SuperKeyword) return false;

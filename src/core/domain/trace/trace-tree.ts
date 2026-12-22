@@ -1,4 +1,5 @@
 import { compareText } from "../shared/code-node.ts";
+import type { SourceSpan } from "../shared/owning-body.ts";
 import type { UnresolvedCallSite } from "../topology/call-site.ts";
 import type { ExternalCalls, TraceEffect, TraceLeaf, TraceStep, TraceVia } from "./trace-fact.ts";
 
@@ -23,6 +24,8 @@ export interface WalkedStep {
   /** Its body was read: false for an occurrence a bound stopped and for a `seen` one. */
   expanded: boolean;
   seen?: WalkedStep;
+  /** The function values a call of the declaration runs, for a declaration that holds one: what stands in them runs with the step. */
+  runs?: readonly SourceSpan[];
   /** Its body holds a call no rule settled. */
   unsettled: boolean;
   children: WalkedStep[];

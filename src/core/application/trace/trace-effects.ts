@@ -33,10 +33,10 @@ interface Holder {
   deferred: boolean;
 }
 
-function holderOf(bodies: readonly Body[], values: readonly SourceSpan[], at: SourcePosition, isRun: (id: string) => boolean): Holder | undefined {
+function holderOf(bodies: readonly Body[], values: readonly SourceSpan[], at: SourcePosition, ran: ReadonlyMap<string, WalkedStep>): Holder | undefined {
   const holders = holdersAt(bodies, at, ({ symbol }) => indexedDeclaration(symbol) !== undefined);
-  const body = holders.find(({ symbol }) => isRun(symbol.id));
-  return body === undefined ? undefined : { body, deferred: body !== holders[0] || !executesInBody(body, values, at) };
+  const body = holders.find(({ symbol }) => ran.has(symbol.id));
+  return body === undefined ? undefined : { body, deferred: body !== holders[0] || !executesInBody(body, values, at, ran.get(body.symbol.id)!.runs) };
 }
 
 /**
@@ -75,7 +75,8 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
     const bodies = await bodiesOf(file);
     const values = await functionValuesOf(file);
     const lines = new Map<string, Promise<ReadonlySet<number>>>();
-    const callLinesOf = ({ body: { symbol: node }, deferred }: Holder): Promise<ReadonlySet<number>> => {
+    const callLinesOf = ({ body: { symbol: node }, deferred: isLater }: Holder): Promise<ReadonlySet<number>> => {
+      const deferred = isLater || expanded.get(node.id)?.runs !== undefined;
       const key = `${node.id}:${deferred}`;
       let read = lines.get(key);
       if (read === undefined) {
@@ -94,7 +95,7 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
         continue;
       }
       const at = { line: site.line, column: placed.column! };
-      const holder = holderOf(bodies, values ?? [], at, (id) => expanded.has(id));
+      const holder = holderOf(bodies, values ?? [], at, expanded);
       if (holder === undefined) continue;
       const step = expanded.get(holder.body.symbol.id)!;
       const declared = "declaration" in placed && placed.declaration === true;
@@ -110,7 +111,7 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
       let proven = origins === undefined || origins.length > 0;
       for (const origin of origins ?? []) {
         const ranges = await functionValuesOf(origin.file);
-        const source = ranges === undefined ? undefined : holderOf(await bodiesOf(origin.file), ranges, origin, (id) => reached!.has(id));
+        const source = ranges === undefined ? undefined : holderOf(await bodiesOf(origin.file), ranges, origin, reached!);
         if (source === undefined || !countedAlike(origin.column, lineOf(origin.file, origin.line) ?? "")) {
           proven = false;
           break;
@@ -157,7 +158,7 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
     for (const origin of ("origins" in placed ? placed.origins : undefined) ?? []) {
       if (origin.kind !== "leaf" || coveredOrigins.has(originKey(origin))) continue;
       const values = await functionValuesOf(origin.file);
-      const holder = values === undefined ? undefined : holderOf(await bodiesOf(origin.file), values, origin, (id) => expanded.has(id));
+      const holder = values === undefined ? undefined : holderOf(await bodiesOf(origin.file), values, origin, expanded);
       if (holder === undefined || holder.deferred || !countedAlike(origin.column, lineOf(origin.file, origin.line) ?? "")) continue;
       markCut(expanded.get(holder.body.symbol.id)!, unplacedEffect({ ...placed.site, file: origin.file, line: origin.line }), cuts);
       coveredOrigins.add(originKey(origin));
@@ -175,7 +176,7 @@ function markCut(step: WalkedStep, cut: Cut, cuts: Cut[]): void {
   cuts.push(cut);
 }
 
-/** The occurrence that read each declaration's body, by its id. */
+/** The occurrence that read each declaration's body, by its id: the one that ran the function the declaration holds, before one that only built it. */
 function expandedSteps(roots: readonly WalkedStep[]): Map<string, WalkedStep> {
   const found = new Map<string, WalkedStep>();
   const pending = [...roots];
@@ -183,7 +184,8 @@ function expandedSteps(roots: readonly WalkedStep[]): Map<string, WalkedStep> {
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     if (visited.has(step)) continue;
     visited.add(step);
-    if (step.expanded && !found.has(step.declaration.key)) found.set(step.declaration.key, step);
+    const known = found.get(step.declaration.key);
+    if (step.expanded && (known === undefined || (known.runs === undefined && step.runs !== undefined))) found.set(step.declaration.key, step);
     pending.push(...step.children);
     if (step.seen !== undefined) pending.push(step.seen);
   }
