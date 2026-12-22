@@ -1511,9 +1511,19 @@ test("an abstract declaration stays a candidate while a class the snapshot does 
   assert.deepEqual(await read("const providers = [{ provide: Base, useClass: Child }]"), ["complete"]);
   assert.deepEqual(await read("const make = () => new (class extends Base { root() { return '/others' } })()"), ["unknown"]);
   assert.deepEqual(await read("class Logged extends withLog(Base) { root() { return '/others' } }"), ["unknown"]);
+  assert.deepEqual(await read("const make = (Known) => class extends Known { root() { return '/others' } }; const Logged = make(Base)"), ["unknown"]);
+  assert.deepEqual(await read("const Known = withLog(Base); class Logged extends Known { root() { return '/others' } }"), ["unknown"]);
+  assert.deepEqual(await read("const SERVICES = [Base, Child]; register(Base)"), ["complete"], "code that receives a class extends it only at an `extends`");
   assert.deepEqual(await read("", manifest({ name: "@acme/base", main: "open.ts" })), ["unknown"], "another repository can import it and extend it");
   assert.deepEqual(await read("", manifest({ name: "shop", private: true, main: "open.ts" })), ["complete"]);
   assert.deepEqual(await read("", manifest({ name: "shop" })), ["complete"], "an application offers nothing to import");
+});
+
+test("an abstract declaration stays a candidate in a class that may send a request the snapshot does not recognise", async () => {
+  const read = async (base: string) => (await reader.of([source("unstated.ts", ["import { HttpClient } from '@angular/common/http'; import { Cache } from './cache'", `abstract class Base { ${base} abstract root(): string }`, "class Child extends Base { root() { return '/items' } }"].join("\n"))], "repo")).map(({ line, target }) => [line, target.status]);
+  assert.deepEqual(await read("abstract http: any; all() { return this.http.get(this.root()) }"), [[2, "unknown"]]);
+  assert.deepEqual(await read("constructor(protected http) {} all() { const url = this.root(); return this.http.get(url) }"), [[2, "unknown"]]);
+  assert.deepEqual(await read("constructor(protected cache: Cache) {} all() { return this.cache.get(this.root()) }"), []);
 });
 
 test("an unread virtual candidate retains a source-not-read gap at the caller", async () => {

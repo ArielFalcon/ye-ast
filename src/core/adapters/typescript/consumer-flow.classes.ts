@@ -4,7 +4,7 @@ import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees
 import { constantValue, declaredType, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { angularCoreExport, injectedClass } from "./angular-injection.ts";
 import { HOLDER_ROWS } from "./consumer-flow.holders.ts";
-import { extendedInSight, handedOnNames } from "./class-extensions.ts";
+import { extendedInSight, handedOnNames, openNames } from "./class-extensions.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -88,7 +88,7 @@ export function classMethodOf({ node, name }: NamedFunction): ClassMethod | unde
 
 /** Whether an instance may run another declaration of a method than the class's own: a class below declares its name again, or one the snapshot does not name may. */
 export function mayBeOverridden(program: Program, { owner, name }: ClassMethod): boolean {
-  return familyOf(program, owner).some(({ cls }) => (cls !== owner && memberDeclaration(cls, name, false) !== undefined) || !extendedInSight(cls, handedOn(program), program.importable));
+  return familyOf(program, owner).some(({ cls }) => (cls !== owner && memberDeclaration(cls, name, false) !== undefined) || !extendedInSight(cls, open(program), program.importable));
 }
 
 const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
@@ -257,6 +257,14 @@ function instanceClass(program: Program, unit: Unit, receiver: ts.Expression): C
   const type = ts.isIdentifier(receiver) ? declaredType(receiver) : field !== undefined && ts.isPropertyDeclaration(field) ? field.type : undefined;
   const name = type === undefined ? undefined : typeName(type);
   return name === undefined ? undefined : classNamed(program, unit, name);
+}
+
+const OPEN = new WeakMap<Program, ReadonlySet<string>>();
+
+function open(program: Program): ReadonlySet<string> {
+  const held = OPEN.get(program) ?? openNames(program.index.units.values());
+  OPEN.set(program, held);
+  return held;
 }
 
 const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();

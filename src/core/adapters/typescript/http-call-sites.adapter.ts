@@ -22,7 +22,7 @@ import { readRequestValue, valueHasParameter, valueUnknown, type RequestValue } 
 import { addWrittenRoots, type WrittenRoots } from "./written-roots.ts";
 import type { RequestShape, RequestSummary, ResultShape, SummaryGap } from "../../domain/topology/request-summary.ts";
 import { ANONYMOUS_DEFAULT, recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
-import { extendedInSight, handedOnNames, isImportable } from "./class-extensions.ts";
+import { extendedInSight, isImportable, openNames } from "./class-extensions.ts";
 import { constantValue } from "./consumer-flow.syntax.ts";
 import { createDeclarationLookup, type DeclarationLookup } from "./declaration-lookup.ts";
 
@@ -469,7 +469,7 @@ function describe(file: SourceFile): FileShape {
   return shape;
 }
 
-function calls(source: ts.SourceFile): ts.CallExpression[] {
+function calls(source: ts.Node): ts.CallExpression[] {
   const found: ts.CallExpression[] = [];
   const walk = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) found.push(node);
@@ -587,7 +587,8 @@ class Reader {
   private readonly unsafeEncoder: boolean;
   private readonly fileOf: (from: string, specifier: string) => Promise<string | undefined>;
   private readonly declarationOf: DeclarationLookup;
-  private handedOn: ReadonlySet<string> | undefined;
+  private open: ReadonlySet<string> | undefined;
+  private readonly unstatedClients = new Map<ts.ClassDeclaration, Promise<boolean>>();
   private readonly importable: boolean;
   /** The classes of the snapshot that extend a class, by the declaration their `extends` resolves to; built once, when first read. */
   private subclassIndex: Promise<ReadonlyMap<ts.ClassDeclaration, readonly HeldClass[]>> | undefined;
@@ -818,7 +819,8 @@ class Reader {
     }
     if (method === "ambiguous" || overrides === undefined) return gap;
     if (method === undefined) return undefined;
-    const candidates = (await this.implementing([method, ...overrides])).map((item) => {
+    const dispatched = [method, ...overrides];
+    const candidates = ((await this.mayRequestUnseen(shape, call)) ? dispatched : await this.implementing(dispatched)).map((item) => {
       const owner = ownClassDeclaration(item.method);
       return owner?.name === undefined ? undefined : { key: `${item.shape.source.fileName}\0${owner.name.text}.${name}`, file: item.shape.source.fileName, body: item.method.body };
     });
@@ -1561,11 +1563,27 @@ class Reader {
     return written;
   }
 
+  /** Whether the class of a call may send a request the snapshot does not recognise: one of its calls is a client's by its name, on a receiver whose class no code states. */
+  private async mayRequestUnseen(shape: FileShape, call: ts.CallExpression): Promise<boolean> {
+    const owner = ownClassDeclaration(call);
+    if (owner === undefined) return false;
+    const held = this.unstatedClients.get(owner) ?? this.callsUnstatedClient(shape, owner);
+    this.unstatedClients.set(owner, held);
+    return held;
+  }
+
+  private async callsUnstatedClient(shape: FileShape, owner: ts.ClassDeclaration): Promise<boolean> {
+    for (const call of calls(owner)) {
+      if (requestCallOf(shape, call).kind === "undecided" && ts.isPropertyAccessExpression(call.expression) && (await this.ownerClass(shape, call.expression.expression)) === undefined) return true;
+    }
+    return false;
+  }
+
   private async familyInSight(declaration: ts.ClassDeclaration, seen: Set<ts.ClassDeclaration>): Promise<boolean> {
     if (seen.has(declaration)) return true;
     seen.add(declaration);
-    this.handedOn ??= handedOnNames([...this.shapes.values()].map(({ source, imports, declared }) => ({ tree: source, imports, declared })));
-    if (!extendedInSight(declaration, this.handedOn, this.importable)) return false;
+    this.open ??= openNames([...this.shapes.values()].map(({ source, imports, declared }) => ({ tree: source, imports, declared })));
+    if (!extendedInSight(declaration, this.open, this.importable)) return false;
     for (const below of await this.subclassesOf(declaration)) if (!(await this.familyInSight(below.declaration, seen))) return false;
     return true;
   }

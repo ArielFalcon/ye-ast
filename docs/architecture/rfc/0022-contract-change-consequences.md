@@ -707,10 +707,15 @@ as `ye_ast_contract_consequences` ([ADR-0034](../adr/0034-name-contract-conseque
 
 What a member of a class runs is known only where every class that can extend it is: a base's abstract declaration is left
 out for its implementations, and a method is taken as never declared again, when the class and each class below it is
-extended by classes a module names and by no other. A class expression, a class inside a function and a call that receives
-the class (a mixin) are others, and so is another repository: it can import one that a manifest offers, a named package that
+extended by classes a module names and by no other. The proof reads each `extends`: a class expression or a class inside a
+function names its base there, and one that extends a value (what a call returns, a parameter, a variable) may extend any
+class some code hands on. Another repository can extend one too: it can import what a manifest offers, a named package that
 is not private and states an entry or the peers it expects. Otherwise the abstract declaration stays a candidate without a
-body and the value a method builds is a frontier. A provider that names the class registers it and extends nothing.
+body and the value a method builds is a frontier. Code that receives the class and extends nothing, such as a list of
+providers, opens none, and a package does not know the members of a class of the repository.
+
+An abstract declaration also stays a candidate where the class that calls it sends what may be a request nobody
+recognises: a call of a client's verb on a receiver whose class the code does not state (`abstract http: any`).
 
 ### Requests that cannot be the operation
 
