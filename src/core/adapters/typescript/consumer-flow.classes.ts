@@ -2,7 +2,7 @@ import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { angularCoreExport, injectedClass } from "./angular-injection.ts";
+import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
 import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -173,20 +173,20 @@ function handedOn(program: Program): ReadonlySet<string> {
   const held = HANDED_ON.get(program);
   if (held !== undefined) return held;
   const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
+  const visit = (unit: Unit, node: ts.Node): void => {
     if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
-    if (ts.isIdentifier(node) && !obtains(node)) names.add(node.text);
-    node.forEachChild(visit);
+    if (ts.isIdentifier(node) && !obtains(unit, node)) names.add(node.text);
+    node.forEachChild((child) => visit(unit, child));
   };
-  for (const unit of program.index.units.values()) visit(unit.tree);
+  for (const unit of program.index.units.values()) visit(unit, unit.tree);
   HANDED_ON.set(program, names);
   return names;
 }
 
-function obtains(node: ts.Identifier): boolean {
+function obtains(unit: Unit, node: ts.Identifier): boolean {
   const { parent } = node;
   if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
   if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
-  if (ts.isCallExpression(parent)) return parent.expression === node || (ts.isIdentifier(parent.expression) && parent.expression.text === "inject");
+  if (ts.isCallExpression(parent)) return parent.expression === node || injectedToken(parent, unit) === node;
   return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
 }

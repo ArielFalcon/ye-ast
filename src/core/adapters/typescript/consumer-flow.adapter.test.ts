@@ -257,7 +257,8 @@ test("a function runs only where the sources call it unless a library may: throu
   assert.equal(await called(svc(), "load", ["@Component({ templateUrl: './b.html' }) class Page extends Svc {}"]), false);
   assert.equal(await called(svc(), "load", ["class Page extends Svc implements Outside {}"]), false);
   assert.equal(await called(svc(), "load", ["class Page extends Svc {}"]), true);
-  assert.equal(await called(svc(), "load", ["const page = { providers: [Svc] }; const own = inject(Svc); Svc.name"]), true);
+  assert.equal(await called(svc(), "load", ["import { inject } from '@angular/core'", "const page = { providers: [Svc] }; const own = inject(Svc); Svc.name"]), true);
+  assert.equal(await called(svc(), "load", ["import { inject } from './own'", "const own = inject(Svc)"]), false);
   assert.equal(await called(svc(), "load", ["export const routes = [{ canActivate: [Svc] }]"]), false);
 });
 
