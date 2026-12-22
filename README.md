@@ -165,7 +165,7 @@ ye-ast reads it as data, never runs it, checks it against the commit's lockfile,
 the live tree. `callers`, `impact`, `importers`, an `outline` focus and `trace` then settle TypeScript calls by the type
 checker (`via.derivation: "typed"`). A trace follows a typed call only to what a value of the receiver's type can run: the
 one repository body that fits it, or the library's code when none does
-([ADR-0170](docs/architecture/adr/0170-a-trace-asks-the-type-checker-what-a-call-can-run-and-a-declared-type-alone-proves-none-of-it.md));
+([ADR-0172](docs/architecture/adr/0172-a-trace-asks-the-type-checker-what-a-call-can-run-and-a-declared-type-alone-proves-none-of-it.md));
 each answer that used a declaration lists it in `inputs.buildOutputs` and says whether the lockfile verified it, and a
 declaration it could not use is a `build-output` cut. Without one every answer is unchanged
 ([ADR-0037](docs/architecture/adr/0037-host-declared-build-outputs.md)).

@@ -1,4 +1,4 @@
-# ADR-0169: A call inside a function value belongs to the body that holds the value, and runs later, if at all
+# ADR-0171: A call inside a function value belongs to the body that holds the value, and runs later, if at all
 
 - Status: Accepted, 2026-12-22, owner
 - Decision source: Owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la corrección robusta del problema raíz" (improvements and corrections must not be local patches, but the robust correction of the root problem) and "Sigue con todo el proceso de mejora" (go on with the whole improvement process).

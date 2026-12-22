@@ -1,9 +1,9 @@
-# ADR-0170: A trace asks the type checker what a call can run, and a declared type alone proves none of it
+# ADR-0172: A trace asks the type checker what a call can run, and a declared type alone proves none of it
 
 - Status: Accepted, 2026-12-22, owner
 - Decision source: Owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la corrección robusta del problema raíz" (improvements and corrections must not be local patches, but the robust correction of the root problem) and "Sigue con todo el proceso de mejora" (go on with the whole improvement process).
 - Amends: [ADR-0045](0045-one-assembly-line-for-the-snapshot-reading.md) decision 5 (a typed binding proves the dependence, never what runs) and the open question of [ADR-0037](0037-host-declared-build-outputs.md) on whether a trace may use one.
-- Extended by: [ADR-0171](0171-a-template-call-is-typed-as-the-same-call-written-in-its-component.md) (the calls of a template).
+- Extended by: [ADR-0173](0173-a-template-call-is-typed-as-the-same-call-written-in-its-component.md) (the calls of a template).
 - Related: [ADR-0079](0079-an-unresolved-reference-is-attributed-by-its-receivers-type.md) decision 7, [RFC-0044](../rfc/0044-one-receiver-typing-reading-for-typescript.md), [RFC-0013](../rfc/0013-trace-and-patterns.md) R5 and R6
 
 **In short:** `trace` takes a declared `node_modules`, with the checks `callers` and `impact` apply. Per call, the checker

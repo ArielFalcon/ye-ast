@@ -8,7 +8,7 @@
   invented implementations). It serves the request "Identificar los huecos de analisis de codigo, lo que el motor
   ignora, tanto de base como en sus implementaciones de java + spring y ts + angular" (identify the analysis gaps, what
   the engine ignores, in its base and in its Java + Spring and TypeScript + Angular implementations).
-- Amended by: [ADR-0169](0169-a-call-inside-a-function-value-belongs-to-the-body-that-holds-the-value-and-runs-later-if-at-all.md)
+- Amended by: [ADR-0171](0171-a-call-inside-a-function-value-belongs-to-the-body-that-holds-the-value-and-runs-later-if-at-all.md)
   (decisions 1 and 3: the `argument` variant and its rows are removed, since a function value is deferred whatever takes it).
 - Related: [RFC-0045](../rfc/0045-what-a-framework-invokes-is-declared-in-one-table-per-plugin.md) (design and units),
   [RFC-0026](../rfc/0026-framework-invoked-entrypoints.md), [ADR-0048](0048-a-framework-invoked-implementation-is-an-entrypoint.md),

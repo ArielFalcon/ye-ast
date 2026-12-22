@@ -1,8 +1,8 @@
-# ADR-0171: A template call is typed as the same call written in its component
+# ADR-0173: A template call is typed as the same call written in its component
 
 - Status: Accepted, 2026-12-22, owner
 - Decision source: Owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la corrección robusta del problema raíz" (improvements and corrections must not be local patches, but the robust correction of the root problem) and "Sigue con todo el proceso de mejora" (go on with the whole improvement process).
-- Extends: [ADR-0170](0170-a-trace-asks-the-type-checker-what-a-call-can-run-and-a-declared-type-alone-proves-none-of-it.md) to the calls of a component's template, which it left undecided.
+- Extends: [ADR-0172](0172-a-trace-asks-the-type-checker-what-a-call-can-run-and-a-declared-type-alone-proves-none-of-it.md) to the calls of a component's template, which it left undecided.
 - Related: [RFC-0013](../rfc/0013-trace-and-patterns.md) R9, [ADR-0037](0037-host-declared-build-outputs.md)
 
 **In short:** the template reader states what each call's callee is read from. A callee read from the component's members
@@ -31,13 +31,13 @@ the reader gave the spelling of the callee, and a spelling does not say whether 
    is the component with its type parameters. The function adds no member to the class and moves no place, so no other
    answer changes. A source with a syntax error, and a class that is not a named declaration of its module, are not typed.
    Angular's type-check block is not rebuilt: a `template-local` call stays unknown.
-3. The bindings stand at the call's place in the template, and the page plan is settled by `runs` (ADR-0170 decision 5):
+3. The bindings stand at the call's place in the template, and the page plan is settled by `runs` (ADR-0172 decision 5):
    the one declaration is a step `via: "template"`, library code an external call of the page, listed once per spelling.
    Anything else is a `page-unplanned` cut, with the sub-reason `template-local` where that is the cause.
 4. A call of an own method is the member's step, as before. A call of a field asks for the value the field holds, and is a
    cut when nothing proves it.
 5. A template also gives values to objects: a member of a literal it writes, and one it assigns. Each supplies its member
-   to any type (ADR-0170 decision 2) unless its value is a literal, a negation or a comparison.
+   to any type (ADR-0172 decision 2) unless its value is a literal, a negation or a comparison.
 6. Every expression of a template is read, at the place its source has it.
 
 ## Consequences
