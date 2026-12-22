@@ -24,21 +24,33 @@ nobody.
 
 1. **What a request may name is wider than what a change seeds.** A name selects the declarations a change could seed and,
    where it names none, the members that hold a value. A method and a field of one name answer for the method; a line range
-   that lies in the field's own lines answers for the field.
+   that lies in the field's own lines answers for the field. A range is judged as it was asked, whatever runs its blank
+   lines leave: one that holds more than the field answers for the declarations a change would seed.
 2. **One reader per language owns the uses of a member** (`ImportOrigins.memberUses`), asked only for the members a request
    names. For such a member nothing else is a dependence: not the index's edges, not its importers, not its type. The
-   candidates are the sources that spell the name, and each place is bound:
+   candidates come from the text, never from the forms a reader knows: every word of the sources and of the templates that
+   spells a name the member can be used under, comments and texts apart. Each is one of three: the member's; another's,
+   which takes a proof (the language binds the word to another declaration, or the word declares one or is no member's
+   name by its place in the grammar); or open (decision 3). Each place is bound:
    - **Java**, as a variable is (JLS 6.4.1, 6.5.6, 15.11): through the types around it, the declared type of its receiver,
      `this`, `T.this` and `super`, a static import, or the selector of a `switch`. A call of an accessor or a builder's
-     setter that a record or Lombok generates is a use of its field (ADR-0067). A file that cannot reach the member by its
-     access is not read. A receiver of a library type rules the member out (ADR-0089).
-   - **TypeScript**, by the compiler's own symbols, in the one pass of ADR-0177, with the options of the
-     configuration that owns each: a read, a destructuring, an assignment, an indexed type, an object literal whose context
-     gives it the type. A read through a type the member's class extends or implements is a use of the member, and a
-     property below that redeclares it is a use of the one above. A field of `this` the compiler cannot type is read by the
-     class it is injected with.
+     setter that a record or Lombok generates is a use of its field (ADR-0067), also where the accessor implements or
+     overrides a method a type above declares, and called through that type. Where an annotation of the generator or a
+     `lombok.config` is not modelled, every name the generator could give the field is one of its names (`getX`, `isX`,
+     `setX`, `x`, `withX`, `addX`, `clearX`, a prefix or a name an annotation states, the singular), and a call of one on
+     the class, or on a value nothing types, is open. A file that cannot reach the member by its access is not read. A
+     receiver of a library type rules the member out (ADR-0089).
+   - **TypeScript**, by the compiler's own symbols, in the one pass of ADR-0177, with the options of the configuration that
+     owns each file: a read, a destructuring, an assignment, an indexed type, an object literal whose context gives it the
+     type. A `#name` is the one its class declares. A name the type of its receiver does not declare is open, unless that
+     type is a library's or takes any name by an index signature. A read through a type the member's class extends or
+     implements is a use of the member, and a property below that redeclares it is a use of the one above. A field of
+     `this` the compiler cannot type is read by the class it is injected with.
    - **An Angular template**: what it names is bound as its component's class would bind it (ADR-0177), never as a variable
      of the template.
+   - **Without its name**, a member is used by a record pattern, which reads every component by its position; by a spread and
+     by the rest of a pattern, which read the members they take; and, as a cut, by a key only running the code gives
+     (ADR-0177).
 3. **An unproven receiver is a cut, never a caller.** All such places are one `hidden-caller` cut at the member. The name
    of a private member is read in its own file only.
 4. **A use says whether it writes.** `via.writes` holds the lines of `via.lines` that give the member its value.
@@ -60,5 +72,10 @@ nobody.
 
 - Without its installed packages a TypeScript source types what a library returns as `any`, so a property read on it is a
   cut and the answer is `partial`; a declared `node_modules` types it (ADR-0177).
-- Not read, as for a method: reflection, a name in a query or a serializer, and a value read through a TypeScript type of
-  the same shape that neither extends nor implements the member's.
+- What `complete` proves: every word that spells the member in a source or a template of the snapshot, tests aside, is a
+  use of the answer or is bound to something else. What it does not: a use that writes no such word and is not listed in decision 2
+  (reflection, a name in a query or a serializer, a constructor or a builder that takes the value by its position, an
+  object handed whole to code that enumerates it), a use in a file no reader covers, and a read through a TypeScript type
+  of the same shape that neither extends nor implements the member's.
+- A constant of a Java enum with a body of its own is both a member and a type, and is asked as the member. An accessor of
+  an object literal is held as a function, and answers as one.
