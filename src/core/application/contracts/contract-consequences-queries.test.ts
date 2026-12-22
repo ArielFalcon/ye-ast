@@ -1003,10 +1003,10 @@ test("two requests written on one line are read each at its own column", async (
   assert.deepEqual(producers(fact).sort(), ["admits@10", "incompatible@10"]);
 });
 
-test("a guarded value handed over a boundary admits a change its guards keep out, and is a lost flow for any other", async () => {
-  const handed = use(30, { operation: { steps: [], end: { kind: "consume", as: "handed-on" } }, path: path("address"), guards: [guard({ test: NOT_NULL })] });
-  const flow = { [carrierKey(siteOf())]: { uses: [], next: [], frontiers: [{ at: handed.site, cause: "unmodelled-flow" as const, reason: "unresolved" as const, detail: "guard", hops: [], guarded: handed }] } };
-  const answered = async (change: string) => {
+test("a guarded value handed over a boundary is decided there when its guards keep the change out, and is a lost flow otherwise", async () => {
+  const answered = async (change: string, test = NOT_NULL) => {
+    const handed = use(30, { operation: { steps: [], end: { kind: "consume", as: "handed-on" } }, path: path("address"), guards: [guard({ test })] });
+    const flow = { [carrierKey(siteOf())]: { uses: [], next: [], frontiers: [{ at: handed.site, cause: "unmodelled-flow" as const, reason: "unresolved" as const, detail: "guard", hops: [], guarded: handed }] } };
     const fact = await setup({ flow, property: "address", change }).ask();
     return [verdictsOf(fact), fact.value.status];
   };
@@ -1014,6 +1014,7 @@ test("a guarded value handed over a boundary admits a change its guards keep out
   assert.deepEqual(await answered("nullable"), [["admits"], "complete"]);
   assert.deepEqual(await answered("optional"), [["unmodelled-flow:guard"], "partial"]);
   assert.deepEqual(await answered("removed"), [["unmodelled-flow:guard"], "partial"]);
+  assert.deepEqual(await answered("removed", NOT_UNDEFINED), [["review"], "complete"]);
 });
 
 test("the answer echoes the normalized request hypothesis and the old acceptance it assumes", async () => {

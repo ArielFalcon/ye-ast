@@ -6,7 +6,7 @@ import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type En
 import { formatHypothesis, parseHypothesis, type Hypothesis, type RequestHypothesis, type ResponseHypothesis } from "../../domain/contracts/hypothesis.ts";
 import { writtenRequestChange } from "../../domain/contracts/request-change.ts";
 import { decideProducer, firstRejectedWrite, type Origin, type SettledOrigin } from "../../domain/contracts/request-origin.ts";
-import { decideUse, type Verdict } from "../../domain/contracts/verdict.ts";
+import { decideUse, type Decision, type Verdict } from "../../domain/contracts/verdict.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { ANYTHING, type CallSiteReach, type Cut, type CutReason, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
@@ -252,7 +252,7 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     }
     for (const frontier of result.frontiers) {
       const verdict = frontier.guarded === undefined ? undefined : decideUse(frontier.guarded, hypothesis.change);
-      if (verdict?.kind === "admits") report(frontier.guarded!, verdict);
+      if (verdict !== undefined && isKeptOut(verdict)) report(frontier.guarded!, verdict);
       else lost.push(frontierItem(frontier, chain, repo, carried));
     }
     for (const next of result.next) {
@@ -278,6 +278,9 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
 
   return { ...(hypothesis.change.values === undefined ? {} : { silent }), ...uncalledOf(uncalled), findings: [...selected.open, ...selected.unlinked, ...uses, ...lost].sort(compareFindings), lost };
 }
+
+/** Whether the guards of a use keep every value the change introduces from it, so nothing of the change goes on. */
+const isKeptOut = (verdict: Decision): verdict is Verdict => verdict.kind === "admits" || (verdict.kind === "review" && verdict.reason === "removed-behind-guard");
 
 /** The placed sites of each repository a qualified link starts in, read once per repository by the session that holds it. */
 async function placedSitesOf(session: ConsumerSession, links: readonly Link[]): Promise<ReadonlyMap<string, ConsumerPlacedSites>> {
