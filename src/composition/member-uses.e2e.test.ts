@@ -213,3 +213,10 @@ test("a component's template uses the property it names, never a variable of its
 test("a property whose initializer calls with a function is read where it is named, not only where it is called", async () => {
   assert.deepEqual((await usersOf("web/vet.component.ts", "VetComponent.shown")).users, ["wide vet.component.ts:7"]);
 });
+
+test("a method the component's own template runs is shown with the template's lines, on the class that holds it", async () => {
+  const result = await queries.impact.callers({ repo, repoId: "fixture", revision: "main", targets: [{ file: "web/vet.component.ts", symbol: "VetComponent.save" }] });
+  assert.ok(result.ok && result.value.status !== "unknown");
+  const holder = result.value.value.symbols.find(({ symbol }) => symbol === "VetComponent");
+  assert.deepEqual([holder?.depth, holder?.via?.resource, holder?.via?.lines, holder?.via?.basis], [0, "web/vet.component.html", [4], "call"]);
+});

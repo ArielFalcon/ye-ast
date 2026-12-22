@@ -10,6 +10,7 @@ import { innermost, type HeldUse } from "./written-uses.ts";
 
 /** A place that uses a member, held by the declaration that writes it; `resource` when that is a component and the place its template. */
 export interface HeldMemberUse extends HeldUse {
+  calls?: true;
   writes?: true;
   resource?: string;
 }
@@ -18,8 +19,8 @@ export interface HeldMemberUse extends HeldUse {
  * Who reads and who writes a member that holds a value, as its language pack binds it (ADR-0173). `held`: by member, every
  * place, under the innermost declaration around it, the file for a statement outside every one; a member the pack does not
  * read has no entry. `unsettled`: the places that spell the member's name on a receiver the sources do not type, and the
- * member's own place where the pack reads none. `beside`: what the index does not record of a property it holds as a method,
- * since its initializer is or calls a function.
+ * member's own place where the pack reads none. `beside`: what the index does not record of a member it holds as a method:
+ * the uses its component's template makes of it, and every use of a property whose initializer is or calls a function.
  */
 export interface MemberUseReading {
   held: ReadonlyMap<GraphNodeId, readonly HeldMemberUse[]>;
@@ -81,7 +82,7 @@ export function createMemberUses({ store, navigation, origins, templates, fields
         if (name !== node.name) continue;
         const place = { node, file: lines.path, line, name };
         if (!own && !enclosed && (isValueMember(node) || called !== true)) open.push(place);
-        else if (own && from !== undefined) held.push({ ...place, from, ...(writes === true ? { writes } : {}), ...(lines.path === from.file ? {} : { resource: lines.path }) });
+        else if (own && from !== undefined) held.push({ ...place, from, ...(called === true && !isValueMember(node) ? { calls: called } : {}), ...(writes === true ? { writes } : {}), ...(lines.path === from.file ? {} : { resource: lines.path }) });
       }
     }
     return { held, open };
@@ -98,6 +99,7 @@ export function createMemberUses({ store, navigation, origins, templates, fields
         const answer = answers[index];
         if (answer?.kind !== "uses") {
           if (isValueMember(node)) unsettled.push({ node, file: node.file, line: node.startLine, name: node.name });
+          else beside.push(...inTemplates(node, true).held);
           continue;
         }
         const rendered = inTemplates(node, answer.enclosed === true);

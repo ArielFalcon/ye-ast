@@ -42,7 +42,8 @@ nobody.
 4. **A use says whether it writes.** `via.writes` holds the lines of `via.lines` that give the member its value.
 5. **What the index holds as a method keeps its calls.** The binder of the calls still owns them and their cuts, and
    ADR-0108 the writes that may replace what they run. A property whose initializer is or calls a function gains its other
-   uses.
+   uses, and a method the calls its component's own template makes. A type that both holds a member and uses it is shown by
+   the use.
 
 ## Alternatives considered
 

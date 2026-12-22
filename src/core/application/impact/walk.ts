@@ -270,7 +270,10 @@ function reachingSeeds(seedRecs: readonly Rec[], links: readonly Link[]): Map<Re
   return held;
 }
 
-/** The strongest weakest edge from any seed to each symbol: a path is as sure as its least sure edge. */
+/**
+ * The strongest weakest edge from any seed to each symbol: a path is as sure as its least sure edge. A type that both
+ * holds a member and uses it is shown by its use.
+ */
 function widestPaths(seedRecs: readonly Rec[], links: readonly Link[]): Map<Rec, { confidence: number; via?: Via }> {
   const outgoing = Map.groupBy(links, (link) => link.from);
   const best = new Map<Rec, { confidence: number; via?: Via }>(seedRecs.map((rec) => [rec, { confidence: 1 }]));
@@ -278,10 +281,11 @@ function widestPaths(seedRecs: readonly Rec[], links: readonly Link[]): Map<Rec,
   for (let rec = pending.shift(); rec !== undefined; rec = pending.shift()) {
     for (const link of outgoing.get(rec) ?? []) {
       const through = Math.min(best.get(rec)!.confidence, link.confidence);
-      if (through > (best.get(link.to)?.confidence ?? -1)) {
+      const held = best.get(link.to);
+      if (through > (held?.confidence ?? -1)) {
         best.set(link.to, { confidence: through, via: link.via });
         pending.push(link.to);
-      }
+      } else if (through === held?.confidence && held.via?.basis === "contains" && held.via.symbol === link.via.symbol) best.set(link.to, { confidence: through, via: link.via });
     }
   }
   return best;
