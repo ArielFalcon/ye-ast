@@ -6,6 +6,7 @@ import type { OutlineSelector } from "../../ports/outline-queries.port.ts";
 import type { VcsFault } from "../../ports/vcs.port.ts";
 import type { ResolvedNameSite, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
 import { EDGE_POLICY, type RootOrigin } from "../../domain/impact/edge-policy.ts";
+import { TYPESCRIPT_PROFILE } from "../../domain/languages/profiles.ts";
 import type { ModuleDependency } from "../../domain/impact/module-dependency.ts";
 import type { OutlineUse } from "../../domain/outline/outline-fact.ts";
 import { createSnapshotDataCache } from "../snapshot/snapshot-data-cache.ts";
@@ -77,6 +78,7 @@ function setup(options: Options = {}) {
       rootBindings: async (sites: readonly UseSite[]) => sites.map((site): RootBinding => options.bindings?.[`${site.line}:${site.column} ${site.spelled}`] ?? { kind: "unknown" }),
     }),
     ...(options.snapshotCache && { snapshotCache: options.snapshotCache }),
+    relations: { language: TYPESCRIPT_PROFILE, extract: async () => ({ relations: [], fields: [], locals: [] }) },
     ...(options.typed && { typeBindings: { of: async () => options.typed }, checkerInputs: { filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) }, declaredOutputs: () => [{ kind: "node-modules", at: "", path: "/host/node_modules" }] }),
     ...(options.unmodelled && { unmodelled: { extract: async (sources: readonly { path: string }[]) => (log.scanned.push(sources.map(({ path }) => path)), sources).map(({ path }) => path).filter((path) => options.unmodelled!.includes(path)) } }),
     ...(options.live && { live: (options.live.storeReader = store, options.live.deps), trust: { read: async () => ({ ok: true, value: "trusted" }) } }),
