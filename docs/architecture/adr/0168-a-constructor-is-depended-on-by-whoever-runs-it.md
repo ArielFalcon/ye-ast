@@ -36,7 +36,8 @@ construction sites a compiler binds were listed, and 44 of 58 answers were `comp
 4. A class that writes no constructor passes the construction on: to the constructor of no arguments in Java (JLS 8.8.9),
    with the same arguments in TypeScript (ECMA-262 15.7.14). Whoever constructs it is a caller of the constructor that
    runs, through any number of such classes.
-5. The constants of an enum are the callers of its constructor (JLS 8.9), and lead nowhere.
+5. The constants of an enum are its constructions (JLS 8.9.1), each a caller of the constructor its number of arguments
+   selects, and lead nowhere.
 6. A construction in a file's top-level statements is the file's (ADR-0082).
 7. A constructor overrides no other, whatever it is named (JLS 8.8, ECMA-262 15.7.14): the bridge between a member and the
    one of its name above or below never joins two of them, nor a Java private or static method or a `#name`. The language

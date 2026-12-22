@@ -127,9 +127,10 @@ export interface ImportOrigins {
   outsideSupertypes?(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly OutsideSupertypes[]>;
   /**
    * One entry per site, in the order received: the number of arguments the one call of the member that starts at the site
-   * writes (ADR-0084 decision 1). `unknown` where the site cannot be placed, several calls of the member start there, the
-   * form writes no argument list (a method reference) or is neither a method call nor a construction, or the reading proves no binding. Absent
-   * where the language pack implements none, which reads as `capability-absent` for every site.
+   * writes (ADR-0084 decision 1); a constant of an enum is a call of the enum's constructor. `unknown` where the site
+   * cannot be placed, several calls of the member start there, the form writes no argument list (a method reference) or is
+   * neither a method call nor a construction, or the reading proves no binding. Absent where the language pack implements
+   * none, which reads as `capability-absent` for every site.
    */
   argumentCounts?(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ArgumentCount[]>;
   /**

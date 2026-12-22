@@ -21,6 +21,7 @@ const FILES: Record<string, string> = Object.fromEntries([
   java("Written", ["public class Written extends Base {", "  Written(int n) { }", "  Written(int n, int m) { super(n); }", "  Written() { this(1); }", "}"]),
   java("Makes", ["public class Makes {", "  Object plain() { return new Plain(); }", "}"]),
   java("Color", ["public enum Color {", "  RED(1),", "  BLUE(2) { int more() { return 1; } };", "  Color(int code) { }", "}"]),
+  java("Shade", ["public enum Shade {", "  DARK,", "  @Deprecated PALE(1),", "  @Deprecated ODD(2) { int more() { return 1; } },", "  WIDE(3, 4);", "  Shade() { }", "  Shade(int code) { }", "  Shade(int from, int to) { }", "}"]),
   ["src/log.ts", "export class Log {\n  constructor(public name: string) {}\n}\n"],
   ["src/sub.ts", "import { Log } from './log';\nexport class PlainLog extends Log {}\nexport class DeepLog extends PlainLog {}\nexport class FileLog extends Log {\n  constructor(path: string) {\n    super(path);\n  }\n}\n"],
   ["src/late.ts", "import { Log } from './log';\nexport class LateLog extends Log {\n  constructor() {\n    const start = () => {\n      super('late');\n    };\n    start();\n  }\n}\n"],
@@ -104,6 +105,13 @@ test("a constructor of no arguments is run by the subclass constructors that cha
 
 test("the constants of an enum are the callers of its constructor, one with a class body included", async () => {
   assert.deepEqual(runs(await ask({ file: path("Color"), symbol: "Color.Color" })), ["Color.java:RED L3", "Color.java:BLUE L4"]);
+});
+
+test("a constant is a caller of the constructor its number of arguments selects, and of no other of its enum", async () => {
+  const asked = await Promise.all([7, 8, 9].map((line) => ask({ file: path("Shade"), start: line, end: line })));
+
+  assert.deepEqual(asked.map(runs), [["Shade.java:DARK L3"], ["Shade.java:PALE L4", "Shade.java:ODD L5"], ["Shade.java:WIDE L6"]]);
+  assert.deepEqual(asked.map(undecided), [[], [], []]);
 });
 
 test("a TypeScript constructor is run by its constructions, by super(...), in a function a constructor holds too, and by constructions of the subclasses that write none", async () => {

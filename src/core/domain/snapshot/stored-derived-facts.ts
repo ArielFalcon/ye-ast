@@ -23,7 +23,7 @@ export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "java-receiver-fits": 1,
   "java-receiver-holders": 1,
   "java-implicit-chains": 1,
-  "java-argument-counts": 1,
+  "java-argument-counts": 2,
   "java-accepted-counts": 1,
   "java-import-statements": 1,
   "java-import-targets": 1,

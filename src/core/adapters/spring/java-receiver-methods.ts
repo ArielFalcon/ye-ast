@@ -401,8 +401,10 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
       const file = files.get(places[0]!.file);
       return file === undefined || !provesFromIndex(project, asked, (at) => files.get(at)) ? places.map(() => UNKNOWN_COUNT as A) : places.map((site) => answer(site, file, project));
     });
-  const argumentAt = (site: ReceiverCallSite, invocations: ReadonlyMap<string, readonly Node[]>): ArgumentCount => {
+  const argumentAt = (site: ReceiverCallSite, file: JavaFile, invocations: ReadonlyMap<string, readonly Node[]>): ArgumentCount => {
     const found = invocationsAt(invocations, placeOfSite(site));
+    const constant = found.length === 0 ? enumConstantAt(file.root, site) : undefined;
+    if (constant !== undefined) return { kind: "count", count: argumentCount(constant) };
     return found.length === 1 && (found[0]!.type === "method_invocation" || found[0]!.type === "object_creation_expression") ? { kind: "count", count: argumentCount(found[0]!) } : UNKNOWN_COUNT;
   };
   return {
@@ -416,12 +418,12 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
             invocations = invocationsOf(file.root);
             reading.invocations.set(site.file, invocations);
           }
-          return argumentAt(site, invocations);
+          return argumentAt(site, file, invocations);
         });
       const invocations = new WeakMap<JavaFile, ReadonlyMap<string, readonly Node[]>>();
       return keptRead(ARGUMENT_COUNTS_SLOT, sites, (site) => placeOfSite(site).join(":"), (site, file): ArgumentCount => {
         if (!invocations.has(file)) invocations.set(file, invocationsOf(file.root));
-        return argumentAt(site, invocations.get(file)!);
+        return argumentAt(site, file, invocations.get(file)!);
       });
     },
     acceptedCounts: (sites) => {
@@ -1516,6 +1518,15 @@ export function invocationsOf(root: Node): ReadonlyMap<string, readonly Node[]> 
 function simpleTypeName(type: Node | null): string | undefined {
   const named = type?.type === "generic_type" ? type.namedChildren[0] : type;
   return named?.text.split(".").at(-1);
+}
+
+/** The enum constant that starts at a site, when the site asks for the constructor of its enum, which the constant runs (JLS 8.9.1). */
+function enumConstantAt(root: Node, { line, column, member }: ReceiverCallSite): Node | undefined {
+  const point = { row: line - 1, column: column - 1 };
+  let node = root.descendantForPosition(point);
+  while (node !== null && node.type !== "enum_constant") node = node.parent;
+  const starts = node?.startPosition.row === point.row && node.startPosition.column === point.column;
+  return node !== null && starts && node.parent?.parent?.childForFieldName("name")?.text === member ? node : undefined;
 }
 
 function argumentCount(invocation: Node): number {

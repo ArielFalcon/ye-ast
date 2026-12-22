@@ -65,7 +65,7 @@ const JAVA_SPACED: SourceFile = { path: "src/main/java/app/Spaced.java", content
 const JAVA_AMBIGUOUS: SourceFile = { path: "src/main/java/app/Ambiguous.java", content: ["package app;", "import first.*;", "import second.*;", "class Ambiguous implements UserDetailsService {}", ""].join("\n") };
 const JAVA_ENUM: SourceFile = { path: "src/main/java/app/Unit.java", content: ["package app;", "enum Unit {", "  ONE {", "    int area() { return 1; }", "  };", "  int area() { return 2; }", "}", ""].join("\n") };
 const JAVA_CHAINS: SourceFile = { path: "src/main/java/app/Chains.java", content: ["package app;", "class Parent { Parent() {} }", "class Child extends Parent {}", "class Plain {}", "class Sub extends Plain {}", "class Sized { Sized(int size) {} }", "class Big extends Sized {}", "class Orphan extends Missing {}", ""].join("\n") };
-const JAVA_COUNTS: SourceFile = { path: "src/main/java/app/Counts.java", content: ["package app;", "class Tool {", "  Tool(int size) {}", "  void use(String... names) {}", "  void use(int a, int b) {}", "}", "class User { void run(Tool tool) { tool.use(1, 2); new Tool(3); tool.use(\"a\").use(\"b\"); } }", ""].join("\n") };
+const JAVA_COUNTS: SourceFile = { path: "src/main/java/app/Counts.java", content: ["package app;", "class Tool {", "  Tool(int size) {}", "  void use(String... names) {}", "  void use(int a, int b) {}", "}", "class User { void run(Tool tool) { tool.use(1, 2); new Tool(3); tool.use(\"a\").use(\"b\"); } }", "enum Size { NONE, SMALL(1), WIDE(2, 3) { }; Size(int... sides) {} }", ""].join("\n") };
 const JAVA_IMPLEMENTS: SourceFile = { path: "src/main/java/app/Implements.java", content: ["package app;", "interface Store {", "  void save(String value);", "}", "class Disk implements Store {", "  public void save(String value) {}", "  <T> void generic(T value) {}", "}", "class Tool {", "  void use() {}", "}", "class Part extends Disk {", "  Part() {}", "  private void save(String value) {}", "}", ""].join("\n") };
 const JAVA_FITS: SourceFile = { path: "src/main/java/app/Fits.java", content: ["package app;", "interface Mapper<S, T> { T convert(S source); }", "class Tax {}", "class Rate {}", "class Cat {}", "class TaxMapper implements Mapper<Tax, Rate> {", "  public Rate convert(Tax source) { return null; }", "}", "class Other { Mapper<Cat, Rate> mapper; void run() { mapper.convert(null); } }", "class Same { Mapper<Tax, Rate> mapper; void run() { mapper.convert(null); } }", ""].join("\n") };
 /** Names two readings may tell apart: a member type after its type, a variable spelled as a type, a type two on-demand imports offer. */
@@ -109,10 +109,10 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
   "java-receiver-sites": [17, "4582e821f0f59b32e5c7d6d6f37e0c09c49a0c442a5ee695137eef6610372d24"],
-  "java-argument-counts": [1, "470a1bdbb5025f531531f3b6c7e47a35c2060b9f9e79b42e8c51156198208b84"],
+  "java-argument-counts": [2, "f95c56ffb01b7bc2857e17464a730a11a9c367275641131c15914e603a671279"],
   "java-import-statements": [1, "fe7cb1f88d1be1da7a34da4ce94417c360d8c286d8c4ae1a0b09b70e33907a7d"],
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],
-  "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
+  "java-accepted-counts": [1, "64d950fde08b6029428f5651f40aa237144105cb6ed86202449003de7787f420"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
   "java-receiver-holders": [1, "37356ffc8554cad6f60f4b41906e25996bc64865cd725fae890e6fe813f84354"],
   "java-implemented-declarations": [4, "d25608168928efa99a3e1b28d205ba1acd9b2176c30bb9635a5811444f8bda09"],
@@ -190,7 +190,8 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   const counting = createJavaNameBindings(() => createJavaParser(holds), countSources, countSources.map(({ path }) => path), countFacts, hold);
   const written = JAVA_COUNTS.content.split("\n")[6]!;
   const call = (text: string, member: string) => ({ file: JAVA_COUNTS.path, line: 7, column: written.indexOf(text) + 1, member });
-  await counting.argumentCounts!([call("tool.use(1, 2)", "use"), call("new Tool(3)", "Tool"), call("tool.use(\"a\")", "use")]);
+  const constant = (text: string) => ({ file: JAVA_COUNTS.path, line: 8, column: JAVA_COUNTS.content.split("\n")[7]!.indexOf(text) + 1, member: "Size" });
+  await counting.argumentCounts!([call("tool.use(1, 2)", "use"), call("new Tool(3)", "Tool"), call("tool.use(\"a\")", "use"), ...["NONE", "SMALL", "WIDE"].map(constant)]);
   await counting.acceptedCounts!([{ file: JAVA_COUNTS.path, start: 3, name: "Tool" }, { file: JAVA_COUNTS.path, start: 4, name: "use" }, { file: JAVA_COUNTS.path, start: 5, name: "use" }, { file: JAVA_COUNTS.path, start: 9, name: "none" }]);
   const implementSources = [...javaSources, JAVA_IMPLEMENTS];
   const implementFacts = recordingFacts((slot, value) => slot === "java-implemented-declarations" && record(slot, value));
