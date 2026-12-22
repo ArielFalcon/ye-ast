@@ -334,16 +334,14 @@ async function chainedAt(sources: readonly SourceFile[], source: SourceFile, lin
   return found!;
 }
 
-test("super(...) and this(...) select a constructor by applicability; a superclass outside the repository names none", async () => {
+test("super(...) and this(...) select a constructor by applicability", async () => {
   const a = java("A.java", ["package app;", "", "public class A {", "  public A(int a) {}", "  public A(int a, int b) {}", "}"]);
   const b = java("B.java", ["package app;", "", "public class B extends A {", "  public B() { super(1); }", "  public B(String s) { this(); }", "}"]);
   const overloaded = java("A.java", ["package app;", "", "public class A {", "  public A(int a) {}", "  public A(String a) {}", "}"]);
-  const outside = java("C.java", ["package app;", "", "public class C extends RuntimeException {", "  public C() { super(\"c\"); }", "}"]);
 
   assert.deepEqual(await chainedAt([a, b], b, 4, "super"), method(a, 4));
   assert.deepEqual(await chainedAt([a, b], b, 5, "this"), method(b, 4));
   assert.deepEqual(await chainedAt([overloaded, b], b, 4, "super"), method(overloaded, 4));
-  assert.deepEqual(await chainedAt([outside], outside, 4, "super"), { kind: "unknown" });
 });
 
 test("this(...) in a record names its declared constructor of the call's arity, a compact canonical constructor by the record's components, and none for an implicit canonical one", async () => {
@@ -1059,6 +1057,16 @@ test("a library interface no default leaves with one abstract name is called thr
   assert.deepEqual(await callOver([abstract("run"), abstract("fill", ["T[]"]), member("fill", ["java.util.function.Supplier<T>"], "void")], [abstract("stop")]), { ...outside, noFunctionValue: true });
   assert.deepEqual(await callOver([member("stop", [], "void")], [abstract("run"), abstract("stop")]), outside);
   assert.deepEqual(await callOver([abstract("run"), abstract("run", ["int"]), member("run", ["long"], "void")]), outside);
+});
+
+test("super(...) names the outside class its superclass clause proves, never for this(...), a class of the repository or a name two packages may offer", async () => {
+  const chained = (superclass: string, ...imports: string[]) => java("Use.java", ["package app;", `import java.util.*; ${imports.join(" ")}`, `class Use extends ${superclass} {`, "  Use() { super(3); }", "}"]);
+  const outside = { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true };
+  assert.deepEqual(await methodAt([chained("java.util.ArrayList<String>")], "super"), outside);
+  assert.deepEqual(await methodAt([chained("ArrayList<String>")], "super"), outside);
+  assert.notEqual((await methodAt([chained("ArrayList<String>"), java("ArrayList.java", ["package app;", "class ArrayList<E> {}"])], "super")).kind, "outside");
+  assert.deepEqual(await methodAt([chained("Missing", "import com.one.*;", "import com.two.*;")], "super"), { kind: "unknown" });
+  assert.deepEqual(await methodAt([use("class Local extends java.util.ArrayList<String> { Local() { this(3); } Local(int size) {} }", [], "")], "this", undefined, "this(3)"), { kind: "unknown" });
 });
 
 test("library method references are exact only when every named member in the held closure is static", async () => {

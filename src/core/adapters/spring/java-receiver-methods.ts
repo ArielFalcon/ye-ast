@@ -229,7 +229,8 @@ function receiverMethodOf(invocation: Node, file: JavaFile, resolver: Resolver, 
   }
   if (invocation.type === "explicit_constructor_invocation") {
     const chained = resolver.constructorOf(invocation, file);
-    return chained === undefined ? UNKNOWN : chained === "unproven" || !proves ? UNPROVEN : placedAt(chained);
+    if (chained === undefined) return (proves ? resolver.outsideConstructorOf(invocation, file) : undefined) ?? UNKNOWN;
+    return chained === "unproven" || !proves ? UNPROVEN : placedAt(chained);
   }
   if (invocation.childForFieldName("object")?.type === "super") return proves ? resolver.superMethodOf(invocation, file) : UNPROVEN;
   const named = proves ? resolver.methodOf(invocation, file) : undefined;
@@ -1253,9 +1254,18 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const head = written.type === "generic_type" ? written.namedChildren[0] : written;
     if (head === null || head === undefined) return undefined;
     const held = thisType(node, file, project);
-    const found = resolve(head, file, project, enclosingType(held === undefined ? head : (held.node.parent ?? held.node), file, project), head, true);
+    const scope = enclosingType(held === undefined ? head : (held.node.parent ?? held.node), file, project);
+    const found = resolve(head, file, project, scope, head, true);
     if (found?.kind === "platform" || found?.kind === "library") return { outside: found.fqn };
+    const outside = found === undefined ? onDemandOutside(typeNodeName(head).replace(/\s+/g, ""), { file, type: scope, at: head }, project)?.qualifiedName : undefined;
+    if (outside !== undefined) return { outside };
     return found?.kind === "repository" && found.type?.kind === "class" && found.type.node.type === "class_declaration" ? { type: found.type } : undefined;
+  };
+
+  /** The outside class whose constructor `super(...)` runs: the superclass the class around it names; none for `this(...)`. */
+  const outsideConstructorOf = (invocation: Node, file: JavaFile): ReceiverMethod | undefined => {
+    const above = invocation.childForFieldName("constructor")?.text === "super" ? superclassAt(invocation, file) : undefined;
+    return above === undefined || !("outside" in above) ? undefined : { kind: "outside", type: above.outside, module: packageOf(above.outside), exact: true };
   };
 
   /**
@@ -1275,6 +1285,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   return {
     typing,
     constructorOf,
+    outsideConstructorOf,
     creationOf,
     superMethodOf,
     suppliedReference,
