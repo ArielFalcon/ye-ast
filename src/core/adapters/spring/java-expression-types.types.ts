@@ -1,3 +1,4 @@
+import type { InheritedMembers } from "./java-inherited-members.ts";
 import type { Node } from "web-tree-sitter";
 import type { LibraryBasis } from "../../ports/library-signatures.port.ts";
 import type { JavaFile, TypeDecl } from "./java-symbols.ts";
@@ -62,5 +63,7 @@ export interface ExpressionTyping {
   /** The type of the variable a declaration node of `variableInScope` declares. */
   variableType(declaration: Node, file: JavaFile): JavaType;
   isSubtype(type: JavaType, of: JavaType, file: JavaFile): Subtyping;
+  /** The members the types of the project inherit, read once for the typing's life. */
+  members: InheritedMembers;
 }
 

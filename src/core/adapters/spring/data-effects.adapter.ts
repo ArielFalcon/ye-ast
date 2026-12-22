@@ -105,7 +105,7 @@ function effectAt(call: Invocation, project: JavaProject, bindings: ReadonlyMap<
     const arity = argumentsOf(call.node).length;
     const candidates = named.filter((method) => method.parameterTypes.length === arity || hasVarargs(method));
     const unique = candidates.length === 1 && !REPOSITORY_MEMBER_NAMES.has(operation) && resolver.isDataRepository(type);
-    const selection = selectOverload(candidates, call.node, call.type.file, resolver.typing, project, { type });
+    const selection = selectOverload(candidates, call.node, call.type.file, resolver.typing, { type });
     if (named.length > 0 && (selection.kind === "none" || ((selection.kind === "candidates" || selection.phase === undefined) && !unique))) return false;
     const methods = selection.kind === "none" ? [] : selection.methods;
     if (methods.some((method) => method.hasBody)) return undefined;

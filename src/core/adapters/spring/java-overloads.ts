@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
-import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
-import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type JavaProject, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
+import type { InheritedMembers } from "./java-inherited-members.ts";
+import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
 import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, RepositoryJavaType, Subtyping } from "./java-expression-types.types.ts";
 
 /** The type a call searches for its member, with the type arguments the receiver states for it; `bound` when a type variable types the receiver. */
@@ -127,8 +127,8 @@ function mayHaveUnwrittenConstructor(type: TypeDecl): boolean {
  * The declaration a call's arguments select among `candidates` (JLS 15.12.2). A class type variable in a parameter is the
  * type `receiver` states for it, by its own type arguments or by its hierarchy's clauses; without one it stays undecided.
  */
-export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, project: JavaProject, receiver?: OverloadReceiver): OverloadSelection {
-  const members = inheritedMembers(project);
+export function selectOverload(candidates: readonly MethodDecl[], invocation: Node, file: JavaFile, typing: ExpressionTyping, receiver?: OverloadReceiver): OverloadSelection {
+  const { members } = typing;
   const stating = receiver !== undefined && statesArguments(receiver) ? receiver : undefined;
   const argsNode = invocation.childForFieldName("arguments");
   const args = (argsNode === null ? [] : namedChildren(argsNode)).map((arg) => typing.typeOf(arg, file));

@@ -1005,7 +1005,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (named.length === 0) return REPOSITORY_OPERATIONS.has(name) ? PROXIED : undefined;
     if (REPOSITORY_MEMBER_NAMES.has(name)) return undefined;
     const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation) || hasVarargs(method));
-    const selection = selectOverload(candidates, invocation, file, typing, project, receiver);
+    const selection = selectOverload(candidates, invocation, file, typing, receiver);
     const chosen = selection.kind === "selected" && selection.methods.length === 1 ? selection.methods[0] : undefined;
     if (chosen === undefined) return undefined;
     return chosen.hasBody ? { method: chosen } : PROXIED;
@@ -1151,7 +1151,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const reachable = offeredAmong(type, named, invocation, file, caller) ?? [];
     const [first] = reachable;
     if (first === undefined) return undefined;
-    const selection = selectOverload(reachable, invocation, file, typing, project, receiver);
+    const selection = selectOverload(reachable, invocation, file, typing, receiver);
     if (selection.kind === "candidates") return { candidates: selection.methods };
     if (selection.kind === "none") return { candidates: reachable };
     for (const current of project.classChain(type)) {
@@ -1173,7 +1173,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (target === undefined) return undefined;
     const arity = argumentCount(invocation);
     const candidates = target.constructors.filter((constructor) => constructorArity(constructor) === arity || hasVarargs(constructor));
-    const selected = selectOverload(candidates, invocation, file, typing, project);
+    const selected = selectOverload(candidates, invocation, file, typing);
     if (selected.kind === "selected" && selected.methods.length === 1) return selected.methods[0];
     const implicitCanonical = target.node.type === "record_declaration" && arity === recordComponents(target.node) && candidates.length === 0;
     return implicitCanonical || (target.constructors.length === 0 && arity === 0) ? undefined : "unproven";

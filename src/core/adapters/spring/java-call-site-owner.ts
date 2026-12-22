@@ -15,7 +15,6 @@ import type { FieldLookup, Invocation } from "./java-invocations.ts";
 import { receiverOf } from "./java-invocations.ts";
 import { argumentsOf, descendants, typeNameOf } from "./java-members.ts";
 import { createResolver, provesBinding } from "./java-receiver-methods.ts";
-import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
 import type { UnparsedSource } from "./java-project.ts";
@@ -56,16 +55,15 @@ export function callSiteProofOf(files: readonly SourceFile[], libraries: readonl
 interface ProjectReading {
   resolver: ReturnType<typeof createResolver>;
   files: readonly JavaFile[];
-  members: InheritedMembers;
 }
 
 const readings = new WeakMap<JavaProject, ProjectReading>();
 
-/** The owner's one resolver, its files and the members its types inherit, read once per project. */
+/** The owner's one resolver and its files, read once per project. */
 function readingOf(project: JavaProject): ProjectReading {
   let reading = readings.get(project);
   if (reading === undefined) {
-    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))], members: inheritedMembers(project) };
+    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))] };
     readings.set(project, reading);
   }
   return reading;
@@ -186,18 +184,14 @@ function indexBean(method: MethodDecl, project: JavaProject, register: (name: st
  * the name and arity it may run: none proven another signature than the one the call names, nor one a nearer class overrides.
  */
 function lenientSelections(call: Invocation, project: JavaProject, text: FieldLookup, concrete: TypeDecl): { method: MethodDecl; receiver: TypeDecl }[] {
-  const typing = readingOf(project).resolver.typing;
-  const applicable = (methods: readonly MethodDecl[]) => {
-    const selection = selectOverload(methods, call.node, call.type.file, typing, project);
-    return selection.kind === "none" ? [] : selection.methods;
-  };
   if (call.node.type === "object_creation_expression" || call.node.type === "explicit_constructor_invocation") {
     const found = call.node.type === "object_creation_expression"
       ? project.lookupType(typeNameOf(call.node.childForFieldName("type")), scopeOf(call.type))
       : call.node.childForFieldName("constructor")?.text === "super" ? project.classChain(call.type)[1] : call.type;
     if (typeof found !== "object" || found === null) return [];
     const arity = argumentsOf(call.node).length;
-    return applicable(found.constructors.filter(method => method.hasBody && method.parameterTypes.length === arity)).map(method => ({ method, receiver: found }));
+    const selection = selectOverload(found.constructors.filter((method) => method.hasBody && method.parameterTypes.length === arity), call.node, call.type.file, readingOf(project).resolver.typing);
+    return selection.kind === "none" ? [] : selection.methods.map((method) => ({ method, receiver: found }));
   }
   const object = call.node.childForFieldName("object");
   const held = object === null || object.type === "this" ? undefined : receiverOf(object, call, project, text);
@@ -222,14 +216,15 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   const reading = readingOf(project);
   const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, call.type.file) : undefined;
   const bound = binding !== undefined && "method" in binding ? binding.method : undefined;
+  const { members } = reading.resolver.typing;
   return candidates.flatMap((receiver) => {
     const possible: MethodDecl[] = [];
     for (const owner of project.classChain(receiver)) {
       let runs = false;
       for (const method of owner.methods) {
         if (method.name !== name || method.parameterTypes.length !== arity || !method.hasBody) continue;
-        const named = bound === undefined ? "undecided" : reading.members.overrides(receiver, method, bound);
-        if (named === "no" || possible.some((nearer) => reading.members.overrides(receiver, nearer, method) === "yes")) continue;
+        const named = bound === undefined ? "undecided" : members.overrides(receiver, method, bound);
+        if (named === "no" || possible.some((nearer) => members.overrides(receiver, nearer, method) === "yes")) continue;
         runs ||= named === "yes";
         possible.push(method);
       }

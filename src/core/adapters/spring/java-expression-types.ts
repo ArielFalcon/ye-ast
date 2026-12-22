@@ -5,6 +5,7 @@ import { statedType } from "../tree-sitter/java-receiver-bindings.ts";
 import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
+import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { selectOverload } from "./java-overloads.ts";
 import { JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
@@ -123,8 +124,16 @@ function dimensionCount(node: Node | undefined): number {
   return node === undefined ? 0 : (node.text.match(/\[\]/g) ?? []).length;
 }
 
-/** The type a written type node states, its type arguments read once per declared type parameter. */
+/** The type a written type node states, read once per typing. */
 function writtenTypeOf(sources: ExpressionTypingSources, type: Node, file: JavaFile): JavaType {
+  const { written } = fileReadingOf(sources, file);
+  let stated = written.get(type.id);
+  if (stated === undefined) written.set(type.id, (stated = readWrittenType(sources, type, file)));
+  return stated;
+}
+
+/** The type a written type node states, its type arguments read once per declared type parameter. */
+function readWrittenType(sources: ExpressionTypingSources, type: Node, file: JavaFile): JavaType {
   if (NUMBER_LITERALS.has(type.type)) {
     const name = type.text;
     return (JAVA_PRIMITIVES as readonly string[]).includes(name) ? { kind: "primitive", name: name as JavaPrimitive } : unknown("type-unresolved");
@@ -353,7 +362,7 @@ function declared(type: TypeDecl, name: string, invocation: Node, file: JavaFile
   const selected = named.filter((method) => method.parameterTypes.length === count);
   if (selected.length > 0) {
     const typing = { ...createExpressionTyping(sources), typeOf: (node: Node, at: JavaFile) => typeOfOf(sources, node, at, trail) };
-    const selection = selectOverload(selected, invocation, file, typing, sources.project);
+    const selection = selectOverload(selected, invocation, file, typing);
     if (selection.kind === "none") return undefined;
     const returns = selection.methods.map((method) => ({ type: method.node.childForFieldName("type"), file: method.owner.file }));
     return returns.every((entry): entry is WrittenReturn => entry.type !== null) ? returns : undefined;
@@ -657,7 +666,38 @@ function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, fil
   return result;
 }
 
+/** What a typing has read, for the life of its sources: a derivation that records its reads holds its own (ADR-0116). */
+interface TypingReading {
+  members: InheritedMembers;
+  /** By file, the types its expressions have and the types its type nodes state, by node. */
+  files: Map<JavaFile, { types: Map<number, JavaExpressionType>; written: Map<number, JavaType> }>;
+}
+
+const readings = new WeakMap<ExpressionTypingSources, TypingReading>();
+
+function readingOf(sources: ExpressionTypingSources): TypingReading {
+  let reading = readings.get(sources);
+  if (reading === undefined) readings.set(sources, (reading = { members: inheritedMembers(sources.project), files: new Map() }));
+  return reading;
+}
+
+function fileReadingOf(sources: ExpressionTypingSources, file: JavaFile) {
+  const { files } = readingOf(sources);
+  let reading = files.get(file);
+  if (reading === undefined) files.set(file, (reading = { types: new Map(), written: new Map() }));
+  return reading;
+}
+
+/** An expression's type, read once per typing; one read while a variable's initializer is, whose answer depends on that trail, is not kept. */
 function typeOfOf(sources: ExpressionTypingSources, expression: Node, file: JavaFile, trail: ReadonlySet<number>): JavaExpressionType {
+  if (trail !== EMPTY_TRAIL) return readType(sources, expression, file, trail);
+  const { types } = fileReadingOf(sources, file);
+  let type = types.get(expression.id);
+  if (type === undefined) types.set(expression.id, (type = readType(sources, expression, file, trail)));
+  return type;
+}
+
+function readType(sources: ExpressionTypingSources, expression: Node, file: JavaFile, trail: ReadonlySet<number>): JavaExpressionType {
   switch (expression.type) {
     case "parenthesized_expression": {
       const inner = expression.namedChildren[0];
@@ -877,5 +917,5 @@ export function createExpressionTyping(sources: ExpressionTypingSources): Expres
     if (type.kind === "primitive" || of.kind === "primitive") return "no";
     return "undecided";
   };
-  return { typeOf, writtenType, variableType, isSubtype };
+  return { typeOf, writtenType, variableType, isSubtype, members: readingOf(sources).members };
 }

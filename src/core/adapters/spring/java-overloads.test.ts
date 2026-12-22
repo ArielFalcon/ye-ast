@@ -35,7 +35,7 @@ test("overloads use the first applicable phase and retain undecided candidates",
     const owner = project.typesOf(file)[0]!;
     const calls = file.root.descendantsOfType("method_invocation").filter((node) => node !== null && node.childForFieldName("name")?.text !== "unknown" && node.childForFieldName("name")?.text !== "get");
     const actual = calls.map((call) => {
-      const result = selectOverload(owner.methods.filter((method) => method.name === call.childForFieldName("name")?.text), call, file, typing, project);
+      const result = selectOverload(owner.methods.filter((method) => method.name === call.childForFieldName("name")?.text), call, file, typing);
       return result.kind === "none" ? [result.kind] : [result.kind, result.methods.map((method) => method.node.startPosition.row + 1), ...(result.kind === "selected" ? [result.phase] : [])];
     });
     assert.deepEqual(actual, [["selected", [3], 1], ["selected", [4], 1], ["selected", [2], 1], ["selected", [7], 1], ["selected", [6], 3], ["candidates", [2, 3, 4, 5]], ["candidates", [2, 3, 4, 5]]]);
@@ -83,7 +83,7 @@ class Sink {
     const owner = project.typesOf(file).find((type) => type.name === "Sink")!;
     const calls = file.root.descendantsOfType("method_invocation").filter((node) => node !== null && node.childForFieldName("name")?.text !== "unknown");
     const results = calls.map((call) => {
-      const selection = selectOverload(owner.methods.filter((method) => method.name === call.childForFieldName("name")?.text), call, file, typing, project);
+      const selection = selectOverload(owner.methods.filter((method) => method.name === call.childForFieldName("name")?.text), call, file, typing);
       return selection.kind === "none" ? [selection.kind] : [selection.kind, selection.methods.map((method) => method.node.startPosition.row + 1), ...(selection.kind === "selected" ? [selection.phase] : [])];
     });
     assert.deepEqual(results, [["selected", [6], 1], ["candidates", [7, 8]], ["selected", [9], 2], ["selected", [10], 1], ["none"], ["candidates", [11, 12]], ["selected", [14], 3], ["selected", [14], 3], ["candidates", [15, 16]], ["candidates", [17, 18]]]);
@@ -101,7 +101,7 @@ async function selections(sources: readonly { path: string; content: string }[],
     return files.flatMap((file) => file.root.descendantsOfType(calls).filter((node) => node !== null && node.childForFieldName("name")?.text !== "unread").map((call) => {
       const name = call.childForFieldName("name")?.text;
       const candidates = project.types.flatMap((type) => (name === undefined ? type.constructors.filter(({ parameterTypes }) => parameterTypes.length === 1 && type.file === file) : type.methods.filter((method) => method.name === name)));
-      const result = selectOverload(candidates, call, file, typing, project);
+      const result = selectOverload(candidates, call, file, typing);
       return result.kind === "none" ? [result.kind] : [result.kind, result.methods.map((method) => method.node.startPosition.row + 1), ...(result.kind === "selected" ? [result.phase] : [])];
     }));
   });
