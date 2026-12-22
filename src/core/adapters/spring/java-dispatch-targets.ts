@@ -1,5 +1,5 @@
 import type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
-import { advisedCallOf, belowOf, readAspects, type Advice } from "./java-advice.ts";
+import { advisedCallOf, ancestorsOf, belowOf, readAspects, type Advice } from "./java-advice.ts";
 import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 import type { Node } from "web-tree-sitter";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
@@ -18,7 +18,8 @@ import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } 
 import { methodsByPlace, placeOf, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
 import { FUNCTION_VALUES, isAnonymous, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
-import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, readSignature, sameSignature, type Signature, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
+import { inheritedMembers } from "./java-inherited-members.ts";
+import { createJavaProject, isTypeDeclaration, MEMBERLESS_PLATFORM_INTERFACES, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 
 const UNKNOWN: DispatchTargets = { kind: "unknown", reason: "dispatch not proven" };
 const UNKNOWN_OUTSIDE: OutsideSupertypes = { kind: "unknown" };
@@ -47,6 +48,7 @@ export const causeAt = (file: string, node: Node, cause: CutCause): string => pl
 const causeOfType = (type: TypeDecl, cause: CutCause): string => causeAt(type.file.path, type.node.childForFieldName("name") ?? type.node, cause);
 
 export type { Hierarchy, Superclass, ReadFunctionValue } from "./java-hierarchy-types.ts";
+export { ancestorsOf };
 
 /**
  * `ImportOrigins.dispatchTargets` for Java sources: the body each concrete class below the method's owner runs, its own
@@ -409,11 +411,11 @@ function declarationIn(type: TypeDecl, method: MethodDecl, hierarchy: Hierarchy)
   return undefined;
 }
 
-/** The body a value of `type` runs for `method`: the nearest class up its chain that declares a method of that name and arity, when it declares exactly one with a body and the same signature. */
+/** The body a value of `type` runs for `method`: the nearest class up its chain that declares a method of that name and arity, when it declares exactly one with a body that `type` holds under the method's signature. */
 function bodyIn(type: TypeDecl, method: MethodDecl, hierarchy: Hierarchy): MethodDecl | undefined {
   for (let current: Superclass = type; typeof current === "object"; current = hierarchy.superclasses.get(current) ?? "outside") {
     const declared = current.methods.filter((candidate) => candidate.name === method.name && candidate.parameterTypes.length === method.parameterTypes.length);
-    if (declared.length > 0) return declared.length === 1 && declared[0]!.hasBody && overrides(declared[0]!, method, hierarchy) ? declared[0] : undefined;
+    if (declared.length > 0) return declared.length === 1 && declared[0]!.hasBody && hierarchy.members.overrides(type, declared[0]!, method) === "yes" ? declared[0] : undefined;
   }
   return undefined;
 }
@@ -506,20 +508,6 @@ function arityOf(signature: string): string {
   return signature.slice(0, signature.indexOf("("));
 }
 
-/** Whether `declared` certainly states the parameter types of `method`, each signature as the strict reading settles it. */
-function overrides(declared: MethodDecl, method: MethodDecl, hierarchy: Hierarchy): boolean {
-  const own = hierarchy.signatureOf(declared);
-  const overridden = hierarchy.signatureOf(method);
-  return own !== undefined && overridden !== undefined && sameSignature(own, overridden);
-}
-
-/** The type and every repository type above it. */
-export function ancestorsOf(type: TypeDecl, hierarchy: Pick<Hierarchy, "supertypes">): TypeDecl[] {
-  const above = new Set<TypeDecl>([type]);
-  for (const current of above) for (const parent of hierarchy.supertypes.get(current) ?? []) above.add(parent);
-  return [...above];
-}
-
 /** Reads every declaration's supertypes; `undefined` when an aspect or a JDK API that implements an interface at run time may run code behind any type. */
 export function hierarchyOf(files: readonly JavaFile[], project: JavaProject): Hierarchy | undefined {
   return "reason" in globalVeto(files, project) ? undefined : readHierarchy(files, project);
@@ -598,13 +586,8 @@ function completedHierarchy(parts: HierarchyParts, project: JavaProject, functio
     for (const type of all) for (const below of subtypes.get(type) ?? []) all.add(below);
     invokedSupertypes.set(fqn, [...all].sort(comparePlaces));
   }
-  const signatures = new Map<MethodDecl, Signature | undefined>();
-  const signatureOf = (method: MethodDecl): Signature | undefined => {
-    if (!signatures.has(method)) signatures.set(method, readSignature(method, project));
-    return signatures.get(method);
-  };
   let read: readonly ReadFunctionValue[] | undefined;
-  const hierarchy: Hierarchy = { ...parts, signatureOf, functionValues: () => (read ??= functionValues(hierarchy)) };
+  const hierarchy: Hierarchy = { ...parts, members: inheritedMembers(project), functionValues: () => (read ??= functionValues(hierarchy)) };
   return hierarchy;
 }
 

@@ -80,8 +80,8 @@ const LATER: SourceFile = { path: "src/later.ts", content: "export default class
  * that changes what it derives changes its digest here, and the slot's version is bumped with it (ADR-0077).
  */
 const PINNED: Readonly<Record<string, readonly [version: number, digest: string]>> = {
-  "ts-member-names": [2, "4fb979c9aee25c59bce59a6bef8a4a3a8fb1b594e0dd7ce243f7d93cc0e838f7"],
-  "java-member-names": [1, "2731abd79c678021e85543c1643bdd7e85ceb75b8cabe9d2394bf976acca550c"],
+  "ts-member-names": [3, "70914daaeb0f6fd8754ab652c9c1abee610bed329a218f2b2b6d80c5a1945055"],
+  "java-member-names": [2, "b3f3b0f2c4ba376352732a84c2361776ccb0651d2132c36558840280c3d3a0b5"],
   "ts-binding-uses": [1, "8f82a98a0c55b411ab24f9f3420c5162a0625f944447f7c91a5fb160544be31f"],
   "ts-script-globals": [1, "66e1183b6ebfc3a46590953747633de58924ee17f5ddfd3c9a63fd24ca55702e"],
   "ts-written-roots": [1, "d557ab6096c85362657c4fabb463c21becbbc0b6b32aae0f1235b64597373e40"],
@@ -93,13 +93,13 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-relations": [1, "44a95dcd724d82e01cf726296313a3daebdeb01f5dda377fb39806c7dd0b85c7"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
-  "java-receiver-sites": [11, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
+  "java-receiver-sites": [12, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
   "java-argument-counts": [1, "470a1bdbb5025f531531f3b6c7e47a35c2060b9f9e79b42e8c51156198208b84"],
   "java-import-statements": [1, "fe7cb1f88d1be1da7a34da4ce94417c360d8c286d8c4ae1a0b09b70e33907a7d"],
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],
   "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
-  "java-implemented-declarations": [2, "1548f363531649fe08135d3449aec499e77c24649017b3076b1f9e6beb097297"],
+  "java-implemented-declarations": [3, "607b9daa5a8ed051ae4675e6d7f3cfde2ca8fe2ee5e09f396c9e9cba4e826288"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [1, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],

@@ -111,8 +111,9 @@ export interface ImportOrigins {
   receiverMethods(sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]>;
   /**
    * One entry per site, in the order received: the declarations of the supertypes' methods the method at the site
-   * implements or overrides, by the signature each declares. A site whose class has no supertype in the repository
-   * names none. `unknown` when a signature the sources do not settle could be the same, or the method cannot be placed.
+   * implements or overrides, by the signature each has as a member of the method's class. A site whose class has no
+   * supertype in the repository names none. `unknown` when a signature the sources do not settle could be the same, or
+   * the method cannot be placed.
    */
   implementedDeclarations(sites: readonly ImplementingSite[], signal?: AbortSignal): Promise<readonly ImplementedDeclarations[]>;
   /**
@@ -198,10 +199,13 @@ export interface ReplacedRoots {
  */
 export type DeclaredType = { kind: "global"; name: string } | { kind: "package"; module: string; name: string } | { kind: "nominal"; file: string; name: string; line: number } | { kind: "unknown" };
 
-/** A method body by its file, name, and a line from its declaration start to its name. */
+/** A method or constructor by its file, its name, and a line from its declaration start to its name. */
 export interface AdvisedSite { file: string; line: number; name: string }
-/** Annotation places of readable pointcuts that may select the body and unread pointcuts. */
-export type AdviceAt = { kind: "read"; undecided: readonly string[]; unread: readonly string[] } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
+/**
+ * Annotation places of the readable pointcuts that may select the method's execution and of the unread ones; both empty
+ * for a declaration that is no join point. `causes`: the sources not read that may hold an aspect or change a selection.
+ */
+export type AdviceAt = { kind: "read"; undecided: readonly string[]; unread: readonly string[]; causes?: readonly UnprovenCause[] } | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 
 /** A body-less method by its file, a 1-based line from its declaration's first token to its name, and its name. */
 export interface DispatchSite {

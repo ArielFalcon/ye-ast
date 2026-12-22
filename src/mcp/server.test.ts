@@ -36,6 +36,13 @@ import { ANSWER_FILES_META } from "./answer-files.ts";
 import { fullReply, memoryAnswerFiles } from "./answer-files.testing.ts";
 import { createMcpServer, instructionsFor, FAULT_META, RESULT_META, ENTRYPOINTS_OUTPUT, IMPACT_OUTPUT, CALLERS_OUTPUT, IMPORTERS_OUTPUT, OUTLINE_OUTPUT, TRACE_OUTPUT, WORKSPACE_OUTPUT, DECISIONS_OUTPUT, CONTRACT_CONSEQUENCES_OUTPUT } from "./server.ts";
 import { partSchema } from "./composition-schema-parts.ts";
+import { consequencesFixture } from "./presentation/families/consequences.fixtures.testing.ts";
+import { ENTRYPOINT_FIXTURES } from "./presentation/families/entrypoints.fixtures.testing.ts";
+import { IMPACT_FIXTURES } from "./presentation/families/impact.fixtures.testing.ts";
+import { IMPORTERS_FIXTURES } from "./presentation/families/importers.fixtures.testing.ts";
+import { OUTLINE_FIXTURES } from "./presentation/families/outline.fixtures.testing.ts";
+import { TRACE_FIXTURES } from "./presentation/families/trace.fixtures.testing.ts";
+import { decisionsFixture, workspaceFixture } from "./presentation/families/workspace.fixtures.testing.ts";
 import { expandFull } from "./full-projection.testing.ts";
 
 function resultFields(result: any): any {
@@ -1148,8 +1155,8 @@ test("handler and module rows print one compact coordinate each that rebuilds a 
       assert.equal(text.split('"file":').length - 1, 1, mode);
       const handlerExample = JSON.parse(text.match(/Handler lookup:.*select example: (\{[^\n]+\})/)![1]!);
       const moduleExample = JSON.parse(text.match(/Module lookup:.*select example: (\{[^\n]+\})/)![1]!);
-      const handlers = [...text.matchAll(/^ {2}(.+)\n {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+) \(depth/gm)].map(([, path, line, symbol]) => ({ path, symbol, line: Number(line) }));
-      const listed = [...text.matchAll(/^ {2}(.+) (base|head) \(depth/gm)].map(([, file, snapshot]) => ({ file, snapshot }));
+      const handlers = [...text.split("changed entrypoints")[0]!.matchAll(/^ {2}(.+)\n {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+)/gm)].map(([, path, line, symbol]) => ({ path, symbol, line: Number(line) }));
+      const listed = [...text.matchAll(/^ {2}(.+) (base|head)$/gm)].map(([, file, snapshot]) => ({ file, snapshot }));
       assert.deepEqual(handlers, entrypoints.map(({ handler: { path, symbol, line } }) => ({ path, symbol, line })), mode);
       assert.deepEqual(listed, modules.map(({ file, snapshot }) => ({ file, snapshot })), mode);
       for (const handler of handlers) assert.equal(schema({ base: "main", select: { ...handlerExample, handler }, page: { limit: 1 } }).valid, true, mode);
@@ -1464,7 +1471,7 @@ test("module dependencies have separate provenance and summary never masquerades
     const summary = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
     assert.match(summary, /module dependencies/);
     assert.match(summary, /not symbol or entrypoint impact/);
-    assert.match(summary, /src\/consumer-9\.ts head \(depth 10, origins 0/);
+    assert.match(summary, /\(each origins 0\):\n[\s\S]*src\/consumer-9\.ts head \(depth 10, via/);
     const result = await session.callFull("ye_ast_impact", { base: "main" });
     assert.deepEqual(((resultFields(result) as { value: ImpactValue }).value).modules, value.modules);
     assert.match(textOf(result), /value\.modules/);
@@ -1968,7 +1975,7 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: grouped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts\n {4}9 B\.user \[function\] \(depth 2, confidence 0\.5, fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(depth 2, confidence 0\.5, fan-in 1, via B\.user at 7 \(call\)\)/);
+  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
   assert.equal((text.match(/0\. 1 A\.seed \(requested\)/g) ?? []).length, 1);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
@@ -2048,8 +2055,8 @@ test("reached entrypoints print their confidence only when it is below 1", async
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: entrypoints }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1, origins 0, 1 place\)/);
-  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, origins 0, confidence 0\.4, 1 place\)/);
+  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1, 1 place\)/);
+  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, confidence 0\.4, 1 place\)/);
   await session.close();
 });
 
@@ -2731,11 +2738,11 @@ test("the decisions tool asks the decision family with the repositories and gate
   const text = textOf(result);
   assert.match(text, /^status: complete\n/);
   assert.match(text, /snapshot: shop @ a{40}/);
-  assert.match(text, /decisions \(2\):/);
-  assert.match(text, /membership orders-api \(free text allowed, 1 place\)/);
+  assert.match(text, /^decisions \(2\) \(each free text allowed\):$/m);
+  assert.match(text, /membership orders-api \(1 place\)/);
   assert.match(text, /orders \(exact-name, recommended\)/);
   assert.match(text, /orders-core \(artifact\)/);
-  assert.match(text, /repository geo\.example\.com \(free text allowed, 1 place\)/);
+  assert.match(text, /repository geo\.example\.com \(1 place\)/);
   await session.close();
 });
 
@@ -2780,7 +2787,7 @@ test("a workspace summary identifies outward names and references every unserved
 
   const text = textOf(await session.callTool("ye_ast_workspace", {}));
 
-  assert.match(text, /^outward names in shop:$/m);
+  assert.match(text, /^outward names in shop \(each repository shop\):$/m);
   for (const name of ["orders-api", "@angular/core", "@capacitor/core", "rxjs"]) assert.ok(text.includes(name));
   for (let index = 0; index < 4; index++) assert.ok(text.includes(`outward shop[${index}]`));
   assert.doesNotMatch(text, /mode "details"/);
@@ -2817,9 +2824,9 @@ test("a decisions summary names dependency gaps and their free-text policy", asy
 
   const text = textOf(await session.callTool("ye_ast_decisions", {}));
 
-  assert.match(text, /^decisions \(3\):$/m);
+  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
   assert.match(text, /repository geo\.example\.com/);
-  assert.match(text, /repository @angular\/core \(free text allowed, 1 place\)/);
+  assert.match(text, /repository @angular\/core \(1 place\)/);
   await session.close();
 });
 
@@ -2828,7 +2835,8 @@ test("decisions details retain dependency evidence beside its free-text policy",
 
   const text = textOf(await session.callTool("ye_ast_decisions", { mode: "details" }));
 
-  assert.match(text, /repository @angular\/core \(free text allowed\)\n +evidence: shop:package\.json:36/);
+  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
+  assert.match(text, /repository @angular\/core\n +evidence: shop:package\.json:36/);
   await session.close();
 });
 
@@ -3285,8 +3293,9 @@ test("UI route guard details preserve each route's own guards and summary offers
   const { session } = await setup({ map: async () => ({ ok: true, value: map }) });
   try {
     const summary = textOf(await session.callTool("ye_ast_entrypoints", {}));
-    assert.equal(summary.split("(at src/router.ts:18, guards 1)").length - 1, 3);
-    assert.match(summary, /ui-route \/public -> Page \(at src\/router\.ts:18\)/);
+    assert.match(summary, /^entrypoints \(each at src\/router\.ts:18\):$/m);
+    assert.equal(summary.split("(guards 1)").length - 1, 3);
+    assert.match(summary, /ui-route \/public -> Page$/m);
     assert.doesNotMatch(summary, /SessionGuard|PartnerGuard/);
     assert.doesNotMatch(summary, /unguarded|unprotected/i);
     const details = textOf(await session.callTool("ye_ast_entrypoints", { mode: "details" }));
@@ -4276,7 +4285,7 @@ test("invalid selection controls and cursor bindings fail before querying", asyn
     const valid = {select:{kind:"entrypoint-evidence",findingIndex:0},page:{limit:1}};
     const cases = [
       {name:"ye_ast_entrypoints",args:{select:valid.select}},
-      {name:"ye_ast_entrypoints",args:{page:{limit:1}}},
+      {name:"ye_ast_entrypoints",args:{page:{limit:0}}},
       {name:"ye_ast_entrypoints",args:{select:{...valid.select,findingIndex:-1},page:{limit:1}}},
       {name:"ye_ast_entrypoints",args:{select:valid.select,page:{limit:Number.MAX_SAFE_INTEGER+1}}},
       {name:"ye_ast_callers",args:{targets:[{file:"a",symbol:"f"}],select:{kind:"module-origins",owner:{kind:"local"},module:{file:"a",snapshot:"head"}},page:{limit:1}}},
@@ -4589,8 +4598,8 @@ test("contract consequences publishes its faults by kind with the index of the r
       assert.deepEqual(result._meta?.[FAULT_META], fault);
       const tool = (await session.listTools()).find(({ name }) => name === "ye_ast_contract_consequences");
       const properties = Object.keys((tool!.inputSchema as { properties: object }).properties);
-      assert.ok(["select", "page", "expect"].every((control) => !properties.includes(control)));
-      assert.ok(["hypotheses", "base", "head", "revision", "live", "workspace", "scope", "mode", "repo"].every((field) => properties.includes(field)));
+      assert.ok(["select", "expect"].every((control) => !properties.includes(control)));
+      assert.ok(["hypotheses", "base", "head", "revision", "live", "workspace", "scope", "mode", "repo", "page"].every((field) => properties.includes(field)));
     } finally { await session.close(); }
   }
 });
@@ -4640,7 +4649,7 @@ test("bounded responses deliver the result fields in _meta, not duplicated into 
   } finally { await session.close(); }
 });
 
-test("a details fallback retains its context lines or explicitly refuses", async () => {
+test("a bounded reply retains its context lines or explicitly refuses", async () => {
   const live = { repo: "shop-web", kind: "live" as const, head: "c".repeat(40), stateId: "web-state" };
   const { session } = await setup({
     map: async (request) => {
@@ -4664,6 +4673,112 @@ test("a details fallback retains its context lines or explicitly refuses", async
       else for (const line of context) assert.ok(textOf(smaller).includes(line), line);
     }
   } finally { await session.close(); }
+});
+
+test("a bounded reply keeps the answer rows that fit, counts the rest and stays within the bound with its closing line", async () => {
+  const value = Array.from({ length: 40 }, (_, index) => ({ ...base(), status: "complete" as const, value: { ...ROUTE, name: `GET /orders/${index}`, handler: { path: `src/Order${index}Controller.java`, symbol: "show", line: 17 } } as Entrypoint }));
+  const fact = mapFact({ value: { entrypoints: { ...base(), status: "complete", value } } } as unknown as Partial<EntrypointMapFact>);
+  const { session } = await setup({ map: async () => ({ ok: true, value: fact }) }, undefined, undefined, REPOSITORY, fakeRedaction, 1500);
+  try {
+    for (const [args, bound] of [[{}, 1500], [{ mode: "details" }, 1500], [{ mode: "details", answerBytes: 900 }, 900]] as const) {
+      const result = await session.callTool("ye_ast_entrypoints", args);
+      const text = textOf(result);
+      assert.equal(result.isError, undefined);
+      assert.ok(Buffer.byteLength(text) <= bound);
+      const listed = text.match(/ http-route GET /g)!.length;
+      assert.ok(listed > 0);
+      assert.ok(text.includes(`+${40 - listed} more: answer.json value.entrypoints.value`), text);
+      assert.match(text, /^status: complete[\s\S]*\nanswer: answers\/entrypoints\/\d+\/answer\.json$/);
+    }
+  } finally { await session.close(); }
+});
+
+/** Every read tool answering a fixture with several primary entries; `edit` changes each public fact before it is answered. */
+async function pagedSetup(edit: { evidence?: { path: string; line: number }[] }, answerBytes?: number) {
+  const shop = <T>(fact: Fact<T>): Fact<T> => ({ ...fact, snapshot: base().snapshot, evidence: edit.evidence ?? [] });
+  const answers = async <T>(fact: Fact<T>) => ({ ok: true as const, value: shop(fact) });
+  const reads = async <T>(fact: Fact<T>) => ({ ok: true as const, value: { fact: shop(fact) } });
+  const found = IMPACT_FIXTURES.find(({ name }) => name === "fixture-29")!.fact as Fact<ImpactValue> & { status: "complete" };
+  const symbols: Fact<ImpactValue> = { ...found, inputs: { ...found.inputs, declaredConfig: { targets: [] } }, value: { ...found.value, mergeBase: IMPACT.mergeBase! } };
+  const consequences = JSON.parse(JSON.stringify(consequencesFixture).replaceAll('"deadline"', '"depth"')) as Fact<ConsequencesValue>;
+  return setup({
+    map: () => answers(ENTRYPOINT_FIXTURES[0]!.fact) as Promise<{ ok: true; value: EntrypointMapFact }>, ofChange: () => answers(symbols), callers: () => answers(symbols),
+    importers: () => answers(IMPORTERS_FIXTURES[0]!.fact), outline: () => answers(OUTLINE_FIXTURES[0]!.fact), trace: () => answers(TRACE_FIXTURES[1]!.fact),
+    outwardNames: () => reads(workspaceFixture as unknown as Fact<WorkspaceValue>), decisions: () => reads(decisionsFixture as Fact<DecisionValue>), consequences: () => answers(consequences),
+  }, undefined, undefined, REPOSITORY, fakeRedaction, answerBytes);
+}
+const cursorIn = (text: string) => /; page\.limit (\d+), page\.cursor (\S+)$/m.exec(text);
+const faultOf = (result: ToolResult) => (result._meta?.[FAULT_META] as { kind: string } | undefined)?.kind;
+
+test("page alone pages the primary list of every read tool, and a cursor refuses another limit and a changed answer", async () => {
+  const edit: Parameters<typeof pagedSetup>[0] = {};
+  const { session } = await pagedSetup(edit);
+  try {
+    for (const [tool, args] of TOOL_CALLS) {
+      const positions: string[] = [];
+      let cursor: string | undefined;
+      let total = 0;
+      do {
+        const result = await session.callTool(tool, { ...args, page: { limit: 3, ...(cursor === undefined ? {} : { cursor }) } });
+        assert.equal(result.isError, undefined, `${tool} ${textOf(result)}`);
+        const [, from, to, of] = /, rows (\d+)-(\d+) of (\d+)/.exec(textOf(result))!;
+        positions.push(`${from}-${to}`);
+        assert.ok(positions.length <= Number(of), `${tool} repeats a page`);
+        total = Number(of);
+        cursor = cursorIn(textOf(result))?.[2];
+      } while (cursor !== undefined);
+      assert.ok(total >= 2, tool);
+      assert.deepEqual(positions, Array.from({ length: Math.ceil(total / 3) }, (_, page) => `${page * 3 + 1}-${Math.min(total, page * 3 + 3)}`), tool);
+
+      const opening = textOf(await session.callTool(tool, { ...args, page: { limit: 1 } }));
+      const first = cursorIn(opening)?.[2];
+      assert.ok(first !== undefined, `${tool} ${opening}`);
+      assert.equal(faultOf(await session.callTool(tool, { ...args, page: { limit: 2, cursor: first } })), "invalid-cursor", tool);
+      edit.evidence = [{ path: "src/changed.ts", line: 1 }];
+      assert.equal(faultOf(await session.callTool(tool, { ...args, page: { limit: 1, cursor: first } })), "result-changed", tool);
+      delete edit.evidence;
+    }
+  } finally { await session.close(); }
+});
+
+test("a cursor belongs to the list or to the selection it was issued for", async () => {
+  const { session } = await pagedSetup({});
+  try {
+    const cursor = cursorIn(textOf(await session.callTool("ye_ast_entrypoints", { page: { limit: 1 } })))![2]!;
+    const select = { kind: "entrypoint-evidence", findingIndex: 0 };
+    assert.equal(faultOf(await session.callTool("ye_ast_entrypoints", { select, page: { limit: 1, cursor } })), "invalid-cursor");
+  } finally { await session.close(); }
+});
+
+test("a reply a bound cuts names the page that continues it on every read tool", async () => {
+  const { session } = await pagedSetup({});
+  try {
+    for (const [tool, args] of TOOL_CALLS) {
+      const whole = Buffer.byteLength(textOf(await session.callTool(tool, args)));
+      const cut = [0.9, 0.8, 0.7, 0.6, 0.5].map((part) => Math.floor(whole * part));
+      for (const answerBytes of cut) {
+        const result = await session.callTool(tool, { ...args, answerBytes });
+        const next = result.isError ? null : cursorIn(textOf(result));
+        if (next === null) continue;
+        const page = await session.callTool(tool, { ...args, page: { limit: Number(next[1]), cursor: next[2] } });
+        assert.match(textOf(page), new RegExp(`, rows ${Number(next[1]) + 1}-`), tool);
+      }
+    }
+  } finally { await session.close(); }
+});
+
+test("an answer without an identity pages without a cursor and refuses one", async () => {
+  const cut: Cut = { kind: "deadline", at: ["src/a.ts"], reason: "deadline", reach: { kind: "anything" } };
+  const { session: whole } = await pagedSetup({});
+  const { session } = await setup({ trace: async () => ({ ok: true, value: { ...TRACE_FIXTURES[1]!.fact, ...base(), status: "partial", cuts: [cut] } as Fact<TraceValue> }) });
+  const args = { targets: [{ file: "src/a.ts", symbol: "a" }] };
+  try {
+    const cursor = cursorIn(textOf(await whole.callTool("ye_ast_trace", { ...args, page: { limit: 2 } })))![2];
+    const page = textOf(await session.callTool("ye_ast_trace", { ...args, page: { limit: 2 } }));
+    assert.match(page, /, rows 1-2 of 19:/);
+    assert.match(page, /\+17 more: answer\.json value\.steps$/m);
+    assert.equal(faultOf(await session.callTool("ye_ast_trace", { ...args, page: { limit: 2, cursor } })), "replay-unavailable");
+  } finally { await session.close(); await whole.close(); }
 });
 
 test("answerBytes limits the MCP text and preserves the receipt or refusal metadata", async () => {

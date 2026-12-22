@@ -176,6 +176,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0164](adr/0164-a-declaration-carries-its-signature-as-a-fact.md) | The header of a callable or type declaration is a fact the TypeScript and Java readers produce and five value types carry; it replaces the bare name in a row label; no body, default value, annotation or cited line is added; supersedes the "No tool reads source text" clause of ADR-0078 and the refusals of RFC-0015 and RFC-0017 for the signature only; kept only if reads after an answer fall (RFC-0041) | Proposed |
 
 | [0165](adr/0165-advice-steps-require-evidence-that-a-call-enters-a-proxy.md) | Advice steps require evidence that the actual call enters a proxy; absent proof, the result carries advice-undecided. The current reader provides cuts and reverse relations, not definite advice steps | Accepted |
+| [0166](adr/0166-a-java-override-is-proven-through-the-type-arguments-its-hierarchy-states.md) | A Java override is proven through the type arguments the `extends` and `implements` clauses state: one module substitutes them, and the call-site flow, the implemented declarations, dispatch and overload selection ask it; a raw supertype, a wildcard or an unsettled name stays undecided. Amends ADR-0134 decision 2 for class type variables | Accepted |
 
 ## Designs (RFC)
 

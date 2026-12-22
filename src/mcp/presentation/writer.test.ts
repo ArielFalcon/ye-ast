@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Cut } from "../../core/domain/shared/fact.ts";
 import type { Place, Presentation, Row, Section } from "./model.ts";
 import { cutSection } from "./rows.ts";
-import { write } from "./writer.ts";
+import { primaryCount, write, writeWithin, type Written } from "./writer.ts";
 
 const sha = "6b000b5d23a36c45e01472471b84a44fa2464044";
 const base = (sections: readonly Section[]): Presentation => ({ status: ["status: complete"], snapshots: [{ repo: "app", kind: "sha", sha }], sections });
@@ -163,7 +163,36 @@ test("an evidence place that adds how it was found is printed with it, even when
   assert.doesNotMatch(write(base([answer([row("a", own, { evidence: [own] })])]), "details").text, /evidence/);
 });
 
- test("list and tree continuations follow only the immediately preceding row file and repository", () => {
+test("a qualifier every row of a section or of a file states is said once, on the title or on the file, and only when that is shorter", () => {
+  const typed = { name: "typed" };
+  const at = (path: string, line: number, qualifiers: Row["qualifiers"]) => row(`${path}${line}`, { path, line }, { qualifiers: qualifiers! });
+  const depth = (value: number) => ({ name: "depth", value: String(value) });
+  const text = (rows: readonly Row[], layout: Section["layout"] = "by-file") => write(base([answer(rows, layout)]), "details").text;
+  const mixed = text([at("a.ts", 1, [depth(1), typed]), at("a.ts", 2, [depth(1), typed]), at("a.ts", 3, [depth(1), typed]), at("b.ts", 4, [depth(2), typed]), at("b.ts", 5, [depth(3), typed])]);
+  assert.match(mixed, /\nsymbols \(each typed\):\n {2}a\.ts \(each depth 1\)\n {4}1 label-a\.ts1\n {4}2 label-a\.ts2\n {4}3 label-a\.ts3\n {2}b\.ts\n {4}4 label-b\.ts4 \(depth 2\)\n {4}5 label-b\.ts5 \(depth 3\)$/);
+  assert.match(text([at("a.ts", 1, [typed])]), /\nsymbols:\n {2}a\.ts\n {4}1 label-a\.ts1 \(typed\)$/);
+  assert.match(text([at("a.ts", 1, [{ name: "x" }, depth(1)]), at("a.ts", 2, [{ name: "x" }, depth(2)])]), /1 label-a\.ts1 \(x, depth 1\)/);
+});
+
+test("a qualifier is shared only when the counted rows and the nested entries state it too", () => {
+  const qualified = (key: string, name: string, extra: Partial<Row> = {}) => row(key, undefined, { qualifiers: [{ name }], ...extra });
+  const direct = Array.from({ length: 6 }, (_, index) => qualified(`d${index}`, "confirmed"));
+  const counted = Array.from({ length: 9 }, (_, index) => qualified(`c${index}`, "a-name-match", { tier: 1 }));
+  const summary = write(base([answer([...direct, ...counted], "list")]), "summary", { listedItems: 3 });
+  assert.deepEqual(summary.elided, [{ section: "symbols", rows: 9 }]);
+  assert.equal(occurrences(summary.text, "(confirmed)"), 6);
+  const nested = (name: string): Row[] => direct.map((parent) => ({ ...parent, childrenAreAnswer: true, children: [qualified(`${parent.key}-call`, name, { entry: true })] }));
+  assert.equal(occurrences(write(base([answer(nested("other"), "tree")]), "summary").text, "each"), 0);
+  assert.equal(occurrences(write(base([answer(nested("confirmed"), "tree")]), "summary").text, "confirmed"), 1);
+});
+
+test("a summary that cannot list a context section whole lists its first rows, whole files first", () => {
+  const rows = Array.from({ length: 12 }, (_, index) => row(`r${index}`, { path: `src/file-${index % 2}.ts`, line: index + 1 }));
+  const { printed } = write(base([{ ...answer(rows), role: "context" }]), "summary", { listedItems: 6 });
+  assert.deepEqual(printed.map(({ key }) => key), ["r0", "r2", "r4", "r6", "r8", "r10"]);
+});
+
+test("list and tree continuations follow only the immediately preceding row file and repository", () => {
   for (const layout of ["list", "tree"] as const) for (const mode of ["summary", "details"] as const) {
     const rows = [row("1", { repo: "a", path: "x.ts", line: 1 }, { children: [row("child", { repo: "b", path: "x.ts", line: 2 })], childrenAreAnswer: true }), row("2", { repo: "a", path: "x.ts", line: 3 }), row("3", { repo: "a", path: "x.ts", line: 4 }), row("none"), row("4", { repo: "a", path: "x.ts", line: 5 })];
     const text = write(base([answer(rows, layout)]), mode).text;
@@ -210,4 +239,167 @@ test("annotations on a row's own place remain evidence and are not duplicated", 
   assert.equal(render([place]), implicit);
   assert.match(write(base([answer([row("call", place)])]), "summary").text, /1 place/);
   assert.match(write(base([answer([row("unplaced", undefined, { evidence: [place] })])]), "summary").text, /1 place/);
+});
+
+/** Two tiers of answer rows, a second answer section, cuts with their places and a context section. */
+function layered(): Presentation {
+  const rows = (prefix: string, count: number, extra: Partial<Row> = {}) => Array.from({ length: count }, (_, index) => row(`${prefix}${index}`, undefined, { label: `${prefix}${index} a row that weighs`, ...extra }));
+  const cuts = Array.from({ length: 5 }, (_, index) => ({ kind: "unresolved-link", at: [`cut-place-${index}.ts:1`], reason: index < 3 ? "callee-unknown" : "no-target", reach: { kind: "anything" } }) as unknown as Cut);
+  return base([
+    { ...answer([...rows("deep", 4, { tier: 1 }), ...rows("direct", 4)], "list"), primary: true },
+    { ...answer(rows("other", 4), "list"), id: "others", title: "others" },
+    cutSection(cuts),
+    { ...answer(rows("ctx", 4), "list"), id: "ctx", title: "context", role: "context" },
+  ]);
+}
+const cursor = (next: number, shown: number) => ({ limit: shown, cursor: `c${next}` });
+const bytesOf = (text: string) => Buffer.byteLength(text);
+/** The text at each bound, from the smallest one that holds an answer to the one that holds it whole. */
+function atEveryBound(presentation: Presentation, mode: "summary" | "details", options: Parameters<typeof writeWithin>[3] = {}) {
+  const whole = bytesOf(write(presentation, mode, options).text);
+  const texts: (Written | undefined)[] = Array.from({ length: whole + 1 }, (_, bound) => writeWithin(presentation, mode, bound, options));
+  const first = texts.findIndex((written) => written !== undefined);
+  return { whole, first, held: texts.slice(first).map((written) => written!) };
+}
+
+test("a bound is filled in role order: direct answer rows, upper tiers, cut places, then context", () => {
+  const presentation = layered();
+  const { held, first, whole } = atEveryBound(presentation, "details", { continuation: cursor });
+  const keys = presentation.sections.flatMap((section) => section.rows.map(({ key }) => key));
+  const count = (written: { printed: readonly { key: string }[] }, prefix: string) => keys.filter((key) => key.startsWith(prefix) && written.printed.some((item) => item.key === key)).length;
+  const reached = (prefix: string, total: number) => held.findIndex((written) => count(written, prefix) >= total);
+  const order = [reached("direct", 4), reached("other", 4), reached("deep", 4), reached("cut", 5), reached("ctx", 4)];
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.equal(new Set(order).size, 5);
+  held.forEach((written, index) => {
+    assert.ok(bytesOf(written.text) <= first + index);
+    const elided = new Map(written.elided.map(({ section, rows }) => [section, rows]));
+    assert.equal(count(written, "direct") + count(written, "deep") + (elided.get("symbols") ?? 0), 8);
+    assert.equal(count(written, "cut") + (elided.get("cuts") ?? 0), 5);
+    for (const [section, rows] of elided) assert.match(written.text, new RegExp(`\\+${rows} more[^\\n]*: answer\\.json ${section}(?:;|$)`, "m"));
+  });
+  assert.equal(held.at(-1)!.text, write(presentation, "details").text);
+  assert.equal(held.length, whole - first + 1);
+});
+
+test("a bound that does not hold the status, the counted causes and one count per section holds no answer", () => {
+  const presentation = layered();
+  for (const mode of ["summary", "details"] as const) {
+    const { first, held } = atEveryBound(presentation, mode);
+    assert.equal(writeWithin(presentation, mode, first - 1), undefined);
+    const { text } = held[0]!;
+    assert.equal(bytesOf(text), first);
+    assert.match(text, /^status: complete\nsnapshot: /);
+    for (const part of ["+8 more (tier 0: 4, tier 1: 4): answer.json symbols", "+4 more: answer.json others", "+4 more: answer.json ctx", "3 unresolved-link callee-unknown", "2 unresolved-link no-target"]) assert.ok(text.includes(part), part);
+  }
+});
+
+test("a cut primary list names the cursor and the limit that continue it, and gives the cursor up for a first row it leaves no room for", () => {
+  const long = (next: number, shown: number) => ({ limit: shown, cursor: `cursor-${next}-${"x".repeat(40)}` });
+  const { held } = atEveryBound(layered(), "summary", { continuation: long });
+  const shown = held.map(({ printed }) => printed.filter(({ section }) => section === "symbols").length);
+  held.forEach(({ text }, index) => {
+    if (text.includes("page.cursor")) assert.ok(text.includes(`: answer.json symbols; page.limit ${shown[index]}, page.cursor cursor-${shown[index]}-`));
+  });
+  const without = held.findIndex(({ text }, index) => shown[index]! > 0 && text.includes("more (") && !text.includes("page.cursor"));
+  const withCursor = held.findIndex(({ text }) => text.includes("page.cursor"));
+  assert.ok(without >= 0 && without < withCursor);
+  assert.equal(held.some(({ text }) => /answer\.json (?:others|ctx|cuts);/.test(text)), false);
+});
+
+test("a bound cuts a tree between its entries, never between an entry and its parts", () => {
+  const call = (key: string, children: readonly Row[] = []): Row => row(key, undefined, { entry: true, childrenAreAnswer: true, children: [row(`${key}-part`), ...children] });
+  const tree = base([{ ...answer([call("root", [call("one", [call("two")]), call("three")])], "tree"), primary: true }]);
+  const { held } = atEveryBound(tree, "summary");
+  const printed = new Set(held.map((written) => written.printed.map(({ key }) => key).join(" ")));
+  assert.deepEqual([...printed], ["", "root root-part", "root root-part one one-part", "root root-part one one-part two two-part", "root root-part one one-part two two-part three three-part"]);
+  assert.match(held.find(({ printed: rows }) => rows.length === 2)!.text, /\n {2}label-root\n {4}label-root-part\n {2}\+3 more: answer\.json symbols$/);
+});
+
+test("the guidance a family says after its sections is printed only with the whole answer", () => {
+  const guidance = ["guide one", "guide two"];
+  const options = { listedItems: 3, continuation: cursor };
+  const { held } = atEveryBound(layered(), "summary", { ...options, guidance });
+  const unguided = write(layered(), "summary", options).text;
+  for (const { text } of held) assert.ok(!text.includes("guide") || text === `${unguided}\nguide one\nguide two`);
+  assert.ok(held.some(({ text }) => text === unguided));
+});
+
+test("over generated presentations every bound holds the text, counts what it leaves out and gives the same bytes twice", () => {
+  for (let seed = 1; seed <= 6; seed++) for (const mode of ["summary", "details"] as const) {
+    const presentation = generated(seed);
+    const whole = bytesOf(write(presentation, mode).text);
+    for (let bound = 200; bound < whole; bound += 311) {
+      const written = writeWithin(presentation, mode, bound, { continuation: cursor });
+      if (written === undefined) continue;
+      assert.ok(bytesOf(written.text) <= bound);
+      assert.equal(writeWithin(structuredClone(presentation), mode, bound, { continuation: cursor })!.text, written.text);
+      for (const section of presentation.sections) {
+        const printed: ReadonlySet<string> = new Set(written.printed.filter((item) => item.section === section.id).map(({ key }) => key));
+        assert.equal(section.rows.filter(({ key }) => printed.has(key)).length + (written.elided.find((item) => item.section === section.id)?.rows ?? 0), section.rows.length, `seed ${seed} ${mode} ${bound} ${section.id}`);
+      }
+    }
+  }
+});
+
+/** Every page of the primary section, following each cursor the text prints. */
+function pages(presentation: Presentation, mode: "summary" | "details", limit: number, bound?: number): Written[] {
+  const continuation = (next: number) => ({ limit, cursor: `c${next}` });
+  const written: Written[] = [];
+  const from = (offset: number): void => {
+    const options = { page: { offset, limit }, continuation };
+    const page = bound === undefined ? write(presentation, mode, options) : writeWithin(presentation, mode, bound, options)!;
+    written.push(page);
+    const next = /; page\.limit \d+, page\.cursor c(\d+)$/m.exec(page.text)?.[1];
+    if (next !== undefined) from(Number(next));
+  };
+  from(0);
+  return written;
+}
+
+test("the pages of the primary section print each entry once, tier by tier and file by file, and state their position", () => {
+  const nested = (key: string, children: readonly Row[] = []): Row => row(key, { path: "src/a.ts", line: 1 }, { entry: true, childrenAreAnswer: true, children: [row(`${key}-part`), ...children] });
+  const rows = [
+    { ...nested("a", [nested("a1", [nested("a2")]), nested("a3")]), entry: undefined as never },
+    row("far", { path: "src/a.ts", line: 9 }, { tier: 1 }),
+    row("b", { path: "src/b.ts", line: 2 }),
+    row("c", { path: "src/a.ts", line: 3 }),
+  ];
+  const presentation = base([{ ...answer(rows), primary: true }, { ...answer([row("ctx")], "list"), id: "ctx", title: "context", role: "context" }]);
+  assert.equal(primaryCount(presentation), 7);
+  for (const mode of ["summary", "details"] as const) for (const limit of [1, 2, 3, 6, 7, 9]) {
+    const written = pages(presentation, mode, limit);
+    assert.equal(written.length, Math.ceil(7 / limit));
+    const order = ["a", "a1", "a2", "a3", "c", "b", "far"];
+    const entries = written.map(({ printed }) => printed.filter(({ section, key }) => section === "symbols" && !key.endsWith("-part")).map(({ key }) => key));
+    assert.deepEqual(entries.map((page) => page.toSorted()), written.map((_, index) => order.slice(index * limit, (index + 1) * limit).toSorted()));
+    written.forEach(({ text, printed }, index) => {
+      const to = Math.min(7, (index + 1) * limit);
+      assert.match(text, new RegExp(`^symbols, rows ${index * limit + 1}-${to} of 7`, "m"));
+      assert.equal(text.includes(`+${7 - to} more`), to < 7);
+      assert.equal(printed.filter(({ section }) => section === "ctx").length, 1);
+    });
+  }
+});
+
+test("a bound inside a page leaves the rest of the page to the next one", () => {
+  const presentation = layered();
+  const symbols = ({ printed }: Written) => printed.filter(({ section }) => section === "symbols").map(({ key }) => key);
+  const { held, first } = atEveryBound(presentation, "details", { page: { offset: 0, limit: 5 }, continuation: cursor });
+  const bound = first + held.findIndex((written) => symbols(written).length === 3);
+  const written = pages(presentation, "details", 5, bound);
+  for (const { text } of written) assert.ok(bytesOf(text) <= bound);
+  const entries = written.map(symbols);
+  assert.equal(entries[0]!.length, 3);
+  const order = ["direct0", "direct1", "direct2", "direct3", "deep0", "deep1", "deep2", "deep3"];
+  let offset = 0;
+  for (const page of entries) assert.deepEqual(page.toSorted(), order.slice(offset, offset += page.length).toSorted());
+  assert.equal(offset, order.length);
+});
+
+test("a page of an empty list says so, and a presentation without a list to page is written as it is", () => {
+  const paged = (section: Section) => write(base([section]), "summary", { page: { offset: 0, limit: 5 } }).text;
+  assert.match(paged({ ...answer([]), primary: true }), /\nsymbols, rows 0 of 0:$/);
+  assert.equal(primaryCount(base([answer([row("a")])])), undefined);
+  assert.equal(paged(answer([row("a")])), write(base([answer([row("a")])]), "summary").text);
 });

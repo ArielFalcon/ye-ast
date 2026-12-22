@@ -18,7 +18,7 @@ const SCAN = new RegExp(
   `(?<route>\\b(?:${VERBS}) /[^\\s,)]*)|(?<json>"path":"[^"]+","line":\\d+(?:,"endLine":\\d+)?)|(?<inline>[\\w@.\\-/\\[\\]{}$]+\\.[A-Za-z0-9]+:\\d+(?:-\\d+)?(?:,\\d+(?:-\\d+)?)*)|(?<cont>(?<![^\\s(,]):\\d+(?:-\\d+)?)|(?<anchor>[\\w@.\\-/\\[\\]{}$]+::[\\w.$]+)`,
   "g",
 );
-const HEADER = /^ {2}(?![ \d])(?=.+[./])([^()]+\.[A-Za-z0-9]+)$/;
+const HEADER = /^ {2}(?![ \d])(?=.+[./])([^()]+?\.[A-Za-z0-9]+)(?: \(each .*\))?$/;
 const ROW_SPAN = /^ *(?:\d+\. )?(\d+(?:-\d+)?) (?!other\b|containment\b|declarations?\b)\S/;
 const LEGACY_RUN = /^ *- unknown \(.*\) (\S+):$/;
 const LEGACY_RUN_ROW = /^ *findingIndex \d+: (\d+(?:-\d+)?)$/;
@@ -91,11 +91,13 @@ export function assertNoFactLost(mode: ResponseMode, legacy: readonly string[], 
 
 const keysOf = (rows: readonly PrintedRow[]) => rows.map(({ section, key }) => `${section}\0${key}`);
 
-/** I2: every row key `summary` prints is printed by `details`. */
-export function assertSummaryWithinDetails(presentation: Presentation): void {
+/** I2: every row key `summary` prints is printed by `details`, whatever `summary` counts. */
+export function assertSummaryWithinDetails(presentation: Presentation, message = "summary prints rows that details does not"): void {
   const details = new Set(keysOf(write(presentation, "details").printed));
-  const missing = keysOf(write(presentation, "summary").printed).filter((key) => !details.has(key));
-  assert.deepEqual(missing, [], "summary prints rows that details does not");
+  for (const options of [{}, { listedItems: 0 }]) {
+    const missing = keysOf(write(presentation, "summary", options).printed).filter((key) => !details.has(key));
+    assert.deepEqual(missing, [], message);
+  }
 }
 
 /** I4: every row key the writer prints resolves, by `resolve(section, key)`, to an entry of the full projection of the same fact. */

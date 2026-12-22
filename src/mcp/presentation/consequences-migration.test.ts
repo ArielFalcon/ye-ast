@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { present } from "./families/consequences.ts";
 import { consequencesFixture } from "./families/consequences.fixtures.testing.ts";
@@ -12,12 +12,11 @@ const presentation = present(consequencesFixture);
 const normalize = (text: string) => text.replace(/@(?:base|head) /g, "").replace(/\b(?:api|web):(?=\S)/g, "").replace(/handler \d+ (\S+)/g, "-> $1;").replace(/\); derivation/g, ") derivation");
 const texts = { summary: normalize(write(presentation, "summary").text), details: normalize(write(presentation, "details").text) };
 
-test("consequences preserve the legacy identities and summary is a subset of details", () => {
+test("consequences preserve the legacy identities", () => {
   for (const mode of ["summary", "details"] as const) {
     // The legacy extractor mistakes 'via src/client.ts' for an annotation.
     assertNoFactLost(mode, LEGACY[mode].filter(token => token !== "via src"), texts);
   }
-  assertSummaryWithinDetails(presentation);
   assertDeterministic(() => present(consequencesFixture));
 });
 

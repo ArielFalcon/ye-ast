@@ -5,7 +5,7 @@
  * proven closures.
  */
 import type { JavaFile, JavaProject, MethodDecl, TypeDecl } from "./java-symbols.ts";
-import { readSignature, sameSignature, scopeOf } from "./java-symbols.ts";
+import { scopeOf } from "./java-symbols.ts";
 import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { LibrarySource } from "../../domain/topology/library-source.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
@@ -15,6 +15,7 @@ import type { FieldLookup, Invocation } from "./java-invocations.ts";
 import { receiverOf } from "./java-invocations.ts";
 import { argumentsOf, descendants, typeNameOf } from "./java-members.ts";
 import { createResolver, provesBinding, receiverBindingsOf, type ReceiverSource } from "./java-receiver-methods.ts";
+import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
 import type { UnparsedSource } from "./java-project.ts";
@@ -56,15 +57,16 @@ interface ProjectReading {
   resolver: ReturnType<typeof createResolver>;
   files: readonly JavaFile[];
   sources: Map<string, ReceiverSource>;
+  members: InheritedMembers;
 }
 
 const readings = new WeakMap<JavaProject, ProjectReading>();
 
-/** The owner's one resolver, its files and its receiver bindings, read once per project. */
+/** The owner's one resolver, its files, its receiver bindings and the members its types inherit, read once per project. */
 function readingOf(project: JavaProject): ProjectReading {
   let reading = readings.get(project);
   if (reading === undefined) {
-    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))], sources: new Map() };
+    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))], sources: new Map(), members: inheritedMembers(project) };
     readings.set(project, reading);
   }
   return reading;
@@ -189,7 +191,10 @@ function indexBean(method: MethodDecl, project: JavaProject, register: (name: st
   }
 }
 
-/** The lenient selection the flow keeps until V3: every concrete implementation of the receiver's type, with methods not proven inapplicable. */
+/**
+ * The lenient selection the flow keeps until V3: every concrete implementation of the receiver's type, with the bodies of
+ * the name and arity it may run: none proven another signature than the one the call names, nor one a nearer class overrides.
+ */
 function lenientSelections(call: Invocation, project: JavaProject, text: FieldLookup, concrete: TypeDecl): { method: MethodDecl; receiver: TypeDecl }[] {
   const typing = readingOf(project).resolver.typing;
   const applicable = (methods: readonly MethodDecl[]) => {
@@ -225,24 +230,34 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   const name = call.node.childForFieldName("name")?.text;
   const arity = argumentsOf(call.node).length;
   const reading = readingOf(project);
-  const binding = reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading));
-  const signature = binding !== undefined && "method" in binding ? readSignature(binding.method, project) : undefined;
-  const settled = signature !== undefined && signature.every((parameter) => !("variable" in parameter));
+  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading)) : undefined;
+  const bound = binding !== undefined && "method" in binding ? binding.method : undefined;
   return candidates.flatMap((receiver) => {
-    const possible: { method: MethodDecl; receiver: TypeDecl }[] = [];
+    const possible: MethodDecl[] = [];
     for (const owner of project.classChain(receiver)) {
-      let overrides = false;
+      let runs = false;
       for (const method of owner.methods) {
         if (method.name !== name || method.parameterTypes.length !== arity || !method.hasBody) continue;
-        const candidate = settled ? readSignature(method, project) : undefined;
-        if (settled && candidate !== undefined && candidate.every((parameter) => !("variable" in parameter))) {
-          if (!sameSignature(signature, candidate)) continue;
-          overrides = true;
-        }
-        possible.push({ method, receiver });
+        const named = bound === undefined ? "undecided" : reading.members.overrides(receiver, method, bound);
+        if (named === "no" || possible.some((nearer) => reading.members.overrides(receiver, nearer, method) === "yes")) continue;
+        runs ||= named === "yes";
+        possible.push(method);
       }
-      if (overrides) break;
+      if (runs) break;
     }
-    return possible;
+    return possible.map((method) => ({ method, receiver }));
   });
+}
+
+/**
+ * Whether the declaration a call names can change which bodies of that name `receiver` may run. It cannot when the class
+ * chain holds one body at most and every declaration of the name above the receiver writes the same parameter types,
+ * none of them a type variable and none on a method that takes part in no override.
+ */
+function bindingDecides(receiver: TypeDecl, name: string, project: JavaProject): boolean {
+  const bodies = project.classChain(receiver).flatMap((type) => type.methods.filter((method) => method.name === name && method.hasBody));
+  if (bodies.length !== 1) return bodies.length > 1;
+  const declared = project.hierarchy(receiver).types.flatMap((type) => type.methods.filter((method) => method.name === name));
+  return new Set(declared.map(({ parameterTypes }) => parameterTypes.join())).size > 1
+    || declared.some(({ modifiers, parameterTypes, typeVariables }) => modifiers.includes("static") || modifiers.includes("private") || parameterTypes.some((type) => typeVariables.has(type.replace(/(\[\])+$/, ""))));
 }

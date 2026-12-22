@@ -1032,20 +1032,22 @@ export function modifierWords(declaration: Node): string[] {
 }
 
 /**
- * A parameter type by what its erasure names: a type variable of a declaration around it, or the qualified name of the
- * repository or platform type the strict reading settles (a keyword names itself), with its array dimensions.
+ * A parameter type by what its erasure names: a type variable of a declaration around it, by its type parameter and the
+ * type whose sources write the parameter, or the qualified name of the repository or platform type the strict reading
+ * settles (a keyword names itself), with its array dimensions.
  */
-export type Signature = readonly ({ variable: true; dimensions: number } | { name: string; dimensions: number })[];
+export type ParameterType = { variable: Node; owner: TypeDecl; dimensions: number } | { name: string; dimensions: number };
+export type Signature = readonly ParameterType[];
 
 /**
- * Whether two signatures certainly declare the same parameter types: equal settled names at equal dimensions. A type
- * variable on either side is never certainly one type (what an implementation binds it to is not read), so two methods
- * not proven the same may still be one, and nothing narrows to either.
+ * Whether two signatures certainly declare the same parameter types: equal settled names, or one same type variable, at
+ * equal dimensions. What a type argument makes a variable stand for is not read here (`inheritedMembers` reads it).
  */
 export function sameSignature(first: Signature, second: Signature): boolean {
   return first.length === second.length && first.every((parameter, index) => {
     const other = second[index]!;
-    return parameter.dimensions === other.dimensions && !("variable" in parameter) && !("variable" in other) && parameter.name === other.name;
+    if (parameter.dimensions !== other.dimensions) return false;
+    return "variable" in parameter ? "variable" in other && parameter.variable.id === other.variable.id : !("variable" in other) && parameter.name === other.name;
   });
 }
 
@@ -1055,28 +1057,33 @@ const KEYWORD_TYPES: ReadonlySet<string> = new Set(["integral_type", "floating_p
 
 export function readSignature(method: MethodDecl, project: JavaProject): Signature | undefined {
   const parameters = (method.node.childForFieldName("parameters")?.namedChildren ?? []).filter((parameter): parameter is Node => parameter !== null && !NOT_PARAMETERS.has(parameter.type));
-  const signature: Signature[number][] = [];
+  const signature: ParameterType[] = [];
   for (const parameter of parameters) {
     if (parameter.type !== "formal_parameter" && parameter.type !== "spread_parameter") return undefined;
     const written = parameter.childForFieldName("type") ?? parameter.namedChildren.find((child) => child !== null && child.type !== "modifiers");
     if (written === null || written === undefined) return undefined;
-    const element = written.type === "array_type" ? written.childForFieldName("element") : written;
-    const dimensions = dimensionsOf(written) + dimensionsOf(parameter) + (parameter.type === "spread_parameter" ? 1 : 0);
-    const erased = element?.type === "generic_type" ? element.namedChildren[0] : element;
-    if (erased === null || erased === undefined) return undefined;
-    if (KEYWORD_TYPES.has(erased.type)) signature.push({ name: erased.text, dimensions });
-    else if (erased.type === "type_identifier" && typeVariableAround(erased) !== undefined) signature.push({ variable: true, dimensions });
-    else {
-      const name = project.typeIdentity(erased.text.replace(/\s+/g, ""), { file: method.owner.file, type: method.owner, at: erased });
-      if (name === undefined) return undefined;
-      signature.push({ name, dimensions });
-    }
+    const type = readParameterType(written, dimensionsOf(parameter) + (parameter.type === "spread_parameter" ? 1 : 0), method.owner, method.owner, project);
+    if (type === undefined) return undefined;
+    signature.push(type);
   }
   return signature;
 }
 
+/** What a written type names as a parameter type with `dimensions` more, in the sources of `owner` and read from the body of `scope`. */
+export function readParameterType(written: Node, dimensions: number, owner: TypeDecl, scope: TypeDecl | undefined, project: JavaProject): ParameterType | undefined {
+  const element = written.type === "array_type" ? written.childForFieldName("element") : written;
+  const total = dimensionsOf(written) + dimensions;
+  const erased = element?.type === "generic_type" ? element.namedChildren[0] : element;
+  if (erased === null || erased === undefined) return undefined;
+  if (KEYWORD_TYPES.has(erased.type)) return { name: erased.text, dimensions: total };
+  const variable = erased.type === "type_identifier" ? typeVariableAround(erased) : undefined;
+  if (variable !== undefined) return { variable, owner, dimensions: total };
+  const name = project.typeIdentity(erased.text.replace(/\s+/g, ""), { file: owner.file, type: scope, at: erased });
+  return name === undefined ? undefined : { name, dimensions: total };
+}
+
 /** The `[]` pairs a node writes directly: an array type's, or a parameter's after its name (`String args[]`). */
-function dimensionsOf(node: Node): number {
+export function dimensionsOf(node: Node): number {
   const dimensions = node.type === "array_type" ? node.childForFieldName("dimensions") : node.namedChildren.find((child) => child?.type === "dimensions");
   return (dimensions?.text.match(/\[/g) ?? []).length;
 }

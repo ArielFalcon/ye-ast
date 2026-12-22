@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { FunctionTargets } from "./java-function-values.ts";
-import type { JavaFile, MethodDecl, Signature, TypeDecl } from "./java-symbols.ts";
+import type { InheritedMembers } from "./java-inherited-members.ts";
+import type { JavaFile, TypeDecl } from "./java-symbols.ts";
 
 /** A class's superclass as the strict reading settles it: a repository type, none written, or one outside the repository or unsettled. */
 export type Superclass = TypeDecl | "none" | "outside";
@@ -29,7 +30,7 @@ export interface Hierarchy {
   unplaced: readonly { file: JavaFile; node: Node; types: readonly TypeDecl[]; names: readonly string[]; fqns: readonly string[] }[];
   /** What each lambda and method reference of the sources may implement: a functional interface no declaration names (ADR-0044 decision 5). */
   functionValues(): readonly ReadFunctionValue[];
-  /** A method's parameter types as the strict reading settles them; `undefined` when one of them is not settled. */
-  signatureOf(method: MethodDecl): Signature | undefined;
+  /** What a type's supertypes give it, with their type variables replaced by the arguments the clauses state. */
+  members: InheritedMembers;
 }
 

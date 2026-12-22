@@ -10,6 +10,7 @@ import { compareText } from "../../domain/shared/code-node.ts";
 import type { Cut, Evidence, Fact, FactProvenance, Finding, ReadProvenance, SnapshotRef } from "../../domain/shared/fact.ts";
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
 import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
+import type { Handler } from "../../domain/entrypoints/http-route.ts";
 import type { ImpactValue } from "../../domain/impact/impact-fact.ts";
 import type { ImportedFile, ImportersValue } from "../../domain/impact/importers-fact.ts";
 import type { OutlineDeclaration, OutlineValue } from "../../domain/outline/outline-fact.ts";
@@ -437,10 +438,11 @@ function removedPlaceOf(b: Builder, root: ReadContext, value: WorkspaceImpactVal
   const repo = value.trigger.repo;
   const section = value.sections[repo];
   if (section === undefined || section.status === "unknown") return () => undefined;
-  const removed = new Set((section.value.impact?.changedEntrypoints ?? []).filter(({ change }) => change === "removed").map(({ kind, name, handler }) => canonicalJson([kind, name, handler])));
+  const identityOf = (kind: string, name: string, { signature: _described, ...handler }: Handler): string => canonicalJson([kind, name, handler]);
+  const removed = new Set((section.value.impact?.changedEntrypoints ?? []).filter(({ change }) => change === "removed").map(({ kind, name, handler }) => identityOf(kind, name, handler)));
   const diff = diffOf(value, repo, section.value);
   return (to) => {
-    if (to.repo !== repo || !removed.has(canonicalJson([to.kind, to.name, to.handler]))) return undefined;
+    if (to.repo !== repo || !removed.has(identityOf(to.kind, to.name, to.handler))) return undefined;
     return diff?.mergeBase === undefined
       ? { origin: { kind: "query-context", read: root.id }, repo }
       : { origin: { kind: "snapshot", snapshot: b.snapshot({ repo, kind: "sha", sha: diff.mergeBase }, root.id, diff.pointer) }, repo };

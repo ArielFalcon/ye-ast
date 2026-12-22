@@ -433,7 +433,7 @@ const OVERLOADING_IMPL = java("Impl.java", ["package app;", "public class Impl i
 const GENERIC_BOX = java("Box.java", ["package app;", "public interface Box<T> {", "  void put(T value);", "}"]);
 const GENERIC_CRATE = java("Crate.java", ["package app;", "public class Crate implements Box<String> {", "  public void put(String value) {}", "}"]);
 
-test("a Java method names the supertype declaration of its own signature, and a generic contract stays unknown", async () => {
+test("a Java method names the supertype declaration of its own signature, a generic one by the argument its clause states", async () => {
   const answers = await createJavaNameBindings(createJavaParser, [OVERLOADED_PORT, OVERLOADING_IMPL, GENERIC_BOX, GENERIC_CRATE]).implementedDeclarations([
     { file: OVERLOADING_IMPL.path, start: 3, name: "save" },
     { file: OVERLOADING_IMPL.path, start: 4, name: "save" },
@@ -442,8 +442,64 @@ test("a Java method names the supertype declaration of its own signature, and a 
   assert.deepEqual(answers, [
     { kind: "declarations", declarations: [{ file: OVERLOADED_PORT.path, start: 3, nameLine: 3 }] },
     { kind: "declarations", declarations: [{ file: OVERLOADED_PORT.path, start: 4, nameLine: 4 }] },
-    { kind: "unknown" },
+    { kind: "declarations", declarations: [place(GENERIC_BOX, 3)] },
   ]);
+});
+
+test("a method implements a declaration whose signature or its erasure is its own as a member of its class, and an argument no clause settles leaves it unknown", async () => {
+  const implemented = async (port: string, header: string, member: string, extra: readonly SourceFile[] = []) => {
+    const contract = java("Port.java", ["package app;", `interface ${port}`]);
+    const impl = java("Impl.java", ["package app;", `class Impl${header} {`, `  ${member}`, "}"]);
+    const types = java("Types.java", ["package app;", "class Order {}", "class Invoice {}"]);
+    const [answer] = await createJavaNameBindings(createJavaParser, [contract, impl, types, ...extra]).implementedDeclarations([{ file: impl.path, start: 3, name: "put" }]);
+    return answer!.kind === "unknown" ? "unknown" : answer!.declarations.length;
+  };
+
+  assert.equal(await implemented("Port<T> { void put(T value); }", "<X extends Order> implements Port<X>", "public void put(X value) {}"), 1, "the same variable");
+  assert.equal(await implemented("Port<T> { void put(T value); }", "<X extends Order> implements Port<X>", "public void put(Order value) {}"), 1, "the erasure of a bounded variable");
+  assert.equal(await implemented("Port { <T> void put(T value); }", " implements Port", "public <S> void put(S value) {}"), 1, "a method's own variables correspond by position");
+  assert.equal(await implemented("Port { <T extends Order> void put(T value); }", " implements Port", "public <S> void put(S value) {}"), "unknown", "a bound may tell them apart");
+  const arrays = [java("Arrays.java", ["package app;", "interface Arrays<U> extends Port<U[]> {}"])];
+  assert.equal(await implemented("Port<T> { void put(T[] value); }", " implements Arrays<Order[]>", "public void put(Order[][][] value) {}", arrays), 1, "dimensions add up");
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements Port<Order>", "public void put(Invoice value) {}"), 0);
+  assert.equal(await implemented("Port<T> { void put(T value); }", "<X, Y> implements Port<X>", "public void put(Y value) {}"), "unknown", "two variables");
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements Port", "public void put(Order value) {}"), "unknown", "a raw supertype");
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements Port<@NonNull Order>", "public void put(Order value) {}"), "unknown", "an annotated argument");
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements Port", "public void put(Object value) {}"), 1, "the erasure a raw supertype declares");
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements Port<Text>", "public void put(Order value) {}"), 0, "an unresolved name is no type of another simple name");
+  const hidden = [java("other/Base.java", ["package app.other;", "public class Base<T> { void put(T value) {} }"])];
+  assert.equal(await implemented("Port {}", " extends app.other.Base<Order>", "public void put(Order value) {}", hidden), "unknown", "package access ends at the package");
+  const far = [java("other/Far.java", ["package app.other;", "public interface Far extends app.Port<Text> {}"])];
+  assert.equal(await implemented("Port<T> { void put(T value); }", " implements app.other.Far", "public void put(Text value) {}", far), "unknown", "one spelling two files read from different unresolved contexts");
+});
+
+test("a class type variable in a parameter is the type the receiver states for it, and stays undecided where it states none", async () => {
+  const base = java("Base.java", ["package app;", "class Base<K, E> {", "  void save(E value) {}", "  void save(String value) {}", "}"]);
+  const mid = java("Mid.java", ["package app;", "class Mid<T> extends Base<Long, T> {}"]);
+  const order = java("Order.java", ["package app;", "class Order {}"]);
+  const impl = java("Impl.java", ["package app;", "class Impl extends Mid<Order> {}"]);
+  const fixed = java("Fixed.java", ["package app;", "class Fixed<T> extends Base<Long, Order> {}"]);
+  const saved = (receiver: string) => methodAt([base, mid, order, impl, fixed, use("r.save(order)", [], `${receiver} r, Order order`)]);
+  const undecided = { kind: "unproven", candidates: [place(base, 3)] };
+
+  assert.deepEqual(await saved("Impl"), method(base, 3), "by the clauses of the receiver's hierarchy");
+  assert.deepEqual(await saved("Mid<Order>"), method(base, 3), "by the receiver's own argument through a clause");
+  assert.deepEqual(await saved("Mid"), undecided, "raw");
+  assert.deepEqual(await saved("Mid<? extends Order>"), undecided, "a wildcard");
+  assert.deepEqual(await saved("Fixed<?>"), method(base, 3), "a clause that needs none of the receiver's arguments");
+  assert.deepEqual(await saved("Fixed"), undecided, "the supertypes of a raw receiver are raw");
+  const bounded = java("Use.java", ["package app;", "", "class Use {", "  <T extends Impl> void run(T r, Order order) { r.save(order); }", "}"]);
+  assert.deepEqual(await methodAt([base, mid, order, impl, bounded]), undecided, "a receiver a type variable types");
+});
+
+test("an argument that is a type variable of the caller is the variable, not its bound, and a parameter that excludes a candidate still does under a raw receiver", async () => {
+  const base = java("Base.java", ["package app;", "class Base<E> {", "  void save(E value) {}", "  void save(Object value) {}", "  void put(E value, Order order) {}", "  void put(E value, int count) {}", "}"]);
+  const order = java("Order.java", ["package app;", "class Order {}"]);
+  const caller = (bound: string) => java("Use.java", ["package app;", "", `class Use<T extends ${bound}> {`, `  void run(Base<T> r, ${bound} value) { r.save(value); }`, "}"]);
+
+  assert.deepEqual(await methodAt([base, order, caller("Order")]), { kind: "unproven", candidates: [place(base, 3), place(base, 4)] });
+  assert.deepEqual(await methodAt([base, caller("Number")]), { kind: "unproven", candidates: [place(base, 3), place(base, 4)] });
+  assert.deepEqual(await methodAt([base, order, use("r.put(r, order)", [], "Base r, Order order")], "put"), { kind: "unproven", candidates: [place(base, 5)] });
 });
 
 const NARROWING_IMPL = java("Narrow.java", ["package app;", "public class Narrow implements Port {", "  public void save(int value) {}", "}"]);
@@ -829,9 +885,11 @@ test("a call on a concrete class of a closed hierarchy names the one concrete me
   const twice = plain("class Plain implements Mapper<String, Integer>", ["  public Integer convert(Integer source) { return 2; }"]);
   const defaulted = plain("class Plain implements Mapper<String, Integer>, Shaped");
   const abstracted = plain("abstract class Plain implements Mapper<String, Integer>");
+  const raw = plain("abstract class Plain implements Mapper");
 
   assert.deepEqual(await methodAt([mapper, concrete, call], "convert"), method(concrete, 4));
-  assert.deepEqual(await methodAt([mapper, abstracted, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(abstracted, 4)] });
+  assert.deepEqual(await methodAt([mapper, abstracted, call], "convert"), method(abstracted, 4));
+  assert.deepEqual(await methodAt([mapper, raw, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(raw, 4)] });
   assert.deepEqual(await methodAt([mapper, shaped, defaulted, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(defaulted, 4), place(shaped, 4)] });
   assert.deepEqual(await methodAt([mapper, twice, call], "convert"), { kind: "unproven", candidates: [place(mapper, 4), place(twice, 4), place(twice, 5)] });
 });

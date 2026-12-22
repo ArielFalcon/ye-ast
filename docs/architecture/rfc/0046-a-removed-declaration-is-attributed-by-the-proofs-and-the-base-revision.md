@@ -386,6 +386,12 @@ other branches (the latency program, ADR-0116 to ADR-0121) edit the neighbouring
   and the owner decides at integration whether the cold base build is acceptable.
 - **Risk:** Risk: none. **Stop conditions:** the gate fails for a reason outside U1 and U2.
 
+- **Result (2026-12-22):** `java` 0, `typescript` 1. The cut names a removed top-level function, `endsWith`, for three
+  `value.endsWith(...)` calls. Two sit on lines the change rewrote and one on a line it added, so U4, which classifies
+  only lines the change left untouched, would move no row: its stop condition is certain and **U4 is not built**. The
+  added line calls the member on a value whose type the sources alone do not state; with the installation declared
+  (`--node-modules`) all three are settled and the cut leaves. The RFC closes here.
+
 ### U4: the base revision reading (conditional on U3)
 
 - **Goal:** the cut keeps the head references the base resolved into the removed declaration, drops the ones the base

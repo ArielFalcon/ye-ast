@@ -20,7 +20,7 @@ import type { ConsequencesFault, ContractConsequencesQueries } from "../core/por
 import type { DecisionQueries } from "../core/ports/decision-queries.port.ts";
 import type { repositoryCatalog, RepositoryBinding, RepositoryTargetFault } from "./repository-targeting.ts";
 import { isRecord } from "./full-projection.ts";
-import { callersRecovery, entrypointRecovery, impactRecovery, type Recovery } from "./recovery.ts";
+import { callersRecovery, entrypointRecovery, impactRecovery, resultIdentity, type Recovery, type ResultIdentity } from "./recovery.ts";
 import { TOOL_INPUTS, callersRecipe, impactRecipe, recipeArguments, type SemanticArguments, type SemanticQuery, type SemanticQueryOf } from "./query-schema.ts";
 import type { EvidenceComposition, PublicRead, PublicWorkspaceValue, QueryFamily, SourcePayload } from "../core/ports/evidence-composition.port.ts";
 
@@ -68,6 +68,8 @@ type WithQuery<P> = P extends { family: infer F extends QueryFamily } ? P & { qu
  */
 export type ExecutedSource = WithQuery<SourcePayload> & {
   recovery?: Recovery;
+  /** What a cursor over this answer asserts: its recovery's identity when it publishes one. The fact is digested on the first call. */
+  identity: () => ResultIdentity;
   identityGuard: RedactionIdentityGuard;
   live?: LiveStaleNotice;
 };
@@ -211,7 +213,7 @@ function unreachable(query: never): never {
   throw new Error(`Unsupported query ${(query as { name: string }).name}`);
 }
 
-type Rest = { recovery?: Recovery; identityGuard: RedactionIdentityGuard; live?: LiveStaleNotice };
+type Rest = { recovery?: Recovery; identity: () => ResultIdentity; identityGuard: RedactionIdentityGuard; live?: LiveStaleNotice };
 
 /**
  * The public boundary, in the original order: the primary snapshot must belong to the selected repository; the fact is
@@ -251,7 +253,10 @@ function finish<V>(
     changedArguments: canonicalJson(redaction.redactValue(selected)) !== canonicalJson(selected),
     changedSnapshot: canonicalJson(fact.snapshot) !== canonicalJson(read.fact.snapshot),
   };
-  return { ok: true, value: build(publicRead, { ...(recovery === undefined ? {} : { recovery }), identityGuard, ...(live === undefined ? {} : { live }) }) };
+  const { live: isLive, offline } = query.arguments as { live?: boolean; offline?: boolean };
+  let digested: ResultIdentity | undefined = recovery;
+  const identity = (): ResultIdentity => digested ??= resultIdentity({ fact, original: read.fact, selected: repository.repoId, name: query.name, arguments: query.arguments, live: isLive === true, offline, replay: workspaceReplay, digest: ctx.deps.digest, redaction });
+  return { ok: true, value: build(publicRead, { identity, ...(recovery === undefined ? {} : { recovery }), identityGuard, ...(live === undefined ? {} : { live }) }) };
 }
 
 /** RFC 6901 pointers of the public positions whose values differ from the original; a rewritten key set names its object. */

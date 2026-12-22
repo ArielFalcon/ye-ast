@@ -40,7 +40,7 @@ const WEB = "org.springframework.web.bind.annotation.";
 const SERVICE = "org.springframework.web.service.annotation.";
 const ALIAS_FOR = "org.springframework.core.annotation.AliasFor";
 const REQUEST_MAPPING = `${WEB}RequestMapping`;
-const CONTROLLERS: ReadonlySet<string> = new Set([`${WEB}RestController`, "org.springframework.stereotype.Controller"]);
+export const CONTROLLERS: ReadonlySet<string> = new Set([`${WEB}RestController`, "org.springframework.stereotype.Controller"]);
 const VERBS: ReadonlyMap<string, HttpMethod | undefined> = new Map([
   [REQUEST_MAPPING, undefined],
   [`${WEB}GetMapping`, "GET"],

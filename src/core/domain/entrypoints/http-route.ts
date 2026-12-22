@@ -41,6 +41,12 @@ export interface Handler {
   line: number;
   /** The declaration's last line; absent when the declaration spans one line. */
   endLine?: number;
+  /**
+   * The declaration's header on one line, as its language's reader states it (ADR-0164): on the handlers of the
+   * entrypoint map and of the entrypoints an impact answer reaches, adds or alters. It describes the handler and is
+   * no part of its identity.
+   */
+  signature?: string;
 }
 
 /** The name of a route, which a call names to reach it: `METHOD path`, with ` v<version>` when the mapping declares one. */

@@ -92,6 +92,20 @@ class Service {
   assert.deepEqual(sites.filter(({ site }) => site.effect !== undefined).map(({ site }) => site.effect?.target), [{ kind: "entity", name: "shop.Order" }, undefined]);
 });
 
+test("an overload whose parameter is the entity its repository's hierarchy states is the one the call selects", async () => {
+  const content = `package shop;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.CrudRepository;
+class Order {}
+class Invoice {}
+interface Base<E> extends CrudRepository<E,Long> { @Query("q") int match(E value); @Modifying @Query("u") int match(Invoice value); }
+interface Orders extends Base<Order> {}
+class Service { void run(Orders orders, Order order) { orders.match(order); } }`;
+  const sites = await createJavaDataEffects(await createJavaParser()).placed([{ path: "src/Overloads.java", content }]);
+  assert.deepEqual(sites.filter(({ site }) => site.effect !== undefined).map(({ site }) => site.effect), [{ kind: "data", line: 9, operation: "match", access: "read", target: { kind: "entity", name: "shop.Order" } }]);
+});
+
 test("an inherited field and a chained query use the declaring file's import proof", async () => {
   const sources = [
     { path: "src/Base.java", content: `package shop; import other.JdbcTemplate; import org.springframework.jdbc.core.JdbcTemplate; class Base { protected JdbcTemplate jdbc; }` },

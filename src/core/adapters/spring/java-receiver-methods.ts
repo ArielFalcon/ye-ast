@@ -11,11 +11,12 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
-import { createExpressionTyping, libraryClosure } from "./java-expression-types.ts";
-import { selectOverload } from "./java-overloads.ts";
+import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
+import { inheritedMembers } from "./java-inherited-members.ts";
+import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
 import { builderMember, generatedMember, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
-import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, readSignature, sameSignature, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type Signature, type TypeDecl } from "./java-symbols.ts";
+import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
 import { indexWrites, projectWrites, type FilesWriting } from "./java-written-names.ts";
 import type { DeclarationState } from "./java-declarations.ts";
@@ -141,7 +142,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
           const source = readFileOf(file, sourcesByPath.get(path), kept);
-          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (file) => readFileOf(file, sourcesByPath.get(file.path), kept), libraries);
+          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (at) => (at === file ? source : { file: at, bindings: receiverBindingsOf(at, sourcesByPath.get(at.path), kept) }), libraries);
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
             return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, causes) ?? UNKNOWN;
@@ -244,9 +245,10 @@ function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver
 
 /**
  * `ImportOrigins.implementedDeclarations` for Java sources: a method implements or overrides the methods of the supertypes
- * in the repository that declare the same parameter types (JLS 8.4.8.1), read from the declared hierarchy. A signature the
- * sources do not settle answers `unknown`, so the by-name bridge keeps its reach: a type variable on either side, an unread
- * parameter type, a source the reader does not place, and any supertype the sources do not declare exactly once (a
+ * in the repository that declare the same parameter types as members of its class (JLS 8.4.8.1, `inheritedMembers`), read
+ * from the declared hierarchy. A signature the sources do not settle against a method of the name above answers `unknown`,
+ * so the by-name bridge keeps its reach: a type variable no clause states an argument for, an unread parameter type, a
+ * source the reader does not place, and any supertype the sources do not declare exactly once (a
  * platform type aside), since such a supertype may declare the contract. `declarations`, possibly empty, is therefore
  * established only from a hierarchy the reader read in full.
  */
@@ -279,21 +281,15 @@ export function createJavaImplementedDeclarations(parser: () => Promise<JavaPars
 /** What each site's method implements or overrides in the supertypes of its owner, the method being the one `named` offers at the site. */
 function implementedAt(sites: readonly ImplementingSite[], named: (site: ImplementingSite) => readonly MethodDecl[], project: JavaProject): readonly ImplementedDeclarations[] {
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
-  const signatures = new Map<MethodDecl, Signature | undefined>();
+  const members = inheritedMembers(project);
   const hierarchyOf = (type: TypeDecl) => {
     if (!hierarchies.has(type)) hierarchies.set(type, project.hierarchy(type));
     return hierarchies.get(type)!;
-  };
-  const signatureOf = (method: MethodDecl) => {
-    if (!signatures.has(method)) signatures.set(method, readSignature(method, project));
-    return signatures.get(method);
   };
   return sites.map((site) => {
     const offered = named(site);
     const method = offered.length === 1 ? offered[0] : undefined;
     if (method === undefined) return UNKNOWN_DECLARATIONS;
-    const signature = signatureOf(method);
-    if (signature === undefined || signature.some(isVariable)) return UNKNOWN_DECLARATIONS;
     const { types, gaps } = hierarchyOf(method.owner);
     if (gaps.length > 0) return UNKNOWN_DECLARATIONS;
     const found: MethodPlace[] = [];
@@ -301,9 +297,9 @@ function implementedAt(sites: readonly ImplementingSite[], named: (site: Impleme
       if (type === method.owner) continue;
       for (const candidate of type.methods) {
         if (candidate.name !== method.name) continue;
-        const other = signatureOf(candidate);
-        if (other === undefined || other.some(isVariable)) return UNKNOWN_DECLARATIONS;
-        if (sameSignature(signature, other)) found.push(placeOf(candidate));
+        const overrides = members.overrides(method.owner, method, candidate);
+        if (overrides === "undecided") return UNKNOWN_DECLARATIONS;
+        if (overrides === "yes") found.push(placeOf(candidate));
       }
     }
     return { kind: "declarations", declarations: found.toSorted(byPlace) };
@@ -551,10 +547,6 @@ export function methodsByPlace(project: JavaProject, of: "methods" | "constructo
   return methods;
 }
 
-function isVariable(parameter: Signature[number]): boolean {
-  return "variable" in parameter;
-}
-
 /** An answer a deadline cut, which no derived fact retains. */
 class DeadlineCut extends Error {
   constructor(readonly results: readonly ReceiverMethod[]) {
@@ -626,6 +618,15 @@ function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSourc
  * them). `writes`: the files whose declarations write a name, which a read of one derivation answers by recorded questions.
  */
 export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) }), libraries?: LibraryReading) {
+  const receiverSources = new Map<JavaFile, ReceiverSource>();
+  const receiverSourceOf = (file: JavaFile): ReceiverSource => {
+    let source = receiverSources.get(file);
+    if (source === undefined) {
+      source = sourceOf(file);
+      receiverSources.set(file, source);
+    }
+    return source;
+  };
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
   /** The supertype clauses, by file and offset, that name a platform interface declaring no members. */
   const memberless = new Set<string>();
@@ -900,11 +901,11 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     above: (type) => declaredHierarchy(type).types,
     ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
     selected: (invocation, file) => {
-      const selected = methodNamed(invocation, sourceOf(file));
+      const selected = methodNamed(invocation, receiverSourceOf(file));
       return selected !== undefined && ("method" in selected || "generated" in selected) ? selected : undefined;
     },
   });
-  const receiverOf = (invocation: Node, source: ReceiverSource): { type: TypeDecl; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
+  const receiverOf = (invocation: Node, source: ReceiverSource): { type: TypeDecl; args?: readonly TypeArgument[]; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
     const object = invocation.childForFieldName("object");
     if (object === null || object.type === "this") {
       const searched = searchedType(invocation, source.file, object === null);
@@ -917,7 +918,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const answer = typing.typeOf(object, source.file);
     const type = answer.kind === "type-name" ? answer.names : answer;
     if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface" && !isPlainEnum(type.type))) return undefined;
-    return { type: type.type, bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
+    return { type: type.type, ...(type.args === undefined ? {} : { args: type.args }), bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
   };
 
   /** The outside identity of a value receiver or an exact call through a library type name. */
@@ -978,9 +979,9 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       return made === undefined ? undefined : { generated: made };
     }
     const caller = enclosingType(invocation, source.file, project);
-    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held.type, name, invocation, source.file);
+    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held, name, invocation, source.file);
     if (supplied !== undefined) return "method" in supplied ? { method: supplied.method, bound: false } : { generated: PROXIED };
-    const offered = memberOf(held.type, name, invocation, source.file, caller, held.typeName, held.exact !== true);
+    const offered = memberOf(held, name, invocation, source.file, caller, held.typeName, held.exact !== true);
     if (offered === undefined) {
       const made = generated && !held.bound ? generatedOf(held, name, argumentCount(invocation)) : undefined;
       return made === undefined ? undefined : { generated: made };
@@ -1011,14 +1012,14 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * own. An operation name the repository redeclares, overloads no signature settles and members the hierarchy does not
    * state name nothing.
    */
-  const repositoryMemberOf = (type: TypeDecl, name: string, invocation: Node, file: JavaFile): { method: MethodDecl } | GeneratedMember | undefined => {
-    const above = dataRepositoryHierarchy(type);
+  const repositoryMemberOf = (receiver: OverloadReceiver, name: string, invocation: Node, file: JavaFile): { method: MethodDecl } | GeneratedMember | undefined => {
+    const above = dataRepositoryHierarchy(receiver.type);
     if (above === undefined || OBJECT_METHODS.has(name)) return undefined;
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     if (named.length === 0) return REPOSITORY_OPERATIONS.has(name) ? PROXIED : undefined;
     if (REPOSITORY_MEMBER_NAMES.has(name)) return undefined;
     const candidates = named.filter((method) => method.parameterTypes.length === argumentCount(invocation) || hasVarargs(method));
-    const selection = selectOverload(candidates, invocation, file, typing, project);
+    const selection = selectOverload(candidates, invocation, file, typing, project, receiver);
     const chosen = selection.kind === "selected" && selection.methods.length === 1 ? selection.methods[0] : undefined;
     if (chosen === undefined) return undefined;
     return chosen.hasBody ? { method: chosen } : PROXIED;
@@ -1096,20 +1097,21 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * its own included where only the types below declare the name, and an interface called through its name answers none.
    * A member whose reach is unknown withholds the selection.
    */
-  const memberOf = (type: TypeDecl, name: string, invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName = false, virtual = true): { method: MethodDecl } | { candidates: readonly MethodDecl[]; open?: true } | undefined => {
+  const memberOf = (receiver: OverloadReceiver, name: string, invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName = false, virtual = true): { method: MethodDecl } | { candidates: readonly MethodDecl[]; open?: true } | undefined => {
     if (OBJECT_METHODS.has(name)) return undefined;
+    const { type } = receiver;
     const above = declaredHierarchy(type);
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     const runnable = (offered: readonly MethodDecl[]) => (virtual && !typeName ? runnableAmong(type, offered, name, argumentCount(invocation)) : { candidates: offered });
     if (hierarchyOpen(above, named)) {
-      const selected = openMemberOf(type, above, named, invocation, file, caller, typeName);
+      const selected = openMemberOf(receiver, above, named, invocation, file, caller, typeName);
       if (selected !== undefined && ("method" in selected || typeName)) return "method" in selected ? selected : { ...selected, open: true };
       if ((typeName && type.kind !== "class") || !openOnlyOutside(above) || named.some(hasVarargs)) return undefined;
       const offered = offeredAmong(type, named, invocation, file, caller);
       const runs = offered === undefined ? undefined : runnable(offered);
       return runs === undefined || runs.candidates.length === 0 ? undefined : { ...runs, open: true };
     }
-    const selected = selectAmong(type, named, invocation, file, caller);
+    const selected = selectAmong(receiver, named, invocation, file, caller);
     if (selected === undefined || "method" in selected) return selected;
     const overrider = typeName ? undefined : concreteOverrider(type, above, named, invocation, file, caller);
     return overrider === undefined ? runnable(selected.candidates) : { method: overrider };
@@ -1142,11 +1144,11 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * is an interface names a static method, which no interface passes down (JLS 8.4.8, 15.12.3). The classes of a declared
    * hierarchy are its class chain: no interface extends a class.
    */
-  const openMemberOf = (type: TypeDecl, above: ReturnType<JavaProject["hierarchy"]>, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName: boolean): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
+  const openMemberOf = (receiver: OverloadReceiver, above: ReturnType<JavaProject["hierarchy"]>, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName: boolean): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
     const declared = named.filter((method) => method.owner.kind === "class");
-    if (argumentCount(invocation) === 0) return selectAmong(type, declared.filter((method) => method.parameterTypes.length === 0), invocation, file, caller);
+    if (argumentCount(invocation) === 0) return selectAmong(receiver, declared.filter((method) => method.parameterTypes.length === 0), invocation, file, caller);
     if (!typeName || unsettledGaps(above).some((gap) => !gap.isInterface) || declared.some(hasVarargs)) return undefined;
-    return selectAmong(type, declared, invocation, file, caller);
+    return selectAmong(receiver, declared, invocation, file, caller);
   };
 
   /** The declarations of the call's arity the call's file reaches; none when one is a private member of another class or its reach is unknown. */
@@ -1158,11 +1160,12 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return candidates.filter((_, index) => reach[index] === "reachable");
   };
 
-  const selectAmong = (type: TypeDecl, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
+  const selectAmong = (receiver: OverloadReceiver, named: readonly MethodDecl[], invocation: Node, file: JavaFile, caller: TypeDecl | undefined): { method: MethodDecl } | { candidates: readonly MethodDecl[] } | undefined => {
+    const { type } = receiver;
     const reachable = offeredAmong(type, named, invocation, file, caller) ?? [];
     const [first] = reachable;
     if (first === undefined) return undefined;
-    const selection = selectOverload(reachable, invocation, file, typing, project);
+    const selection = selectOverload(reachable, invocation, file, typing, project, receiver);
     if (selection.kind === "candidates") return { candidates: selection.methods };
     if (selection.kind === "none") return { candidates: reachable };
     for (const current of project.classChain(type)) {
@@ -1250,7 +1253,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     const above = name === undefined ? undefined : superclassAt(invocation, file);
     if (above === undefined || name === undefined) return UNPROVEN;
     if ("outside" in above) return { kind: "outside", type: above.outside, module: packageOf(above.outside), exact: true };
-    const offered = memberOf(above.type, name, invocation, file, enclosingType(invocation, file, project), false, false);
+    const offered = memberOf({ type: above.type }, name, invocation, file, enclosingType(invocation, file, project), false, false);
     if (offered === undefined) return generated && generatedOf({ type: above.type, typeName: false }, name, argumentCount(invocation)) !== undefined ? GENERATED : UNPROVEN;
     return "method" in offered ? { ...placedAt(offered.method), exact: true } : { kind: "unproven", candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
   };

@@ -77,7 +77,6 @@ public class Check {
 
   const fact = await trace("src/main/java/shop/Check.java:run");
 
-  assert.equal(fact.status, "partial");
-  assert.deepEqual(fact.cuts?.map(({ reason, at }) => [reason, at[0]]), [["advice-undecided", "src/main/java/shop/Pricing.java:4 total"]]);
+  assert.equal(fact.status, "complete");
   assert.deepEqual(fact.value.steps.flatMap((step) => [step.symbol, ...(step.leaves ?? []).map((leaf) => leaf.symbol)]), ["run", "total"]);
 });

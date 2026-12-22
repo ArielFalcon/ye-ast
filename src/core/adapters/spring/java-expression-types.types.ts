@@ -32,12 +32,13 @@ export interface RepositoryJavaType {
   exact?: true;
 }
 
-/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. */
+/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. `bound` and `exact` as for a repository type. */
 export interface LibraryJavaType {
   kind: "library";
   fqn: string;
   basis: LibraryBasis["basis"] | "named";
   args?: readonly TypeArgument[];
+  bound?: true;
   exact?: true;
 }
 

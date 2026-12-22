@@ -124,7 +124,7 @@ test("trace steps through constructor chaining and selects a typed overload (fix
   assert.deepEqual(steps(await traceOf("src/main/java/p/B.java", "B.B")).slice(0, 4), ["src/main/java/p/B.java:B@4", "src/main/java/p/A.java:A@4 L5", "src/main/java/p/B.java:B@8", "src/main/java/p/B.java:B@4 L9"]);
   const overloaded = await traceOf("src/main/java/q/B.java", "B.B");
   assert.deepEqual(steps(overloaded).slice(0, 2), ["src/main/java/q/B.java:B@4", "src/main/java/q/A.java:A@4 L5"]);
-  assert.deepEqual(linkCuts(overloaded).map(({ at }) => at[0]), ["src/main/java/q/A.java:5 System.out.println"]);
+  assert.deepEqual(linkCuts(overloaded), []);
 });
 
 test("trace marks a call the index records nothing of inside a function value its body does not run deferred (fixture 8)", async () => {

@@ -2,6 +2,7 @@ import ts from "typescript";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, SyntaxCall } from "../../ports/declared-member-names.port.ts";
+import { signatureOf } from "./declaration-signature.ts";
 import { annotated, isFunctionValueNode, localReceivers } from "./function-value-calls.ts";
 import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { hasModifier, isStatic, lineOf, unwrapped, propertyNameText } from "./syntax.ts";
@@ -69,8 +70,13 @@ function derive(file: SourceFile): DeclaredMemberNames {
     const placement: NonNullable<DeclaredDeclaration["placement"]> = container !== undefined
       ? { kind: "nested", container: positionOf(container.getStart(tree)) }
       : anonymous !== undefined ? { kind: "unplaced", at: positionOf(anonymous.getStart(tree)) } : { kind: "file" };
-    declarations.push({ name, kind, invoked: kind !== "object", ...(placementOnly ? { placementOnly: true as const } : {}), span: { start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) }, placement, ...(container === undefined ? {} : { container: positionOf(container.getStart(tree)) }), ...(holder === undefined ? {} : { binding: positionOf(holder.getStart(tree)) }) });
+    declarations.push({ name, kind, invoked: kind !== "object", ...(placementOnly ? { placementOnly: true as const } : {}), span: { start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) }, placement, ...(container === undefined ? {} : { container: positionOf(container.getStart(tree)) }), ...(holder === undefined ? {} : { binding: positionOf(holder.getStart(tree)) }), ...signed(node) });
   };
+  const signed = (node: ts.Node): Pick<DeclaredDeclaration, "signature"> => {
+    const signature = signatureOf(node, tree);
+    return signature === undefined ? {} : { signature };
+  };
+  const describe = (node: ts.Node, name: string, kind: "type" | "method"): void => void declarations.push({ name, kind, placementOnly: true, invoked: false, span: { start: positionOf(node.getStart(tree)), end: positionOf(node.getEnd()) }, ...signed(node) });
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {
       let value: ts.Node = node;
@@ -106,6 +112,8 @@ function derive(file: SourceFile): DeclaredMemberNames {
     }
     if (ts.isClassDeclaration(node) && node.name !== undefined) declare(node, node.name.text, "class", undefined, true, true);
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && (node.initializer === undefined || !ts.isObjectLiteralExpression(unwrapped(node.initializer)))) declare(node, node.name.text, "value", undefined, true, true);
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) describe(node, node.name.text, "type");
+    if (ts.isPropertyDeclaration(node) && node.initializer !== undefined && isFunctionValueNode(unwrapped(node.initializer))) describe(node, node.name.getText(tree), "method");
     if (ts.isFunctionDeclaration(node)) {
       callable(node, false);
       if (node.name !== undefined) declare(node, node.name.text, "function");

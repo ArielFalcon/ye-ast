@@ -25,7 +25,7 @@ const accepts = (family: QueryFamily, args: unknown, schemas = SEMANTIC_INPUTS) 
 test("every family has one semantic and one tool schema with the same fields apart from the controls", () => {
   assert.deepEqual(FAMILIES.toSorted(), (Object.keys(TOOL_INPUTS) as QueryFamily[]).toSorted());
   for (const family of FAMILIES) {
-    const controls = (RECOVERABLE as readonly string[]).includes(family) ? ["mode", "answerBytes", "select", "page", "expect"] : ["mode", "answerBytes"];
+    const controls = (RECOVERABLE as readonly string[]).includes(family) ? ["mode", "answerBytes", "select", "page", "expect"] : ["mode", "answerBytes", "page"];
     const tool = Object.keys(TOOL_INPUTS[family].shape).filter((key) => !controls.includes(key));
     assert.deepEqual(tool, Object.keys(SEMANTIC_INPUTS[family].shape), family);
     assert.ok(accepts(family, MINIMAL[family]), family);
@@ -37,15 +37,16 @@ test("semantic queries reject presentation and recovery controls", () => {
     for (const control of [{ mode: "full" }, { answerBytes: 0 }]) assert.equal(accepts(family, { ...MINIMAL[family], ...control }), false, `${family} ${Object.keys(control)[0]}`);
     assert.ok(accepts(family, { ...MINIMAL[family], mode: "details" }, TOOL_INPUTS), `${family} tool keeps mode`);
     assert.equal(accepts(family, { ...MINIMAL[family], mode: "full" }, TOOL_INPUTS), false, `${family} tool has no full mode`);
+    assert.equal(accepts(family, { ...MINIMAL[family], page: { limit: 1 } }), false, `${family} page`);
+    assert.ok(accepts(family, { ...MINIMAL[family], page: { limit: 1 } }, TOOL_INPUTS), `${family} tool pages its primary list`);
   }
   const select = { kind: "cut-places", owner: { kind: "fact" }, cutIndex: 0 };
   for (const family of RECOVERABLE) {
-    for (const control of [{ select }, { page: { limit: 1 } }, { expect: `mcp-r1:${"0".repeat(64)}` }]) {
+    for (const control of [{ select }, { expect: `mcp-r1:${"0".repeat(64)}` }]) {
       assert.equal(accepts(family, { ...MINIMAL[family], ...control }), false, `${family} ${Object.keys(control)[0]}`);
     }
     assert.ok(accepts(family, { ...MINIMAL[family], select, page: { limit: 1 } }, TOOL_INPUTS), `${family} tool keeps selection`);
     assert.equal(accepts(family, { ...MINIMAL[family], select }, TOOL_INPUTS), false, `${family} tool still pairs select with page`);
-    assert.equal(accepts(family, { ...MINIMAL[family], page: { limit: 1 } }, TOOL_INPUTS), false, `${family} tool still pairs page with select`);
   }
 });
 
@@ -111,7 +112,6 @@ test("each rejected cross-field constraint is reported at the control or field a
   const page = { limit: 1 };
   const cases: [QueryFamily, Record<string, unknown>, string, string][] = [
     ["callers", { select: cut({ kind: "fact" }) }, "page", "select-requires-page"],
-    ["impact", { page }, "select", "page-requires-select"],
     ["callers", { select: cut({ kind: "section", repo: "r" }), page }, "select.owner.kind", "owner-branch"],
     ["impact", { workspace: {}, select: handler({ kind: "local" }), page }, "select.owner.kind", "owner-branch"],
     ["callers", { select: { kind: "workspace-link-evidence", linkId: "l" }, page }, "select.kind", "kind-branch"],

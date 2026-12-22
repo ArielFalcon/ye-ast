@@ -167,14 +167,13 @@ async function callers(target: string): Promise<{ status: string; callers: reado
 }
 
 test("a call on super is a step in the superclass's method, with no dispatch below it although the class overrides it", async () => {
-  assert.deepEqual(await trace("Child.java:callsSuper"), { steps: ["Parent.java:pRun@10"], cuts: [`receiver-unproven ${JAVA}/Parent.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Child.java:callsSuper"), { steps: ["Parent.java:pRun@10"], cuts: [] });
 });
 
 test("an ordinary call on a declared receiver keeps its dispatch, also after a call on super reached the same method", async () => {
   const dispatch = `dispatch ${JAVA}/Parent.java:4 pRun`;
-  const print = `receiver-unproven ${JAVA}/Parent.java:5 System.out.println`;
-  assert.deepEqual(await trace("Child.java:virtual"), { steps: ["Parent.java:pRun@14"], cuts: [dispatch, print] });
-  assert.deepEqual(await trace("Child.java:superThenVirtual"), { steps: ["Parent.java:pRun@18", "Parent.java:pRun@19"], cuts: [dispatch, print] });
+  assert.deepEqual(await trace("Child.java:virtual"), { steps: ["Parent.java:pRun@14"], cuts: [dispatch] });
+  assert.deepEqual(await trace("Child.java:superThenVirtual"), { steps: ["Parent.java:pRun@18", "Parent.java:pRun@19"], cuts: [dispatch] });
 });
 
 test("callers of the superclass's method list the method that calls it on super", async () => {
@@ -191,11 +190,11 @@ test("a call on super whose superclass is outside the repository names no reposi
 });
 
 test("a call on super under an open hierarchy is selected by the class chain without arguments, and unproven with them", async () => {
-  assert.deepEqual(await trace("Leaf.java:callOpen"), { steps: ["Mid.java:m@10"], cuts: [`receiver-unproven ${JAVA}/Leaf.java:11 m`, `receiver-unproven ${JAVA}/Mid.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Leaf.java:callOpen"), { steps: ["Mid.java:m@10"], cuts: [`receiver-unproven ${JAVA}/Leaf.java:11 m`] });
 });
 
 test("a call on super inside an anonymous class of a repository class is read in that class", async () => {
-  assert.deepEqual(await trace("Holder.java:12-12"), { steps: ["Task.java:go@12"], cuts: [`receiver-unproven ${JAVA}/Task.java:5 System.out.println`] });
+  assert.deepEqual(await trace("Holder.java:12-12"), { steps: ["Task.java:go@12"], cuts: [] });
 });
 
 test("callers of a repository homonym of a class literal's member neither list the call nor cut it", async () => {

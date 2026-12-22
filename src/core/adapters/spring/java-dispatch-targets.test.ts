@@ -193,13 +193,16 @@ test("a type name nothing in the repository binds is one type only for files tha
   assert.deepEqual(await targetsOf([arrays], port), { kind: "unknown", reason: "dispatch not proven" });
 });
 
-test("a type variable in the method's signature, or a name the strict reading leaves unsettled, is not certainly the type an implementation states, so the bodies are unknown", async () => {
+test("a type variable in the method's signature is the type the class states for it, and a variable or a name the strict reading leaves unsettled is no certain one, so the bodies are unknown", async () => {
   const generic = java("Port.java", ["package app;", "", "public interface Port<T> {", "  void send(T value);", "}"]);
   const sender = java("Sender.java", ["package app;", "", "public class Sender implements Port<Text> {", "  public void send(Text value) {}", "}"]);
   const port = java("Port.java", ["package app;", "", "public interface Port {", "  void send(Text text);", "}"]);
   const listed = java("Listed.java", ["package app;", "", "public class Listed extends java.util.ArrayList<String> implements Port {", "  public void send(Text text) {}", "}"]);
 
-  assert.deepEqual(await targetsOf([sender], generic), { kind: "unknown", reason: "dispatch not proven" });
+  assert.deepEqual(await targetsOf([sender], generic), { kind: "bodies", bodies: [body(sender, 4)] });
+  const inherited = java("Base.java", ["package app;", "", "public class Base {", "  public void send(Text value) {}", "}"]);
+  const late = java("Sender.java", ["package app;", "", "public class Sender extends Base implements Port<Text> {}"]);
+  assert.deepEqual(await targetsOf([inherited, late], generic), { kind: "bodies", bodies: [body(inherited, 4)] }, "the class that states the argument is below the one that declares the body");
   const relay = java("Sender.java", ["package app;", "", "public class Sender<U> implements Port<String> {", "  public void send(U value) {}", "}"]);
   assert.deepEqual(await targetsOf([relay], generic), { kind: "unknown", reason: "dispatch not proven" });
   assert.deepEqual(await targetsOf([listed], port), { kind: "unknown", reason: "dispatch not proven" });
@@ -288,7 +291,7 @@ test("an aspect vetoes dispatch only where a pointcut of the closed subset may m
   const VETO: DispatchTargets = { kind: "unknown", reason: "aspect may replace the body" };
   const RUNS: DispatchTargets = { kind: "bodies", bodies: [body(SENDER, 4)] };
 
-  for (const pointcut of ["within(@org.springframework.stereotype.Repository *)", "@within(Repository)", "@annotation(Timed)", "execution(* other..*.*(..))", "within(other.*)", "within(app.Port) && execution(* app..*.close(..))"]) {
+  for (const pointcut of ["within(@org.springframework.stereotype.Repository *)", "@within(Repository)", "@annotation(Timed)", "execution(* other..*.*(..))", "within(other.*)", "within(app.Port) && execution(* app..*.close(..))", "execution(@Timed * *(..))", "bean(sender) && within(other.*)"]) {
     assert.deepEqual(await targetsOf([SENDER, advising(pointcut)]), RUNS, pointcut);
   }
   assert.deepEqual(await targetsOf([repository, advising("within(@org.springframework.stereotype.Repository *)")]), VETO);
@@ -297,7 +300,7 @@ test("an aspect vetoes dispatch only where a pointcut of the closed subset may m
   for (const pointcut of ["execution(* app.Sender.send(..))", "execution(public * app..*.*(..))", "within(app.*)", "within(other.*) || execution(* *(..))"]) {
     assert.deepEqual(await targetsOf([SENDER, advising(pointcut)]), VETO, pointcut);
   }
-  for (const pointcut of ["bean(sender)", "!within(other.*)", "monitored()", "@annotation(timed)", "within(Sender)", "within(app.Port+)", "execution(@Timed * *(..))", "args(String)"]) {
+  for (const pointcut of ["bean(sender)", "!within(other.*)", "monitored()", "@annotation(timed)", "within(Sender)", "within(app.Port+)", "args(String)"]) {
     assert.deepEqual(await targetsOf([SENDER, advising("execution(* other..*.*(..))", pointcut)]), VETO, pointcut);
   }
   const timedClose = { ...SENDER, content: SENDER.content.replace("  public void close", "  @Timed public void close") };
@@ -310,8 +313,7 @@ test("an aspect vetoes dispatch only where a pointcut of the closed subset may m
   assert.deepEqual(await close("@within(Repository)"), VETO, "a supertype outside the repository may carry an inherited annotation");
   assert.deepEqual(await close("within(other.*)"), { kind: "bodies", bodies: [body(based, 5)] });
   const introduced = java("Hooks.java", ["package app;", "@Aspect class Hooks {", "  @DeclareParents(value = \"other.*\", defaultImpl = Object.class) static Port mixin;", "}"]);
-  const concatenated = java("Hooks.java", ["package app;", "@Aspect class Hooks {", "  @Around(\"within(other.*)\" + \"\") Object a() { return null; }", "}"]);
-  for (const aspect of [introduced, concatenated]) assert.deepEqual(await targetsOf([SENDER, aspect]), VETO, aspect.content);
+  assert.deepEqual(await targetsOf([SENDER, introduced]), VETO);
 });
 
 const ASPECTS = new URL("./fixtures/aspects/", import.meta.url);
@@ -326,7 +328,7 @@ async function createTargets(sources: readonly SourceFile[]): Promise<DispatchTa
   return withoutCause(targets!);
 }
 
-test("an advice that cannot replace the body vetoes nothing, whether its pointcut is readable, named or outside the subset; an around advice keeps its veto", async () => {
+test("an advice that cannot replace the body vetoes nothing, whether its pointcut is readable, named or unread; an around advice keeps its veto where its pointcut may select the body", async () => {
   const impl = aspectSources().find(({ path }) => path.endsWith("/ProductServiceImpl.java"))!;
   const RUNS: DispatchTargets = { kind: "bodies", bodies: [{ file: impl.path, start: 4, nameLine: 4 }] };
   const VETO: DispatchTargets = { kind: "unknown", reason: "aspect may replace the body" };
@@ -337,7 +339,8 @@ test("an advice that cannot replace the body vetoes nothing, whether its pointcu
       assert.deepEqual(await createTargets(advised(kind, pointcut)), RUNS, `${kind} ${pointcut}`);
     }
   }
-  assert.deepEqual(await createTargets(advised("Around", "changes()")), VETO, "an unreadable around pointcut vetoes the repository");
+  assert.deepEqual(await createTargets(advised("Around", "missing()")), VETO, "an unread around pointcut vetoes the repository");
+  assert.deepEqual(await createTargets(advised("Around", "changes()")), RUNS, "a named pointcut that selects another method leaves the body");
   assert.deepEqual(await createTargets(advised("Around", "execution(* app.ProductServiceImpl.create(..))")), VETO, "a readable around pointcut that selects the body vetoes it");
   assert.deepEqual(await createTargets(aspectSources((content) => content.replace("  void audit() {}", "  void audit() {}\n  @Around(\"execution(* other..*.*(..))\") Object wrap() { return null; }"))), RUNS, "an around advice that selects other types leaves the body");
 });

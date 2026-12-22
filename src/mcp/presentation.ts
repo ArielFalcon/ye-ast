@@ -5,6 +5,7 @@ import type { Cut, Fact } from "../core/domain/shared/fact.ts";
 import type { TraceEffect } from "../core/domain/trace/trace-fact.ts";
 import type { Recovery } from "./recovery.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
+import type { Presentation } from "./presentation/model.ts";
 
 export const responseModeSchema = z
   .enum(["summary", "details"])
@@ -14,8 +15,14 @@ export const responseModeSchema = z
 export type ResponseMode = z.infer<typeof responseModeSchema>;
 /** What a renderer produces: the two presentations a caller asks for, and the guide `answer.json` opens with. */
 export type RenderDetail = ResponseMode | "full";
-export type RenderContext = { tool: QueryFamily; recovery?: Recovery; answerBytes?: number };
-export type ResponseRenderer<T> = (fact: Fact<T>, mode: RenderDetail, context?: RenderContext) => string;
+export type RenderContext = { tool: QueryFamily; recovery?: Recovery };
+/** What the writer turns into a reply: the family's presentation, and the lines it still states after its sections. */
+export interface ReplyParts { presentation: Presentation; guidance: readonly string[] }
+export interface ResponseRenderer<T> {
+  /** The whole text of a mode, or the guide `answer.json` opens with. */
+  (fact: Fact<T>, detail?: RenderDetail, context?: RenderContext): string;
+  parts(fact: Fact<T>, mode: ResponseMode, context?: RenderContext): ReplyParts;
+}
 
 export function unresolvedLabel(site: Pick<UnresolvedCallSite, "reason" | "diagnostic">): string {
   const labels = { "source-not-read": "missing", "request-not-found": "read", "dispatch-disagreement": "conflict", recursive: "cycle", "destination-undecidable": "target" } as const;

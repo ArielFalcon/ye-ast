@@ -35,7 +35,7 @@ non-final methods of beans; AspectJ weaving advises more.
 ## Decision
 
 1. One reader (`src/core/adapters/spring/java-advice.ts`) answers, for a method body, `selects`, `may` or `no` per
-   readable advice, over the closed designator subset of RFC-0045 R4; `no` is exactly today's veto test answering false.
+   readable advice, over the closed designator list of RFC-0045 R4, which states the proof of each answer.
 2. `selects` requires the proof RFC-0045 R4 states for each designator, a body that is not private, static or final,
    and an aspect class that is a scanned bean; otherwise the answer is at most `may`.
 3. The dispatch veto of ADR-0091 is unchanged: only `around` advice and introductions veto, with the same first-escape

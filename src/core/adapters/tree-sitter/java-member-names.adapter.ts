@@ -5,6 +5,7 @@ import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, Declar
 import { isFunctionValueNode, javaFunctionValueCalls } from "./java-function-value-calls.ts";
 import type { SourceSpan } from "../../domain/shared/owning-body.ts";
 import { javaReceiverBindings } from "./java-receiver-bindings.ts";
+import { javaSignature } from "./java-signature.ts";
 import type { JavaParser } from "./java-parser.adapter.ts";
 
 const NONE: DeclaredMemberNames = { names: [], functionValueCalls: [], callables: [], declarations: [], receiverBindings: [], functionValues: [] };
@@ -15,6 +16,10 @@ const FIXED: readonly string[] = ["static", "private", "final"];
 const NAMED: readonly string[] = ["method_declaration", "enum_constant", "variable_declarator"];
 /** Nodes whose `variable_declarator` children are members, not locals. */
 const MEMBER_FIELDS: readonly string[] = ["field_declaration", "constant_declaration"];
+/** Nodes that declare a type whose body runs code. */
+const TYPES: readonly string[] = ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration"];
+/** Nodes that own the calls written in them, under their `name` field. */
+const NAMED_OWNERS: readonly string[] = [...TYPES, "method_declaration", "constructor_declaration", "compact_constructor_declaration"];
 
 /**
  * The member names a Java source declares: the methods and fields of every type, local and anonymous classes included,
@@ -49,7 +54,7 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
   const visit = (node: Node): void => {
     const functionValue = isFunctionValueNode(node) || isAnonymousMethod(node);
     if (functionValue) functionValues.push({ start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } });
-    const ownerName = ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "method_declaration", "constructor_declaration", "compact_constructor_declaration"].includes(node.type) || (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "")) ? node.childForFieldName("name") : null;
+    const ownerName = NAMED_OWNERS.includes(node.type) || (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "")) ? node.childForFieldName("name") : null;
     const runsInEnclosingBody = isAnonymousBody(node) || (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "") && isAnonymousBody(node.parent?.parent));
     const owns = ownerName !== null || functionValue || runsInEnclosingBody;
     if (owns) owners.push({ ...(runsInEnclosingBody ? { runsInEnclosingBody: true as const } : {}), name: ownerName?.text ?? "", start: node.startPosition.row + 1, nameLine: (ownerName ?? node).startPosition.row + 1, nameColumn: (ownerName ?? node).startPosition.column, startColumn: node.startPosition.column, endLine: node.endPosition.row + 1, endColumn: node.endPosition.column });
@@ -82,8 +87,12 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
       if (name !== null) callables.push({ ...(node.type === "method_declaration" ? {} : { construction: true as const }), name: name.text, start: node.startPosition.row + 1, nameLine: name.startPosition.row + 1, body: node.childForFieldName("body") !== null, overridable: node.type === "method_declaration" && !modifiers.some((modifier) => FIXED.includes(modifier?.type ?? "")) });
       if (name !== null) {
         const parent = owners.at(-2);
-        declarations.push({ name: name.text, kind: "method", invoked: true, span: { start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } }, ...(parent === undefined ? {} : { container: { line: parent.start, column: parent.startColumn } }) });
+        declarations.push({ name: name.text, kind: "method", invoked: true, span: { start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } }, ...(parent === undefined ? {} : { container: { line: parent.start, column: parent.startColumn } }), signature: javaSignature(node, name) });
       }
+    }
+    if (TYPES.includes(node.type) || node.type === "annotation_type_declaration") {
+      const name = node.childForFieldName("name");
+      if (name !== null) declarations.push({ name: name.text, kind: "type", placementOnly: true, invoked: false, span: { start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } }, signature: javaSignature(node, name) });
     }
     if (node.type === "record_declaration") for (const component of node.childForFieldName("parameters")?.namedChildren ?? []) if (component?.type === "formal_parameter") nameOf(component);
     for (const child of node.namedChildren) if (child !== null) visit(child);

@@ -27,7 +27,8 @@ test('control schemas enforce pairing, branches, safe integers and closed subjec
     assert.equal(valid({}), true);
     assert.equal(valid({ select: { kind: 'cut-places', owner: { kind: 'fact' }, cutIndex: 0 }, page: { limit: 1 } }), true);
     assert.equal(valid({ select: { kind: 'cut-places', owner: { kind: 'fact' }, cutIndex: 0 } }), false);
-    assert.equal(valid({ page: { limit: 1 } }), false);
+    assert.equal(valid({ page: { limit: 1 } }), true);
+    assert.equal(valid({ page: { limit: 0 } }), false);
     assert.equal(valid({ select: { kind: 'cut-places', owner: { kind: 'fact' }, cutIndex: -1 }, page: { limit: 1 } }), false);
     assert.equal(valid({ select: { kind: 'cut-places', owner: { kind: 'fact', extra: 1 }, cutIndex: 0 }, page: { limit: 1 } }), false);
     assert.equal(valid({ select: { kind: 'cut-places', owner: { kind: 'fact' }, cutIndex: 0 }, page: { limit: Number.MAX_SAFE_INTEGER + 1 } }), false);

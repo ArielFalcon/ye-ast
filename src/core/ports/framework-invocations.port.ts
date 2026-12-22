@@ -51,6 +51,8 @@ export type InvocationRow =
   | { readonly by: "aspect"; readonly type: string }
   /** An annotation that makes a member of an aspect an advice, run at the join points its pointcut selects. */
   | { readonly by: "advice"; readonly type: string; readonly runs: AdviceRuns }
+  /** An annotation that makes a method declare a pointcut other pointcuts may name. */
+  | { readonly by: "pointcut"; readonly type: string }
   /** An annotation that makes a member of an aspect add supertypes to the types its pattern selects. */
   | { readonly by: "introduction"; readonly type: string }
   /** A function-valued argument of an export of a package that the export runs later, if at all. */

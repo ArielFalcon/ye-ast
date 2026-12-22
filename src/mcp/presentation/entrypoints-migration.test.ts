@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
-import { assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails, tokensOf } from "./migration.testing.ts";
+import { assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { BASE_PATHS_SECTION, ENTRYPOINTS_SECTION, present } from "./families/entrypoints.ts";
 import { ENTRYPOINT_FIXTURES } from "./families/entrypoints.fixtures.testing.ts";
@@ -55,8 +55,7 @@ for (const { name, fact } of ENTRYPOINT_FIXTURES) {
     for (const token of movedToDetails) assert.ok(legacy.summary.includes(token), `a documented move that the legacy summary never stated: ${token}`);
   });
 
-  test(`entrypoints migration (${name}): summary rows are details rows, and every row is an entry of answer.json`, () => {
-    assertSummaryWithinDetails(presentation);
+  test(`entrypoints migration (${name}): every row is an entry of answer.json`, () => {
     assertRowsResolve(presentation, resolver(fact));
   });
 

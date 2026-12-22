@@ -72,6 +72,11 @@ construction; its declared methods remain deferred until invoked. The constructo
 | R6 | Closed world, narrowed to what a name lookup proves (below): an unsettled call proven not to reach repository code | a leaf `external` |
 | R6b | Otherwise | a cut `unresolved-link` at the place, listing the repository declarations of that name as candidates, each `file::path` with the dotted containment path the outline gives it (`src/a.ts::Store.get`; a top-level one `src/a.ts::get`) |
 
+R6 is asked before any cut a member call would take for its receiver, whatever the receiver reading answers for it
+(`unknown`, `unproven` or `outside`) and whether the index or only the syntax states the body that makes it. An `outside`
+answer that states a module or a global gives the leaf that shape (ADR-0133 decision 6). A method reference is not decided
+by R6: its record states no receiver, so the function-value row below cannot be read for it.
+
 R6 applies only where the name at the call is the name of the callee:
 
 | Spelling | External leaf when | Otherwise |
@@ -199,6 +204,7 @@ interface TraceValue {
 interface TraceStep {
   id: number; parent?: number; depth: number;
   file: string; symbol: string; kind: string; line: number; endLine?: number;
+  signature?: string;                              // the declaration's header on one line (ADR-0164)
   at?: { line: number; column?: number };          // the call in the parent
   via?: "call" | "own-member" | "reference" | "member" | "dispatch" | "template";
   deferred?: true;

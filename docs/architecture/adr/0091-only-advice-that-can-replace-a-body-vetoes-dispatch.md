@@ -65,4 +65,4 @@ a pointcut could select, for no measured gain and with a risk of false steps. Th
 
 ## Not decided here
 
-- Whether a named pointcut reference should be read for `@Around` advice: no measured case asks for it.
+- Which pointcuts the closed subset holds: RFC-0045 R4 lists them, named pointcuts included.

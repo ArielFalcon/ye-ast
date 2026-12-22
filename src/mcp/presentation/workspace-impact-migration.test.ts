@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { presentWorkspace } from "./families/impact.ts";
 import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.testing.ts";
-import { assertDeterministic, assertSummaryWithinDetails } from "./migration.testing.ts";
+import { assertDeterministic } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 
 test("workspace impact maps links, owners, gateways and incomplete repository facts", () => {
@@ -11,7 +11,6 @@ test("workspace impact maps links, owners, gateways and incomplete repository fa
     const text = write(model, mode).text;
     for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "missing-service", "index-unavailable", "unknown", "outside", "missing", "caller"]) assert.ok(text.includes(required), `${mode}: ${required}`);
   }
-  assertSummaryWithinDetails(model);
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });
 

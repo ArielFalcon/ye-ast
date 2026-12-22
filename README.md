@@ -291,13 +291,13 @@ flowchart TD
 |---|---|---|
 | `ye_ast_entrypoints` | Find supported HTTP/UI routes, listeners, jobs and callbacks | `revision`, `live`, `scope`, `mode`, `select`, `page`, `expect` |
 | `ye_ast_callers` | Find dependents and reached entrypoints for a declaration or line range | `targets`, `revision`, `live`, `scope`, `budget`, `workspace`, `offline`, `replay`, `mode`, `select`, `page`, `expect` |
-| `ye_ast_importers` | Investigate file moves, renames and export changes; a requested file no entry of the revision holds is a fault that names the snapshot paths and the index is never opened | `files`, `revision`, `live`, `scope`, `mode` |
+| `ye_ast_importers` | Investigate file moves, renames and export changes; a requested file no entry of the revision holds is a fault that names the snapshot paths and the index is never opened | `files`, `revision`, `live`, `scope`, `mode`, `page` |
 | `ye_ast_impact` | Investigate consequences of a diff | `base`, `head`, `live`, `changed`, `scope`, `budget`, `workspace`, `mode`, `select`, `page`, `expect` |
-| `ye_ast_outline` | Find indexed and syntax declarations, spans and imports in selected files, members nested only under proven containers; or focus by a proven dotted path or line (no path is invented), each with what its body uses (declaration, package or global, with lines); a requested file no entry of the revision holds is a fault, never an empty listing | `files` or `focus`, `revision`, `live`, `scope`, `mode` |
-| `ye_ast_trace` | Follow what declarations execute, in source order, with their HTTP, message and data effects and a reading plan of the spans to open; branches are not evaluated | `targets`, `revision`, `live`, `scope`, `budget` (`depth`, `expansions`), `workspace`, `offline`, `mode` |
-| `ye_ast_workspace` | Discover outward names and candidate local repositories | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode` |
-| `ye_ast_decisions` | Find workspace configuration gaps and evidence-backed options | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode` |
-| `ye_ast_contract_consequences` | Before changing an HTTP response or request contract, or to see what a contract diff breaks: each consumer use or request producer with its verdict and code evidence, and every place the flow is lost as `unknown` | `hypotheses` (`{ method, path, target, property, change }`, `path` as the workspace links the route) or `base`/`head`, `revision`, `live` (hypotheses only), `scope`, `workspace`, `mode` |
+| `ye_ast_outline` | Find indexed and syntax declarations, spans and imports in selected files, members nested only under proven containers; or focus by a proven dotted path or line (no path is invented), each with what its body uses (declaration, package or global, with lines); a requested file no entry of the revision holds is a fault, never an empty listing | `files` or `focus`, `revision`, `live`, `scope`, `mode`, `page` |
+| `ye_ast_trace` | Follow what declarations execute, in source order, with their HTTP, message and data effects and a reading plan of the spans to open; branches are not evaluated | `targets`, `revision`, `live`, `scope`, `budget` (`depth`, `expansions`), `workspace`, `offline`, `mode`, `page` |
+| `ye_ast_workspace` | Discover outward names and candidate local repositories | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode`, `page` |
+| `ye_ast_decisions` | Find workspace configuration gaps and evidence-backed options | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode`, `page` |
+| `ye_ast_contract_consequences` | Before changing an HTTP response or request contract, or to see what a contract diff breaks: each consumer use or request producer with its verdict and code evidence, and every place the flow is lost as `unknown` | `hypotheses` (`{ method, path, target, property, change }`, `path` as the workspace links the route) or `base`/`head`, `revision`, `live` (hypotheses only), `scope`, `workspace`, `mode`, `page` |
 | `ye_ast_compose` | Combine related queries into shared entities, relations and evidence with source provenance | `queries`, `mode`, `expect`, `deadlineMs` |
 
 Nine query families answer one question each; `ye_ast_compose` runs several of them in one call and merges what they
@@ -315,6 +315,13 @@ How the arguments behave:
 | `changed` | On `impact`, globs over the changed paths the scope leaves: only the change's paths they select seed the walk. Callers outside that selection remain eligible within the declared scope, subject to recorded cuts; `changed` does not itself narrow consequence coverage. Use it on a large change to answer one area at a time. A glob that selects no changed path is an error, never an empty answer. A file the index could not read stays a cut even when the selection leaves it out: its blindness belongs to the whole walk. |
 | `budget` | `{ depth?, hubFanIn?, expansions? }`, positive integers, no defaults. Limits traversal work, not response length. `depth` counts incoming dependency levels, not hops between services. A bound that stops a walk is reported as a cut, never as a silent truncation. |
 | `mode` | `"summary"` (default) identifies findings and limits; `"details"` adds recorded explanatory evidence and locations; the full redacted public fact is `answer.json`, named by the `answer: answers/<tool>/<key>/answer.json` line that ends every reply, relative to the answers cache root the server instructions name (queryable with `jq`; the file opens with a contextual guide; the absolute folder is in `_meta["ye-ast/answer-files"]`). Choose either mode directly. None changes coverage, traversal or snapshots. |
+
+### Page a long answer
+
+Every tool but `ye_ast_compose` accepts `page: { "limit": n }` alone: it pages the list that answers the question
+(findings, impacted symbols, related files, declarations, steps, links, decisions or consequences), states
+`rows <from>-<to> of <total>` and returns the cursor of the next page, to pass in `page.cursor` with the same request and
+limit. `answerBytes` bounds a reply instead: rows are printed in the order of what was asked and the rest are counted.
 
 ### Select recorded evidence
 
@@ -342,7 +349,7 @@ use its exact `query.name` and `query.arguments` and add these controls (the han
 ```
 
 The example's controls are merged with the returned query arguments, including its pinned revision or live selector.
-`select` and `page` must appear together; `limit` is an explicit positive safe integer. There is no default page size
+`select` needs a `page`, while `page` alone pages the primary list; `limit` is an explicit positive safe integer. There is no default page size
 or byte cap. Pass the returned `nextCursor` in `page.cursor` with the same selection and limit. `expect` can also assert
 an unselected query; when used with a cursor it must match its identity. Each page reexecutes the query and verifies
 source identity before delivering selected data. A changed source fails rather than restarting pagination. Live replay

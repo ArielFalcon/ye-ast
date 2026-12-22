@@ -263,7 +263,7 @@ interface ImpactValue {
   entrypoints: ReachedEntrypoint[];
 }
 
-interface Seed { file: string; symbol: string; line: number; endLine?: number; basis: "lines" | "top-level" | "resource" | "requested" }
+interface Seed { file: string; symbol: string; line: number; endLine?: number; signature?: string; basis: "lines" | "top-level" | "resource" | "requested" }
 
 interface ChangedEntrypoint { change: "added" | "removed" | "altered"; kind: Entrypoint["kind"]; name: string; handler: Handler }
 
@@ -273,7 +273,7 @@ interface ChangedContract {
 }
 
 interface ImpactedSymbol {
-  file: string; symbol: string; kind: string; line: number; endLine?: number;
+  file: string; symbol: string; kind: string; line: number; endLine?: number; signature?: string;
   depth: number; confidence: number; fanIn: number;
   /** lines are every place inside this symbol's file where it depends on the symbol it was reached through. */
   via?: { file: string; symbol: string; lines?: readonly number[]; basis: "call" | "reference" | "contains" | "dispatch" | "relation" | "import"; derivation?: "proven" | "typed" | "resolved" | "name-match" };
@@ -308,6 +308,9 @@ convention `Evidence` already follows. An entry of `kind` `file` is a file whose
 was reached through (ADR-0082): `symbol` is the name the index gives the file's node, `line` and `endLine` the file's span,
 and it is not a declaration a `callers` target can name. `via.lines` are **every** place inside the reached symbol's own file where it
 depends on the symbol that reached it, in line order: a symbol that calls another three times is three places to change.
+`signature` is the declaration's header on one line, on a seed, on a reached symbol and on the handler of an entrypoint
+the change reaches, adds or alters (ADR-0164, RFC-0041 §3.10); absent when no reader produced one, and on the handler
+of a removed entrypoint.
 `via.basis` says what the dependence is — `call` when a call or an instantiation is among the merged edges, `reference`
 when it only names the symbol, and `contains`, `dispatch`, `relation` or `import` for the structural dependences the walk
 follows — so a place with no line is never silent.

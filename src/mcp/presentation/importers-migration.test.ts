@@ -4,7 +4,7 @@ import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
 import type { ImportedFile } from "../../core/domain/impact/importers-fact.ts";
 import type { Fact } from "../../core/domain/shared/fact.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails, tokensOf } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { IMPORTED_FILES_SECTION, present } from "./families/importers.ts";
 import { IMPORTERS_FIXTURES } from "./families/importers.fixtures.testing.ts";
@@ -51,8 +51,7 @@ for (const { name, fact } of IMPORTERS_FIXTURES) {
     for (const token of movedToDetails) assert.ok(legacy.summary.includes(token), `a documented move that the legacy summary never stated: ${token}`);
   });
 
-  test(`importers migration (${name}): summary is within details and every row is an entry of answer.json`, () => {
-    assertSummaryWithinDetails(presentation);
+  test(`importers migration (${name}): every row is an entry of answer.json`, () => {
     assertRowsResolve(presentation, resolver(fact));
   });
 

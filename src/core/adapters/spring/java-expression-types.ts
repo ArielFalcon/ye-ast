@@ -203,12 +203,12 @@ function writtenArguments(sources: ExpressionTypingSources, type: Node, expected
   return stated.map((argument) => argument === null || argument.type === "wildcard" ? undefined : writtenTypeOf(sources, argument, file));
 }
 
-/** A type variable's answer: its one bound, marked `bound` for a repository type, or `type-variable`. */
+/** A type variable's answer: its one bound, marked `bound`, or `type-variable`. */
 function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: JavaFile): JavaType {
   const bounds = parameter.namedChildren.find((child) => child !== null && child.type === "type_bound")?.namedChildren ?? [];
   if (bounds.length !== 1) return unknown("type-variable");
   const bound = writtenTypeOf(sources, bounds[0]!, file);
-  return bound.kind === "repository" ? { ...bound, bound: true } : bound;
+  return bound.kind === "repository" || bound.kind === "library" ? { ...bound, bound: true } : bound;
 }
 
 /**

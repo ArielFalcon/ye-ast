@@ -96,6 +96,8 @@ export interface Row {
   evidence?: readonly Place[];
   /** Rows the fact contains: the calls of a trace step, the members of a declaration. */
   children?: readonly Row[];
+  /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
+  entry?: true;
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }
@@ -137,6 +139,9 @@ Rules of the model:
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
    row. `context`: what helps read the answer and was not asked (seeds, changed paths, outward names behind a link).
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
+6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
+   declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
+   decision) and is printed with it.
 
 ### 3.3 How a family adapts: composition
 
@@ -175,8 +180,10 @@ connections and attestations become rows whose evidence is shared, which rule W4
 
 ### 3.4 The writer and the rules it owns
 
-`write(presentation, mode, bound?, page?) -> { text, elided, nextCursor? }` in `src/mcp/presentation/writer.ts`. It
-is a pure function of its arguments.
+`write(presentation, mode, options?) -> { text, printed, elided }` in `src/mcp/presentation/writer.ts`, and
+`writeWithin(presentation, mode, bound, options?)` for a byte bound (§3.6), which answers nothing when the bound holds
+no answer. The options carry the page (§3.7) and the function that issues its cursor. Both are pure functions of their
+arguments.
 
 | Rule | Statement | Algorithm, cost |
 |---|---|---|
@@ -184,8 +191,8 @@ is a pure function of its arguments.
 | W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. In `list` and `tree` layouts a row prints its place in full the first time the path appears in the section and as `:line` under the same file afterwards | One pass with a map from path to group, O(rows) |
 | W3 Common prefix | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. An evidence place in the row's own file prints as a line. Evidence lists equal across a run of rows print once for the run | Canonical place comparison; runs through `shareExactContext` (`presentation-sharing.ts`), O(rows) |
-| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title) and not on the rows, when that is shorter | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
-| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.cursor <cursor>`. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
+| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
+| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 
@@ -221,6 +228,9 @@ Consequences that follow by construction, not by per-family care:
 - `LISTED_ITEMS` (`render-budget.ts:9`) keeps its value and its meaning (a presentation bound of the summary). It no
   longer hides tier-0 answer rows: the links of a workspace and the steps of a trace are tier 0.
 
+What `summary` lists is always the start of one reading order: the tiers in order, and within a tier the rows as the
+layout prints them, so a file is listed whole before the next one starts.
+
 No new constant is introduced. A caller that wants less states it with `page.limit` or `answerBytes`.
 
 Settled in U3 (`entrypoints`): a section a selection addresses sets `numbered`, and each of its top-level rows prints its
@@ -235,12 +245,19 @@ and `confidence`, which the writer prints beside it (W4 then keeps a place equal
 `answerBytes` (request or host) is today applied after rendering: the whole text, else the whole summary, else a
 refusal (`render-budget.ts:28-35`). The writer instead fills the bound:
 
-1. Reserve the envelope and one W6 line per non-empty section.
-2. Print the status and the completeness summary lines.
-3. Print `answer` rows in order, tier 0 first, until the next row would not fit; the remaining rows are counted (W6)
-   and, when the section is the primary one, a cursor continues them.
-4. With bytes left, print `completeness` places, then `context`, the same way.
+1. Reserve the envelope and one W6 line per non-empty section (or the section whole, when that is not longer).
+2. Print the status and the completeness summary lines; in `details` the W6 line of a completeness section counts its
+   cuts by cause.
+3. Print `answer` entries in reading order (§3.5), the tier 0 of every answer section first and then their upper
+   tiers, until the next one would not fit; the remaining ones are counted (W6) and, when the section is the primary
+   one, a cursor continues them. A cursor that would leave no room for a first entry is not printed: the list starts
+   again with `page` alone.
+4. With bytes left, print `completeness` places, the `next:` lines, then `context`, the same way.
 5. When step 2 plus the reserves does not fit, refuse as today (`answer-over-bound`, ADR-0051 decision 3).
+
+A bound that holds the whole text changes nothing. The guidance a family still prints after its sections (it leaves in
+U12) is printed only with the whole answer. The unit of the fill is the entry: a trace is cut between two steps, never
+between a step and its leaves.
 
 A bounded reply is a shorter projection with every omission counted, never a truncation, so ADR-0051 decision 3 holds.
 It is deterministic for a given bound. Without a bound nothing is cut by size: the design pillar "signals, never size
@@ -248,13 +265,20 @@ thresholds" and the standing rule against default limits without measurements bo
 
 ### 3.7 `page` alone pages the primary list
 
-- `page: { limit, cursor? }` without `select` pages the rows of the presentation's `primary` section, in writer
-  order. Other sections print as in the requested mode. The reply states `rows <from>-<to> of <total>` and the next
-  cursor.
+- `page: { limit, cursor? }` without `select` pages the entries of the presentation's `primary` section, in reading
+  order (§3.5), whatever their tier. Other sections print as in the requested mode. The section title states
+  `rows <from>-<to> of <total>`, counted from one (`rows 0 of 0` for an empty list), and the W6 line the next cursor.
+  The numbers of a numbered section stay its zero-based positions, and an entry whose container is on an earlier page
+  keeps its indentation. A container and its entries count one by one, so the steps of a trace with one root page.
 - The cursor is the existing one (`evidence-cursor.ts`): result identity, digest of the selection (here the constant
-  selection `primary`), limit and next offset; a changed result fails as today. It needs an available recovery, as a
-  selected page does.
-- Every family declares its primary section: entrypoints (findings), callers and impact (impacted symbols), importers
+  selection `primary`), limit and next offset; a changed result fails as today. It needs an available identity: an
+  answer cut by a deadline, or whose context is not resolved or is redacted, still prints its page and counts the
+  rest, without a cursor, and refuses one (`replay-unavailable`).
+- The identity is the one of ADR-0022, computed for every read tool by the same function (`recovery.ts`). Only
+  `entrypoints`, `callers` and `impact` publish it with a recipe, so `answer.json` does not change; the other six use
+  it for the cursor alone.
+- Under `answerBytes` a page is filled before the other sections; what does not fit starts the next page.
+- Every family declares its primary section: entrypoints (findings), callers and impact (impacted symbols; with a workspace, those of the bound repository), importers
   (related files), outline (declarations of the requested files), trace (steps), workspace (links), decisions
   (decisions), contract_consequences (answers). `page` is accepted by the nine read tools.
 - `select` with `page` keeps its meaning (ADR-0022 decision 6) for the three tools and the evidence kinds they have.
@@ -354,12 +378,41 @@ Both return it as `signature?: string` on `DeclaredDeclaration` (`core/ports/dec
 runs collapse to one space, so the value depends on the tokens only. A language with no reader has no signature; a
 plugin that adds a language carries conformance fixtures for it (AGENTS.md testing rule 5).
 
-**How it reaches a fact.** The declaration model (`core/application/navigation/declaration-model.ts`) already joins a
-`DeclaredDeclaration` to its graph symbol by position; `ModelDeclaration` gains `signature`. One application helper,
-`signaturesOf(model, places)`, answers the signatures of a set of declaration places, reading only the files of those
-places (per-file derived facts, kept by path and content like the readings beside them, ADR-0077). The value types
-that name a declaration gain an optional `signature`: `OutlineDeclaration`, `ImpactedSymbol`, `Seed`, `Handler`,
-`TraceStep`. One owner derives it (the reader); the use cases only carry it.
+The form of the parts:
+
+- The declaration keyword (`class`, `function`, `record`) is not written, since the kind beside the name states it;
+  `get` and `set` are, since the kind does not tell two accessors of one name apart.
+- A class, an interface, a record (with its components), an enum, an annotation type and a type alias have one. The
+  type an alias stands for is its body, so it is left out.
+- A function value a TypeScript variable or property holds has the header of the function under the holder's name. A
+  plain variable or field has none, and neither has a Java field that holds a lambda: its type says what it takes.
+- A TypeScript parameter with a default is written as optional (`size?: number`), which is what it is to a caller; the
+  default is left out.
+- A value inside a header expression is written `...`: `extends Strategy(Base, { secret: "x" })` is
+  `extends Strategy(Base, ...)`.
+- A type and a function a class property holds are reported for their signature only: marked `placementOnly`, with no
+  container, they neither add a declaration to the model nor place one. Such a type has kind `type`. A TypeScript
+  class keeps its kind `class` and its placement.
+
+**How it reaches a fact.** The declaration model (`core/application/navigation/declaration-model.ts`) joins each
+signature to the declaration of its name the syntax writes at the same place, in a pass of its own: both start
+together, or the index leaves out a leading part (`export`, a decorator, a variable's name) and both end together. The
+kind the index gives never decides it, since an arrow a variable holds is a `function` there and one a class property
+holds is a `method`. The pass places nothing. `ModelDeclaration` carries the `signature`, and the value types that name
+a declaration gain it as an optional field: `OutlineDeclaration`, `ImpactedSymbol`, `Seed`, `Handler`, `TraceStep`.
+One owner derives it (the reader); the use cases only carry it, through `core/application/navigation/signatures.ts`:
+
+- `signaturesOf(model, declarations)` answers the signatures of the declarations an answer names, reading only their
+  files. The outline takes them from the model it already lists.
+- A handler is a place, not a graph symbol, and the entrypoint map opens no index. It is joined to the reader's own
+  declarations by file, line and simple name, over the per-file facts the reader keeps; where several declarations
+  match, or none, it has no signature. Its `symbol` stays qualified beside it.
+- The handlers of the entrypoint map and of the entrypoints an impact answer reaches, adds or alters carry it. The
+  handler of a removed entrypoint does not, since the base is not read for it, and neither do the handlers of links
+  and of changed contracts.
+- A signature describes a handler and is no part of its identity: no comparison of handlers reads it.
+- The composition of answers (`compose`) does not carry it.
+- An index that holds no node for a declaration, as for a Java `record`, leaves its signature out of the outline.
 
 **Trust and redaction.** A signature is repository text read as data through the readers that already parse the
 snapshot; nothing is run. It leaves the process inside the fact, through the same redaction the public fact already

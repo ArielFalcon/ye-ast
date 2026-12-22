@@ -32,6 +32,8 @@ export interface Row {
   children?: readonly Row[];
   /** The children are the answer, so `summary` prints them too (trace steps, outline members). */
   childrenAreAnswer?: true;
+  /** An entry of the section's list held under another one (a call of a step, a member of a declaration); a child without it is a part of its parent. */
+  entry?: true;
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }

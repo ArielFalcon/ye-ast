@@ -118,9 +118,9 @@ test("two calls that start at one place and read differently are a cut, never a 
 });
 
 test("two calls that start at one place and read alike keep their step", async () => {
-  assert.deepEqual(called(await trace("Chains.java:alike")), { steps: ["Link.java:next@9"], cuts: [`receiver-unproven ${JAVA}/Link.java:5 System.out.println`] });
+  assert.deepEqual(called(await trace("Chains.java:alike")), { steps: ["Link.java:next@9"], cuts: [] });
 });
 
 test("a call on a name keeps its answer: a repository type's static method is a step, a platform type's no cut", async () => {
-  assert.deepEqual(called(await trace("Chains.java:names")), { steps: ["Util.java:log@13"], cuts: [`receiver-unproven ${JAVA}/Util.java:5 System.out.println`] });
+  assert.deepEqual(called(await trace("Chains.java:names")), { steps: ["Util.java:log@13"], cuts: [] });
 });

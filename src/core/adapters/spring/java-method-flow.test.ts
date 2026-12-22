@@ -78,11 +78,34 @@ class Caller { void run(Port port) { port.find("7"); } }`;
   const generic = `interface Port<T> { void find(T value); }
 class Impl implements Port<Object> { public void find(Object value) {} public void find(String value) {} }
 class Caller { void run(Port<Object> port) { port.find("7"); } }`;
-  assert.deepEqual((await staged(generic, "find")).map(([name]) => name), ["Impl.find(Object)", "Impl.find(String)"]);
+  assert.deepEqual((await staged(generic, "find")).map(([name]) => name), ["Impl.find(Object)"]);
   const unresolvedInherited = `abstract class Port<T> { public void find(T value) {} }
 class Impl extends Port<Object> { public void find(String value) {} }
 class Caller { void run(Port<Object> port) { port.find("7"); } }`;
-  assert.deepEqual((await staged(unresolvedInherited, "find")).map(([name]) => name), ["Impl.find(String)", "Port.find(T)"]);
+  assert.deepEqual((await staged(unresolvedInherited, "find")).map(([name]) => name), ["Port.find(T)"]);
+});
+
+test("the only body of the name is no candidate of a call that names another declaration", async () => {
+  const selected = async (types: string, call: string, port = "Port") => (await staged(`${types}
+class Order {} class Invoice {}
+class Caller { void run(${port} port, Invoice invoice) { ${call}; } }`, "send")).map(([name]) => name);
+  assert.deepEqual(await selected("interface Port { default void send(Invoice value) {} } class Impl implements Port { public void send(Order value) {} }", "port.send(invoice)"), [], "a default method the class overloads");
+  assert.deepEqual(await selected("interface Port { static void send(Invoice value) {} } class Impl implements Port { public void send(Invoice value) {} }", "Port.send(invoice)"), [], "a static method takes part in no override");
+  assert.deepEqual(await selected("interface Port<T> { default void send(T value) {} } class Base<T extends Order> { public void send(T value) {} } class Impl extends Base<Order> implements Port<Invoice> {}", "port.send(invoice)", "Port<Invoice>"), [], "one written type variable stands for two types");
+});
+
+test("a body a nearer class overrides through the type arguments its hierarchy states is no candidate, and one it may only overload stays", async () => {
+  const selected = async (hierarchy: string) => (await staged(`${hierarchy}
+class Order {} class Invoice {}
+class Caller { void run(Impl impl) { impl.save(unknown()); } }`, "save")).map(([name]) => name);
+  const base = "class Base<K, E> { public void save(E value) {} }";
+
+  assert.deepEqual(await selected(`${base} class Impl extends Base<Long, Order> { public void save(Order value) {} }`), ["Impl.save(Order)"]);
+  assert.deepEqual(await selected(`${base} class Mid<X, Id, Item> extends Base<Id, Item> {} class Impl extends Mid<Invoice, Long, Order> { public void save(Order value) {} }`), ["Impl.save(Order)"], "each clause renames the variables and moves them");
+  assert.deepEqual(await selected(`${base} class Impl extends Base<Long, Order> { public void save(Invoice value) {} }`), ["Impl.save(Invoice)", "Base.save(E)"], "another type of the same arity is an overload");
+  assert.deepEqual(await selected(`${base} class Impl extends Base { public void save(Order value) {} }`), ["Impl.save(Order)", "Base.save(E)"], "a raw supertype states no argument");
+  assert.deepEqual(await selected(`${base} class Mid<T> extends Base<T, Order> {} class Impl extends Mid { public void save(Order value) {} }`), ["Impl.save(Order)", "Base.save(E)"], "the supertypes of a raw type are raw (JLS 4.8)");
+  assert.deepEqual(await selected("class Base<E> { private void save(E value) {} } class Impl extends Base<Order> { public void save(Order value) {} }"), ["Impl.save(Order)", "Base.save(E)"], "a private method is never overridden");
 });
 
 test("an advice that may replace the selected body leaves the staging selection unproven", async () => {

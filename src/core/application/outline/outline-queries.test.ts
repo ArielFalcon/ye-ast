@@ -100,6 +100,24 @@ test("the query lists and focuses syntax-only bodies and reads their uses withou
   assert.deepEqual(focused.value.value.focus?.[0]?.uses, [{ global: "work", relations: ["calls"], at: [{ line: 11, column: 5 }] }]);
 });
 
+test("overloads of one name are told apart by their signatures, in a listing and in a focus with its containers", async () => {
+  const file = "src/store.ts";
+  const written = (name: string, line: number, end: number, signature: string) => ({ name, kind: "method" as const, invoked: true, signature, container: { line: 1, column: 0 }, span: { start: { line, column: 0 }, end: { line: end, column: 10_000 } } });
+  const nodes = [fakeNode("file", "file", file, 1, 20), fakeNode("Box", "class", file, 1, 9), fakeNode("first", "method", file, 3, 3, "put"), fakeNode("second", "method", file, 5, 5, "put"), fakeNode("plain", "method", file, 7, 7)];
+  const edges = [{ from: "file", to: "Box", kind: "contains" }, ...["first", "second", "plain"].map((to) => ({ from: "Box", to, kind: "contains" }))];
+  const syntax: DeclaredMemberNames = { ...NOTHING_DECLARED, declarations: [{ ...written("Box", 1, 9, "Box<T>"), kind: "class", placementOnly: true, container: undefined!, placement: { kind: "file" } }, written("put", 3, 3, "put(text: string)"), written("put", 5, 5, "put(count: number)")] };
+  const { queries } = setup({ written: [file], nodes, edges, syntax: { [file]: syntax } });
+
+  const listed = await queries.outline({ repo: "/work/repo", repoId: "repo", revision: "HEAD", files: [file] });
+  const focused = await queries.outline({ repo: "/work/repo", repoId: "repo", revision: "HEAD", focus: [{ file, line: 5 }] });
+
+  assert.ok(listed.ok && listed.value.status !== "unknown" && focused.ok && focused.value.status !== "unknown");
+  assert.deepEqual(listed.value.value.files?.[0]?.declarations, [{ kind: "class", name: "Box", line: 1, endLine: 9, signature: "Box<T>", children: [
+    { kind: "method", name: "put", line: 3, endLine: 3, signature: "put(text: string)" }, { kind: "method", name: "put", line: 5, endLine: 5, signature: "put(count: number)" }, { kind: "method", name: "plain", line: 7, endLine: 7 },
+  ] }]);
+  assert.deepEqual(focused.value.value.focus?.map(({ ancestors, declaration }) => [ancestors, declaration.signature]), [[[{ kind: "class", name: "Box", line: 1, endLine: 9, signature: "Box<T>" }], "put(count: number)"]]);
+});
+
 test("a requested file the scope leaves out is unknown with its evidence, not an empty outline", async () => {
   const { queries } = setup({ matches: (path, glob) => (glob === "docs/**" ? path.startsWith("docs/") : true) });
 
