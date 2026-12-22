@@ -825,10 +825,15 @@ export class Walker {
     this.read(pipe, t);
   }
 
-  /** The guards on a value a predicate kept: those that hold where it returns the value it keeps by, and what that value tests; a test not read where no such return over a named parameter is written in place. */
+  /**
+   * The guards on a value a predicate kept: those that hold where it returns the value it keeps by, and what that value
+   * tests; a test not read where no such return over a named parameter is written in place. An async function or a
+   * generator returns an object whatever it computes, so it keeps everything.
+   */
   private keptBy(predicate: ts.Expression | undefined, t: Trail): Guard[] {
     if (predicate === undefined) return [];
     if (this.isTruthTest(predicate)) return [this.tested("condition", [], TRUTHY, true, predicate)];
+    if (isFunctionNode(predicate) && isAsyncOrGenerator(predicate) !== undefined) return [];
     const returned = isFunctionNode(predicate) ? keepingReturn(predicate) : undefined;
     const parameter = isFunctionNode(predicate) ? predicate.parameters[0]?.name : undefined;
     if (returned === undefined || parameter === undefined || !ts.isIdentifier(parameter)) return [this.untested("case", t.origin, predicate)];

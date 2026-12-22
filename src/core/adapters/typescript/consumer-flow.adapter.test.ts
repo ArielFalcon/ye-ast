@@ -1496,6 +1496,9 @@ test("what a predicate keeps has passed it", async () => {
   assert.deepEqual(await inside("order.items.filter(Boolean).map((item) => item.name.first)"), ["", []]);
   assert.deepEqual(await kept(".subscribe((order) => { order.items.filter(Boolean).map((item) => item.name) })", "items[]"), ["condition truthy true", []]);
 
+  assert.deepEqual(await inside("order.items.filter(async (item) => item.name != null).map((item) => item.name.first)"), ["", []], "a promise is truthy whatever it holds");
+  assert.deepEqual(await inside("order.items.filter(function* (item) { return item.name != null }).map((item) => item.name.first)"), ["", []]);
+
   assert.deepEqual(await kept(".pipe(filter((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);
   assert.deepEqual(await kept(".pipe(first((order) => order.name !== null)).subscribe((order) => order.name.first)", "name"), ["condition !== null true", []]);
   assert.deepEqual(await kept(".pipe(filter(Boolean)).subscribe((order) => order.name.first)", "name"), ["", []]);
