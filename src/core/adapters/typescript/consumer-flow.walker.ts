@@ -22,6 +22,7 @@ import {
   isModified,
   isNumericUnary,
   literalOf,
+  localVariable,
   mutatedTarget,
   mutationsWithin,
   staticObjectMethod,
@@ -43,7 +44,7 @@ import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
-import { baseOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
+import { baseOf, createdComponent, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 
 /** A value being followed: where the changed property sits in it, the steps taken, and the guards that hold on it. */
@@ -602,15 +603,28 @@ export class Walker {
     const left = unwrapped(assignment.left);
     const held = this.hopped(t, "assign", assignment);
     if (ts.isPropertyAccessExpression(left) && left.expression.kind === ts.SyntaxKind.ThisKeyword) return this.assignedToMember(left.name.text, thisClass(assignment), assignment, held);
+    const component = ts.isPropertyAccessExpression(left) ? this.componentAt(left.expression) : undefined;
+    if (component !== undefined && ts.isPropertyAccessExpression(left)) return this.assignedToMember(left.name.text, component.cls, assignment, held, component.unit);
     const binding = ts.isIdentifier(left) ? assignedBinding(left) : undefined;
     if (binding !== undefined) return this.track(binding, held, assignment);
     this.frontier(assignment, "unmodelled-flow", "assignment target", t);
   }
 
-  private assignedToMember(member: string, cls: ts.ClassLikeDeclaration | undefined, at: ts.Node, t: Trail): void {
+  /** The component whose instance an expression denotes: the member a library call hands the instance back as, read from the call or from a constant that holds its result. */
+  private componentAt(expression: ts.Expression): ClassRef | undefined {
+    const access = unwrapped(expression);
+    if (!ts.isPropertyAccessExpression(access)) return undefined;
+    const receiver = unwrapped(access.expression);
+    const variable = ts.isIdentifier(receiver) ? localVariable(receiver) : undefined;
+    const result = variable === undefined ? receiver : (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0 && variable.initializer !== undefined ? unwrapped(variable.initializer) : undefined;
+    const created = result !== undefined && ts.isCallExpression(result) ? createdComponent(this.program, this.unit, result) : undefined;
+    return created?.row.instance === access.name.text ? created.component : undefined;
+  }
+
+  private assignedToMember(member: string, cls: ts.ClassLikeDeclaration | undefined, at: ts.Node, t: Trail, unit = this.unit): void {
     const owner = cls?.name?.text;
     if (cls === undefined || owner === undefined) return this.frontier(at, "unmodelled-flow", "member of an anonymous class", t);
-    this.leave(at, memberSite(this.repo, this.unit, cls, owner, member), { ...t, origin: t.origin.map((segment) => (isElement(segment) ? ELEMENT : segment)) });
+    this.leave(at, memberSite(this.repo, unit, cls, owner, member), { ...t, origin: t.origin.map((segment) => (isElement(segment) ? ELEMENT : segment)) });
   }
 
   private leave(at: ts.Node, site: CarrierSite, t: Trail): void {
@@ -841,6 +855,12 @@ export class Walker {
         }
         return this.holdIn(receiver, call, view);
       }
+    }
+    const created = index === 1 ? createdComponent(this.program, this.unit, call) : undefined;
+    const [option, member, ...rest] = t.origin;
+    if (created !== undefined && option === created.row.properties && member !== undefined) {
+      const given = this.hopped(t, "assign", call);
+      return this.assignedToMember(member, created.component.cls, call, { ...given, origin: rest, guards: translate(given.guards, [{ from: [option!, member], to: [] }]) }, created.component.unit);
     }
     const sent = this.sentAs(call, top);
     if (sent !== undefined) return this.consumed(call, t, { kind: "consume", as: "handed-on", detail: sent });

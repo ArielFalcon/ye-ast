@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
-import { declaringScope, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
+import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { injectedClass } from "./angular-injection.ts";
 import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
@@ -92,11 +93,27 @@ export function memberReceiver(program: Program, unit: Unit, access: ts.Property
  * parameter property of a decorated class, or a local `const x = inject(X)`. A declared type alone is no provenance.
  */
 export function injectedInstance(program: Program, unit: Unit, receiver: ts.Expression): ClassRef | undefined {
-  const bare = unwrapped(receiver);
-  let name: string | undefined;
-  if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) name = injectedField(unit, thisClass(bare), bare.name.text);
-  else if (ts.isIdentifier(bare)) name = injectedLocal(unit, bare);
+  const name = injectedName(unit, receiver);
   return name === undefined ? undefined : classNamed(program, unit, name);
+}
+
+/** The name `unit` gives the class of the instance `receiver` denotes when the framework injects it. */
+function injectedName(unit: Unit, receiver: ts.Expression): string | undefined {
+  const bare = unwrapped(receiver);
+  if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) return injectedField(unit, thisClass(bare), bare.name.text);
+  return ts.isIdentifier(bare) ? injectedLocal(unit, bare) : undefined;
+}
+
+/** The component of the snapshot that a call of an injected library service creates, and the row that says how the caller reaches its instance. */
+export function createdComponent(program: Program, unit: Unit, call: ts.CallExpression): { component: ClassRef; row: ComponentRow } | undefined {
+  const callee = unwrapped(call.expression);
+  const created = call.arguments[0];
+  if (!ts.isPropertyAccessExpression(callee) || created === undefined || !ts.isIdentifier(created) || declaringScope(created) !== unit.tree) return undefined;
+  const service = injectedName(unit, callee.expression);
+  const imported = service === undefined ? undefined : unit.imports.get(service);
+  const row = COMPONENTS.find((candidate) => candidate.method === callee.name.text && candidate.service === imported?.imported && isModule(imported.module, candidate.module));
+  const component = row === undefined ? undefined : classNamed(program, unit, created.text);
+  return row === undefined || component === undefined ? undefined : { component, row };
 }
 
 function injectedField(unit: Unit, cls: ts.ClassLikeDeclaration | undefined, field: string): string | undefined {
@@ -109,15 +126,8 @@ function injectedField(unit: Unit, cls: ts.ClassLikeDeclaration | undefined, fie
 }
 
 function injectedLocal(unit: Unit, identifier: ts.Identifier): string | undefined {
-  const scope = declaringScope(identifier);
-  const statements = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) ? scope.statements : [];
-  for (const statement of statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (ts.isIdentifier(declaration.name) && declaration.name.text === identifier.text && declaration.initializer !== undefined) return injectedClass(declaration.initializer, unit);
-    }
-  }
-  return undefined;
+  const initializer = localVariable(identifier)?.initializer;
+  return initializer === undefined ? undefined : injectedClass(initializer, unit);
 }
 
 /**

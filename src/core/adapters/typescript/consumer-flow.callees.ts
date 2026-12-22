@@ -78,4 +78,21 @@ export const FUNCTIONS: readonly FunctionRow[] = [
   { module: "rxjs", name: "zip", combines: true },
 ];
 
+/**
+ * A method of a library service that creates the component its first argument names. The caller reaches the instance as
+ * the `instance` member of the call's result, or gives the instance its properties in the `properties` option.
+ */
+export interface ComponentRow {
+  module: string;
+  service: string;
+  method: string;
+  instance?: string;
+  properties?: string;
+}
+
+export const COMPONENTS: readonly ComponentRow[] = [
+  { module: "@ng-bootstrap/ng-bootstrap", service: "NgbModal", method: "open", instance: "componentInstance" },
+  { module: "@nebular/theme", service: "NbDialogService", method: "open", properties: "context" },
+];
+
 export const isModule = (actual: string | undefined, module: string): boolean => actual === module || actual?.startsWith(`${module}/`) === true;

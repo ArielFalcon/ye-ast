@@ -257,6 +257,17 @@ export function declaringScope(node: ts.Identifier): ts.Node {
   return current;
 }
 
+/** The variable of a block, a module or the file that a name denotes. */
+export function localVariable(identifier: ts.Identifier): ts.VariableDeclaration | undefined {
+  const scope = declaringScope(identifier);
+  const statements = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) ? scope.statements : [];
+  for (const statement of statements) {
+    const found = ts.isVariableStatement(statement) ? statement.declarationList.declarations.find(({ name }) => ts.isIdentifier(name) && name.text === identifier.text) : undefined;
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 /** Where every read of a name binding sits: the function or file around its scope, since a `var` reaches past its block. */
 export function searchRoot(binding: Binding): ts.Node {
   if (binding.kind === "member") return binding.scope;

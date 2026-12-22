@@ -1389,3 +1389,28 @@ test("a label that is not a literal makes the group's guard an untested case, wh
 test("statements after the switch get nothing from it", async () => {
   assert.deepEqual(await switchGuards(["switch (order.owner) {", "  case 'A': show(order.owner.a); break", "}", "show(order.owner.after)"]), { a: ['condition one-of "A" true'], after: [] });
 });
+
+test("a value given to the component a library creates is what the member of that component holds", async () => {
+  const dialog = source("dialog.ts", ["export class OrderDialog {", "  order?: Order", "}"]);
+  const ends = async (body: string) => {
+    const page = source("page.ts", [
+      "import { inject } from '@angular/core'; import { NgbModal } from '@ng-bootstrap/ng-bootstrap/modal'; import { NbDialogService } from '@nebular/theme'; import { OrderDialog } from './dialog'",
+      "@Component({}) class Page {",
+      "  modals = inject(NgbModal)",
+      "  constructor(private http: HttpClient, private dialogs: NbDialogService, private own: Drawer) {}",
+      `  load() { this.http.get('/o').subscribe((order) => { ${body} }) }`,
+      "}",
+    ]);
+    const result = await follow([dialog, page], callSite("page.ts", 5, "Page.load"), "owner");
+    return [next(result), frontiers(result)];
+  };
+  const held = [["member OrderDialog.order@2 owner"], []];
+  assert.deepEqual(await ends("const ref = this.modals.open(OrderDialog, { size: 'lg' }); ref.componentInstance.order = order"), held);
+  assert.deepEqual(await ends("this.modals.open(OrderDialog).componentInstance.order = order"), held);
+  assert.deepEqual(await ends("this.dialogs.open(OrderDialog, { context: { order } })"), held);
+  assert.deepEqual(await ends("this.dialogs.open(OrderDialog, { data: { order } })"), [[], ["5 unmodelled-sink:holder:open"]]);
+  assert.deepEqual(await ends("this.own.open(OrderDialog, { context: { order } })"), [[], ["5 unmodelled-sink:holder:open"]]);
+  assert.deepEqual(await ends("let ref = this.modals.open(OrderDialog); ref = this.other; ref.componentInstance.order = order"), [[], ["5 unmodelled-flow:assignment target"]]);
+  assert.deepEqual(await ends("this.modals.open(OrderDialog).result.order = order"), [[], ["5 unmodelled-flow:assignment target"]]);
+  assert.deepEqual(await ends("if (order.owner) this.dialogs.open(OrderDialog, { context: { order } })"), [[], ["5 unmodelled-flow:guard does not cross a boundary"]]);
+});
