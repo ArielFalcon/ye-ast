@@ -65,6 +65,11 @@ or the erasure of its signature (JLS 8.4.2, 8.4.8.1).
 7. **Overload selection.** A parameter that is a class type variable has the type the receiver states for it: the
    argument of a clause of its hierarchy, or the receiver's own type argument. It stays undecided for a raw receiver, a
    wildcard, and an argument that is itself a type variable of the call's scope, whose bound is not the parameter's type.
+8. **The type of a member.** A field, a return type and a generated accessor whose written type is a class type variable,
+   or an array of one, has the type the receiver states for it, from the same owner: `item` of `Box<T>` is a `Dog` in
+   `DogBox extends Box<Dog>`. Where nothing states it, the bound answers with the mark `atMost`: the static type may be
+   any type below the bound, so as an argument it proves that a parameter above the bound applies, and neither identity
+   with a parameter nor that a parameter below the bound does not apply.
 
 ## Consequences
 
@@ -80,8 +85,8 @@ or the erasure of its signature (JLS 8.4.2, 8.4.8.1).
 - Overload selection for a receiver that a type variable types (`<T extends OrderPort>`) substitutes nothing. Trace reads
   a method selected through a bound as unproven and drops its declaration (`executed` in `trace-walk.ts`), so selecting
   it would replace one named candidate by every method of the name. It follows when trace keeps the declaration.
-- The return type of a member inherited through a clause (`Product getById(...)` declared as `E getById(...)`) stays
-  `type-variable`, unless the receiver's own type declares the method (RFC-0043 rule M6).
+- A member type that holds a class type variable inside its type arguments (`List<E> list()`) keeps the variable's bound
+  there: only the variable itself and an array of it are substituted.
 - The reading that asks whether an interface is functional keeps treating two methods it cannot tell apart as one.
 - Route inheritance compares signatures by simple name across hierarchies with gaps (`counterpart`), and the data-effect
   reading substitutes the entity of a Spring Data repository itself. Both keep their own rule.

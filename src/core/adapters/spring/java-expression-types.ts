@@ -6,13 +6,13 @@ import { fieldsOf } from "../tree-sitter/java-function-value-calls.ts";
 import { COMMENT_NODES, resolve, TYPE_NAMES } from "./java-declared-types.ts";
 import type { GeneratedMember } from "./java-generated-members.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
-import { selectOverload } from "./java-overloads.ts";
-import { JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
+import { isAtMost, selectOverload, typeStatedFor } from "./java-overloads.ts";
+import { JAVA_BOXES, JAVA_PRIMITIVES, type ExpressionTyping, type JavaExpressionType, type JavaPrimitive, type JavaType, type JavaTypeCause, type LibraryJavaType, type RepositoryJavaType, type Subtyping, type TypeArgument } from "./java-expression-types.types.ts";
 import { classHead, parseTypeText, typeParameterName, type TypeText, type Wildcard } from "./java-library-type-text.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { enclosingType, thisType } from "./java-project.ts";
 import { PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
-import { OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
+import { modifierWords, OBJECT_METHODS, supertypeClauses, type JavaFile, type JavaProject, type MethodDecl, type TypeDecl } from "./java-symbols.ts";
 
 export { JAVA_PRIMITIVES, JAVA_TYPE_CAUSES } from "./java-expression-types.types.ts";
 export type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, JavaTypeCause, LibraryJavaType, RepositoryJavaType, Subtyping, TypeArgument } from "./java-expression-types.types.ts";
@@ -82,6 +82,9 @@ const FLOATING_LITERALS: ReadonlySet<string> = new Set(["decimal_floating_point_
 const BOOLEAN_OPERATORS: ReadonlySet<string> = new Set(["&&", "||", "==", "!=", "<", ">", "<=", ">="]);
 const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "<<", ">>", ">>>", "&", "|", "^"]);
 const RECORD_KINDS: ReadonlySet<string> = new Set(["record_declaration"]);
+/** Types nothing extends: a record and an enum (JLS 8.9, 8.10), the wrapper classes and `String`. */
+const FINAL_KINDS: ReadonlySet<string> = new Set([...RECORD_KINDS, "enum_declaration"]);
+const FINAL_LIBRARY_TYPES: ReadonlySet<string> = new Set([...Object.values(JAVA_BOXES), "java.lang.String"]);
 const EMPTY_TRAIL: ReadonlySet<number> = new Set();
 
 const unknown = (cause: JavaTypeCause): JavaType => ({ kind: "unknown", cause });
@@ -97,7 +100,7 @@ function libraryOf(sources: ExpressionTypingSources, fqn: string, file: JavaFile
 function agreed(types: readonly JavaType[]): JavaType | undefined {
   const [first] = types;
   if (first === undefined) return undefined;
-  if (types.every((type) => keyOf(type) === keyOf(first))) return first;
+  if (types.every((type) => keyOf(type) === keyOf(first))) return types.find(isAtMost) ?? first;
   const raw = first.kind === "library" && types.every((type) => type.kind === "library" && type.fqn === first.fqn);
   return raw ? { kind: "library", fqn: first.fqn, basis: first.basis } : undefined;
 }
@@ -212,12 +215,38 @@ function writtenArguments(sources: ExpressionTypingSources, type: Node, expected
   return stated.map((argument) => argument === null || argument.type === "wildcard" ? undefined : writtenTypeOf(sources, argument, file));
 }
 
-/** A type variable's answer: its one bound, marked `bound`, or `type-variable`. */
+/** A type variable's answer: its one bound, marked `bound` and `atMost`, or `type-variable`. */
 function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: JavaFile): JavaType {
   const bounds = parameter.namedChildren.find((child) => child !== null && child.type === "type_bound")?.namedChildren ?? [];
   if (bounds.length !== 1) return unknown("type-variable");
-  const bound = writtenTypeOf(sources, bounds[0]!, file);
+  const bound = atMostOf(writtenTypeOf(sources, bounds[0]!, file));
   return bound.kind === "repository" || bound.kind === "library" ? { ...bound, bound: true } : bound;
+}
+
+/** The type as one the static type may be below, but for a class nothing extends. */
+function atMostOf(type: JavaType): JavaType {
+  if (type.kind === "array") return { kind: "array", element: atMostOf(type.element) };
+  if (type.kind === "library") return FINAL_LIBRARY_TYPES.has(type.fqn) ? type : { ...type, atMost: true };
+  return type.kind !== "repository" || FINAL_KINDS.has(type.type.node.type) || modifierWords(type.type.node).includes("final") ? type : { ...type, atMost: true };
+}
+
+/** A type written where the value is read: its type variables are in scope there, so each one's bound alone decides what it is below (JLS 4.10.2). */
+function inScope(type: JavaType): JavaType {
+  if (type.kind === "array") return { kind: "array", element: inScope(type.element) };
+  if (type.kind !== "repository" && type.kind !== "library") return type;
+  const { atMost, ...scoped } = type;
+  return { ...scoped, ...(type.args === undefined ? {} : { args: type.args.map((argument) => argument === undefined ? undefined : inScope(argument)) }) };
+}
+
+/**
+ * The type a member of `owner` writes, as a value of the receiver's type has it; none where it is a type variable nothing
+ * states. A type below the receiver's may declare the member again, so where the receiver's is at most the one read, so is
+ * the member's.
+ */
+function memberTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType | undefined): JavaType | undefined {
+  const stated = receiver === undefined ? undefined : typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
+  const type = stated ?? (typeVariableAround(written) !== undefined ? undefined : writtenTypeOf(sources, written, owner.file));
+  return type !== undefined && receiver?.atMost === true ? atMostOf(type) : type;
 }
 
 /**
@@ -342,10 +371,10 @@ function fieldTypeFromText(text: string, environment: Environment, sources: Expr
   return receiverFromText(parseTypeText(text), environment, sources, file);
 }
 
-/** A written return type and the file whose names it is read in. */
+/** A written return type and the type that declares the member. */
 interface WrittenReturn {
   type: Node;
-  file: JavaFile;
+  owner: TypeDecl;
 }
 
 /**
@@ -364,11 +393,11 @@ function declared(type: TypeDecl, name: string, invocation: Node, file: JavaFile
     const typing = { ...createExpressionTyping(sources), typeOf: (node: Node, at: JavaFile) => typeOfOf(sources, node, at, trail) };
     const selection = selectOverload(selected, invocation, file, typing);
     if (selection.kind === "none") return undefined;
-    const returns = selection.methods.map((method) => ({ type: method.node.childForFieldName("type"), file: method.owner.file }));
+    const returns = selection.methods.map((method) => ({ type: method.node.childForFieldName("type"), owner: method.owner }));
     return returns.every((entry): entry is WrittenReturn => entry.type !== null) ? returns : undefined;
   }
   const component = type.node.type === "record_declaration" && count === 0 && named.length === 0 ? componentOf(type, name) : undefined;
-  return component === undefined ? undefined : [{ type: component, file: type.file }];
+  return component === undefined ? undefined : [{ type: component, owner: type }];
 }
 
 /** A call without a receiver: the return types of the innermost enclosing type that has a member of the name (JLS 15.12.1). */
@@ -392,20 +421,19 @@ function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaF
   if (name === "equals" && args.length === 1) return { kind: "primitive", name: "boolean" };
   if (OBJECT_METHODS.has(name)) return unknown("member-unsettled");
   const receiver = object === null || object.type === "this" ? undefined : typeOfOf(sources, object, file, trail);
+  const around = receiver === undefined ? thisType(invocation, file, sources.project) : undefined;
+  const holder: RepositoryJavaType | undefined = receiver?.kind === "repository" ? receiver : around === undefined ? undefined : { kind: "repository", type: around };
   const selected = sources.selected?.(invocation, file);
   if (selected !== undefined) {
     if ("method" in selected) {
-      const method = selected.method;
-      const type = method.node.childForFieldName("type");
-      if (type === null) return unknown("member-unsettled");
-      if (receiver?.kind === "repository" && method.owner === receiver.type) {
-        const position = [...receiver.type.typeVariables].indexOf(type.text);
-        if (position >= 0) return receiver.args?.[position] ?? unknown("type-variable");
-      }
-      return typeVariableAround(type) !== undefined ? unknown("type-variable") : writtenTypeOf(sources, type, method.owner.file);
+      const type = selected.method.node.childForFieldName("type");
+      return type === null ? unknown("member-unsettled") : memberTypeOf(sources, type, selected.method.owner, holder) ?? unknown("type-variable");
     }
     const made = selected.generated;
-    if (made.kind === "accessor" && made.type !== undefined) return writtenTypeOf(sources, made.type, made.file);
+    if (made.kind === "accessor" && made.type !== undefined) {
+      const owner = enclosingType(made.type, made.file, sources.project);
+      return (owner === undefined ? undefined : memberTypeOf(sources, made.type, owner, holder)) ?? writtenTypeOf(sources, made.type, made.file);
+    }
     if (made.kind === "built") return { kind: "repository", type: made.of };
     return unknown("member-unsettled");
   }
@@ -432,7 +460,7 @@ function chainOf(sources: ExpressionTypingSources, invocation: Node, file: JavaF
           ? unqualified(invocation, name, file, trail, sources)
           : undefined;
   if (returns === undefined) return unknown("member-unsettled");
-  return agreed(returns.map(({ type, file: declaring }) => typeVariableAround(type) !== undefined ? unknown("type-variable") : writtenTypeOf(sources, type, declaring))) ?? unknown("member-unsettled");
+  return agreed(returns.map(({ type, owner }) => memberTypeOf(sources, type, owner, holder) ?? unknown("type-variable"))) ?? unknown("member-unsettled");
 }
 
 /** A variable the name denotes at its use, by the declarations whose scope holds the use; the class a bare name that no variable can denote names. */
@@ -471,9 +499,7 @@ function fieldReceiver(sources: ExpressionTypingSources, at: Node, name: string 
 function fieldOn(sources: ExpressionTypingSources, receiver: RepositoryJavaType, name: string): JavaType | undefined {
   const fieldType = (owner: TypeDecl, node: Node | "untyped"): JavaType => {
     if (node === "untyped") return unknown("member-unsettled");
-    const position = [...receiver.type.typeVariables].indexOf(node.text);
-    if (owner === receiver.type && position >= 0) return receiver.args?.[position] ?? unknown("type-variable");
-    return writtenTypeOf(sources, node, owner.file);
+    return memberTypeOf(sources, node, owner, receiver) ?? (owner === receiver.type && owner.typeVariables.has(node.text) ? unknown("type-variable") : writtenTypeOf(sources, node, owner.file));
   };
   for (const owner of sources.project.classChain(receiver.type)) {
     const field = declaredField(owner, name);
@@ -631,7 +657,7 @@ function lambdaParameterType(sources: ExpressionTypingSources, parameter: Node, 
   const types = targets.map((target) => lambdaParameterTarget(target, index, all.length, file, sources)).filter((type): type is JavaType => type !== "incompatible");
   if (types.some((type) => type.kind === "unknown")) return types.every((type) => type.kind === "unknown" && type.cause === "signatures-absent") ? unknown("signatures-absent") : unknown("inference-needed");
   const first = types[0];
-  return first !== undefined && types.every((type) => identical(first, type)) ? first : unknown("inference-needed");
+  return first !== undefined && types.every((type) => identical(first, type)) ? types.find(isAtMost) ?? first : unknown("inference-needed");
 }
 
 function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, file: JavaFile, trail: ReadonlySet<number>): JavaType {
@@ -640,11 +666,11 @@ function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, fil
   if (declaration.type === "identifier") return lambdaParameterType(sources, declaration, file, next);
   if (declaration.type === "catch_formal_parameter") {
     const types = declaration.namedChildren.find((child) => child?.type === "catch_type")?.namedChildren ?? [];
-    return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
+    return types.length === 1 ? inScope(writtenTypeOf(sources, types[0]!, file)) : unknown("union-type");
   }
   if (declaration.type === "spread_parameter") {
     const type = declaration.namedChildren.find((child) => child !== null && TYPE_NAMES.has(child.type));
-    return type === undefined ? unknown("declaration-untyped") : { kind: "array", element: writtenTypeOf(sources, type, file) };
+    return type === undefined ? unknown("declaration-untyped") : { kind: "array", element: inScope(writtenTypeOf(sources, type, file)) };
   }
   const type = statedType(declaration);
   if (type === undefined) return unknown("declaration-untyped");
@@ -660,7 +686,7 @@ function variableTypeOf(sources: ExpressionTypingSources, declaration: Node, fil
     }
     return withoutExact(typed);
   }
-  let result = writtenTypeOf(sources, type, file);
+  let result = inScope(writtenTypeOf(sources, type, file));
   const dimensions = declaration.childForFieldName("dimensions");
   for (let count = dimensionCount(dimensions ?? undefined); count > 0; count--) result = { kind: "array", element: result };
   return result;
@@ -707,12 +733,12 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       return { kind: "null" };
     case "cast_expression": {
       const types = expression.childrenForFieldName("type");
-      return types.length === 1 ? writtenTypeOf(sources, types[0]!, file) : unknown("union-type");
+      return types.length === 1 ? inScope(writtenTypeOf(sources, types[0]!, file)) : unknown("union-type");
     }
     case "object_creation_expression": {
       const type = expression.childForFieldName("type");
       if (type === null || expression.namedChildren.some((child) => child?.type === "class_body") || expression.childForFieldName("object") !== null) return unknown("form-not-read");
-      const made = writtenTypeOf(sources, type, file);
+      const made = inScope(writtenTypeOf(sources, type, file));
       return made.kind === "repository" || made.kind === "library" ? { ...made, exact: true } : made;
     }
     case "identifier":
@@ -759,7 +785,7 @@ function readType(sources: ExpressionTypingSources, expression: Node, file: Java
       if (left === null || right === null) return unknown("union-type");
       const a = valueType(typeOfOf(sources, left, file, trail));
       const b = valueType(typeOfOf(sources, right, file, trail));
-      if (identical(a, b)) return withoutExact(a);
+      if (identical(a, b)) return withoutExact(isAtMost(a) ? b : a);
       if (a.kind === "null" && isReference(b)) return withoutExact(b);
       if (b.kind === "null" && isReference(a)) return withoutExact(a);
       if (createExpressionTyping(sources).isSubtype(a, b, file) === "yes") return withoutExact(b);

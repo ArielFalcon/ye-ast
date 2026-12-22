@@ -21,25 +21,34 @@ export type JavaTypeCause = (typeof JAVA_TYPE_CAUSES)[number];
 export const JAVA_PRIMITIVES = ["boolean", "byte", "char", "short", "int", "long", "float", "double"] as const;
 export type JavaPrimitive = (typeof JAVA_PRIMITIVES)[number];
 
+/** The wrapper class of each primitive type (JLS 5.1.7). */
+export const JAVA_BOXES: Readonly<Record<JavaPrimitive, string>> = { boolean: "java.lang.Boolean", byte: "java.lang.Byte", short: "java.lang.Short", char: "java.lang.Character", int: "java.lang.Integer", long: "java.lang.Long", float: "java.lang.Float", double: "java.lang.Double" };
+
 /** A type argument: settled, or `undefined` where the sources or the signatures do not settle it. */
 export type TypeArgument = JavaType | undefined;
 
-/** `bound`: a type variable's one bound stands for it. `exact`: the value is an instance of exactly this class. */
+/**
+ * `bound`: a type variable's one bound stands for it. `atMost`: the static type is this one or one below it the reading
+ * does not settle, as for a type variable that is not in scope where the value is read. `exact`: the value is an instance
+ * of exactly this class.
+ */
 export interface RepositoryJavaType {
   kind: "repository";
   type: TypeDecl;
   args?: readonly TypeArgument[];
   bound?: true;
+  atMost?: true;
   exact?: true;
 }
 
-/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. `bound` and `exact` as for a repository type. */
+/** `basis`: `declared-jdk` when the declared signatures hold the type, `named` when only its qualified name is proven. `bound`, `atMost` and `exact` as for a repository type. */
 export interface LibraryJavaType {
   kind: "library";
   fqn: string;
   basis: LibraryBasis["basis"] | "named";
   args?: readonly TypeArgument[];
   bound?: true;
+  atMost?: true;
   exact?: true;
 }
 

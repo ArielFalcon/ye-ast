@@ -289,6 +289,30 @@ test("generic arguments must agree before conditional types or subtyping are pro
   });
 });
 
+test("a member's type is what the receiver states for the type variable it writes, and at most its bound where nothing states it", async () => {
+  const sources = [
+    java("Animal.java", ["package app;", "class Animal {}"]),
+    java("Dog.java", ["package app;", "class Dog extends Animal {}"]),
+    java("Size.java", ["package app;", "enum Size { S, L }"]),
+    java("Box.java", ["package app;", "class Box<T extends Animal, S extends Size> { T item; T[] many; S size; T one() { return item; } Animal pet() { return item; } <T> T as(Object x) { return null; } }"]),
+    java("DogBox.java", ["package app;", "class DogBox extends Box<Dog, Size> {}"]),
+    java("Holder.java", ["package app;", "class Holder<B extends DogBox> { B box; }"]),
+    java("Use.java", ["package app;", "class Use {", " void run(DogBox dogs, Box<Dog, Size> own, SomeBox<?, ?> open, SomeHolder<?> holder) {", "  use(dogs.item, dogs.one(), own.many, own.as(dogs), open.item, open.size, holder.box.pet(), dogs.pet());", " }", "}"]),
+    java("SomeBox.java", ["package app;", "class SomeBox<A extends Dog, B extends Size> extends Box<A, B> {}"]),
+    java("SomeHolder.java", ["package app;", "class SomeHolder<C extends DogBox> extends Holder<C> {}"]),
+  ];
+  const dog = { kind: "repository", type: "app.Dog" };
+  const animal = { kind: "repository", type: "app.Animal" };
+  assert.deepEqual(await typeAt(sources, "dogs.item"), dog);
+  assert.deepEqual(await typeAt(sources, "dogs.one()"), dog);
+  assert.deepEqual(await typeAt(sources, "own.many"), { kind: "array", element: dog });
+  assert.deepEqual(await typeAt(sources, "own.as(dogs)"), { kind: "unknown", cause: "type-variable" });
+  assert.deepEqual(await typeAt(sources, "open.item"), { ...animal, atMost: true, bound: true });
+  assert.deepEqual(await typeAt(sources, "open.size"), { kind: "repository", type: "app.Size", bound: true });
+  assert.deepEqual(await typeAt(sources, "holder.box.pet()"), { ...animal, atMost: true });
+  assert.deepEqual(await typeAt(sources, "dogs.pet()"), animal);
+});
+
 const U2_USE = java("Use.java", [
   "package app;", "import java.util.List;", "class Use {",
   " void run(Order order, List<Order> orders, Object any) {",
