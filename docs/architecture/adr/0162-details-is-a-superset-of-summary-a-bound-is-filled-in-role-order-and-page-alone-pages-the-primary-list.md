@@ -38,12 +38,15 @@ counted and continued by a cursor. `page` without `select` pages the tool's prim
    are listed when the section has at most `LISTED_ITEMS` rows and counted by tier otherwise; evidence beyond a row's
    own place is a count on the row; completeness is one line per cut kind and cause; a context section lists up to
    `LISTED_ITEMS` rows. `details` prints the evidence of the answer rows, every upper tier and the cut places. A row
-   that states a fact beside the question is counted in both modes, by what it is, and never listed; so is the evidence
-   of a `context` row. RFC-0041 §3.11 lists each kind with its reason, and a test fails on one without.
+   is counted by what it is, and not listed, only when the reply still says what it states or when it is background to a
+   row that is printed; so is the evidence of a `context` row. RFC-0041 §3.11 lists each kind with its reason, and a test
+   fails on one without.
 2. Every row `summary` prints, `details` prints. A test holds it for every family. Where a family has nothing more to
    show, the two modes are equal and the reply does not mention the mode.
-3. No reply points to the other mode. An omission is one counted line naming the member of `answer.json` that holds
-   the rest and, when one exists, the cursor that continues it; it is used only when shorter than what it replaces.
+3. No reply points to the other mode, and no row leaves a reply without a count: in the sum of its section's title, and
+   in a line under the row or the file it belongs to when the reply prints that, on the section's line otherwise. The
+   first count of a section names the member of `answer.json` that holds the rest, and its last line the cursor that
+   continues it, when one exists. The upper tiers are counted only when that is shorter than listing them.
 4. No new presentation constant is added. `LISTED_ITEMS` keeps its value; it never counts tier-0 answer rows.
 5. A byte bound (`answerBytes`, request or host) is filled in order: status and completeness lines, answer rows
    (tier 0 first), completeness places, context. Rows that do not fit are counted (rule 3). When the status, the

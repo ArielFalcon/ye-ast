@@ -42,10 +42,10 @@ export function effectText(effect: TraceEffect): string {
   return `message ${messageText(effect.target)}${later}`;
 }
 
-/** The request an unresolved site writes: its method, stated path and URL expressions, never a proven destination. */
-export function statedRequestText(site: Pick<UnresolvedCallSite, "stated" | "transport" | "symbol">): string {
-  const expressions = site.stated?.expressions?.map((parts) => parts.map((part) => part.kind === "text" ? JSON.stringify(part.text) : part.kind === "runtime" ? part.encoded ? "encode(runtime)" : "runtime" : `unknown(${part.cause})`).join(" + ")).join(" | ");
-  return site.stated === undefined ? `${site.transport} ${site.symbol}` : `${site.stated.method}${site.stated.path === undefined ? "" : ` ${site.stated.path}`}${expressions === undefined ? "" : `; URL expression: ${expressions} (destination unresolved)`}`;
+/** The request an unresolved site writes: its method, stated path and URL expressions, never a proven destination. `stated` is the cause the row above it gives, which its expressions do not repeat. */
+export function statedRequestText(site: Pick<UnresolvedCallSite, "stated" | "transport" | "symbol">, stated?: string): string {
+  const expressions = site.stated?.expressions?.map((parts) => parts.map((part) => part.kind === "text" ? JSON.stringify(part.text) : part.kind === "runtime" ? part.encoded ? "encode(runtime)" : "runtime" : part.cause === stated ? "unknown" : `unknown(${part.cause})`).join(" + ")).join(" | ");
+  return site.stated === undefined ? `${site.transport} ${site.symbol}` : `${site.stated.method}${site.stated.path === undefined ? "" : ` ${site.stated.path}`}${expressions === undefined ? "" : stated === undefined ? `; URL expression: ${expressions} (destination unresolved)` : ` ${expressions}`}`;
 }
 
 /** The segments a producer variable cannot parse: the link dispatches and fails there at run time. */

@@ -33,6 +33,7 @@ function generated(seed: number): Presentation {
       label: `l${pick(5)}`,
       ...(pick(4) === 0 ? {} : { place: place() }),
       tier: pick(3),
+      ...(depth > 0 || pick(6) !== 0 ? {} : { counted: { as: `kind-${pick(2)}`, ...(pick(2) === 0 ? {} : { in: "summary" as const }) } }),
       ...(pick(2) === 0 ? {} : { evidence: Array.from({ length: 1 + pick(3) }, place) }),
       ...(depth > 0 || pick(3) !== 0 ? {} : { children: rows(1), ...(pick(2) === 0 ? {} : { childrenAreAnswer: true as const }) }),
     }));
@@ -119,7 +120,7 @@ test("every place, every file named and every evidence a reply prints is the row
     const whole = write(presentation, mode).text;
     const pages = [0, 3].map((offset) => write(presentation, mode, { page: { offset, limit: 3 }, continuation }).text);
     for (const text of [whole, writeWithin(presentation, mode, Math.floor(Buffer.byteLength(whole) / 2))?.text ?? "", ...pages]) {
-      shortened += text.match(/[ :](?:deep\/)?f\d\.ts\b/g)?.length ?? 0;
+      shortened += text.match(/…\/(?:deep\/)?f\d\.ts\b/g)?.length ?? 0;
       for (const { label, place, from, evidence } of read(text)) {
         const row = rows.get(label)!;
         const own = row.place === undefined ? undefined : written(row.place);
@@ -132,13 +133,31 @@ test("every place, every file named and every evidence a reply prints is the row
   assert.ok(shortened > 100);
 });
 
-test("a file is named by the shortest end no other file of the reply has, with its repository where that tells two apart, and from its root where it ends another path", () => {
-  const files: Place[] = [{ path: "api/src/orders/Owner.java", line: 1 }, { path: "api/src/pets/Owner.java", line: 2 }, { path: "api/src/pets/Pet.java", line: 3 }, { repo: "web", path: "api/src/pets/Pet.java", line: 4 }, { path: "api/pom.xml", line: 5 }, { path: "pom.xml", line: 6 }];
+test("a file named again is `…/` and the shortest end no other file of the reply has, with its repository where that tells two apart, and in full where that is no longer", () => {
+  const files: Place[] = [{ path: "api/src/orders/Owner.java", line: 1 }, { path: "api/src/pets/Owner.java", line: 2 }, { path: "api/src/pets/Pet.java", line: 3 }, { repo: "web", path: "api/src/pets/Pet.java", line: 4 }, { path: "api/pom.xml", line: 5 }, { path: "pom.xml", line: 6 }, { repo: "web", path: "a/b.ts", line: 7 }];
   const rows = [...files, ...files].map((place, index) => row(`${index}`, place));
   assert.deepEqual(write(base([answer(rows, "list")]), "summary").text.split("\n").slice(3).map((line) => line.trim().split(" ")[0]), [
-    "api/src/orders/Owner.java:1", "api/src/pets/Owner.java:2", "app:api/src/pets/Pet.java:3", "web:api/src/pets/Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
-    "orders/Owner.java:1", "pets/Owner.java:2", "app:Pet.java:3", "web:Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
+    "api/src/orders/Owner.java:1", "api/src/pets/Owner.java:2", "app:api/src/pets/Pet.java:3", "web:api/src/pets/Pet.java:4", "api/pom.xml:5", "pom.xml:6", "web:a/b.ts:7",
+    "…/orders/Owner.java:1", "…/pets/Owner.java:2", "app:…/Pet.java:3", "web:…/Pet.java:4", "api/pom.xml:5", "pom.xml:6", "…/b.ts:7",
   ]);
+});
+
+test("a qualified name is given in full once and by `….` and the shortest end no other one of the reply has afterwards, and is no file", () => {
+  const label = (name: string) => ["callback ", { qualified: name }, " -> run"];
+  const names = ["org.spring.context.Bean", "org.spring.context.Bean", "com.acme.data.Bean", "org.spring.context.Bean", "java.util.Set", "java.util.Set.of", "java.util.Set.of"];
+  const rows = names.map((name, index) => row(`${index}`, { path: "src/a.ts", line: index + 1 }, { label: label(name) }));
+  assert.deepEqual(write(base([answer(rows, "list")]), "summary").text.split("\n").slice(3), [
+    "  src/a.ts:1 callback org.spring.context.Bean -> run", "  :2 callback ….context.Bean -> run", "  :3 callback com.acme.data.Bean -> run", "  :4 callback ….context.Bean -> run",
+    "  :5 callback java.util.Set -> run", "  :6 callback java.util.Set.of -> run", "  :7 callback ….of -> run",
+  ]);
+});
+
+test("a reply over one repository names it only where another one has the same path, and a span of one line is its line", () => {
+  const places: Place[] = [{ repo: "app", path: "src/a.ts", line: 3, endLine: 3 }, { repo: "app", path: "src/b.ts", line: 4, endLine: 5 }, { repo: "web", path: "src/b.ts", line: 6 }];
+  const printed = (presentation: Presentation) => write(presentation, "summary").text.split("\n").filter((line) => line.includes("label-")).map((line) => line.trim().split(" ")[0]);
+  const one = base([answer(places.map((place, index) => row(`${index}`, place)), "list")]);
+  assert.deepEqual(printed(one), ["src/a.ts:3", "app:src/b.ts:4-5", "web:src/b.ts:6"]);
+  assert.deepEqual(printed({ ...one, snapshots: [...one.snapshots, { repo: "web", kind: "sha", sha }] }), ["app:src/a.ts:3", "app:src/b.ts:4-5", "web:src/b.ts:6"]);
 });
 
 test("the same presentation written twice gives the same bytes and is not mutated", () => {
@@ -171,7 +190,7 @@ test("a path is stated once per group however its rows interleave, and repeated 
   assert.deepEqual(grouped.printed.map((printed) => printed.key), ["1", "3", "2", "4"]);
   const list = write(base([answer(rows, "list")]), "summary").text;
   assert.equal(occurrences(list, "a.ts"), 3);
-  assert.match(list, /\n {2}app:a\.ts:9-12 label-3/);
+  assert.match(list, /\n {2}app:src\/a\.ts:9-12 label-3/);
 });
 
 test("evidence that repeats the row's place is not printed and its own file prints as lines", () => {
@@ -216,27 +235,45 @@ test("a counted line is never longer than the rows it replaces, over generated p
     const presentation = generated(seed);
     const summary = write(presentation, "summary", { listedItems: 6 });
     const everything = write(presentation, "summary", { listedItems: Number.MAX_SAFE_INTEGER });
-    if (summary.elided.length === 0) continue;
+    if (summary.text === everything.text) continue;
     counted++;
     assert.ok(Buffer.byteLength(summary.text) < Buffer.byteLength(everything.text), `seed ${seed}`);
   }
   assert.ok(counted > 20);
 });
 
-test("a row beside the question is counted by what it is in the modes it names, under the rows a reply prints or in the title's line when it prints none", () => {
+test("a counted row is counted by what it is in the modes it names, on the section's line, or in the title's when the section prints none", () => {
   const beside = (key: string, as: string, extra: { in?: "summary" } = {}) => row(key, undefined, { counted: { as, ...extra } });
   const rows = [row("a"), beside("b", "dependency"), beside("c", "gap", { in: "summary" }), beside("d", "dependency")];
-  const parts = row("e", undefined, { childrenAreAnswer: true, children: [beside("f", "unnamed call"), row("g")] });
-  const text = (section: Section, mode: "summary" | "details", options = {}) => { const { text: whole, elided } = write(base([section]), mode, options); return { text: whole.split("\n").slice(2), elided }; };
+  const text = (section: Section, mode: "summary" | "details") => { const { text: whole, elided } = write(base([section]), mode); return { text: whole.split("\n").slice(2), elided }; };
   const list = answer(rows, "list");
   assert.deepEqual(text(list, "summary"), { text: ["symbols:", "  label-a", "  +2 dependency, +1 gap: answer.json symbols"], elided: [{ section: "symbols", rows: 3 }] });
   assert.deepEqual(text(list, "details"), { text: ["symbols:", "  label-a", "  label-c", "  +2 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 2 }] });
   assert.deepEqual(text(answer(rows.slice(1, 2), "list"), "details"), { text: ["symbols: +1 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 1 }] });
-  assert.deepEqual(text(answer([parts], "tree"), "summary"), { text: ["symbols:", "  label-e", "    label-g", "  +1 unnamed call: answer.json symbols"], elided: [] });
-  const paged = { ...answer([row("x"), ...rows, parts], "list"), primary: true as const };
-  assert.equal(primaryCount(base([paged])), 4 - 1);
-  assert.deepEqual(text(paged, "details", { page: { offset: 0, limit: 1 } }).text.at(-1), "  +3 more, +2 dependency: answer.json symbols");
-  assert.deepEqual(text(paged, "details", { page: { offset: 3, limit: 1 } }).text.slice(-2), ["    label-g", "  +1 unnamed call: answer.json symbols"]);
+});
+
+test("a count stands under the row or the file it belongs to when the reply prints it, on the section's line otherwise, and the first one names the list", () => {
+  const held = (key: string, path: string, extra: Partial<Row> = {}) => row(key, { path, line: 9 }, { counted: { as: "holder" }, ...extra });
+  const parts = row("p", { path: "a.ts", line: 1 }, { childrenAreAnswer: true, children: [row("q", undefined, { counted: { as: "call" } }), row("r"), row("s", undefined, { counted: { as: "call" } })] });
+  const section = answer([held("x", "b.ts"), parts, held("y", "a.ts"), row("b", { path: "b.ts", line: 2 }, { tier: 1, label: "a dependent the summary leaves out, its label long enough to count" }), held("z", "c.ts")]);
+  const text = (options: { listedItems?: number }) => write(base([section]), "summary", options).text.split("\n").slice(2);
+  const first = ["symbols:", "  a.ts", "    1 label-p", "      +2 call: answer.json symbols", "      label-r", "    +1 holder"];
+  assert.deepEqual(text({}), [...first, "  b.ts", "    2 a dependent the summary leaves out, its label long enough to count", "    +1 holder", "  +1 holder"]);
+  assert.deepEqual(text({ listedItems: 1 }), [...first, "  +1 more (tier 1: 1), +2 holder"]);
+});
+
+test("the pages of a list count each file's rows with its first entry, and each page the ones after it", () => {
+  const held = (path: string) => row(`held-${path}`, { path, line: 9 }, { counted: { as: "holder" } });
+  const entry = (key: string, path: string) => row(key, { path, line: 1 });
+  const section: Section = { ...answer([entry("1", "a.ts"), entry("2", "a.ts"), held("a.ts"), entry("3", "b.ts"), held("b.ts"), held("c.ts")]), primary: true };
+  assert.equal(primaryCount(base([section])), 3);
+  const page = (offset: number) => write(base([section]), "details", { page: { offset, limit: 1 } }).text.split("\n").filter((line) => line.includes("+"));
+  assert.deepEqual([0, 1, 2].map(page), [["    +1 holder: answer.json symbols", "  +2 more, +2 holder"], ["  +1 more, +1 holder: answer.json symbols"], ["    +1 holder: answer.json symbols"]]);
+});
+
+test("a section whose rows are no items of its list says what it counts", () => {
+  const rows = Array.from({ length: 9 }, (_, index) => row(`r${index}`, undefined, { label: "a related file with a long name", tier: 1 }));
+  assert.match(write(base([{ ...answer(rows, "list"), unit: "related files" }]), "summary", { listedItems: 2 }).text, /\+9 more related files \(tier 1: 9\): answer\.json symbols$/);
 });
 
 test("the places that prove a context row are counted in both modes", () => {
@@ -312,6 +349,9 @@ test("a qualifier is shared only when the counted rows and the nested entries st
   const nested = (name: string): Row[] => direct.map((parent) => ({ ...parent, childrenAreAnswer: true, children: [qualified(`${parent.key}-call`, name, { entry: true })] }));
   assert.equal(occurrences(write(base([answer(nested("other"), "tree")]), "summary").text, "each"), 0);
   assert.equal(occurrences(write(base([answer(nested("confirmed"), "tree")]), "summary").text, "confirmed"), 1);
+  const inFile = (held: string) => write(base([answer([...[...direct, qualified("held", held, { counted: { as: "holder" } })].map((item) => ({ ...item, place: { path: "a.ts", line: 1 } })), row("other", { path: "b.ts", line: 1 })])]), "summary").text;
+  assert.equal(occurrences(inFile("confirmed"), "each confirmed"), 1);
+  assert.equal(occurrences(inFile("a-name-match"), "each"), 0);
 });
 
 test("a summary that cannot list a context section whole lists its first rows, whole files first", () => {
@@ -344,8 +384,8 @@ test("place identity keeps equal coordinates from different revisions and query 
   const rows = [row("change", headPlace, { evidence: [basePlace, headPlace, contextPlace, livePlace] }), row("other", basePlace)];
   const details = write(base([answer(rows)]), "details").text;
   assert.match(details, /@head api:openapi\.yaml/);
-  assert.match(details, /@base openapi\.yaml:12, @context-S1 openapi\.yaml:12, @live-V2 openapi\.yaml:12$/m);
-  assert.match(details, /^ {2}@base openapi\.yaml$/m);
+  assert.match(details, /@base api:openapi\.yaml:12, @context-S1 api:openapi\.yaml:12, @live-V2 api:openapi\.yaml:12$/m);
+  assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
   assert.equal(occurrences(details, "evidence:"), 1);
   const summary = write(base([answer(rows)]), "summary").text;
   assert.match(summary, /3 places/);
@@ -448,6 +488,9 @@ test("a bound cuts a tree between its entries, never between an entry and its pa
   assert.match(held.find(({ printed: rows }) => rows.length === 2)!.text, /\n {2}label-root\n {4}label-root-part\n {2}\+3 more: answer\.json symbols$/);
 });
 
+/** The sum of the counts a text states in a section. */
+const statedCount = (text: string, title: string): number => [...(text.split(new RegExp(`^${title}\\b`, "m"))[1] ?? "").split(/\n\S/)[0]!.matchAll(/\+(\d+) /g)].reduce((sum, [, count]) => sum + Number(count), 0);
+
 test("over generated presentations every bound holds the text, counts what it leaves out and gives the same bytes twice", () => {
   for (let seed = 1; seed <= 6; seed++) for (const mode of ["summary", "details"] as const) {
     const presentation = generated(seed);
@@ -460,6 +503,7 @@ test("over generated presentations every bound holds the text, counts what it le
       for (const section of presentation.sections) {
         const printed: ReadonlySet<string> = new Set(written.printed.filter((item) => item.section === section.id).map(({ key }) => key));
         assert.equal(section.rows.filter(({ key }) => printed.has(key)).length + (written.elided.find((item) => item.section === section.id)?.rows ?? 0), section.rows.length, `seed ${seed} ${mode} ${bound} ${section.id}`);
+        assert.equal(statedCount(written.text, section.title), written.elided.find((item) => item.section === section.id)?.rows ?? 0, `seed ${seed} ${mode} ${bound} ${section.id}\n${written.text}`);
       }
     }
   }

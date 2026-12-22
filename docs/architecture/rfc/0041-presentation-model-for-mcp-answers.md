@@ -87,8 +87,11 @@ export type SectionRole = "answer" | "completeness" | "context";
 
 export interface Place { repo?: string; path: string; line?: number; column?: number; endLine?: number; origin?: string }
 
-/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
-export type Words = string | readonly (string | Place)[];
+/** A name with its package, `org.springframework.context.annotation.Bean`. */
+export interface QualifiedName { qualified: string }
+
+/** Text that may name files, places in them or qualified names. Each is given as what it is, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place | QualifiedName)[];
 
 /** One stated fact about the row, printed in parentheses: depth, confidence, fan-in, via. */
 export interface Qualifier { name: string; value?: Words }
@@ -103,7 +106,7 @@ export interface Row {
   /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
   label: Words;
   /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
-  signature?: { text: string; names: string; label: string };
+  signature?: { text: string; names: string; label: Words };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` only. */
   evidence?: readonly Place[];
@@ -111,7 +114,7 @@ export interface Row {
   children?: readonly Row[];
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
   entry?: true;
-  /** The row states a fact beside the question: its section counts it under `as`, in both modes or in the one named. */
+  /** The reply still says what the row states, or the row is background: it is counted as `as`, in both modes or in the one named. */
   counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
@@ -124,6 +127,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** What a row is, in the plural, where it is no item of the list `id` names. */
+  unit?: string;
   /** The rows are the declarations asked for, so both modes print their signatures. */
   signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
@@ -155,8 +160,8 @@ Rules of the model:
    what each mode prints (§3.5). A mapper that branches on the mode is a defect.
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
    row. `context`: what helps read the answer and was not asked (outward names behind a link, a base path). What the
-   request said, or another section states, is not a section: a seed that is a row of the symbols, the target that
-   selected the steps of a trace, the reading plan, and a changed path that heads rows stay in `answer.json` alone.
+   request said is not a section: the target that selected the steps of a trace, and the reading plan over them, stay in
+   `answer.json` alone. A row another section states keeps its section, which counts it (§3.11).
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
 6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
    declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
@@ -228,11 +233,11 @@ arguments.
 | W3 Common prefix (not built, by decision: it saves 2.0 % of the bytes where W10 saves 14.2 %, and both ask the reader to join a path) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
 | W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with names as short as they end up; O(rows × qualifiers) |
-| W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
+| W6 One form of elision | No row leaves a reply without a count, in the sum of its section's title and in a count line. Rows left out are stated as `+N more (<breakdown>): answer.json <section id>`, with what they are where a row is no item of that list (`+46 more related files`: `Section.unit`), and a counted row (§3.11) as `+N <what it is>`. A count stands under what its rows belong to when the reply prints that: the row they are parts of (a step, a subject) or the header of their file; on the section's line otherwise. The first count of a section names its list, and the others do not repeat it. On a page, the counted rows of a file go with its first entry, and the page's last line counts the ones after it, so each is stated once over the pages. When a cursor exists the last line adds `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; the place of a counted row is the position of the first entry of its file; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
-| W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
+| W8 Indentation, spans | Two spaces per level; a tree deeper than its content needs is not padded. A span of one line is that line (`54`, never `54-54`) | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
-| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by the shortest end of its path, at whole folders, that no other file of the reply has (`OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all. A path that is itself the end of another one of the reply starts with `./`, so it never reads as the short name of that one. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
+| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by `…/` and the shortest end of its path, at whole folders, that no other file of the reply has (`…/OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all, and in full where that is no longer. A reply over one repository, which its `snapshot:` line names, states it on a file only where another repository has the same path. A reply knows its own files and not the snapshot's, so an end that is unique in it may be the path of another file: `…/` opens every shortened name, any other name is a path, and a call that receives a shortened name answers a fault that lists the snapshot paths with that end. The contract that names a callback or a listener is shortened the same way, at its dots (`….Bean`). Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
 
 Total cost is linear in the rows plus the path bytes of the answer. Rendering is 3 to 58 ms per call today
 (RFC-0040 §2) and stays in that range.
@@ -242,7 +247,7 @@ environment and no map iteration order other than insertion.
 
 **Risk the evaluation must check.** W2 is the layout `callers`, `outline` and `importers` already use
 (`render.ts:564-584`), and agents cite from it correctly. W10 asks the reader to join a short name with the full path
-above it: it stays only if citation validity holds (§6).
+above it, and `…/` tells it which names need that: it stays only if citation validity holds (§6).
 
 ### 3.5 Modes: `details` is a superset of `summary`
 
@@ -253,7 +258,7 @@ One presentation, two readings of it:
 | `answer` rows, tier 0 | all | all |
 | `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | all |
 | Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4); of a `context` row, counted as in `summary` |
-| Rows beside the question (`counted`, §3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same |
+| Counted rows (§3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same, but for the kinds only `summary` counts |
 | `completeness` | one line per cut kind and cause, with counts | each cut with its places |
 | `context` | rows up to `LISTED_ITEMS` per section, then W6 | all |
 | Children | printed where the family marks them as the answer (trace steps, outline members) | all |
@@ -276,7 +281,7 @@ Settled in U3 (`entrypoints`) and U12: a row a selection or another row addresse
 position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex` or the
 `cutIndex`. An origin names its seed, or its file for a module, and no number. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
 qualifier on the row, an unguarded route states nothing per row, and a base path is one `context` row per distinct
-value (`routes n`, its evidence) that a route names as the child `base <row number>`. An evidence place may carry `via`
+value (`routes n`, its evidence) that a route names as the child `base <row number>`, where there are several. An evidence place may carry `via`
 and `confidence`, which the writer prints beside it (W4 then keeps a place equal to the row's own that adds them).
 
 ### 3.6 A byte bound is filled in role order
@@ -544,9 +549,9 @@ found, on the real answers of one repository and on the fixtures:
 | `via.derivation` of a dependence that is `proven` or `resolved` | The row marks the two that lower its value, `typed` and `name match` |
 | The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
+| The external call that starts a longer one of the same chain, and the arguments that hold no string with a URL or a path | The engine records every call of `a.build().get().uri()` under its own name. A step states each chain once, whole, with the strings that say where a request goes: `client.build().get().uri("http://customers/owners/{id}").retrieve`. A call whose group names its module stays beside an unnamed chain it starts, since only it says the module (`call-chains.ts`) |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
 | The column of an issuing call | The line is printed |
-| How a seed was picked, the disposition of a walked path, the `modified` of a module origin | The seed is a row of the symbols and the file heads rows; any other disposition or change is a row |
 | The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
@@ -555,18 +560,22 @@ A module both sides of a change reach is one row of `impact`: what the two sides
 one states carries its side (`base depth 1, head depth 2`). A cut names a qualified symbol without the package the
 folders of its file already spell (`PetDetails.java:43 PetDetailsBuilder.visits`).
 
-A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
-W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
+A row is counted by what it is (`Row.counted`, W6) and not printed only when the reply still says what it states, or when
+it is background to a row that is printed. An unknown is never covered by a neighbour that says something else, and a call
+whose effect or destination is undecided is a row: an external call, a call site without a link, each call an inherited
+gap leaves undecided. A part says only what the row it is under does not: the call of a gap leaves out its cause, in its
+URL expression too, and the cause of an unknown entrypoint its declaration. The status of every family that asserts items states how many are unknown, cut or not:
+`complete (3 undecided)`, `partial (cuts: 1 depth; 3 undecided)`. The same test holds one reason per kind:
 
-| Counted, in both modes | Why |
+| Counted, in both modes unless said | Why |
 |---|---|
 | An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
-| An unknown entrypoint in a file where another row is a known one | That one already leads to the file; the status says how many are undecided. One with no known neighbour stays a row |
-| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
+| An unknown entrypoint whose handler has a known one of the kind it may be, or whose causes the row of the type that holds it states | Those rows say what it says; the status says how many are undecided. Any other unknown is a row, whatever else its file holds |
+| A seed that is an impacted symbol of depth 0, and a modified module origin that is a changed path | Those rows state them. A changed path is always a row, since a file may head rows as a dependent alone |
+| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
-| An inherited gap, in `summary` only | The status counts the calls it leaves undecided. A call site without a link of its own stays a row in both modes |
-| An external call no declaration in scope names | It is source text, which the span of its step opens. A call a module, a library or the language names is a row |
+| A class a provider may inject instead of the one a call was proven on, in `summary` only | It qualifies a dependence that is printed |
 | The evidence of a `context` row | Background: its number is enough to weigh it |
 | An issue of a composition | What the merge could not join; each source keeps its own rows |
 | The clone of a repository a composition read | A host path |

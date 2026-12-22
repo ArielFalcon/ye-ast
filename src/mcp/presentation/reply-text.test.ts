@@ -17,11 +17,11 @@ const HARMLESS = "~".repeat(PRINTED.length);
 const ends = (tail: string) => {
   const text = (value: string) => `${value}${tail}`;
   const place = (value: Place): Place => ({ ...value, path: text(value.path), ...(value.repo === undefined ? {} : { repo: text(value.repo) }), ...(value.via === undefined ? {} : { via: text(value.via) }), ...(value.origin === undefined ? {} : { origin: text(value.origin) }) });
-  const words = (value: Words): Words => typeof value === "string" ? text(value) : [...value.map((part) => typeof part === "string" ? part : place(part)), tail];
+  const words = (value: Words): Words => typeof value === "string" ? text(value) : [...value.map((part) => typeof part === "string" ? part : "qualified" in part ? { qualified: text(part.qualified) } : place(part)), tail];
   const row = (value: Row): Row => ({
     ...value, label: words(value.label),
     ...(value.place === undefined ? {} : { place: place(value.place) }),
-    ...(value.signature === undefined ? {} : { signature: { text: text(value.signature.text), names: text(value.signature.names), label: text(value.signature.label) } }),
+    ...(value.signature === undefined ? {} : { signature: { text: text(value.signature.text), names: text(value.signature.names), label: words(value.signature.label) } }),
     ...(value.qualifiers === undefined ? {} : { qualifiers: value.qualifiers.map(({ name, value: stated }) => ({ name: text(name), ...(stated === undefined ? {} : { value: words(stated) }) })) }),
     ...(value.evidence === undefined ? {} : { evidence: value.evidence.map(place) }),
     ...(value.children === undefined ? {} : { children: value.children.map(row) }),

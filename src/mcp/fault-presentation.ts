@@ -1,12 +1,13 @@
 import { SUPPORTED_ENTRIES } from "../core/domain/contracts/hypothesis.ts";
 import { namesRepository } from "../core/domain/topology/repository-identity.ts";
-import { entrypointCandidateText, unknownEntryText, unknownTargetKey } from "../core/domain/shared/unknown-target.ts";
+import { entrypointCandidateText, unknownEntryText, unknownTargetKey, type UnknownSymbolEntry } from "../core/domain/shared/unknown-target.ts";
 import type { QueryFamily } from "../core/ports/evidence-composition.port.ts";
 import type { QueryFault } from "./query-runner.ts";
 import { familyOf, type SemanticQuery } from "./query-schema.ts";
 import type { ComposeFault, SourceIdentityCause, UnavailableReason } from "./composition-contract.ts";
 import type { SelectionFault } from "./select-evidence.ts";
 import type { SourceVerificationFault } from "./evidence-cursor.ts";
+import { shortenedEnd } from "./presentation/file-names.ts";
 
 export type CodedFault = SelectionFault | SourceVerificationFault | { code: "invalid-answer-bytes" };
 type Published<F> = F extends { code: infer C extends string } ? (C extends string ? Omit<F, "code"> & { kind: C; detail: string } : never) : never;
@@ -77,7 +78,7 @@ export interface FaultLines {
 
 export function renderFault(fault: RenderedFault, query?: FaultQueryContext): FaultLines {
   const kind = `fault: ${fault.kind}`;
-  const entries = fault.kind !== "duplicate-repository" && "entries" in fault ? fault.entries.map((entry) => `  - ${"kind" in entry ? entrypointText(entry) : `${"line" in entry ? `${entry.file}:${entry.line}` : unknownTargetKey(entry)}: ${unknownEntryText(entry)}`}`) : [];
+  const entries = fault.kind !== "duplicate-repository" && "entries" in fault ? fault.entries.map((entry) => `  - ${"kind" in entry ? entrypointText(entry) : "line" in entry ? `${entry.file}:${entry.line}: ${unknownEntryText(entry)}` : targetText(entry)}`) : [];
   const head = [kind, displayDetail(fault).trim(), ...entries];
   if (fault.kind === "composition-source-fault") {
     const cause = renderFault(fault.cause, query);
@@ -86,6 +87,15 @@ export function renderFault(fault: RenderedFault, query?: FaultQueryContext): Fa
   const step = nextStep(fault, query);
   const steps = step === undefined ? [] : [`Next step: ${step}`];
   return { whole: [...head, ...steps], brief: [kind, ...steps] };
+}
+
+/** What is wrong with a target; a reply's short name is no path, so the paths that end like it are the ones it may stand for. */
+function targetText(entry: UnknownSymbolEntry): string {
+  const end = shortenedEnd(entry.file);
+  if (end === undefined) return `${unknownTargetKey(entry)}: ${unknownEntryText(entry)}`;
+  const meant = entry.candidates.filter((path) => path === end || path.endsWith(`/${end}`));
+  const paths = meant.length > 0 ? meant : entry.candidates;
+  return `${unknownTargetKey({ ...entry, file: end })}: a reply's short name, not a path; ${paths.length === 0 ? "the reply that printed it names the file in full above it" : `snapshot paths: ${paths.join(", ")}`}`;
 }
 
 function entrypointText(entry: { kind: string; name: string; candidates: readonly string[] }): string {

@@ -302,19 +302,22 @@ test("an unknown entrypoint reached from several declarations states its evidenc
   assert.match(block, /^.*\n(?: {6,}.*\n)*? {10}evidence: :1-90 via GeneratedApi, :40\n/);
 });
 
-test("an unknown entrypoint reached or found in a file with a known one is counted, and one alone in its file is a row", () => {
+test("an unknown entrypoint is counted under its declaration when the row of its type states the cause, and one beside a known one of its file is a row", () => {
   const callers = callersValue();
-  const finding = (path: string, line = 77) => ({ status: "unknown" as const, reason: "unresolved" as const, evidence: [{ path, line }] });
-  const unknown = (path: string, line: number): (typeof callers.entrypoints)[number] => ({ kind: "unknown", handler: { path, symbol: `At.l${line}`, line }, seeds: [0], depth: 1, confidence: 1, observations: [finding(path, line)] });
+  const finding = (path: string, line: number, endLine: number) => ({ status: "unknown" as const, reason: "unresolved" as const, evidence: [{ path, line, endLine }] });
+  const cause = finding("src/Type.java", 1, 90);
+  const unknown = (symbol: string, line: number, endLine: number, observation: ReturnType<typeof finding>): (typeof callers.entrypoints)[number] => ({ kind: "unknown", handler: { path: observation.evidence[0]!.path, symbol, line, endLine }, seeds: [0], depth: 1, confidence: 1, observations: [observation] });
   const entrypoints = entrypointsValue();
   if (entrypoints.entrypoints.status === "unknown") throw new Error("fixture");
   const known = "src/OrderController.java";
-  const value = { ...entrypoints, entrypoints: factOf([...entrypoints.entrypoints.value, finding(known), finding("src/Alone.java")]) };
-  const text = renderComposition(resultOf([sourceFixture("entrypoints", { value }), sourceFixture("callers-local", { value: { ...callers, entrypoints: [...callers.entrypoints, unknown(known, 60), unknown("src/Other.java", 5)] } })]), "details");
-  assert.deepEqual([...text.matchAll(/^ {2}\+1 unknown entrypoint beside a known one of its file: answer\.json (\S+)$/gm)].map(([, section]) => section), ["graph.entities", "graph.parts"], text);
-  assert.match(text, /src\/Other\.java[\s\S]*reached unknown/);
-  assert.match(text, /src\/Alone\.java\n {4}77 unknown entrypoint finding/);
-  assert.doesNotMatch(text, /77 unknown entrypoint finding[\s\S]*77 unknown entrypoint finding/);
+  const value = { ...entrypoints, entrypoints: factOf([...entrypoints.entrypoints.value, finding(known, 77, 78)]) };
+  const text = renderComposition(resultOf([sourceFixture("entrypoints", { value }), sourceFixture("callers-local", { value: { ...callers, entrypoints: [...callers.entrypoints, unknown("Type", 1, 90, cause), unknown("Type.run", 10, 20, cause), unknown("Beside.run", 60, 62, finding(known, 60, 62))] } })]), "details");
+  const under = (symbol: string) => new RegExp(`^ {4}\\d+-\\d+ N\\d+ ${symbol.replace(".", "\\.")}\\n((?: {6,}.*\\n)*)`, "m").exec(text)![1]!;
+  assert.match(under("Type"), /reached unknown/);
+  assert.match(under("Type.run"), /^ {6}\+1 unknown as its type is[^\n]*\n$/);
+  assert.match(under("Beside.run"), /reached unknown/);
+  assert.match(text, /77-78 unknown entrypoint finding/);
+  assert.equal(text.match(/\+1 unknown as its type is/g)?.length, 1);
 });
 
 test("a composition counts a type that only contains a dependent, and names a trace target only when it selected no step", () => {
@@ -326,7 +329,7 @@ test("a composition counts a type that only contains a dependent, and names a tr
     sourceFixture("callers-local", { value: { ...callers, symbols: [...callers.symbols, holder, { ...holder, symbol: "Holder.find", kind: "method", line: 8, via: { ...holder.via!, basis: "call" } }] } }),
     sourceFixture("trace", { value: { roots, steps, readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } } }),
   ]), "details");
-  assert.match(text, /\+1 class that only contains a dependent/);
+  assert.match(text, /\+1 enclosing class/);
   assert.match(text, /reached \[method\]/);
   assert.doesNotMatch(text, /reached[^\n]* \[class\]/);
   assert.match(text, /src\/api\.ts:gone/);
@@ -358,7 +361,7 @@ test("every recorded declaration is stated by exactly one row, whatever sections
       for (const id of entity.anchors) {
         const anchor = result.graph.anchors.find(item => item.id === id)!;
         assert.ok(block.includes(anchor.symbol));
-        assert.ok(block.includes(`${anchor.line}${anchor.endLine === undefined ? "" : `-${anchor.endLine}`}`));
+        assert.ok(block.includes(`${anchor.line}${anchor.endLine === undefined || anchor.endLine === anchor.line ? "" : `-${anchor.endLine}`}`));
       }
     }
   }
@@ -575,16 +578,16 @@ test("details states a trace step's effects with their targets and lines", () =>
   assert.match(text, /36 message kafka orders\.found/);
 });
 
-test("a trace step states its unplaced requests without an empty effects section, and counts the calls nothing names", () => {
+test("a trace step states its unplaced requests without an empty effects section, and the calls nothing names", () => {
   const site: UnresolvedCallSite = { path: "src/api.ts", line: 12, symbol: "get", transport: "http", reason: "unresolved", evidence: [{ path: "src/api.ts", line: 12, column: 3 }], stated: { method: "GET", path: "/orders" }, deferred: true };
   const value = { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, unresolvedEffects: [site], external: [{ kind: "global" as const, names: ["fetch"] }, { kind: "unnamed" as const, names: ["rows.at", "rows.flat"] }] }], readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } };
   const result = resultOf([sourceFixture("trace", { value })]);
   for (const mode of ["summary", "details"] as const) {
     const text = renderComposition(result, mode);
     assert.match(text, /src\/api\.ts\n(?: {4,}.*\n)* +12 unresolved request GET \/orders deferred/);
-    assert.match(text, /^ {2}\+2 unnamed external call: answer\.json graph\.entities$/m);
+    assert.match(text, /^ {8}external unnamed: rows\.at, rows\.flat$/m);
     assert.match(text, /external global: fetch/);
-    assert.doesNotMatch(text, /effects \(0\)|rows\./);
+    assert.doesNotMatch(text, /effects \(0\)/);
   }
 });
 

@@ -40,7 +40,7 @@ reduced only where a rule was written by hand.
 2. Each query family provides one pure function from its fact to a `Presentation`, composed from shared row builders
    (declaration, entrypoint, link, call site, cut, name). A family returns no text and does not branch on the mode.
 3. One writer (`src/mcp/presentation/writer.ts`) renders every presentation. It owns rules W1 to W10 of RFC-0041
-   §3.4: section order by role, a path once per group, a file in full once and by its shortest unique end afterwards,
+   §3.4: section order by role, a path once per group, a file in full once and by `…/` and its shortest unique end afterwards,
    evidence equal to the row's place omitted, shared qualifiers once, one form of counted elision that is never longer
    than what it hides (RFC-0017 rule 1), stable order, indentation, one line per line. It is a pure function: identical
    input gives identical bytes.

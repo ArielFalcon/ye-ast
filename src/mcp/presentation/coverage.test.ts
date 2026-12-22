@@ -41,8 +41,6 @@ const LEFT_OUT: Readonly<Record<string, readonly (readonly [RegExp, string])[]>>
     [/testDependents$/, "a property of the tool, in its description"],
     [/expansionsUsed$/, "what the walk cost"],
     [/via\.(?:derivation|specifier)$/, "the row marks the derivations that lower its value, and names the target the specifier resolves to"],
-    [/seeds\[\]\.basis$/, "how the request or the diff picked the declaration; a seed is a row of the symbols"],
-    [/(?:changedPaths|origins)\[\]\.(?:disposition|change)$/, "a walked or modified file heads the rows of what it reaches"],
   ],
   entrypoints: [[/access\.(?:read|unread)\[\]$/, "which access sources the engine reads is a property of the tool"]],
   outline: [[/declaration\.(?:endLine|kind)$/, "the place of an imported declaration opens it"]],
@@ -67,11 +65,13 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^dependency$/, "a library is no repository to add, and the package manifest lists them"],
   [/^\w+ named as dependency$/, "the decision would be whether a library is a local repository; the ones that are have a candidate"],
   [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
-  [/^unknown entrypoint beside a known one of its file$/, "the known one already leads to the file, and the status states how many are undecided"],
-  [/^\w+ that only contains a dependent$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
-  [/^[\w-]+\/[\w-]+$/, "an inherited gap, only in summary: the calls behind it are undecided, which the status counts"],
+  [/^unknown of a known handler and kind$/, "the known one states the handler and the kind, and the status states how many are undecided"],
+  [/^unknown as its type is$/, "that row states the same cause, and the status states how many are undecided"],
+  [/^symbol of depth 0$/, "a seed the row of the symbol states"],
+  [/^changed path$/, "an origin the row of the changed path states"],
+  [/^possible replacement$/, "only in summary, on the row it may replace; details lists each"],
+  [/^enclosing \w+$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
   [/^compatible difference$/, "a difference that breaks no consumer has no consequence to follow"],
-  [/^unnamed external call$/, "it is source text, which the line of the step opens; a call a module or library names is a row"],
   [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
 ];
 
@@ -115,5 +115,21 @@ test("details states every value of answer.json, counts the row that holds it, o
       return typeof value === "boolean" || wordsOf(String(value)).some((word) => word !== "" && !words.has(word));
     });
     assert.deepEqual([...new Set(silent.map(([path, value]) => `${path} = ${value}`))], [], family);
+  }
+});
+
+test("every row of a section is printed or counted, and a title that states a number states them all", () => {
+  for (const [family, facts] of FACTS) for (const { presentation } of facts) for (const mode of ["summary", "details"] as const) {
+    const { text, printed, elided } = write(presentation, mode);
+    for (const { id, title, rows, role } of presentation.sections.filter(({ id }, _, all) => all.filter((other) => other.id === id).length === 1)) {
+      const shown = new Set(printed.filter(({ section }) => section === id).map(({ key }) => key));
+      const left = elided.find(({ section }) => section === id)?.rows ?? 0;
+      const entries = (row: Row): readonly Row[] => [row, ...(row.children ?? []).filter(({ entry }) => entry === true).flatMap(entries)];
+      const all = rows.flatMap(entries);
+      assert.equal(all.filter(({ key }) => shown.has(key)).length + left, all.length, `${family} ${mode} ${id}`);
+      const stated = /\((\d+)\)$/.exec(title)?.[1];
+      if (stated !== undefined) assert.equal(Number(stated), rows.length, `${family} ${id}`);
+      if (left > 0 && role !== "completeness") assert.ok(text.includes(`: answer.json ${id}`), `${family} ${mode} ${id}`);
+    }
   }
 });

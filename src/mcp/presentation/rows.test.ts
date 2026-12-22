@@ -6,7 +6,7 @@ import type { ReachedEntrypoint } from "../../core/domain/impact/impact-fact.ts"
 import { sections } from "./families/impact.ts";
 import { plainText } from "./file-names.ts";
 import type { Row } from "./model.ts";
-import { BESIDE_KNOWN, declarationRow, cutSection, entrypointRow, entrypointRows, callSiteRow, linkRow } from "./rows.ts";
+import { declarationRow, cutSection, entrypointRow, entrypointRows, callSiteRow, linkRow, STATED_BY_HOLDER, STATED_BY_KNOWN } from "./rows.ts";
 
 test("overloads, moves and repositories give different declaration keys; the same declaration gives the same key", () => {
   const outline = { kind: "method", name: "save", line: 10, endLine: 12 };
@@ -67,18 +67,24 @@ test("a finding and the same entrypoint reached from a change share one key, and
   assert.equal(entrypointRow(reached, "other").place?.repo, "other");
 });
 
-test("an unknown entrypoint is counted where a known one of its file is a row, in every list of entrypoints, and stays a row elsewhere", () => {
-  const unknown = (path: string): Finding<Entrypoint> => ({ status: "unknown", reason: "no-extractor", evidence: [{ path, line: 9 }] });
-  const handler = (path: string, line: number) => ({ path, symbol: "C.m", line });
-  const job: Finding<Entrypoint> = { status: "complete", evidence: [], value: { kind: "job", name: "nightly", trigger: { attribute: "cron", value: "0" }, handler: handler("src/A.java", 3) } as never };
-  const beside = [{ path: "src/A.java", counted: true }, { path: "src/B.java", counted: false }];
-  const stated = (rows: readonly Row[]) => rows.filter(({ label }) => plainText(label).startsWith("unknown")).map(({ place, counted }) => ({ path: place!.path, counted: counted?.as === BESIDE_KNOWN }));
-  assert.deepEqual(stated(entrypointRows([unknown("src/A.java"), job, unknown("src/B.java")])), beside);
+test("an unknown entrypoint is counted only when a known one of its handler and kind, or the row of the type that holds it, states what it says", () => {
+  const at = (line: number, endLine: number, path = "src/A.java") => ({ path, line, endLine });
+  const unknown = (symbol: string, place: ReturnType<typeof at>, candidate?: "http-route" | "job"): Extract<Finding<Entrypoint>, { status: "unknown" }> => ({ status: "unknown", reason: "no-extractor", evidence: [place], subject: { symbol, ...(candidate === undefined ? {} : { candidate }) } });
+  const job = (symbol: string, place: ReturnType<typeof at>): Finding<Entrypoint> => ({ status: "complete", evidence: [], value: { kind: "job", name: "nightly", trigger: { attribute: "cron", value: "0" }, handler: { ...place, symbol } } as never });
+  const counted = (rows: readonly Row[]) => rows.flatMap((row, index) => row.counted === undefined ? [] : [[index, row.counted.as]]);
+  assert.deepEqual(counted(entrypointRows([
+    job("A.run", at(10, 20)), unknown("A.run", at(11, 11), "job"),
+    unknown("A.run", at(10, 20), "http-route"), unknown("A.run", at(10, 20)), unknown("A.stop", at(30, 40), "job"), unknown("A.run", at(50, 60), "job"), unknown("A.run", at(10, 20, "src/B.java"), "job"),
+  ])), [[1, STATED_BY_KNOWN]]);
 
-  const reached = (kind: "unknown" | "job", path: string) => ({ kind, ...(kind === "job" ? { name: "nightly" } : { observations: [] }), handler: handler(path, 9), depth: 1, confidence: 1, seeds: [] }) as ReachedEntrypoint;
-  const lists = [reached("unknown", "src/A.java"), reached("job", "src/A.java"), reached("unknown", "src/B.java")];
-  const mapped = sections({ seeds: [], symbols: [], entrypoints: lists, changedEntrypoints: lists.map((item) => ({ ...item, change: "added" })) as never, cost: { expansionsUsed: 0 } });
-  for (const id of ["value.entrypoints", "value.changedEntrypoints"]) assert.deepEqual(stated(mapped.find((section) => section.id === id)!.rows), beside, id);
+  const cause = unknown("A", at(1, 99)), other = unknown("A", at(1, 99), "job");
+  const reached = (symbol: string, place: ReturnType<typeof at>, ...observations: (typeof cause)[]) => ({ kind: "unknown", observations, handler: { ...place, symbol }, depth: 1, confidence: 1, seeds: [] }) as unknown as ReachedEntrypoint;
+  const known = { kind: "job", name: "nightly", handler: { ...at(10, 20), symbol: "A.run" }, depth: 1, confidence: 1, seeds: [] } as ReachedEntrypoint;
+  const lists: ReachedEntrypoint[] = [reached("run", at(10, 20), cause), reached("A", at(1, 99), cause), reached("stop", at(30, 40), cause, other), known, reached("run", at(10, 20), other), reached("run", at(10, 20, "src/B.java"), cause), reached("Outer", at(1, 99, "src/B.java"), other)];
+  const mapped = sections({ seeds: [], symbols: [], entrypoints: lists, cost: { expansionsUsed: 0 } });
+  assert.deepEqual(counted(mapped.find((section) => section.id === "value.entrypoints")!.rows), [[0, STATED_BY_HOLDER], [4, STATED_BY_KNOWN]]);
+  const typeJob = { ...known, handler: { ...at(1, 99), symbol: "A" } };
+  assert.deepEqual(counted(entrypointRows([typeJob, reached("A", at(1, 99), other), reached("run", at(10, 20), other)])), [[1, STATED_BY_KNOWN]], "a type that is only counted states nothing for its members");
 });
 
 test("an origin names its seed, with the place where another seed has the same symbol", () => {
@@ -92,7 +98,14 @@ test("an origin names its seed, with the place where another seed has the same s
 test("a reached unknown entrypoint keeps each distinct observation as a child, and a UI route its declaration as a qualifier", () => {
   const observation = { status: "unknown", reason: "no-extractor", evidence: [{ path: "src/W.java", line: 3 }] } as const;
   const unknown = entrypointRow({ kind: "unknown", handler: { path: "src/W.java", symbol: "W.run", line: 3 }, depth: 1, confidence: 1, seeds: [], observations: [observation, observation] });
-  assert.deepEqual(unknown.children?.map((child) => child.label), ["unknown (no-extractor)"]);
+  assert.deepEqual(unknown.children?.map((child) => child.label), ["no-extractor"]);
+  const at = (line: number, endLine: number) => ({ path: "src/W.java", line, endLine });
+  const causes = [{ ...observation, evidence: [{ ...at(3, 9), via: "lib.Api" }, { ...at(5, 6), via: "lib.Api" }], subject: { symbol: "W", raisedBy: "lib.Api" } }, { ...observation, evidence: [at(4, 4)], subject: { candidate: "http-route", symbol: "W.other", raisedBy: "Api" } }] as const;
+  const held = entrypointRow({ kind: "unknown", handler: { ...at(3, 9), symbol: "W" }, depth: 1, confidence: 1, seeds: [], observations: causes });
+  assert.deepEqual(held.children?.map(({ place, label, evidence }) => ({ place, label, evidence })), [
+    { place: undefined, label: "no-extractor (raised by lib.Api)", evidence: [at(5, 6)] },
+    { place: at(4, 4), label: "no-extractor for http-route W.other (raised by Api)", evidence: undefined },
+  ], "a cause says only what the row of its declaration does not");
   const ui = entrypointRow({ kind: "ui-route", name: "/x", handler: { path: "src/X.ts", symbol: "X", line: 1 }, depth: 0, confidence: 1, seeds: [], declaredAt: { path: "src/r.ts", line: 9 } });
   assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: [{ path: "src/r.ts", line: 9 }] });
 });
@@ -169,6 +182,15 @@ test("the signature stands in the place of the name, its owner kept, and is no p
   assert.equal(row.label, "save [method]");
   assert.equal(row.signature?.label, "save(int id) [method]");
   assert.equal(row.key, declarationRow("A.java", method).key);
+});
+
+test("the contract that names a callback or a listener is a qualified name, and no route is one", () => {
+  const named = (kind: string, name: string) => entrypointRow({ kind, name, handler: { path: "src/A.java", symbol: "A.run", line: 7 }, depth: 1, confidence: 1, seeds: [] } as never).label;
+  const qualified = (label: ReturnType<typeof named>) => typeof label === "string" ? [] : label.filter((part) => typeof part !== "string");
+  assert.equal(plainText(named("listener", "event org.boot.context.Started")), "listener event org.boot.context.Started -> A.run");
+  assert.deepEqual(qualified(named("callback", "org.data.domain.AuditorAware.getCurrentAuditor")), [{ qualified: "org.data.domain.AuditorAware.getCurrentAuditor" }]);
+  assert.deepEqual(qualified(named("listener", "event org.boot.context.Started")), [{ qualified: "org.boot.context.Started" }]);
+  for (const [kind, name] of [["http-route", "GET /files/org.data.domain.Report"], ["ui-route", "/org.data.domain.Report"], ["job", "Jobs.nightly"]] as const) assert.equal(named(kind, name), `${kind} ${name} -> A.run`);
 });
 
 test("the handler of an entrypoint carries its signature whether the entrypoint was found or reached", () => {
