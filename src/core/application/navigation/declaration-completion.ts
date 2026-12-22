@@ -3,7 +3,7 @@ import { declarationSpan, owningBody, type SourcePosition } from "../../domain/s
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { DeclaredDeclaration } from "../../ports/declared-member-names.port.ts";
 import type { ImportOrigins, UseSite } from "../../ports/import-origins.port.ts";
-import { indexedAs } from "./declaration-model.ts";
+import { indexedAs, positionKey } from "./declaration-model.ts";
 import { edgeKey } from "./edge-targets.ts";
 import { EMPTY_OVERLAY, statedEdge, unresolvedKey, type GraphOverlay } from "./graph-overlay.ts";
 
@@ -19,7 +19,6 @@ const FILE_LEVEL: readonly string[] = [EDGE_POLICY.fileKind, "namespace"];
 const CALLABLES: readonly string[] = ["function", "method"];
 const CONTAINS = "contains";
 
-const positionKey = ({ line, column }: SourcePosition): string => `${line}:${column}`;
 const startOf = ({ startLine, startColumn }: GraphSymbol): SourcePosition => ({ line: startLine, column: startColumn });
 
 /**

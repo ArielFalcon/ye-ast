@@ -66,7 +66,7 @@ export interface DeclarationModelDeps {
 }
 
 const positioned = (a: ModelDeclaration, b: ModelDeclaration): number => a.startLine - b.startLine || a.startColumn - b.startColumn || compareText(a.name, b.name);
-const positionKey = ({ line, column }: SourcePosition): string => `${line}:${column}`;
+export const positionKey = ({ line, column }: SourcePosition): string => `${line}:${column}`;
 
 const TYPE_KINDS: readonly string[] = [...EDGE_POLICY.ownerKinds, "type_alias"];
 const VALUE_KINDS: readonly string[] = ["variable", "constant", ...FIELD_KINDS];

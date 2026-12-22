@@ -27,7 +27,7 @@ export function javaTypeReferences(root: Node): readonly Node[] {
 }
 
 /** Whether a name is the record type a record pattern takes apart, which the grammar gives no type of its own (JLS 14.30.1). */
-export function isPatternType(node: Node): boolean {
+function isPatternType(node: Node): boolean {
   return node.type === "identifier" && node.parent?.type === "record_pattern";
 }
 
