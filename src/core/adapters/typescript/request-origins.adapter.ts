@@ -16,7 +16,7 @@ import { OriginWalker } from "./request-origins.walker.ts";
  */
 export function createRequestOriginReader(files: readonly SourceFile[], programOf: () => ReturnType<typeof buildProgram> = () => buildProgram(files), lookupOf: typeof createRequestCallLookup = createRequestCallLookup): RequestOriginReader {
   let prepared: Promise<{ program: Awaited<ReturnType<typeof buildProgram>>; lookup: Awaited<ReturnType<typeof createRequestCallLookup>>; walker: OriginWalker; replacements: Origin[] }> | undefined;
-  const prepare = () => (prepared ??= Promise.all([programOf(), lookupOf(files)]).then(([program, lookup]) => ({ program, lookup, walker: new OriginWalker(program), replacements: bodyReplacements(program) })));
+  const prepare = () => (prepared ??= Promise.all([programOf(), lookupOf(files)]).then(([program, lookup]) => ({ program, lookup, walker: new OriginWalker(program, (call) => { const request = lookup.of(call); return request !== undefined && "kind" in request; }), replacements: bodyReplacements(program) })));
 
   return {
     async ofBody(site, path) {
