@@ -192,6 +192,9 @@ test("a response property that becomes nullable is incompatible where a template
   assert.equal(unguarded?.verdict.kind, "incompatible");
   assert.deepEqual(unguarded?.chain.map(({ step, evidence }) => [step, evidence.path, evidence.line]), [
     ["http-call", "src/app/order.component.ts", lineOf(COMPONENT, "this.service.find")],
+    ["http-call", SERVICE_FILE, lineOf(SERVICE, "this.http.get")],
+    ["return", SERVICE_FILE, lineOf(SERVICE, "this.http.get")],
+    ["caller", "src/app/order.component.ts", lineOf(COMPONENT, "this.service.find")],
     ["subscribe", "src/app/order.component.ts", lineOf(COMPONENT, "subscribe(")],
     ["assign", "src/app/order.component.ts", lineOf(COMPONENT, "this.order = order")],
     ["template-read", TEMPLATE_FILE, lineOf(TEMPLATE, "order.customer.name")],

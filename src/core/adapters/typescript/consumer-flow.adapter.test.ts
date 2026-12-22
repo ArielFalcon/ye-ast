@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatAccessPath, parseAccessPath } from "../../domain/contracts/access-path.ts";
-import { siteLine, type Carrier, type CarrierSite, type FlowResult } from "../../domain/contracts/consumer-flow.ts";
+import { NO_FLOW, siteLine, type Carrier, type CarrierSite, type FlowResult } from "../../domain/contracts/consumer-flow.ts";
 import type { Predicate } from "../../domain/contracts/use-operation.ts";
 import type { Guard } from "../../domain/contracts/verdict.ts";
 import { consumerFlowReader } from "./consumer-flow.adapter.ts";
@@ -51,142 +51,59 @@ const SERVICE = (body: string) => [
   "}",
 ];
 
-test("a wrapper response keeps the changed property under body", async () => {
-  const file = source("a.ts", [
-    "class Api {",
-    "  constructor(private http: HttpClient) {}",
-    "  identity(id: string) { return this.http.get('/users/' + id, { observe: 'response' }) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { this.api.identity('1').subscribe((response) => { show(response.body.owner.name); show(response.owner.name) }) }",
-    "}",
-  ]);
-  const result = await follow([file], callSite("a.ts", 7, "Page.load"), "owner");
-  assert.deepEqual(uses(result), ["7 body.owner.name|body.owner []"]);
-  assert.deepEqual(frontiers(result), []);
-});
+const entered = (result: FlowResult) => result.next.map(({ entered: calls = [] }) => calls.map(({ at: call, callee }) => `${call.path}:${call.line - HEADER_LINES}:${call.column} ${callee.file} ${callee.symbol}@${callee.line - HEADER_LINES}`));
 
-test("a wrapper that does not return the request body cuts the flow", async () => {
-  const file = source("a.ts", [
-    "class Api {",
-    "  constructor(private http: HttpClient) {}",
-    "  send(id: string) { this.http.get('/users/' + id); }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { const response = this.api.send('1'); show(response.owner.name) }",
-    "}",
-  ]);
-  const result = await follow([file], callSite("a.ts", 7, "Page.load"), "owner");
-  assert.deepEqual(result.uses, []);
-  assert.deepEqual(frontiers(result), ["7 unmodelled-flow:request-summary:no-body"]);
-});
-
-test("the supplied column selects one custom wrapper call among siblings", async () => {
-  const calls = "  load() { this.api.identity('a').subscribe((a) => show(a.owner.left)); this.api.identity('b').subscribe((b) => show(b.owner.right)) }";
-  const file = source("a.ts", [
-    "class Api {",
-    "  constructor(private http: HttpClient) {}",
-    "  identity(id: string) { return this.http.get('/users/' + id) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    calls,
-    "}",
-  ]);
-  const second = calls.indexOf("this.api.identity", calls.indexOf("this.api.identity") + 1) + 1;
-  const result = await follow([file], { ...callSite("a.ts", 7, "Page.load"), column: second }, "owner");
-  assert.deepEqual(uses(result), ["7 owner.right|owner []"]);
-  assert.deepEqual(frontiers(result), []);
-});
-
-test("a cross-file custom wrapper returns the body to its subscriber", async () => {
+test("a request issued inside other functions is handed back as the call that issues it, entered through each call on the way", async () => {
   const api = source("api.ts", [
     "export class Api {",
     "  constructor(private http: HttpClient) {}",
-    "  identity(id: string) { return this.http.get('/users/' + id) }",
+    "  identity(id: string) { return this.http.get('/users/' + id).pipe(catchError(this.report('identity'))) }",
+    "  named = (id: string) => { return this.identity(id) }",
     "}",
   ]);
-  const page = source("page.ts", [
-    "import { Api } from './api'",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { this.api.identity('1').subscribe((value) => show(value.owner.name)) }",
-    "}",
-  ]);
-  const result = await follow([api, page], callSite("page.ts", 4, "Page.load"), "owner");
-  assert.deepEqual(uses(result), ["4 owner.name|owner []"]);
-  assert.deepEqual(frontiers(result), []);
+  const line = "  load() { this.api.named('a').subscribe(show); this.api.named('b').subscribe(show) }";
+  const page = source("page.ts", ["import { Api } from './api'", "class Page {", "  constructor(private api: Api) {}", line, "}"]);
+  const second = line.lastIndexOf("this.api.named") + 1;
+  const result = await follow([api, page], { ...callSite("page.ts", 4, "Page.load"), column: second }, "owner");
+  assert.deepEqual(next(result), ["call-site Api.identity@3 owner"]);
+  assert.deepEqual(entered(result), [[`page.ts:4:${second} api.ts named@4`, "api.ts:4:36 api.ts identity@3"]]);
+  assert.deepEqual([result.uses, result.frontiers], [[], []]);
+
+  const issued = result.next[0]!.carrier.site;
+  assert.deepEqual(next(await follow([api, page], issued, "owner")), ["return identity@3 owner"]);
 });
 
-test("an undecided wrapper result cuts the flow instead of guessing a body", async () => {
+test("a wrapped call that issues different requests does not say which response it carries", async () => {
+  const file = source("a.ts", [
+    "class Api {",
+    "  constructor(private http: HttpClient) {}",
+    "  both(id: string) { this.http.get('/logs/' + id); return this.http.get('/users/' + id) }",
+    "}",
+    "class Page {",
+    "  constructor(private api: Api) {}",
+    "  load() { this.api.both('1').subscribe((user) => show(user.owner.name)) }",
+    "}",
+  ]);
+  const result = await follow([file], callSite("a.ts", 7, "Page.load"), "owner");
+  assert.deepEqual([result.uses, result.next], [[], []]);
+  assert.deepEqual(frontiers(result), ["7 unmodelled-flow:request-summary:dispatch-disagreement"]);
+});
+
+test("a request whose options do not say how the response is observed cuts the flow instead of guessing a body, and one nobody reads has none", async () => {
   const file = source("a.ts", [
     "class Api {",
     "  constructor(private http: HttpClient) {}",
     "  identity(id: string, observe: string) { return this.http.get('/users/' + id, { observe }) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { this.api.identity('1', 'body').subscribe((response) => show(response.owner.name)) }",
+    "  send(id: string) { this.http.get('/users/' + id).subscribe() }",
     "}",
   ]);
-  const result = await follow([file], callSite("a.ts", 7, "Page.load"), "owner");
-  assert.deepEqual(result.uses, []);
-  assert.equal(result.frontiers.length, 1);
-  assert.equal(result.frontiers[0]?.cause, "unmodelled-flow");
-  assert.equal(result.frontiers[0]?.detail, "request-summary:destination-undecidable");
+  const undecided = await follow([file], callSite("a.ts", 3, "Api.identity"), "owner");
+  assert.deepEqual([undecided.uses, undecided.next], [[], []]);
+  assert.deepEqual(frontiers(undecided), ["3 unmodelled-flow:request-summary:destination-undecidable"]);
+  assert.deepEqual(await follow([file], callSite("a.ts", 4, "Api.send"), "owner"), NO_FLOW);
 });
 
-test("a wrapper's projected result follows only the projected part of the body", async () => {
-  const file = source("a.ts", [
-    "class Api {",
-    "  constructor(private http: HttpClient) {}",
-    "  identity(id: string) { return this.http.get('/users/' + id).pipe(map((response) => response.data)) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { this.api.identity('1').subscribe((data) => show(data.owner.name)) }",
-    "}",
-  ]);
-  const site = callSite("a.ts", 7, "Page.load");
-  assert.deepEqual(uses(await follow([file], site, "data.owner")), ["7 owner.name|owner []"]);
-  const dropped = await follow([file], site, "other");
-  assert.deepEqual(dropped.uses, []);
-  assert.deepEqual(dropped.frontiers, []);
-});
-
-test("a resource returned by a wrapper keeps the body under value", async () => {
-  const file = source("a.ts", [
-    "class Api {",
-    "  identity(id: string) { return httpResource(() => '/users/' + id) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { const result = this.api.identity('1'); show(result.value().owner.name) }",
-    "}",
-  ]);
-  const result = await follow([file], callSite("a.ts", 6, "Page.load"), "owner");
-  assert.deepEqual(uses(result), ["6 value.owner.name|value.owner []"]);
-  assert.deepEqual(frontiers(result), []);
-});
-
-test("a fetch returned by a wrapper follows its parsed response body", async () => {
-  const file = source("a.ts", [
-    "class Api {",
-    "  identity(id: string) { return fetch('/users/' + id) }",
-    "}",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { this.api.identity('1').then((r) => { show(r.owner.name); return r.json() }).then((value) => show(value.owner.name)) }",
-    "}",
-  ]);
-  const result = await follow([file], callSite("a.ts", 6, "Page.load"), "owner");
-  assert.deepEqual(uses(result), ["6 owner.name|owner []"]);
-  assert.deepEqual(frontiers(result), []);
-});
-
-test("a resource wrapping fetch parses the body inside the resource value", async () => {
+test("a resource loaded by fetch holds the response, whose parsed body is under json", async () => {
   const file = source("a.ts", [
     "class Api {",
     "  identity(id: string) { return resource({ loader: () => fetch('/users/' + id) }) }",
@@ -196,22 +113,9 @@ test("a resource wrapping fetch parses the body inside the resource value", asyn
     "  load() { const r = this.api.identity('1'); r.value().json().then((value) => show(value.owner.name)) }",
     "}",
   ]);
-  const result = await follow([file], callSite("a.ts", 6, "Page.load"), "owner");
-  assert.deepEqual(uses(result), ["6 owner.name|owner []"]);
-  assert.deepEqual(frontiers(result), []);
-});
-
-test("a resource body's json method is not inferred to be a fetch accessor", async () => {
-  const file = source("a.ts", [
-    "class Api { identity(id: string) { return httpResource(() => '/users/' + id) } }",
-    "class Page {",
-    "  constructor(private api: Api) {}",
-    "  load() { const r = this.api.identity('1'); show(r.value().json().owner.name) }",
-    "}",
-  ]);
-  const result = await follow([file], callSite("a.ts", 4, "Page.load"), "json.owner");
-  assert.equal(result.uses.some((use) => use.path.includes("owner")), false);
-  assert.ok(result.frontiers.length > 0);
+  const site = callSite("a.ts", 2, "Api.identity");
+  assert.deepEqual(next(await follow([file], site, "owner")), ["return identity@2 value.json.owner"]);
+  assert.deepEqual(uses(await follow([file], { kind: "call-result", repo: "repo", file: "a.ts", line: at(6), callee: "identity" }, "value.json.owner")), ["6 owner.name|owner []"]);
 });
 
 test("a subscribe callback reading below the changed property is a dereference with the longest path read", async () => {
@@ -348,6 +252,24 @@ test("an argument to a repository function reaches its parameter, same file or i
   ]);
   const result = await follow([file, helper], callSite("a.ts", 5, "Page.load"), "owner");
   assert.deepEqual(next(result), ["parameter render#0@7 owner", "parameter show#0@1 owner"].map((line) => line));
+});
+
+test("a method called through this or an injected instance is the nearest declaration of the classes it extends, and one nobody can read is none", async () => {
+  const base = source("base.ts", ["import { Away } from 'elsewhere'", "export class Base {", "  convert(order) { return order }", "}", "export class Unread extends Away {}"]);
+  const lines = (parent: string, own = "") => source("a.ts", [
+    "import { Base, Unread } from './base'",
+    `class OrderService extends ${parent} {`,
+    "  constructor(private http: HttpClient) { super() }",
+    `  ${own}`,
+    "  find() { return this.http.get('/orders/1').pipe(map((order) => this.convert(order))) }",
+    "}",
+  ]);
+  const site = callSite("a.ts", 5, "OrderService.find");
+  assert.deepEqual(next(await follow([base, lines("Base")], site, "owner")), ["parameter convert#0@3 owner"]);
+  assert.deepEqual(next(await follow([base, lines("Base", "convert(order) { return order.owner }")], site, "owner")), ["parameter convert#0@4 owner"]);
+  const field = await follow([base, lines("Base", "convert = external")], site, "owner");
+  assert.deepEqual([next(field), frontiers(field)], [[], ["5 unmodelled-sink:holder:convert"]]);
+  assert.deepEqual(frontiers(await follow([base, lines("Unread")], site, "owner")), ["5 unmodelled-sink:holder:convert"]);
 });
 
 test("a parameter carrier follows the parameter inside its function", async () => {

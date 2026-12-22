@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { ELEMENT, relatePaths, rewritePath, startsWith, type AccessPath, type PathMapping } from "../../domain/contracts/access-path.ts";
-import { RESOURCE_STATE_MEMBERS, type CarrierSite, type FlowFrontier, type FlowNext, type FlowStep, type FlowUse, type FrontierCause, type Hop } from "../../domain/contracts/consumer-flow.ts";
+import { RESOURCE_STATE_MEMBERS, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowStep, type FlowUse, type FrontierCause, type Hop } from "../../domain/contracts/consumer-flow.ts";
 import type { Absence, AccessStep, EqualityOperator, Literal, Predicate, UseEnd, UseOperation } from "../../domain/contracts/use-operation.ts";
 import type { FallbackGuard, Guard, TestedGuard, UntestedGuard } from "../../domain/contracts/verdict.ts";
 import type { Evidence, UnknownReason } from "../../domain/shared/fact.ts";
@@ -39,7 +39,8 @@ import {
 } from "./consumer-flow.syntax.ts";
 import { HOLDER_ROWS, type HolderRow } from "./consumer-flow.holders.ts";
 import { importedNameOf } from "./imported-name.ts";
-import type { RequestCallLookup } from "./http-call-sites.adapter.ts";
+import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-sites.adapter.ts";
+import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
 import { baseOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
@@ -138,18 +139,34 @@ export class Walker {
     const call = this.requests?.at({ file: this.unit.file, ...site });
     if (call === undefined) return this.lostAt(site.line, "no call at the reported site");
     const summary = this.requests?.of(call);
-    const result = summary?.result;
     let start: Trail = { origin: path, hops: [], guards: [] };
-    if (result === undefined || result.kind === "unknown") return this.frontier(call, "unmodelled-flow", `request-summary:${result?.cause ?? "unknown"}`, start);
-    if (result.kind === "none") return this.frontier(call, "unmodelled-flow", "request-summary:no-body", start);
+    if (summary !== undefined && !("kind" in summary)) return this.enterWrappers(call, summary.shapes, start);
+    const result = summary?.result;
+    if (result?.kind !== "body") return this.frontier(call, "unmodelled-flow", `request-summary:${result?.kind === "unknown" ? result.cause : "unknown"}`, start);
     if (result.observed === "response") start = this.hopped(this.rewrapped(start, ["body"]), "response-body", call, [{ from: [], to: ["body"] }]);
-    if (result.projection !== undefined) {
-      if (relatePaths(result.projection, start.origin) === "disjoint") return;
-      start = { ...start, origin: startsWith(start.origin, result.projection) ? start.origin.slice(result.projection.length) : [] };
-    }
     if (summary?.bodyAccess === "json") start = this.hopped(this.rewrapped(start, ["json"]), "response-body", call, [{ from: [], to: ["json"] }]);
     if (result.container === "resource") start = this.hopped(this.rewrapped(start, ["value"]), "resource", call);
     this.read(call, start);
+  }
+
+  /**
+   * A call that runs a request inside other functions: the response is born at the request, so the value is followed from
+   * there, entered through each call on the way. Calls that issue different requests do not say which one is asked about.
+   */
+  private enterWrappers(call: ts.CallExpression, shapes: RequestSummary["shapes"], t: Trail): void {
+    const issued = this.requests!.bodiesOf(call);
+    if (issued.length === 0 || (issued.length > 1 && new Set(shapes.map(({ method, path }) => `${method} ${path}`)).size > 1)) return this.frontier(call, "unmodelled-flow", "request-summary:dispatch-disagreement", t);
+    for (const { wrappers } of issued) {
+      const request = wrappers.at(-1)?.forwarded;
+      const entered = wrappers.map(enteredCall);
+      if (request === undefined || !entered.every((one) => one !== undefined)) {
+        this.frontier(call, "unmodelled-flow", "request-summary:unnamed-function", t);
+        continue;
+      }
+      const at = placeOf(request);
+      const site: CarrierSite = { kind: "call-site", repo: this.repo, file: at.path, line: at.line, column: at.column, symbol: symbolOf(request) ?? "" };
+      this.next.push({ file: this.unit.file, pos: call.getStart(this.unit.tree), value: { carrier: { site, path: t.origin }, hops: [{ step: "http-call", evidence: { path: at.path, line: at.line } }], entered } });
+    }
   }
 
   startCallResult(site: { line: number; column?: number; callee: string }, path: AccessPath): void {
@@ -428,12 +445,11 @@ export class Walker {
     if (held !== undefined) this.use(node, t, q, operation, [...t.guards, ...chain, ...held]);
   }
 
-  /** `value()` of a resource or `json()` of a fetch response: the change sits under the accessor the carrier was wrapped in. */
+  /** `value()` of a resource or `json()` of a fetch response, one a resource holds included: the change sits under the accessor the carrier was wrapped in. */
   private readsAccessor(access: ts.PropertyAccessExpression, call: ts.CallExpression, q: AccessPath, t: Trail): boolean {
-    const nestedFetch = q.length === 1 && q[0] === "value" && access.name.text === "json"
-      && t.hops.some((hop) => hop.step === "resource")
-      && t.hops.some((hop) => hop.step === "response-body" && hop.rewrite?.some(({ from, to }) => from.length === 0 && to.length === 1 && to[0] === "json"));
-    return call.arguments.length === 0 && (q.length === 0 || nestedFetch) && startsWith(t.origin, q) && ACCESSORS.has(access.name.text) && t.origin[q.length] === access.name.text;
+    const name = access.name.text;
+    const inResource = q.length === 1 && q[0] === "value" && name === "json";
+    return call.arguments.length === 0 && ACCESSORS.has(name) && (q.length === 0 || inResource) && startsWith(t.origin, q) && t.origin[q.length] === name;
   }
 
   /** A call of a method of the value at `q`, as opposed to a call of a property on the way to the changed value. */
@@ -1170,6 +1186,21 @@ function accessStep(access: ts.PropertyAccessExpression | ts.ElementAccessExpres
   if (ts.isStringLiteralLike(key)) return { kind: "keyed", key: key.text, optional };
   if (ts.isNumericLiteral(key)) return { kind: "keyed", key: Number(key.text), optional };
   return { kind: "keyed", optional };
+}
+
+function placeOf(call: ts.CallExpression): { path: string; line: number; column: number } {
+  const tree = call.getSourceFile();
+  return { path: tree.fileName, line: lineOf(tree, call), column: tree.getLineAndCharacterOfPosition(call.getStart(tree)).character + 1 };
+}
+
+/** The function a wrapper's call enters: the one around the call it forwards to that has the name the call writes. */
+function enteredCall({ call, forwarded }: WrapperCall): EnteredCall | undefined {
+  const name = calleeName(call);
+  for (let fn = enclosingFunction(forwarded); fn !== undefined; fn = enclosingFunction(fn)) {
+    const named = namedFunction(fn);
+    if (named?.name === name) return { at: placeOf(call), callee: { file: fn.getSourceFile().fileName, symbol: named!.name, line: lineOf(fn.getSourceFile(), named!.declaration) } };
+  }
+  return undefined;
 }
 
 function isPipe(call: ts.CallExpression): boolean {

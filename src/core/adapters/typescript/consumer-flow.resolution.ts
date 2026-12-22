@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { Origin, Program, Unit } from "./consumer-flow.index.ts";
-import { methodDeclared } from "./consumer-flow.classes.ts";
+import { lineage, memberDeclaration, methodDeclared } from "./consumer-flow.classes.ts";
 import { injectedClass } from "./angular-injection.ts";
 import { declaringScope, isDynamicName, isFunctionNode, namedFunction, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { constructorParameters, thisClass, typeName, unwrapped } from "./syntax.ts";
@@ -19,11 +19,11 @@ export function resolveFunction(program: Program, unit: Unit, callee: ts.Express
   const cls = thisClass(expression);
   const receiver = unwrapped(expression.expression);
   if (cls === undefined) return undefined;
-  if (receiver.kind === ts.SyntaxKind.ThisKeyword) return methodOf(unit.file, cls, expression.name.text);
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword) return methodOf(program, unit, cls, expression.name.text);
   const className = receiverClass(unit, receiver, cls);
   if (className === undefined) return undefined;
   const owner = unit.classes.get(className);
-  if (owner !== undefined) return methodOf(unit.file, owner, expression.name.text);
+  if (owner !== undefined) return methodOf(program, unit, owner, expression.name.text);
   const origin = unit.imports.has(className) ? program.index.origin(unit.file, className) : undefined;
   return methodFromOrigin(program, origin, expression.name.text);
 }
@@ -32,7 +32,7 @@ function methodFromOrigin(program: Program, origin: Origin, method: string): Res
   if (origin === "external") return { kind: "external" };
   const unit = origin === undefined ? undefined : program.index.units.get(origin.file);
   const cls = origin === undefined ? undefined : unit?.classes.get(origin.name);
-  return unit === undefined || cls === undefined ? undefined : methodOf(unit.file, cls, method);
+  return unit === undefined || cls === undefined ? undefined : methodOf(program, unit, cls, method);
 }
 
 function functionNamed(program: Program, unit: Unit, identifier: ts.Identifier): Resolved | undefined {
@@ -62,9 +62,11 @@ function localFunction(unit: Unit, scope: ts.Node, name: string): Resolved | und
   return undefined;
 }
 
-function methodOf(file: string, cls: ts.ClassLikeDeclaration, name: string): Resolved | undefined {
-  const named = methodDeclared(cls, name);
-  return named === undefined ? undefined : { kind: "function", file, named };
+/** The method a class holds under a name: its own declaration, or the nearest one of the classes it extends. */
+function methodOf(program: Program, unit: Unit, cls: ts.ClassLikeDeclaration, name: string): Resolved | undefined {
+  const holder = (ts.isClassDeclaration(cls) ? lineage(program, { unit, cls }) : [{ unit, cls }]).find((held) => memberDeclaration(held.cls, name, false) !== undefined);
+  const named = holder === undefined ? undefined : methodDeclared(holder.cls, name);
+  return holder === undefined || named === undefined ? undefined : { kind: "function", file: holder.unit.file, named };
 }
 
 /** The class a receiver is an instance of: a field or constructor parameter of the class that holds it by type or `inject(X)`. */

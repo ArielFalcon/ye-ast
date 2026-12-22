@@ -54,7 +54,7 @@ A value is followed only through these steps; anything else it flows into is a f
 | Step | Path effect |
 |---|---|
 | HTTP call site on a qualified link; `observe: 'response'` | the body; with `observe: 'response'` the body sits under `body` |
-| a call whose declaration's summary states a response body | the body, through the container the summary names |
+| a call that runs the request inside other functions, however they wrap it | the value starts at the call that issues the request, entered through each call on the way, and returns to those calls |
 | a conditional inside the path a request writes, on one of the function's own parameters (`all ? '/items' : '/items/' + id`) | one request shape per branch, each carrying the test it holds under; a literal argument decides it, and an undecided one keeps both |
 | `return` of the value; each proven call occurrence continues, and a function entered through an argument returns only to the call that passed it | none |
 | `pipe(...)`: pass-through operators listed as data (`catchError`, `tap`, `filter`, `take`, `first`, `finalize`, `shareReplay`, `takeUntil`, ...) | none |
@@ -677,7 +677,8 @@ are `unknown` findings with a reason and evidence, every place with its reposito
 over every repository of the workspace, its own included: a call two repositories serve is an ambiguous frontier. The
 call sites whose target no read could evaluate and that may call the operation are listed as one `unknown` item; when no
 call site links, that item also names the handler. A call site is left out of it only by what it states ("Requests that
-cannot be the operation"). Output is
+cannot be the operation"). An answer is `partial` with one cut at each place a consumer may stand behind, and lists in
+`uncalled` the client functions the value ends at because nobody calls them (ADR-0172). Output is
 sorted and reproducible; the hypothesis is echoed as normalized (a single change as written, a combined one as its
 list), with its assumed old guarantee and, for a rename, the property's new path, for a wrapped array, the path of its
 elements, once. F0 had no MCP, CLI or protocol surface; the family is exposed on every surface by

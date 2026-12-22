@@ -105,11 +105,19 @@ export interface FlowUse {
   hops: readonly Hop[];
 }
 
+/** A call that entered a function a value is inside, and that function; the value goes back to the result of that very call when the function returns it. */
+export interface EnteredCall {
+  at: Evidence;
+  callee: { file: string; symbol: string; line: number };
+}
+
 /** The value continues at another boundary; `carrier.path` is already in that value's coordinates. */
 export interface FlowNext {
   carrier: Carrier;
   hops: readonly Hop[];
   evidence?: readonly Evidence[];
+  /** The calls that entered the functions the carrier starts inside, outermost first: a request wrapped in other functions is followed from the call that issues it. */
+  entered?: readonly EnteredCall[];
   /** Where the value comes back when the method it enters returns it and no graph edge knows the call: the template expression that called a component method. */
   returnsTo?: Extract<CarrierSite, { kind: "template-call-result" }>;
 }

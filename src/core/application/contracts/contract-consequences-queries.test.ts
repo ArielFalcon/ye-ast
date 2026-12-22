@@ -524,6 +524,29 @@ test("a value that entered a function through an argument leaves it at the resul
   assert.deepEqual(verdictsOf(fact), ["incompatible"]);
 });
 
+test("a request issued inside other functions returns through each call that entered them, never to another caller of one", async () => {
+  const issued = { kind: "call-site" as const, repo: "web", file: "src/api.ts", line: 3, column: 9, symbol: "Api.get" };
+  const get = { file: "src/api.ts", symbol: "get", line: 2 };
+  const load = { file: "src/owner.service.ts", symbol: "load", line: 20 };
+  const entered = [{ at: { path: "src/owner.service.ts", line: 10, column: 5 }, callee: load }, { at: { path: "src/owner.service.ts", line: 21, column: 12 }, callee: get }];
+  const returned = (callee: { file: string; symbol: string; line: number }): FlowResult => ({ uses: [], next: [{ carrier: { site: { kind: "return", repo: "web", ...callee }, path: path("address") }, hops: [] }], frontiers: [] });
+  const inner = carrierKey({ kind: "call-result", repo: "web", file: "src/owner.service.ts", line: 21, column: 12, callee: "get" });
+  const outer = carrierKey({ kind: "call-result", repo: "web", file: "src/owner.service.ts", line: 10, column: 5, callee: "load" });
+  const { ask, asked } = setup({
+    flow: {
+      [carrierKey(siteOf())]: { uses: [], next: [{ carrier: { site: issued, path: path("address") }, hops: [], entered }], frontiers: [] },
+      [carrierKey(issued)]: returned(get),
+      [inner]: returned(load),
+      [outer]: { uses: [use(13, { operation: READ })], next: [], frontiers: [] },
+    },
+  });
+
+  const fact = await ask();
+
+  assert.deepEqual(verdictsOf(fact), ["incompatible"]);
+  assert.deepEqual(asked, []);
+});
+
 test("the same function entered from two call sites follows both returns", async () => {
   const flow = {
     ...throughHelper([["src/a.ts", 12], ["src/c.ts", 7]]),

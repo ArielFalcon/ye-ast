@@ -2,7 +2,7 @@ import { withCuts } from "../../domain/shared/question.ts";
 import { formatAccessPath, relatePaths, type AccessPath } from "../../domain/contracts/access-path.ts";
 import { consequencesFact, OLD_ACCEPTANCE, OLD_GUARANTEE, type AnswerBody, type ConsequenceFinding, type ConsequencesValue, type HypothesisAnswer, type LocatedHop, type ProducerConsequence, type UseConsequence } from "../../domain/contracts/consequence-fact.ts";
 import { writtenChange } from "../../domain/contracts/change.ts";
-import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type Hop } from "../../domain/contracts/consumer-flow.ts";
+import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowResult, type Hop } from "../../domain/contracts/consumer-flow.ts";
 import { formatHypothesis, parseHypothesis, type Hypothesis, type RequestHypothesis, type ResponseHypothesis } from "../../domain/contracts/hypothesis.ts";
 import { writtenRequestChange } from "../../domain/contracts/request-change.ts";
 import { decideProducer, firstRejectedWrite, type Origin, type SettledOrigin } from "../../domain/contracts/request-origin.ts";
@@ -33,10 +33,8 @@ export interface ContractConsequencesQueriesDeps {
  * The call that handed the value to a function through an argument, and the function it entered. A template expression
  * that handed it to a component method also names where the method's result goes back to, and the method by its name only.
  */
-interface Entry {
+interface Entry extends EnteredCall {
   repo: string;
-  at: Evidence;
-  callee: { file: string; symbol: string; line: number };
   returnsTo?: Extract<CarrierSite, { kind: "template-call-result" }>;
 }
 
@@ -464,7 +462,7 @@ function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSit
   }
   if (entry !== undefined) {
     if (entry.callee.file !== site.file || entry.callee.symbol !== site.symbol || entry.callee.line !== site.line) return { next: [], frontiers: [{ at: declaration, cause: "unmodelled-flow", reason: "unresolved", detail: "return-context", hops: [] }] };
-    const call = { kind: "call-result" as const, repo: entry.repo, file: entry.at.path, line: entry.at.line, callee: site.symbol };
+    const call = { kind: "call-result" as const, repo: entry.repo, file: entry.at.path, line: entry.at.line, ...(entry.at.column === undefined ? {} : { column: entry.at.column }), callee: site.symbol };
     return { next: [{ carrier: { site: call, path }, chain: [...chain, { step: "caller", evidence: { path: entry.at.path, line: entry.at.line } }], entries: entries.slice(0, -1) }], frontiers: [] };
   }
   const found = callers(site);
@@ -491,8 +489,9 @@ function returnsOf(callers: ConsumerSession["callers"], site: Extract<CarrierSit
   return { next, frontiers };
 }
 
-/** The calls that entered the functions a value is inside once it continues at `next`; a parameter pushes one, a return keeps them, anything else leaves every function. */
-function entriesAfter({ site }: Carrier, { carrier, hops, returnsTo }: FlowNext, entries: readonly Entry[]): readonly Entry[] | "recursion" {
+/** The calls that entered the functions a value is inside once it continues at `next`; a parameter pushes one, a request inside wrappers states its own, a return keeps them, anything else leaves every function. */
+function entriesAfter({ site }: Carrier, { carrier, hops, returnsTo, entered }: FlowNext, entries: readonly Entry[]): readonly Entry[] | "recursion" {
+  if (entered !== undefined) return entered.map((call) => ({ ...call, repo: site.repo }));
   if (carrier.site.kind === "return" || carrier.site.kind === "call-result") return entries;
   let entry: Entry;
   if (carrier.site.kind === "method-parameter") {
