@@ -46,14 +46,17 @@ function keyedBySymbol(name: ts.PropertyName): boolean {
 
 /**
  * The declaration that may be the member `name` denotes. Names are the language's: `render`, `'render'` and `['render']`
- * are one; a name computed from anything else may denote any, so it is the declaration. Static members live on the
- * constructor: `statics` selects the side, and a member of the other side never answers.
+ * are one; a name computed from anything else may denote any, so it is the declaration. An overloaded method is its
+ * implementation. Static members live on the constructor: `statics` selects the side, and a member of the other side
+ * never answers.
  */
 export function memberDeclaration(cls: ts.ClassLikeDeclaration, name: string, statics?: boolean): ts.ClassElement | ts.ParameterDeclaration | undefined {
   const named = cls.members.filter((member) => member.name !== undefined && (statics === undefined || isStatic(member) === statics));
+  const written = named.filter((member) => propertyNameText(member.name!) === name);
   return (
     named.find((member) => propertyNameText(member.name!) === undefined && !keyedBySymbol(member.name!)) ??
-    named.find((member) => propertyNameText(member.name!) === name) ??
+    written.find((member) => !ts.isMethodDeclaration(member) || member.body !== undefined) ??
+    written[0] ??
     (statics !== true && ts.isClassDeclaration(cls) ? constructorParameters(cls).find((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name) : undefined)
   );
 }

@@ -216,6 +216,7 @@ export class Walker {
   startFunctionParameter(fn: NamedFunction, index: number, path: AccessPath): void {
     const parameter = fn.node.parameters[index];
     if (parameter === undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "no parameter at the reported position");
+    if (fn.node.body === undefined) return this.lostAt(lineOf(this.unit.tree, fn.declaration), "a function without a body");
     this.bind(parameter.name, fn.node, { origin: path, hops: [], guards: [] });
   }
 

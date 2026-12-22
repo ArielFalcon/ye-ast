@@ -1431,13 +1431,27 @@ test("a value passed to a method of an instance reaches the nearest declaration 
   const base = (declaration: string) => source("base.ts", ["export abstract class Base {", "  constructor(protected http: HttpClient) {}", "  load() { this.http.get('/o').subscribe((order) => { this.show(order) }) }", `  ${declaration}`, "}"]);
   const page = source("page.ts", ["import { Base } from './base'", "export class Page extends Base {", "  show(order: Order) { order.owner.name }", "  again() { this.http.get('/o').subscribe((order) => { super.show(order) }) }", "}"]);
   const wide = source("wide.ts", ["import { Page } from './page'", "class Wide extends Page {", "  show(order: Order) { order.owner.id }", "}"]);
-  const entered = async (declaration: string, site = callSite("base.ts", 3, "Base.load")) => {
-    const result = await follow([base(declaration), page, wide], site, "owner");
+  const entered = async (declaration: string, site = callSite("base.ts", 3, "Base.load"), below = [page, wide]) => {
+    const result = await follow([base(declaration), ...below], site, "owner");
     return [result.next.map(({ carrier: { site: at } }) => ("file" in at ? at.file : "")), frontiers(result)];
   };
   assert.deepEqual(await entered("show(order: Order) {}"), [["base.ts", "page.ts", "wide.ts"], []]);
   assert.deepEqual(await entered("abstract show(order: Order): void"), [["page.ts", "wide.ts"], []]);
   assert.deepEqual(await entered("show(order: Order) {}", callSite("page.ts", 4, "Page.again")), [["base.ts"], []]);
+  assert.deepEqual(await entered("abstract show(order: Order): void", undefined, []), [["base.ts"], []]);
+});
+
+test("a call of an overloaded method runs its implementation, never one of its signatures", async () => {
+  const page = source("page.ts", ["class Page {", "  constructor(private http: HttpClient) {}", "  load() { this.http.get('/o').subscribe((order) => { this.show(order) }) }", "  show(order: string): void", "  show(order: Order): void", "  show(order: any) { order.owner.name }", "}"]);
+  const [entered] = (await follow([page], callSite("page.ts", 3, "Page.load"), "owner")).next;
+  assert.deepEqual(uses(await follow([page], entered!.carrier.site, "owner")), ["6 owner.name|owner []"]);
+});
+
+test("a value passed to a declaration without a body stops there, since the code that receives it is not in the snapshot", async () => {
+  const base = source("base.ts", ["export abstract class Base {", "  abstract show(order: Order): void", "  hide(order: Order) {}", "}"]);
+  const received = async (symbol: string, line: number) => frontiers(await follow([base], { kind: "parameter", repo: "repo", file: "base.ts", symbol, line: at(line), index: 0 }, "owner"));
+  assert.deepEqual(await received("show", 2), ["2 unmodelled-flow:a function without a body"]);
+  assert.deepEqual(await received("hide", 3), []);
 });
 
 test("a value given to the component a library creates is what the member of that component holds", async () => {
