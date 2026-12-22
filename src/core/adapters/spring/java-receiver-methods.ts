@@ -605,6 +605,14 @@ export function provesFromIndex(project: JavaProject, ask: (question: string) =>
   });
 }
 
+/** The `name/arity` of each instance method among these that is declared without a body and that none declares with one. */
+export function unimplementedMembers(methods: readonly MethodDecl[]): readonly string[] {
+  const inherited = methods.filter((method) => !method.modifiers.includes("static") && !method.modifiers.includes("private"));
+  const key = (method: MethodDecl) => `${method.name}/${method.parameterTypes.length}`;
+  const implemented = new Set(inherited.filter((method) => method.hasBody).map(key));
+  return [...new Set(inherited.filter((method) => !method.hasBody).map(key))].filter((member) => !implemented.has(member));
+}
+
 /** What `provesBinding` last answered over a project: every reader of a read asks it over the same inputs. */
 const provenBindings = new WeakMap<JavaProject, { files: readonly JavaFile[]; unparsed: readonly UnparsedSource[]; unreadJvm: boolean; proves: boolean }>();
 
@@ -777,10 +785,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    */
   const mayBeFunctional = (type: TypeDecl): boolean => {
     if (type.kind !== "interface") return false;
-    const methods = declaredHierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => !method.modifiers.includes("static") && !method.modifiers.includes("private") && !OBJECT_METHODS.has(method.name)));
-    const key = (method: MethodDecl) => `${method.name}/${method.parameterTypes.length}`;
-    const implemented = new Set(methods.filter((method) => method.hasBody).map(key));
-    return new Set(methods.filter((method) => !method.hasBody && !implemented.has(key(method))).map(key)).size <= 1;
+    return unimplementedMembers(declaredHierarchy(type).types.flatMap((owner) => owner.methods.filter((method) => !OBJECT_METHODS.has(method.name)))).length <= 1;
   };
 
   /**

@@ -237,6 +237,12 @@ would answer the single body that the probe with the veto disabled shows.
    - a function value as the result of another (an expression body, or a `return` in a block body): the return type of
      the outer target's function type after substitution (JLS 18.2.1), propagated recursively.
 
+   An interface is functional unless the sources leave at least two of its methods abstract, `Object`'s aside. Where a
+   supertype outside the repository leaves its members unread, two of different names or arities still settle it: no
+   such supertype gives a body to a method a repository type declares (JLS 9.4.1.3). An interface below the owner that a
+   generator or a proxy may implement (an annotation of its own, or a supertype outside the repository that has members,
+   such as a Spring Data repository interface) vetoes as `generated implementation`, as the owner itself does.
+
    A settled target excludes `F` when it is a class or interface type, or a parameterization of one, that is neither
    `F` nor below it in the declared hierarchy. A library type is never below `F`, since a library declaration cannot
    extend a repository type; an `F` that extends a library type is already vetoed (`generated implementation`,

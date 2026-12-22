@@ -128,14 +128,13 @@ test("a lambda that implements a functional interface below the owner makes the 
 
 test("an inherited method of one name and arity spelled with other parameter types may be the same signature, so the interface may be functional and a lambda makes its bodies unknown", async () => {
   const base = java("Base.java", ["package app; public interface Base<T> { void send(T message); }"]);
-  const port = java("Port.java", ["package app;", "public interface Port extends Base<String> {", " void close();", " void send(String message);", "}"]);
-  const plain = java("Port.java", ["package app;", "public interface Port {", " void close();", " void send(String message);", " void send(Integer message);", "}"]);
+  const port = java("Port.java", ["package app;", "public interface Port extends Base<String> {", " void send(String message);", "}"]);
+  const plain = java("Port.java", ["package app;", "public interface Port {", " void send(String message);", " void send(Integer message);", "}"]);
   const lambda = java("Refs.java", ["package app; class Refs { Object task = java.util.stream.Stream.of(1).map(x -> x); }"]);
-  const sender = java("Sender.java", ["package app;", "public class Sender implements Port {", " public void close() {}", " public void send(String message) {}", " public void send(Integer message) {}", "}"]);
-  const closeOf = async (owner: SourceFile) => withoutCause((await createJavaNameBindings(createJavaParser, [owner, base, lambda, sender]).dispatchTargets([{ file: owner.path, line: 3, name: "close" }]))[0]!);
+  const sender = java("Sender.java", ["package app;", "public class Sender implements Port {", " public void send(String message) {}", " public void send(Integer message) {}", "}"]);
 
-  assert.deepEqual(await closeOf(port), { kind: "unknown", reason: "dispatch not proven" });
-  assert.deepEqual(await closeOf(plain), { kind: "bodies", bodies: [{ file: sender.path, start: 3, nameLine: 3 }] });
+  assert.deepEqual(await causeOf([base, lambda, sender], port, 3), [`${lambda.path}:1 ${FUNCTION_VALUE_AWAITS_JDK}`]);
+  assert.deepEqual(await causeOf([lambda, sender], plain, 3), [`${sender.path}:2 no-single-body`]);
 });
 
 test("an abstract method a more specific interface declares again overrides the default it inherits, so it still counts against a functional interface", async () => {
@@ -145,6 +144,32 @@ test("an abstract method a more specific interface declares again overrides the 
   const lambda = java("Refs.java", ["package app; class Refs { Object task = java.util.stream.Stream.of(1).map(x -> x); }"]);
 
   assert.deepEqual(await targetsOf([base, strict, lambda, SENDER], port, 3), { kind: "bodies", bodies: [body(SENDER, 4)] });
+});
+
+test("an interface with two abstract methods of different names or arities is no function value's type, whatever a supertype the reading does not hold declares", async () => {
+  const lambda = java("Refs.java", ["package app; class Refs { Object task = com.acme.Tasks.of(x -> x); }"]);
+  const below = (declaration: string, header = "") => java("Sub.java", ["package app;", header, `interface Sub extends ${declaration}`]);
+  const functionValue = [`${lambda.path}:1 ${FUNCTION_VALUE_AWAITS_JDK}`];
+  const generated = ["src/main/java/app/Sub.java:3 outside-supertype"];
+
+  assert.deepEqual(await targetsOf([SENDER, lambda, below("Port, java.io.Serializable {}")]), { kind: "bodies", bodies: [body(SENDER, 4)] }, "both inherited from the repository");
+  assert.deepEqual(await causeOf([SENDER, lambda, below("Port, com.acme.Store<String> { default void close() {} void open(); }")]), generated, "one of its own beside an inherited one");
+  assert.deepEqual(await causeOf([SENDER, lambda, below("Port, com.acme.Store<String> { default void close() {} }")]), functionValue, "a default leaves one");
+  const closeable = java("Closeable.java", ["package app; public interface Closeable { void close(); }"]);
+  const port = java("Port.java", ["package app;", "", "public interface Port extends Closeable {", "  void send(String message);", "}"]);
+  const first = { path: "src/main/java/a/Closing.java", content: "package a; public interface Closing extends app.Closeable { default void close() {} }\n" };
+  const second = { path: "src/main/java/b/Closing.java", content: "package b; public interface Closing {}\n" };
+  assert.deepEqual(await causeOf([SENDER, closeable, lambda, first, second, below("Port, Closing {}", "import a.*; import b.*;")], port), functionValue, "a supertype no import settles may be a repository type with the default");
+});
+
+test("an interface below the owner that a generator or a proxy may implement leaves the owner's bodies unknown, one that extends only an interface without members does not", async () => {
+  const sub = (header: string) => java("Sub.java", ["package app;", `${header} {}`]);
+  const generated = (place: string) => ({ kind: "unknown", reason: "generated implementation", cause: [place] });
+
+  assert.deepEqual(await answerOf([SENDER, sub("interface Sub extends Port, com.acme.Store<String>")]), generated("src/main/java/app/Sub.java:2 outside-supertype"));
+  assert.deepEqual(await answerOf([SENDER, sub("@com.acme.Client interface Sub extends Port")]), generated("src/main/java/app/Sub.java:2 annotation"));
+  assert.deepEqual(await answerOf([SENDER, sub("interface Sub extends Port, java.io.Serializable")]), { kind: "bodies", bodies: [body(SENDER, 4)] });
+  assert.deepEqual(await answerOf([java("Sender.java", ["package app;", "", "@com.acme.Bean class Sender implements Port {", "  public void send(String message) {}", "  public void close() {}", "}"])]), { kind: "bodies", bodies: [body(SENDER, 4)] }, "a class runs its own source, whatever annotates it");
 });
 
 test("overloads of one name and arity whose parameter types hold a type variable of their interface may merge under a type argument, so the interface and every one below it may be functional and a lambda makes the bodies unknown", async () => {

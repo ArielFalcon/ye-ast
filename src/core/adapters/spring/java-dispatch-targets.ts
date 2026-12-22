@@ -15,7 +15,7 @@ import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { keptByFile, type KeptReads } from "./java-kept-reads.ts";
 import { enclosingType, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
-import { methodsByPlace, placeOf, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
+import { methodsByPlace, placeOf, provesBinding, provesFromIndex, unimplementedMembers } from "./java-receiver-methods.ts";
 import { FUNCTION_VALUES, isAnonymous, isIntroduction, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { awaitsDeclaredJdk, targetsOfFunctionValue, type FunctionValue, type FunctionValueSources } from "./java-function-values.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
@@ -183,9 +183,18 @@ function vetoOf(method: MethodDecl, hierarchy: Hierarchy, owner: TypeDecl): Veto
   if (unplaced.length > 0) return veto("dispatch not proven", unplaced.map(({ file, node }) => causeAt(file.path, node, "unplaced-class")));
   const values = functionValuesImplementing([owner, ...below].filter((type) => type.kind === "interface" && isFunctional(type, hierarchy)), hierarchy);
   if (values.length > 0) return veto("dispatch not proven", values.map(({ file, line, awaitsJdk }) => placeAt(file, line, awaitsJdk ? FUNCTION_VALUE_AWAITS_JDK : "function-value")));
+  const generated = [...below].filter((type) => type.kind === "interface").flatMap((type) => generatorSignsOf(type, hierarchy));
+  if (generated.length > 0) return veto("generated implementation", generated);
   const others = [...below].filter((type) => type.kind === "other");
   if (others.length > 0) return veto("dispatch not proven", others.map((type) => causeOfType(type, "other-type")));
   return undefined;
+}
+
+/** Where an interface below the owner says that something no source declares may implement it: an annotation a generator may read, or a supertype outside the repository that has members. */
+function generatorSignsOf(type: TypeDecl, hierarchy: Hierarchy): string[] {
+  const annotations = annotationsOfGenerators(type.node).map((node) => causeAt(type.file.path, node, "annotation"));
+  const outside = hierarchy.unsettledSupertypes.has(type) || [...hierarchy.invokedSupertypes].some(([fqn, holders]) => !MEMBERLESS_PLATFORM_INTERFACES.has(fqn) && holders.includes(type));
+  return [...annotations, ...(outside ? [causeOfType(type, "outside-supertype")] : [])];
 }
 
 /**
@@ -417,11 +426,17 @@ interface Member {
 
 /**
  * Whether a lambda or a method reference could implement the interface: of the methods it declares or inherits, at most
- * one is abstract beside `Object`'s, or the sources do not settle which are.
+ * one is abstract beside `Object`'s, or the sources do not settle which are. Two of different names or arities the
+ * sources leave abstract settle it alone: a supertype outside the repository gives no body to a method a repository type
+ * declares (JLS 9.4.1.3), and one the reading leaves unsettled may only for the methods the interface inherits.
  */
 function isFunctional(type: TypeDecl, hierarchy: Hierarchy): boolean {
   const members = membersOf(type, hierarchy, new Map());
-  if (members === undefined) return true;
+  if (members === undefined) {
+    const above = ancestorsOf(type, hierarchy);
+    const stated = above.some((ancestor) => hierarchy.unsettledSupertypes.has(ancestor)) ? [type] : above;
+    return unimplementedMembers(stated.flatMap((owner) => owner.methods)).filter((member) => !OBJECT_METHODS.has(member)).length <= 1;
+  }
   const abstract = [...members].filter(([, member]) => member.abstract).map(([signature]) => signature).filter((signature) => !OBJECT_METHODS.has(arityOf(signature)));
   return abstract.length <= 1;
 }
