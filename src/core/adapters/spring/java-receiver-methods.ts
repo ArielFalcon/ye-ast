@@ -7,13 +7,13 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { LibraryReading, LibraryType } from "../../ports/library-signatures.port.ts";
-import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
+import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverHolder, ReceiverHolderSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding, thisField } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
-import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
-import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
+import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf, TYPE_NAMES } from "./java-declared-types.ts";
+import { createExpressionTyping, libraryClosure, type JavaExpressionType, type TypeArgument } from "./java-expression-types.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { functionalMember } from "./java-library-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
@@ -44,6 +44,7 @@ const CLASS_LITERAL: ReceiverMethod = { kind: "outside", type: "java.lang.Class"
 /** Receivers that are names, whose binding the name bindings own: a simple or qualified name, or `this`. */
 const NAMES: ReadonlySet<string> = new Set(["identifier", "field_access", "this"]);
 const UNKNOWN_CHAIN: ImplicitChain = { kind: "unknown" };
+const UNKNOWN_HOLDER: ReceiverHolder = { kind: "unknown" };
 const NO_CHAIN: ImplicitChain = { kind: "none" };
 const PROXIED: GeneratedMember = { kind: "proxied" };
 const LOMBOK_CONFIG = /(^|\/)lombok\.config$/;
@@ -73,10 +74,7 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
   const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
-  const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
-    const basis = libraries.of(path)?.basis;
-    return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
-  });
+  const signatures = signaturesUsed(sources, libraries);
   const signatureKey = facts?.fingerprint(signatures);
   let layout: string | undefined;
   const resolved = async (sites: readonly ReceiverCallSite[], signal?: AbortSignal): Promise<readonly ReceiverMethod[]> => {
@@ -178,6 +176,7 @@ const IMPLEMENTED_DECLARATIONS_SLOT = "java-implemented-declarations";
 const IMPLICIT_CHAINS_SLOT = "java-implicit-chains";
 const ARGUMENT_COUNTS_SLOT = "java-argument-counts";
 const ACCEPTED_COUNTS_SLOT = "java-accepted-counts";
+const RECEIVER_HOLDERS_SLOT = "java-receiver-holders";
 
 function readFileOf(file: JavaFile): ReadFile {
   return { file, invocations: invocationsOf(file.root) };
@@ -435,6 +434,57 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
       });
     },
   };
+}
+
+/**
+ * `ImportOrigins.receiverHolders` for Java sources (ADR-0170 decisions 1 and 2): one call of the member at the site stated
+ * to stand on the holder is enough, and every one of them must exclude it. `unknown` where the strict binding proves
+ * nothing (`provesBinding`).
+ */
+export function createJavaReceiverHolders(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], facts?: DerivedFacts, hold?: ParseHold, build: ProjectBuild = {}, reads?: KeptReads, libraries?: LibraryReading): NonNullable<ImportOrigins["receiverHolders"]> {
+  const unreadJvm = paths.some(isUncoveredJvmSource);
+  const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
+  const answersAt = (sites: readonly ReceiverHolderSite[], fileAt: (path: string) => JavaFile | undefined, resolver: Resolver): readonly ReceiverHolder[] => {
+    const invocations = new Map<string, ReadonlyMap<string, readonly Node[]>>();
+    return sites.map((site) => {
+      const file = fileAt(site.file);
+      if (file === undefined) return UNKNOWN_HOLDER;
+      if (!invocations.has(site.file)) invocations.set(site.file, invocationsOf(file.root));
+      const kinds = invocationsAt(invocations.get(site.file)!, placeOfSite(site)).map((invocation) => resolver.holderOf(invocation, file, site.holder));
+      return kinds.includes("stated") ? { kind: "stated" } : kinds.length > 0 && kinds.every((kind) => kind === "excluded") ? { kind: "excluded" } : UNKNOWN_HOLDER;
+    });
+  };
+  const analyze = (sites: readonly ReceiverHolderSite[], files: readonly JavaFile[], unparsed: readonly UnparsedSource[], project: JavaProject): readonly ReceiverHolder[] => {
+    if (!provesBinding(files, project, unparsed, unreadJvm)) return sites.map(() => UNKNOWN_HOLDER);
+    const byPath = new Map(files.map((file) => [file.path, file]));
+    return answersAt(sites, (path) => byPath.get(path), createResolver(project, generated, undefined, libraries));
+  };
+  return async (sites) => {
+    if (sites.length === 0) return [];
+    if (reads !== undefined) {
+      const signatures = facts?.fingerprint(signaturesUsed(sources, libraries)) ?? "";
+      const reading = { slot: RECEIVER_HOLDERS_SLOT, parser, sources, build, over: "sources" as const, subject: () => ({ generated: String(generated), signatures }) };
+      return keptByFile<ReceiverHolderSite, ReceiverHolder>(reads, reading, sites, (site) => `${placeOfSite(site).join(":")}|${site.holder.file}:${site.holder.line}`, UNKNOWN_HOLDER, ({ project, files, asked }, places) => {
+        if (!provesFromIndex(project, asked, (at) => files.get(at))) return places.map(() => UNKNOWN_HOLDER);
+        return answersAt(places, (path) => files.get(path), createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), libraries));
+      });
+    }
+    const read = await parser();
+    const held = hold === undefined ? undefined : await heldJavaProject(hold, () => Promise.resolve(read), sources, [], build);
+    if (held !== undefined) return analyze(sites, held.files.map(({ file }) => file), held.unparsed, held.project);
+    return withJavaSources(read, (parse) => {
+      const { files, unparsed } = parse(sources);
+      return analyze(sites, files, unparsed, createJavaProject(files, build));
+    });
+  };
+}
+
+/** The identity of the declared library signatures each source is read with. */
+function signaturesUsed(sources: readonly SourceFile[], libraries: LibraryReading | undefined): readonly (readonly [string, number, string])[] {
+  return libraries === undefined ? [] : sources.flatMap(({ path }) => {
+    const basis = libraries.of(path)?.basis;
+    return basis === undefined ? [] : [[path, basis.feature, basis.digest] as const];
+  });
 }
 
 /** The counts a method accepts, from the parameters its declaration states; `unknown` when one is neither a formal nor a variable-arity parameter. */
@@ -1322,8 +1372,79 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return "method" in offered ? { ...placedAt(offered.method), exact: true } : { kind: "unproven", candidates: offered.candidates.map(placeOf).sort(byPlace), ...(offered.open === true ? { open: true as const } : {}) };
   };
 
+  const shownHierarchies = new Map<TypeDecl, readonly TypeDecl[]>();
+  const shownAbove = (type: TypeDecl): readonly TypeDecl[] => {
+    let known = shownHierarchies.get(type);
+    if (known === undefined) shownHierarchies.set(type, (known = project.hierarchy(type).types));
+    return known;
+  };
+  /** The typing that reads as the sources show it what only a declaration they do not hold could change. */
+  const shown = createExpressionTyping({
+    project,
+    shown: true,
+    ...(libraries === undefined ? {} : { libraries }),
+    above: shownAbove,
+    ancestors: shownAbove,
+    selected: (invocation, file) => settledMember(invocation, file),
+  });
+  const shownTypes = (type: JavaExpressionType): readonly TypeDecl[] => {
+    const held = type.kind === "type-name" ? type.names : type;
+    return held.kind === "repository" ? shownAbove(held.type) : [];
+  };
+
+  /** The types a call on `this`, `super` or nothing may name a member of: the classes around it, innermost first, up to the one that has a member of the name (JLS 15.12.1), then those a static import names it from. */
+  const typesAround = (invocation: Node, file: JavaFile, name: string, object: Node | null): readonly MethodPlace[] => {
+    const around: MethodPlace[] = [];
+    for (let body = enclosingBody(invocation); body !== undefined; body = enclosingBody(body)) {
+      const holder = body.parent;
+      if (holder === null) break;
+      const type = project.typesOf(file).find(({ node }) => node.id === holder.id);
+      const above = type === undefined ? supertypesOf(holder).flatMap((written) => shownTypes(shown.writtenType(written, file))) : shownAbove(type);
+      if (type === undefined) around.push({ file: file.path, start: holder.startPosition.row + 1, nameLine: body.startPosition.row + 1 });
+      around.push(...above.map(typePlace));
+      if (object !== null || (type === undefined && declaredMethods(body, name) > 0) || above.some((owner) => owner.methods.some((method) => method.name === name) || generatedMember(owner, project, name, argumentCount(invocation)) !== undefined)) return around;
+    }
+    const imported = [...file.staticImports.filter(({ member }) => member === name).map(({ className }) => className), ...file.staticOnDemandImports];
+    return [...around, ...imported.flatMap((className) => project.typesDeclaring(className)).flatMap(shownAbove).map(typePlace)];
+  };
+
+  /**
+   * The types whose member a call can run when its receiver's static type is proven: that type and those above it, and,
+   * where the call dispatches, those below it with all theirs. None stated where a type above or below may be one of the
+   * repository the reading does not place, where a method reference of the name may be the value, or where a bare call may
+   * name a member of a class further out, which it does unless the class searched has one of the name.
+   */
+  const typesRunBy = (invocation: Node, file: JavaFile, name: string, object: Node | null): readonly TypeDecl[] | undefined => {
+    const viaSuper = object?.type === "super";
+    const superclass = viaSuper ? superclassAt(invocation, file) : undefined;
+    const held = !viaSuper ? receiverOf(invocation, file) : superclass !== undefined && "type" in superclass ? { type: superclass.type, typeName: false } : undefined;
+    if (held === undefined || held === "unproven" || ("builder" in held && held.builder === true)) return undefined;
+    if (object === null && !hasMember(held.type, name, invocation)) return undefined;
+    const below = viaSuper || held.typeName ? [] : typesBelow(held.type);
+    const read = [held.type, ...below];
+    if (!read.every((type) => openOnlyOutside(declaredHierarchy(type)))) return undefined;
+    if (!viaSuper && !held.typeName && (read.some(hasUnplacedBelow) || below.some((type) => type.kind === "other" && !isPlainEnum(type)) || (read.some(mayBeFunctional) && isReferenced(name)))) return undefined;
+    return [...new Set(read.flatMap((type) => declaredHierarchy(type).types))];
+  };
+
+  /** `ReceiverHolder` for a member call or a method reference and the type that starts at a place; unknown for any other form. */
+  const holderOf = (invocation: Node, file: JavaFile, holder: ReceiverHolderSite["holder"]): ReceiverHolder["kind"] => {
+    const reference = invocation.type === "method_reference";
+    const object = reference ? invocation.namedChildren[0] ?? null : invocation.childForFieldName("object");
+    const name = reference ? invocation.namedChildren.at(-1)?.text : invocation.childForFieldName("name")?.text;
+    if (name === undefined || (!reference && invocation.type !== "method_invocation")) return "unknown";
+    const isHolder = ({ file: path, start, nameLine }: MethodPlace): boolean => path === holder.file && start <= holder.line && holder.line <= nameLine;
+    const stated = object === null || object.type === "this" || object.type === "super"
+      ? typesAround(invocation, file, name, object)
+      : shownTypes(TYPE_NAMES.has(object.type) ? shown.writtenType(object, file) : shown.receiverTypeOf(object, file)).map(typePlace);
+    if (stated.some(isHolder)) return "stated";
+    const runs = reference ? undefined : typesRunBy(invocation, file, name, object);
+    return runs === undefined || runs.map(typePlace).some(isHolder) ? "unknown" : "excluded";
+  };
+
   return {
     typing,
+    holderOf,
     constructorOf,
     outsideConstructorOf,
     creationOf,

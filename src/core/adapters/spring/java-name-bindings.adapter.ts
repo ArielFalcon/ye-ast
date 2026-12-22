@@ -13,7 +13,7 @@ import { createJavaDispatchTargets, createJavaOutsideSupertypes, readHierarchy }
 import { keptByFile, keptFirstByFile, keptReads, type KeptReads } from "./java-kept-reads.ts";
 import { questions } from "./java-declaration-questions.ts";
 import { createJavaReceiverFits } from "./java-receiver-fits.ts";
-import { createJavaArgumentCounts, createJavaDeclaredSupertypes, createJavaImplementedDeclarations, createJavaImplicitChains, createJavaReceiverMethods, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
+import { createJavaArgumentCounts, createJavaDeclaredSupertypes, createJavaImplementedDeclarations, createJavaImplicitChains, createJavaReceiverHolders, createJavaReceiverMethods, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
 import { declaredVariablesOnce, declaresAnyVariable, type DeclaredVariables } from "../tree-sitter/java-declared-variables.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
@@ -69,6 +69,7 @@ export function createJavaNameBindings(parser: () => Promise<JavaParser>, source
     outsideSupertypes: createJavaOutsideSupertypes(parser, sources, paths, hold, build, reads, libraries),
     ...createJavaArgumentCounts(parser, sources, paths, hold, build, reads),
     receiverFits: createJavaReceiverFits(parser, sources, paths, facts, hold, build, reads),
+    receiverHolders: createJavaReceiverHolders(parser, sources, paths, facts, hold, build, reads, libraries),
     implicitChains: createJavaImplicitChains(parser, sources, paths, hold, build, reads),
     declaredSupertypes: createJavaDeclaredSupertypes(parser, sources, paths, hold, build, reads),
     replacedRoots: async () => ({ paths: [], globalObjects: new Set(), packages: new Set() }),

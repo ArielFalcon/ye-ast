@@ -68,6 +68,9 @@ const JAVA_CHAINS: SourceFile = { path: "src/main/java/app/Chains.java", content
 const JAVA_COUNTS: SourceFile = { path: "src/main/java/app/Counts.java", content: ["package app;", "class Tool {", "  Tool(int size) {}", "  void use(String... names) {}", "  void use(int a, int b) {}", "}", "class User { void run(Tool tool) { tool.use(1, 2); new Tool(3); tool.use(\"a\").use(\"b\"); } }", ""].join("\n") };
 const JAVA_IMPLEMENTS: SourceFile = { path: "src/main/java/app/Implements.java", content: ["package app;", "interface Store {", "  void save(String value);", "}", "class Disk implements Store {", "  public void save(String value) {}", "  <T> void generic(T value) {}", "}", "class Tool {", "  void use() {}", "}", ""].join("\n") };
 const JAVA_FITS: SourceFile = { path: "src/main/java/app/Fits.java", content: ["package app;", "interface Mapper<S, T> { T convert(S source); }", "class Tax {}", "class Rate {}", "class Cat {}", "class TaxMapper implements Mapper<Tax, Rate> {", "  public Rate convert(Tax source) { return null; }", "}", "class Other { Mapper<Cat, Rate> mapper; void run() { mapper.convert(null); } }", "class Same { Mapper<Tax, Rate> mapper; void run() { mapper.convert(null); } }", ""].join("\n") };
+/** Names two readings may tell apart: a member type after its type, a variable spelled as a type, a type two on-demand imports offer. */
+const JAVA_NAMES: SourceFile = { path: "src/main/java/app/Names.java", content: ["package app;", "import first.*;", "import second.*;", "class Names {", "  static class Lid extends Thread { static void shut() {} void lift() {} }", "  Lid lid;", "  void run(Lid Orders) { Names.Lid.shut(); Orders.lift(); lid.lift(1); Kit.go(); Orders.lift(2); }", "}", ""].join("\n") };
+const JAVA_KITS: readonly SourceFile[] = ["first", "second"].map((pack) => ({ path: `src/main/java/${pack}/Kit.java`, content: `package ${pack};\npublic class Kit { public static void go() {} }\n` }));
 const JAVA_IMPORTS: SourceFile = { path: "src/main/java/app/Imports.java", content: ["package app;", "import app.Orders;", "import static app.Orders.LIMIT;", "import app.*;", "import java.util.List;", "import com.acme.Missing;", "class Imports {}", ""].join("\n") };
 const PARAMETER: SourceFile = { path: "src/parameter.ts", content: ["export function run(redact: () => void): void {", "  redact();", "}", ""].join("\n") };
 const DYNAMIC: SourceFile = { path: "src/dynamic.ts", content: ["export function run(): void {", "  eval('x');", "  helper();", "}", ""].join("\n") };
@@ -94,17 +97,18 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-relations": [4, "079d1ced5d5f2e6b9d9afba92b5bec96996ee6f37298b722e353d7386a5f7b4c"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
-  "java-receiver-sites": [16, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],
+  "java-receiver-sites": [17, "4582e821f0f59b32e5c7d6d6f37e0c09c49a0c442a5ee695137eef6610372d24"],
   "java-argument-counts": [1, "470a1bdbb5025f531531f3b6c7e47a35c2060b9f9e79b42e8c51156198208b84"],
   "java-import-statements": [1, "fe7cb1f88d1be1da7a34da4ce94417c360d8c286d8c4ae1a0b09b70e33907a7d"],
   "java-import-targets": [1, "e12ac75e3999be57bad6e62ca2ace609ff5e43d3d9d763e0114f7a52feea4519"],
   "java-accepted-counts": [1, "46a2118d21d79f7565b33d6bc4f95c5eb8fe796382fc6f1ba47c07bf438926a7"],
   "java-receiver-fits": [1, "e0663b4d88d03a139c713cd0a2bdf4432899622d600fed98ed81a6e15da70934"],
+  "java-receiver-holders": [1, "37356ffc8554cad6f60f4b41906e25996bc64865cd725fae890e6fe813f84354"],
   "java-implemented-declarations": [3, "607b9daa5a8ed051ae4675e6d7f3cfde2ca8fe2ee5e09f396c9e9cba4e826288"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [2, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
   "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],
-  "java-root-bindings": [1, "2c10462e845e2c3348bccdf8c552f52edd4625b9c6f3410dd699f93952d90813"],
+  "java-root-bindings": [2, "ab27f9c427dc95d1cf02a1fbb76bfde5fa43b67a0b6d4057e6976de1d6259141"],
   "java-declared-types": [1, "ca83ebbb6ddfc18a3e70166b58a6fb5dee2b93f159d2289c6d7b48af2deb8142"],
   "java-opens-platform-types": [1, "61693a10663b507ea9b8a64be73d0bf9ad1ecf7181ceb9edd763eb65e2b32763"],
   tokens: [1, "abdbd629965c9c2d3afecd0b502ffdea9e0015537dc77bee38e7c21f012cee3c"],
@@ -156,6 +160,11 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   await createSpringRoutesExtractor(await createJavaParser(holds)).extract(hold.keep(javaSources), [], { hold, facts: downstream });
   const siteFacts = recordingFacts((slot, value) => slot === "java-receiver-sites" && record(slot, value));
   await createJavaReceiverMethods(() => createJavaParser(holds), javaSources, javaSources.map(({ path }) => path), siteFacts, hold)([{ file: JAVA_FILE.path, line: 2, column: 36, member: "go" }]);
+  const nameSources = [...javaSources, JAVA_NAMES, ...JAVA_KITS];
+  const nameAt = (written: string, nth = 0) => ({ file: JAVA_NAMES.path, line: 7, column: JAVA_NAMES.content.split("\n")[6]!.split(written).slice(0, nth + 1).join(written).length + 1 });
+  await createJavaReceiverMethods(() => createJavaParser(holds), nameSources, nameSources.map(({ path }) => path), siteFacts, hold)([{ ...nameAt("Names.Lid"), member: "shut" }, { ...nameAt("lid.lift"), member: "lift" }]);
+  const holderFacts = recordingFacts((slot, value) => slot === "java-receiver-holders" && record(slot, value));
+  await createJavaNameBindings(() => createJavaParser(holds), nameSources, nameSources.map(({ path }) => path), holderFacts, hold).receiverHolders!([[JAVA_NAMES.path, 5], [JAVA_NAMES.path, 4], [JAVA_TARGET.path, 1]].map(([file, line]) => ({ ...nameAt("lid.lift"), member: "lift", holder: { file: file as string, line: line as number } })));
   const supertypeSources = [...javaSources, JAVA_ENUM];
   const supertypeFacts = recordingFacts((slot, value) => slot === "java-declared-supertypes" && record(slot, value));
   const at = (file: SourceFile, name: string) => ({ file: file.path, line: file.content.split("\n").findIndex((text) => new RegExp(`class ${name}\\b`).test(text)) + 1, name });
@@ -185,6 +194,8 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   const bindingFacts = recordingFacts((slot, value) => slot === "java-root-bindings" && record(slot, value));
   const useSite = (written: string, spelled: string) => ({ file: JAVA_FILE.path, line: 2, column: JAVA_FILE.content.split("\n")[1]!.indexOf(written) + 1, spelled, owner: { name: "run", line: 2, endLine: 2 } });
   await createJavaNameBindings(() => createJavaParser(holds), javaSources, javaSources.map(({ path }) => path), bindingFacts, hold).rootBindings([useSite("new B()", "B"), useSite("b.go()", "b"), useSite("Runnable", "Runnable")]);
+  const nameSite = (written: string, spelled: string, nth = 0) => ({ ...nameAt(written, nth), spelled, owner: { name: "run", line: 7, endLine: 7 } });
+  await createJavaNameBindings(() => createJavaParser(holds), nameSources, nameSources.map(({ path }) => path), bindingFacts, hold).rootBindings([nameSite("Orders.lift", "Orders"), nameSite("Kit.go", "Kit"), nameSite("Names.Lid", "Names")]);
   const typedFacts = recordingFacts((slot, value) => (slot === "java-declared-types" || slot === "java-opens-platform-types") && record(slot, value));
   const typed: SourceFile = { path: "src/main/java/app/Typed.java", content: "package app;\nimport java.util.List;\nclass Typed { void run(List<String> items, Object other) {} }\n" };
   const typedSite = (spelled: string) => ({ file: typed.path, line: 3, column: typed.content.split("\n")[2]!.indexOf(spelled) + 1, spelled, owner: { name: "run", line: 3, endLine: 3 } });

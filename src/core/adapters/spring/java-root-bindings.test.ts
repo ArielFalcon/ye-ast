@@ -65,21 +65,39 @@ test("a capitalised name no source declares and only a wildcard import could sup
   assert.deepEqual(await bindings([at(13, "Missing"), at(11, "ArrayList")]), [{ kind: "unknown" }, { kind: "unknown" }]);
 });
 
-test("a type the sources declare that only a wildcard import supplies is ambiguous, since java.lang may supply it too", async () => {
-  const helper = { path: "src/main/java/q/Helper.java", content: "package q;\npublic class Helper {}\n" };
-  const service = { path: "src/main/java/p/Service.java", content: "package p;\nimport q.*;\nclass Service {\n  void wildcard() { new Helper(); }\n}\n" };
-  const site = { file: service.path, line: 4, column: 21, spelled: "Helper", owner: { name: "wildcard", line: 4, endLine: 4 } };
+test("a type one on-demand import offers is located, and one several offer or several files declare is ambiguous among them alone", async () => {
+  const helper = (path: string, pack: string) => ({ path: `${path}/${pack}/Helper.java`, content: `package ${pack};\npublic class Helper {}\n` });
+  const user = (imports: string) => ({ path: "p/Service.java", content: `package p;\n${imports}\nclass Service {\n  void run() { new Helper(); }\n}\n` });
+  const bindingOf = async (imports: string, ...helpers: ReturnType<typeof helper>[]) => (await createJavaRootBindings(createJavaParser(), [...helpers, user(imports)])([{ file: "p/Service.java", line: 4, column: 16, spelled: "Helper", owner: { name: "run", line: 4, endLine: 4 } }]))[0];
+  const place = (path: string, pack: string) => ({ file: `${path}/${pack}/Helper.java`, path: `${pack}.Helper` });
 
-  assert.deepEqual(await createJavaRootBindings(createJavaParser(), [helper, service])([site]), [{ kind: "ambiguous", root: "Helper" }]);
+  assert.deepEqual(await bindingOf("import q.*; import java.util.*;", helper("a", "q"), helper("a", "s")), { kind: "located", root: "Helper", ...place("a", "q") });
+  assert.deepEqual(await bindingOf("import q.*; import s.*;", helper("a", "q"), helper("a", "s"), helper("a", "t")), { kind: "ambiguous", root: "Helper", among: [place("a", "q"), place("a", "s")] });
+  assert.deepEqual(await bindingOf("import q.Helper;", helper("a", "q"), helper("b", "q"), helper("a", "s")), { kind: "ambiguous", root: "Helper", among: [place("a", "q"), place("b", "q")] });
 });
 
-test("a type two sources declare under the same qualified name is ambiguous", async () => {
-  const first = { path: "a/src/main/java/q/Helper.java", content: "package q;\npublic class Helper {}\n" };
-  const second = { path: "b/src/main/java/q/Helper.java", content: "package q;\npublic class Helper {}\n" };
-  const service = { path: "src/main/java/p/Service.java", content: "package p;\nimport q.Helper;\nclass Service {\n  void single() { new Helper(); }\n}\n" };
-  const site = { file: service.path, line: 4, column: 19, spelled: "Helper", owner: { name: "single", line: 4, endLine: 4 } };
+test("a variable in scope hides a type of its name whatever its spelling, by the innermost body that binds it", async () => {
+  const type = { path: "q/Tool.java", content: "package q;\npublic class Tool {}\n" };
+  const base = { path: "p/Base.java", content: "package p;\nclass Base {\n  protected Object Tool;\n}\nclass Closed {\n  private Object Tool;\n}\n" };
+  const constants = { path: "p/Mode.java", content: "package p;\npublic enum Mode { Tool }\n" };
+  const bindingOf = async (head: string, body: string, owner = "run") => {
+    const lines = ["package p;", "import q.Tool;", ...head.split("\n"), ...body.split("\n"), "}"];
+    const line = lines.findIndex((text) => text.includes("Tool.go()")) + 1;
+    const start = lines.findIndex((text) => text.includes(`${owner}(`)) + 1;
+    return (await createJavaRootBindings(createJavaParser(), [type, base, constants, { path: "p/Use.java", content: lines.join("\n") }])([{ file: "p/Use.java", line, column: lines[line - 1]!.indexOf("Tool.go()") + 1, spelled: "Tool", owner: { name: owner, line: start, endLine: lines.length } }]))[0]!;
+  };
+  const located = { kind: "located", root: "Tool", file: type.path, path: "q.Tool" };
+  const field = { kind: "this", member: "Tool" };
 
-  assert.deepEqual(await createJavaRootBindings(createJavaParser(), [first, second, service])([site]), [{ kind: "ambiguous", root: "Helper" }]);
+  assert.deepEqual(await bindingOf("class Use {", "  void run() { Tool.go(); }"), located);
+  assert.deepEqual(await bindingOf("class Use {", "  void run(Object Tool) { Tool.go(); }"), { kind: "local", root: "Tool", lines: [4] });
+  assert.deepEqual(await bindingOf("class Use {", "  Object Tool;\n  void run() { Tool.go(); }"), field);
+  assert.deepEqual(await bindingOf("class Use extends Base {", "  void run() { Tool.go(); }"), field);
+  assert.deepEqual(await bindingOf("class Use extends Closed {", "  void run() { Tool.go(); }"), located);
+  assert.deepEqual(await bindingOf("class Use extends Thread {\n  Object Tool;", "  void set(Object Tool) {\n    new Thread() { public void run() { Tool.go(); } };\n  }"), { kind: "declared", root: "Tool", lines: [5], captured: true });
+  assert.deepEqual(await bindingOf("class Use {", "  void set(Object Tool) {\n    new Thread() { Object Tool; public void run() { Tool.go(); } };\n  }"), field);
+  assert.deepEqual(await bindingOf("class Use {", "  void set(Object Tool) {\n    new Base() { void run() { Tool.go(); } };\n  }"), field);
+  assert.deepEqual(await bindingOf("import static p.Mode.*;\nclass Use {", "  void run() { Tool.go(); }"), { kind: "located", root: "Tool", file: constants.path, path: "p.Mode.Tool" });
 });
 
 test("a class a method declares before the use shadows a member type its class inherits, and is local", async () => {

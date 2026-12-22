@@ -22,7 +22,11 @@ members answered `complete` with nobody: 15 of 16 such classes in the census, in
 1. From a type of a nominal language that is a seed or is reached whole, the walk follows every place that writes its
    simple name as the first name of a chain (`X.`, `X::`), when the file's scoping binds that name to the type
    (`rootBindings`). The use belongs to the innermost declaration that writes it: a method, a field, a constant or a type.
-2. Where the scoping leaves several types the name could be, the place is a `hidden-caller` cut at the type.
+   A variable in scope hides a type of its name whatever its spelling (JLS 6.4.2): a local, a parameter, one a class body
+   captures, a field declared or inherited, a constant a static import names. A type one on-demand import offers is the
+   name's, since the repository compiles (ADR-0062).
+2. Where the scoping leaves several types the name could be, the place is a `hidden-caller` cut at each of those, and at no
+   other type of the name. So is a place the index holds no declaration around, as in the body of a record.
 3. A place inside the type itself is no use of it. A name the reader finds no code at (a comment, a text) is none.
 4. ADR-0017 stands. A type entered through a member follows no qualified use: a caller of one static member is not a
    dependent of the others.
