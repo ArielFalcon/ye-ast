@@ -35,7 +35,19 @@ every function value, and the walk already said it of the calls beside the reque
    an external call of an indexed body, as before: the body does not make it.
 4. A request belongs to the innermost body among its holders that the walk expanded. No vocabulary of callees is read to
    place it, so the deferred-value reader and its port are removed.
-5. A client that needs only what executes filters on the mark, as ADR-0056 says.
+5. `deferred` is measured from what a run of the declaration runs, never from the declaration's span. A declaration that
+   holds a value runs that value when it is called, and what the value is comes from the syntax (`HeldValue`), not from the
+   kind the index gives the declaration:
+   - a function: its body, whose own function values run later;
+   - what a library's call returns: the functions that call was handed (`computed`, `rxMethod`, `debounce`), whose bodies
+     run with the call. A call of a member of that value runs the library's, and those functions later, if at all;
+   - what a getter, a factory of the repository or another expression returned: a function the declaration does not show,
+     so the step has a `function-value` cut.
+6. Building the object that holds the declaration runs its initializer and nothing of the function it holds: a member that
+   is a function is no step of a construction, and the functions a library's call is handed there run later. A trace that
+   builds a member and calls it states both runs, each with its marks, and an effect stands at the run that makes it.
+7. An async function called where it is written runs as its body does; a generator runs when something reads it.
+8. A client that needs only what executes filters on the mark, as ADR-0056 says.
 
 ## Consequences
 
@@ -47,5 +59,7 @@ every function value, and the walk already said it of the calls beside the reque
 
 ## Not decided here
 
+- When a library runs a function it was handed: a call of the value the library made of it counts as running it, though a
+  library may keep a result (`computed`) or wait (`debounce`).
 - A nested function the index holds that a body only returns (`return go`) is not a step: the index records no reference
   for it.
