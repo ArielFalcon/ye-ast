@@ -718,11 +718,10 @@ class CompositionPresentation {
       const observations = grouped.get(relation.id) ?? [];
       const targetStated = value.kind === "module-dependence" && target !== undefined && observations.some(row => row.children?.some(child => child.label.startsWith("via ") && child.place !== undefined && child.place.repo === target!.repo && child.place.path === target!.path && child.place.origin === target!.origin));
       if (target !== undefined && !targetStated) children.unshift({ key: this.key([key, "target", target]), place: target, label: "target" });
-      children.push(...observations);
       const notes: Partial<Record<typeof value.kind, string>> = { "file-import": `${attestations.length > 1 ? "categories per attestation; " : ""}not static/runtime evidence nor a symbol use`, "file-use": "not an import", "unresolved-file-name": "not a dependency", "module-dependence": "not proof of execution", "entrypoint-origin": "association, not a call chain", "workspace-match": "admitted link, not a consequence", "candidate-for-name": "candidate only", "shares-evidence": "same location, not causality" };
       const note = noted.has(value.kind) ? undefined : notes[value.kind];
       noted.add(value.kind);
-      return { key, ...(place === undefined ? {} : { place }), label: `L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...single.qualifiers] }), children, childrenAreAnswer: true };
+      return { key, ...(place === undefined ? {} : { place }), label: `L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...single.qualifiers] }), children: [...children, ...observations], childrenAreAnswer: true };
     });
   }
 

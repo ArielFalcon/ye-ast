@@ -24,13 +24,12 @@ const sourceExpect = compositionIdSchema("mcp-r1");
 const compositionExpect = compositionIdSchema("mcp-c1").describe("Fails unless the composition has this verification.identity.");
 
 const QUERY_SHAPE = "{name, arguments, expect?}";
-const queryError = shapeError("a query", QUERY_SHAPE);
 
 function recoverable<F extends RecoverableFamily>(family: F) {
-  return z.strictObject({ name: z.literal(`ye_ast_${family}` as const), arguments: SEMANTIC_INPUTS[family], expect: sourceExpect.exactOptional() }, queryError);
+  return z.strictObject({ name: z.literal(`ye_ast_${family}` as const), arguments: SEMANTIC_INPUTS[family], expect: sourceExpect.exactOptional() }, shapeError(`a ye_ast_${family} query`, QUERY_SHAPE));
 }
 function fresh<F extends Exclude<QueryFamily, RecoverableFamily>>(family: F) {
-  return z.strictObject({ name: z.literal(`ye_ast_${family}` as const), arguments: SEMANTIC_INPUTS[family] }, queryError);
+  return z.strictObject({ name: z.literal(`ye_ast_${family}` as const), arguments: SEMANTIC_INPUTS[family] }, shapeError(`a ye_ast_${family} query`, "{name, arguments}"));
 }
 const QUERY_NAMES = Object.keys(SEMANTIC_INPUTS).map((family) => `ye_ast_${family}`).join(", ");
 

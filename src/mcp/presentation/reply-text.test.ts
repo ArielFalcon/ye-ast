@@ -54,9 +54,9 @@ test("the lines around an answer and the lines of a fault take their values as o
   const entries = [{ file: FORGED, symbol: FORGED, candidates: [FORGED] }] as const;
   const fault = { kind: "unknown-symbol" as const, detail: FORGED, entries };
   const nested = { kind: "composition-source-fault" as const, detail: FORGED, queryKey: "q", family: "callers" as const, requestIndices: [0], cause: fault };
-  assert.equal(renderFault(fault as never).length, 4);
-  assert.equal(renderFault(nested as never).length, 7);
-  assert.equal(renderFault(controlFault({ code: "invalid-cursor" })).length, 3);
+  assert.equal(renderFault(fault as never).whole.length, 4);
+  assert.equal(renderFault(nested as never).whole.length, 7);
+  assert.equal(renderFault(controlFault({ code: "invalid-cursor" })).whole.length, 3);
 });
 
 test("every text a tool returns is built by the one constructor that escapes it", () => {

@@ -87,7 +87,7 @@ export function write(presentation: Presentation, mode: ResponseMode, options: W
 
 /**
  * The same text within `bound` UTF-8 bytes, filled in role order (RFC-0041 §3.6): the status and one count per section,
- * then the answer entries of tier 0, the upper tiers, the places of the cuts and the context. Every section counts what
+ * then the page asked for, the answer entries of tier 0, the upper tiers, the places of the cuts and the context. Every section counts what
  * it leaves out. Undefined when the status and the counts do not fit.
  */
 export function writeWithin(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions = {}): Written | undefined {
@@ -107,15 +107,16 @@ function fill(presentation: Presentation, mode: ResponseMode, bound: number, opt
   const header = headerLines(presentation);
   let room = bound + 1 - blockBytes(header) - sections.reduce((total, { lines }) => total + blockBytes(lines), 0);
   if (room < 0) return undefined;
-  const grow = (role: SectionRole, endOf: (listing: Listing) => number) => listings.forEach((listing, index) => {
-    if (listing.section.role !== role) return;
+  const grow = (part: SectionRole | "page", endOf: (listing: Listing) => number) => listings.forEach((listing, index) => {
+    if (part === "page" ? listing.form !== "paged" : listing.section.role !== part) return;
     const held = blockBytes(sections[index]!.lines);
     const grown = longestWithin((end) => renderListing(listing, mode, end, options.continuation), sections[index]!.end, endOf(listing), room + held);
     if (grown === undefined) return;
     room += held - blockBytes(grown.lines);
     sections[index] = grown;
   });
-  grow("answer", ({ entries, tiers, end, form }) => form === "paged" ? end : Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
+  grow("page", ({ end }) => end);
+  grow("answer", ({ entries, tiers, end }) => Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
   grow("answer", ({ end }) => end);
   grow("completeness", ({ end }) => end);
   const next = !continues(options) && blockBytes(nextLines(presentation)) <= room ? nextLines(presentation) : [];

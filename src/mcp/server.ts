@@ -409,12 +409,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   async function answer(query: SemanticQuery, mode: ResponseMode, signal: AbortSignal, controls: Controls): Promise<CallToolResult> {
     const context = faultContext(query, controls);
     const limit = controls.answerBytes ?? deps.answerBytes;
-    const boundedFailure = (result: CallToolResult): CallToolResult => {
-      if (limit === undefined) return result;
-      const size = result.content.reduce((total, part) => total + (part.type === "text" ? Buffer.byteLength(part.text) : 0), 0);
-      return size <= limit ? result : { ...result, content: [] };
-    };
-    const selectionFailure = (fault: CodedFault): CallToolResult => boundedFailure(failure(controlFault(fault), context));
+    const selectionFailure = (fault: CodedFault): CallToolResult => failure(controlFault(fault), context, limit);
     if (controls.answerBytes === 0) return failure(controlFault({ code: "invalid-answer-bytes" }), context);
     try {
       if (controls.select !== undefined && canonicalJson(redaction.redactValue(controls.select)) !== canonicalJson(controls.select)) {
@@ -429,10 +424,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
         cursor = checked.value;
       }
       const executed = await executeQuery(query, { deps, catalog, signal });
-      if (!executed.ok) return boundedFailure(failure(executed.fault, context));
+      if (!executed.ok) return failure(executed.fault, context, limit);
       return await present(executed.value, mode, controls, cursor, selectionFailure, limit);
     } catch (error) {
-      return boundedFailure(failure({ kind: "internal-fault", detail: redaction.redactError(error) }, context));
+      return failure({ kind: "internal-fault", detail: redaction.redactError(error) }, context, limit);
     }
   }
 
@@ -610,9 +605,9 @@ export function createMcpServer(deps: McpDeps): McpServer {
   /**
    * A fault is an `isError` result: the text names its kind on the first line, and `_meta` carries the same shape for a
    * client that branches on it. `context` names the faulted query's arguments, for a composition source the query it
-   * failed in.
+   * failed in. A text past `limit` bytes gives way to the kind with its next step, then to the kind.
    */
-  function failure(fault: PublicFault, context?: FaultQueryContext): CallToolResult {
+  function failure(fault: PublicFault, context?: FaultQueryContext, limit = Number.POSITIVE_INFINITY): CallToolResult {
     // Capture diagnostics can contain host paths. Repository IDs remain opaque, even when they contain separators.
     const safeCaptureText = (text: string): string => /[\\/]/.test(text) ? "[path omitted]" : text;
     const publicFault = fault.kind === "workspace-capture-unavailable" && "cause" in fault
@@ -623,9 +618,13 @@ export function createMcpServer(deps: McpDeps): McpServer {
     const published = redaction.redactValue(publicFault) as Record<string, unknown>;
     const { kind: _kind, detail: _detail, entries: _entries, ...fields } = published;
     const fieldLine = Object.keys(fields).length === 0 ? [] : [`${FAULT_FIELDS_LABEL}${JSON.stringify(fields)}`];
+    const { whole, brief } = renderFault(publicFault, context);
+    const redacted = (lines: readonly string[]) => lines.map((line) => redaction.redact(line));
+    const forms = [[...redacted(whole), ...fieldLine], redacted(brief), redacted(brief.slice(0, 1))].map((lines) => joinLines(lines.map(lineOf)));
+    const text = forms.find((form) => Buffer.byteLength(form) <= limit);
     return {
       isError: true,
-      content: textContent(joinLines([...renderFault(publicFault, context).map((line) => redaction.redact(line)), ...fieldLine].map(lineOf))),
+      content: text === undefined ? [] : textContent(text),
       _meta: { [FAULT_META]: published },
     };
   }
@@ -666,7 +665,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   }, async (input, ctx) => {
     try {
       const result = await runComposition(input, { deps, catalog, signal: ctx.mcpReq.signal });
-      if (!result.ok) return failure(result.fault, sourceContext(input.queries, result.fault));
+      if (!result.ok) return failure(result.fault, sourceContext(input.queries, result.fault), deps.answerBytes);
       const fields = composeReceipt(result.value, input.mode);
       output.parse(fields);
       const kept = await keepComposition(result.value);
@@ -674,7 +673,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const text = replyText(presentComposition(result.value), input.mode, { lead: [], roots: [], closing: kept.line }, deps.answerBytes);
       return text === undefined ? boundRefusal({ bound: deps.answerBytes!, mode: input.mode, status: "per-source", narrow: NARROWING.compose }, siblings) : delivered(text, fields, siblings);
     } catch (error) {
-      return failure({ kind: "internal-fault", detail: redaction.redactError(error) });
+      return failure({ kind: "internal-fault", detail: redaction.redactError(error) }, undefined, deps.answerBytes);
     }
   });
 

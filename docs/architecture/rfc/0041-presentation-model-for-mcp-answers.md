@@ -270,12 +270,15 @@ refusal (`render-budget.ts:28-35`). The writer instead fills the bound:
 1. Reserve the envelope and one W6 line per non-empty section (or the section whole, when that is not longer).
 2. Print the status and the completeness summary lines; in `details` the W6 line of a completeness section counts its
    cuts by cause.
-3. Print `answer` entries in reading order (§3.5), the tier 0 of every answer section first and then their upper
+3. Print the page asked for (§3.7), then the `answer` entries in reading order (§3.5), the tier 0 of every answer section first and then their upper
    tiers, until the next one would not fit; the remaining ones are counted (W6) and, when the section is the primary
    one, a cursor continues them. A cursor that would leave no room for a first entry is not printed: the list starts
    again with `page` alone.
 4. With bytes left, print `completeness` places, the `next:` lines, then `context`, the same way.
 5. When step 2 plus the reserves does not fit, refuse as today (`answer-over-bound`, ADR-0051 decision 3).
+
+A fault under a bound that does not hold it keeps its kind and its next step, or its kind alone; `_meta` always carries
+it whole.
 
 A bound that holds the whole text changes nothing. The unit of the fill is the entry: a trace is cut between two steps, never
 between a step and its leaves.

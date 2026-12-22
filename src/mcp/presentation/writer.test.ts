@@ -453,6 +453,21 @@ test("the pages of the primary section print each entry once, tier by tier and f
   }
 });
 
+test("under a bound the paged list is filled before the answer sections written above it", () => {
+  const rows = (prefix: string) => Array.from({ length: 30 }, (_, index) => row(`${prefix}${index}`, undefined, { label: `${prefix}${index} a row that weighs` }));
+  const presentation = base([{ ...answer(rows("other"), "list"), id: "others", title: "others" }, { ...answer(rows("main"), "list"), primary: true }]);
+  const { text, printed } = writeWithin(presentation, "details", 400, { page: { offset: 0, limit: 25 }, continuation: cursor })!;
+  const shown = printed.filter(({ section }) => section === "symbols").length;
+  assert.ok(shown > 3, text);
+  assert.match(text, new RegExp(`rows 1-${shown} of 30:`));
+  assert.match(text, new RegExp(`page\\.cursor c${shown}$`, "m"));
+});
+
+test("a section of more lines than a call takes arguments is written whole", () => {
+  const rows = Array.from({ length: 200_000 }, (_, index) => row(`${index}`));
+  for (const layout of ["list", "by-file"] as const) assert.equal(write(base([answer([row("parent", { path: "a.ts", line: 1 }, { children: rows })], layout)]), "details").printed.length, 200_001);
+});
+
 test("a bound inside a page leaves the rest of the page to the next one", () => {
   const presentation = layered();
   const symbols = ({ printed }: Written) => printed.filter(({ section }) => section === "symbols").map(({ key }) => key);
