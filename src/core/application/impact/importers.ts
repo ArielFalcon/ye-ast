@@ -1,9 +1,13 @@
 import { isJsonModuleResource } from "../../domain/languages/typescript.ts";
 import { NOT_DECLARED_KINDS, sortedUnique, unresolvedNamersOf, unresolvedPlacesOf, type ImportedFile, type ImportPlace } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
+import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge } from "../../domain/impact/edge-policy.ts";
 import type { UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { ModuleDependencies } from "../../domain/impact/module-dependency.ts";
+import type { Relation } from "../../domain/relations/relation.ts";
+import type { Finding } from "../../domain/shared/fact.ts";
+import type { RelationExtraction } from "../relations/relation-extractor.ts";
 import type { EdgeTargets, FollowedEdge } from "../navigation/edge-targets.ts";
 import type { AttributedCall } from "../navigation/reverse-calls.ts";
 
@@ -14,9 +18,12 @@ export interface ImportersRead {
   unheld: string[];
 }
 
-/** Containment is structure, not use; every other edge into a file's nodes makes its source file a user. */
 const CONTAINMENT = "contains";
 const IMPORT = "imports";
+/** The edges that are no use (RFC-0010 "Edge policy"): containment is structure, and a router link is navigation. Every other kind makes its source file a user. */
+const NO_USE: readonly string[] = [CONTAINMENT, "navigates"];
+/** The relations a source states by naming the target; advice selects a method that names nothing of it. */
+const WRITTEN_RELATIONS: readonly string[] = EDGE_POLICY.relations.kinds;
 
 /**
  * What the base binds into declarations beyond the index's edges into them (ADR-0041 U5): the edges it moves there and
@@ -24,11 +31,22 @@ const IMPORT = "imports";
  */
 export type BoundInto = (nodes: readonly GraphSymbol[], signal?: AbortSignal) => Promise<{ edges: readonly FollowedEdge[]; attributed: readonly AttributedCall[] }>;
 
+/** What the snapshot's sources state beyond the index; a reading left out adds nothing. */
+export interface SourceReadings {
+  modules?: ModuleDependencies | undefined;
+  relations?: Pick<RelationExtraction, "relations"> | undefined;
+  targets?: EdgeTargets | undefined;
+  into?: BoundInto | undefined;
+  signal?: AbortSignal | undefined;
+}
+
 /**
- * With `targets`, an edge they judge to reach another declaration than the file's, or none, makes no user, and a file
- * whose only edges into the file are name matches is one of its `unresolvedNamers`.
+ * The edges into a file are read by the policy every family follows (`isIgnoredEdge`, `followedEdge`): what the index
+ * synthesizes for dispatch or a template makes no user, since the relations state the template uses, and a file whose
+ * only edges into the file are name matches is one of its `unresolvedNamers`. With `targets`, an edge they judge to reach
+ * another declaration than the file's, or none, makes no user either.
  */
-export async function readImporters(store: CodeGraphReader, requested: readonly string[], references: readonly UnresolvedUse[], modules?: ModuleDependencies, targets?: EdgeTargets, into?: BoundInto, signal?: AbortSignal): Promise<ImportersRead> {
+export async function readImporters(store: CodeGraphReader, requested: readonly string[], references: readonly UnresolvedUse[], { modules, relations, targets, into, signal }: SourceReadings = {}): Promise<ImportersRead> {
   const files: ImportedFile[] = [];
   const unheld: string[] = [];
   const parsed = new Set(modules?.files.map(({ file }) => file));
@@ -43,15 +61,20 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
     else held.imports.add(edge.file);
     direct.set(edge.target.file, held);
   }
+  const related = relatedInto(relations?.relations ?? []);
+  const unreadRelations = new Set((relations?.relations ?? []).flatMap((finding) => (finding.status === "unknown" ? finding.evidence.map(({ path }) => path) : [])));
   for (const file of sortedUnique(requested)) {
     const nodes = store.symbolsInFiles([file]);
     if ((isJsonModuleResource(file) && !resources.has(file)) || (nodes.length === 0 && !parsed.has(file))) {
       unheld.push(file);
       continue;
     }
-    const read = store.incomingEdges(nodes.map((node) => node.id));
-    const sources = new Map(store.symbolsByIds([...new Set(read.map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
-    const { edges, matched } = targets === undefined ? { edges: read, matched: new Set<GraphEdge>() } : await reaching(targets, file, read, sources, new Map(nodes.map((node) => [node.id, node])), signal);
+    const incoming = store.incomingEdges(nodes.map((node) => node.id)).filter((edge) => !NO_USE.includes(edge.kind));
+    const sources = new Map(store.symbolsByIds([...new Set(incoming.map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
+    /** A template guess stands, as a match, only for a component whose own template uses were left unread. */
+    const guessed = new Set(incoming.filter((edge) => { const source = sources.get(edge.source); return isIgnoredEdge(edge) && source !== undefined && isClassKind(source.kind) && unreadRelations.has(source.file); }));
+    const read = incoming.filter((edge) => !isIgnoredEdge(edge) || guessed.has(edge));
+    const { edges, matched } = await reaching(targets, file, read, sources, new Map(nodes.map((node) => [node.id, node])), signal);
     const sourceFiles = new Map([...sources.values()].map((symbol) => [symbol.id, symbol.file]));
     const from = (accept: (edge: GraphEdge) => boolean): string[] =>
       sortedUnique(edges.filter(accept).flatMap((edge) => sourceFiles.get(edge.source) ?? []).filter((other) => other !== file));
@@ -64,12 +87,14 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
     const types = consumers?.types ?? new Set<string>();
     const bound = into === undefined ? { edges: [], attributed: [] } : await into(nodes, signal);
     const boundUsers = bound.edges.flatMap(({ source, target }) => (target.file === file ? [source.file] : []));
-    const users = sortedUnique([...from((edge) => edge.kind !== CONTAINMENT && !matched.has(edge)), ...boundUsers, ...imports, ...reexports, ...dynamic, ...types].filter((source) => source !== file));
+    const stated = related.get(file) ?? [];
+    const users = sortedUnique([...from((edge) => !matched.has(edge)), ...boundUsers, ...stated.map(({ user }) => user), ...imports, ...reexports, ...dynamic, ...types].filter((source) => source !== file));
     const matchers = [...from((edge) => matched.has(edge)), ...bound.attributed.map(({ call }) => call.reference.file)].filter((source) => source !== file && !users.includes(source));
     const candidates: { file: string; line: number | null }[] = [
-      ...edges.filter((edge) => edge.kind !== CONTAINMENT).flatMap((edge) => { const source = sourceFiles.get(edge.source); return source === undefined ? [] : [{ file: source, line: edge.line }]; }),
+      ...edges.flatMap((edge) => { const source = sourceFiles.get(edge.source); return source === undefined ? [] : [{ file: source, line: edge.line }]; }),
       ...bound.edges.filter(({ target }) => target.file === file).map(({ source, edge }) => ({ file: source.file, line: edge.line })),
       ...bound.attributed.map(({ call }) => ({ file: call.reference.file, line: call.reference.line })),
+      ...stated.map(({ place }) => place),
       ...(modules?.dependencies ?? []).filter((edge) => edge.target.kind === "repository" && edge.target.file === file).map(({ file, line }) => ({ file, line })),
       ...unresolvedPlacesOf(file, declared, qualified, references),
     ];
@@ -89,18 +114,36 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
   return { files, unheld };
 }
 
+/** By the file a written relation reaches: the file that states it, and where. */
+function relatedInto(relations: readonly Finding<Relation>[]): ReadonlyMap<string, readonly { user: string; place: ImportPlace }[]> {
+  const into = new Map<string, { user: string; place: ImportPlace }[]>();
+  for (const finding of relations) {
+    if (finding.status !== "complete" || !WRITTEN_RELATIONS.includes(finding.value.kind)) continue;
+    const { from, to, at } = finding.value;
+    const place = at ?? finding.evidence[0] ?? from;
+    into.set(to.path, [...(into.get(to.path) ?? []), { user: from.path, place: { file: place.path, line: place.line } }]);
+  }
+  return into;
+}
+
 /**
- * The edges into the file's nodes that still reach the file once `targets` judged them, and those of them the index
- * matched by name alone (ADR-0036). Structure, imports and the file's own edges are not judged: none of them makes a user.
+ * The edges into the file's nodes that still reach the file once `targets` judged them, and those of them only a name
+ * matches (ADR-0036), by the index or by a guess it records. Imports and the file's own edges are not judged: none of them
+ * makes a user.
  */
-async function reaching(targets: EdgeTargets, file: string, edges: readonly GraphEdge[], sources: ReadonlyMap<GraphNodeId, GraphSymbol>, nodes: ReadonlyMap<GraphNodeId, GraphSymbol>, signal?: AbortSignal): Promise<{ edges: readonly GraphEdge[]; matched: ReadonlySet<GraphEdge> }> {
+async function reaching(targets: EdgeTargets | undefined, file: string, edges: readonly GraphEdge[], sources: ReadonlyMap<GraphNodeId, GraphSymbol>, nodes: ReadonlyMap<GraphNodeId, GraphSymbol>, signal?: AbortSignal): Promise<{ edges: readonly GraphEdge[]; matched: ReadonlySet<GraphEdge> }> {
   const judged = edges.flatMap((edge) => {
     const source = sources.get(edge.source);
     const target = nodes.get(edge.target);
-    return edge.kind === CONTAINMENT || edge.kind === IMPORT || source === undefined || source.file === file || target === undefined ? [] : [{ edge, source, target }];
+    return edge.kind === IMPORT || source === undefined || source.file === file || target === undefined ? [] : [{ edge, source, target }];
   });
-  const verdicts = await targets.verdictsOf(judged, signal);
-  const away = new Set(judged.filter((_, index) => { const verdict = verdicts[index]!; return verdict.kind === "drop" || (verdict.kind === "redirect" && verdict.to.file !== file); }).map(({ edge }) => edge));
-  const matched = new Set(judged.filter((_, index) => { const verdict = verdicts[index]!; return verdict.kind === "keep" && verdict.derivation === "name-match"; }).map(({ edge }) => edge));
+  const verdicts = targets === undefined ? [] : await targets.verdictsOf(judged, signal);
+  const away = new Set<GraphEdge>();
+  const matched = new Set<GraphEdge>();
+  for (const [index, { edge }] of judged.entries()) {
+    const verdict = verdicts[index];
+    if (verdict?.kind === "drop" || (verdict?.kind === "redirect" && verdict.to.file !== file)) away.add(edge);
+    else if (verdict?.kind !== "redirect" && followedEdge(edge, verdict?.derivation).derivation === "name-match") matched.add(edge);
+  }
   return { edges: edges.filter((edge) => !away.has(edge)), matched };
 }

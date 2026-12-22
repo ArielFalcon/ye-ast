@@ -13,11 +13,15 @@ export interface ImportedFile {
   reexporters?: readonly string[];
   dynamicImporters?: readonly string[];
   typeImporters?: readonly string[];
-  /** Files with an edge of any kind but containment and a name match into the file or a symbol it declares, test files included. */
+  /**
+   * Files that use the file or a symbol it declares, test files included: by an edge the shared edge policy reads as a use,
+   * or by a relation read from the sources (ADR-0169). A name match is no use, and neither is an edge the index synthesizes
+   * for dispatch or a template.
+   */
   users: readonly string[];
   /**
    * Files holding a reference the index could not resolve that names the file or a symbol it declares, or whose only
-   * dependence on it is an edge the index matched by name alone (ADR-0036).
+   * dependence on it is an edge the index matched by name alone or guessed (ADR-0036, ADR-0169).
    */
   unresolvedNamers: readonly string[];
 }

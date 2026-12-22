@@ -2640,7 +2640,7 @@ test("importers read the type checker's bindings: a call it moves to another fil
 
   const moved = await importersOf(checker(boundTo({ kind: "repository", file: "src/other.ts", line: 1, name: "get" })));
 
-  assert.deepEqual(namesOf(await importersOf()), [{ users: ["src/reader.ts"], unresolvedNamers: [] }]);
+  assert.deepEqual(namesOf(await importersOf()), [{ users: [], unresolvedNamers: ["src/reader.ts"] }]);
   assert.deepEqual(namesOf(moved), [{ users: [], unresolvedNamers: [] }]);
   assert.deepEqual(moved.inputs.buildOutputs, USED);
 });

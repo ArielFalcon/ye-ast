@@ -277,7 +277,9 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
           const typed = await reading.typed();
           if (typed === "aborted") return ABORTED;
           const targets = reading.edgeTargets(typed.typed);
-          const read = await readImporters(reading.store, covered, references, modules, targets, targets === undefined ? undefined : boundInto(reading, targets), request.signal);
+          const relations = await reading.relations();
+          if (request.signal?.aborted) return ABORTED;
+          const read = await readImporters(reading.store, covered, references, { modules, relations, targets, into: targets === undefined ? undefined : boundInto(reading, targets), signal: request.signal });
           if (request.signal?.aborted) return ABORTED;
           const moduleOnly = new Set(modules?.files.filter((file) => file.moduleOnly).map((file) => file.file));
           const loadPlaces = await deps.dynamicLoads.extract(headTree.sources);
