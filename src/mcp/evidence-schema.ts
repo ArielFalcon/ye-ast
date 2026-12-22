@@ -24,7 +24,7 @@ const findingSelection = z.strictObject({kind: z.literal('entrypoint-evidence'),
 const cutSelection = z.strictObject({kind: z.literal('cut-places'), owner: cutOwner, cutIndex: index});
 const linkSelection = z.strictObject({kind: z.literal('workspace-link-evidence'), linkId: text});
 const selection = z.discriminatedUnion('kind', [handlerSelection, moduleSelection, findingSelection, cutSelection, linkSelection]);
-const pageRequest = z.strictObject({limit: positive, cursor: z.string().optional().describe('From the previous page; same query and limit.')});
+const pageRequest = z.strictObject({limit: positive, cursor: z.string().optional().describe('From the previous page.')});
 /** The paging control of every read tool: without a selection it pages the tool's primary list. */
 export const pageShape = {page: pageRequest.optional()};
 
@@ -35,7 +35,7 @@ type Branch = Partial<Record<SelectionKind, readonly OwnerKind[]>>;
 /**
  * The one eligibility policy of the recovery controls: per tool and per actual workspace branch, the selection kinds a
  * request may name and, for owned kinds, the owners it accepts. An empty owner list marks a kind without an owner.
- * Runtime validation, explanatory issues, the published constraints and the per-tool input shapes all derive from it.
+ * Runtime validation, explanatory issues and the per-tool input shapes all derive from it.
  */
 const ELIGIBILITY: Record<Tool, {local: Branch; workspace?: Branch}> = {
   entrypoints: {local: {'entrypoint-evidence': [], 'cut-places': ['fact', 'entrypoints']}},
@@ -122,13 +122,13 @@ function selectionFor(tool: Tool, kind: SelectionKind) {
 /** Only the kinds and owners the tool accepts in some branch; the actual branch is checked by the recovery control issues. */
 function selectionsFor(tool: Tool) {
   const [first, ...rest] = kindsOf(tool).map((kind) => selectionFor(tool, kind));
-  return z.discriminatedUnion('kind', [first!, ...rest], {error: (issue) => issue.code === 'invalid_union' ? selectionGuide(tool) : undefined});
+  return z.discriminatedUnion('kind', [first!, ...rest], {error: () => selectionGuide(tool)});
 }
 const SELECTIONS = {entrypoints: selectionsFor('entrypoints'), callers: selectionsFor('callers'), impact: selectionsFor('impact')};
 
 export function recoveryControlShapeFor(tool: Tool) {
   const selections = SELECTIONS[tool];
-  return {select: selections.optional().describe(selectDescription(tool)), ...pageShape, expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Assert full source resultIdentity; selection-independent; must agree with cursor.')};
+  return {select: selections.optional().describe(selectDescription(tool)), ...pageShape, expect: z.string().regex(RESULT_IDENTITY_PATTERN).optional().describe('Fails unless the result has this recovery.resultIdentity.')};
 }
 
 /** The violated control constraint, typed by `constraint` and anchored at the control a caller must change. */
@@ -154,29 +154,8 @@ export function validRecoveryControls(tool: Tool, args: {select?: unknown; page?
   return recoveryControlIssues(tool, args).length === 0;
 }
 
-/**
- * The published form of the same policy. The `select` property already admits only the tool's kind and owner pairs, so
- * each workspace branch restricts only its kinds and owners; a policy whose branch is not that product fails here.
- */
-export function recoveryControlConstraintsFor(tool: Tool): CrossField {
-  const pairing = {dependentRequired: {select: ['page']}};
-  const {local: localBranch, workspace: workspaceBranch} = ELIGIBILITY[tool];
-  if (workspaceBranch === undefined) return pairing;
-  const restrict = (branch: Branch) => {
-    const kinds = KIND_ORDER.filter((kind) => branch[kind] !== undefined);
-    const owners = [...new Set(kinds.flatMap((kind) => branch[kind]!))];
-    for (const kind of kindsOf(tool)) for (const owner of ownersOf(tool, kind)) {
-      if (kinds.includes(kind) && owners.includes(owner) && !branch[kind]!.includes(owner)) throw new Error(`${tool}: ${kind} ${owner} needs a pair constraint`);
-    }
-    const excludedKinds = kindsOf(tool).filter((kind) => !kinds.includes(kind));
-    const excludedOwners = [...new Set(kindsOf(tool).flatMap((kind) => ownersOf(tool, kind)))].filter((owner) => !owners.includes(owner));
-    return {properties: {select: {properties: {
-      ...(excludedKinds.length ? {kind: {not: {enum: excludedKinds}}} : {}),
-      ...(excludedOwners.length ? {owner: {properties: {kind: {not: {enum: excludedOwners}}}}} : {}),
-    }}}};
-  };
-  return {...pairing, dependentSchemas: {workspace: restrict(workspaceBranch), select: {anyOf: [{required: ['workspace']}, restrict(localBranch)]}}};
-}
+/** What a client can check before calling; which kinds and owners a workspace admits is answered by the server. */
+export const SELECT_NEEDS_PAGE: CrossField = {dependentRequired: {select: ['page']}};
 
 /** Existing fact primitives are supplied by the adapter so a selection receipt states its source with the established schema. */
 export type SelectedOutputDeps = { recovery: z.ZodType; baseFact: {schema: z.ZodType; snapshot: z.ZodType; producer: z.ZodType; inputs: z.ZodType} };

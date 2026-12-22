@@ -91,17 +91,15 @@ When to call:
 
 Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq; _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery (identity and pinned query). mode details adds evidence places and cuts to the rows of summary. "+N more" counts the rows left out and names their list in answer.json. "next:" names what lifts a cut or gap.
 complete holds within the declared scope and what the caller narrowed; complete (N undecided) has N unknown rows; partial keeps its findings and lists cuts, the points where the analysis stopped; unknown never means no impact. A row is a static reference: it need not execute. confidence is how surely it was resolved, not how safe a change is. A number before a row is its zero-based position in its list; "origins" and "steps" name rows by it, and an origin is an association, not a call chain.
-Paths belong to the snapshot of their repository, base-side lines to the merge-base commit, not to your working copy. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
+Paths, given or printed, are relative to their repository; base-side lines belong to the merge-base commit, not to your working copy. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
 
 Repositories: declared repositories (id -> root): ${roots}. repo selects one (default ${repository.repoId}); a reply states a root only for a clone neither listed nor requested. revision (impact: head) names a commit, default HEAD; live reads the working tree instead, only where the user declared the repository trusted, and again on every call: compare head and stateId across answers.
 workspace adds other repositories to ye_ast_callers, ye_ast_impact and ye_ast_trace: {} takes the persisted members, repos names local Git roots instead (id defaults to the folder name; keep it stable across clones), gateways maps a URL prefix to the repository serving it. offline skips the refresh of trusted remotes.
 
-Narrowing: scope globs choose the files analysed (exclude wins, omitted = all); what depends on the rest is unknown, and an include that matches nothing is a fault. page {limit, cursor?} alone pages the main list of any tool; send the same query and limit with the cursor.
+Narrowing: scope globs, relative to the repository, choose the files analysed (exclude wins, omitted = all); what depends on the rest is unknown, and includes that match nothing are a fault. page {limit, cursor?} alone pages the main list of any tool; send the same query and limit with the cursor.
 
 isError is a fault, not an empty fact; its text says what to correct.`;
 }
-
-const REPLAY_GUIDE = { replay: "Copy workspace recovery recipe verbatim; requires workspace." };
 
 const recoverySchema = z.discriminatedUnion("status", [
   z.strictObject({ version: z.literal(1), status: z.literal("available"), resultIdentity: z.string().regex(/^mcp-r1:[0-9a-f]{64}$/), query: z.strictObject({ name: z.literal("ye_ast_entrypoints"), arguments: recipeArguments }) }),
@@ -661,8 +659,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
 
   server.registerTool("ye_ast_compose", {
     title: "Compose evidence from related queries",
-    description: "Runs 1 to 16 queries in order and merges what they share, keeping each one's status and snapshot. arguments are those of the named tool, without mode, select or page. Repositories are captured per query, not atomically, and nothing is stored. A dependency does not prove breakage; a recommended decision is a rule's output, not the user's approval. Limit: 1 MiB of canonical JSON.",
-    inputSchema: compactInput(COMPOSE_INPUT, { arguments: "Arguments of the tool named in name; no mode/select/page." }),
+    description: "Runs 1 to 16 queries in order and merges what they share, keeping each one's status and snapshot. Repositories are captured per query, not atomically, and nothing is stored. A dependency does not prove breakage; a recommended decision is a rule's output, not the user's approval. Limit: 1 MiB of canonical JSON.",
+    inputSchema: compactInput(COMPOSE_INPUT),
     annotations,
   }, async (input, ctx) => {
     try {
@@ -695,7 +693,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: "Impact of a change",
       description: "What the diff from merge-base(base, head) to head reaches: changed declarations, their dependents, reached entrypoints, and entrypoints and contracts added, removed or altered. @base and @head say which side a contract line is on. JVM and TypeScript test files and Angular template bindings are left out. With workspace, a downstream link is a call the change makes; its destination is not necessarily affected.",
-      inputSchema: compactInput(TOOL_INPUTS.impact, REPLAY_GUIDE),
+      inputSchema: compactInput(TOOL_INPUTS.impact),
       annotations,
     },
     reads("impact"),
@@ -706,7 +704,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: "Callers of symbols or line ranges",
       description: "Transitive dependents of declarations or line ranges, and the entrypoints that reach them. A name selects every declaration it matches; an unknown one is a fault. JVM and TypeScript test files are left out (ye_ast_importers lists them), and so are Angular template bindings (trace the UI route). workspace adds calls from other repositories.",
-      inputSchema: compactInput(TOOL_INPUTS.callers, REPLAY_GUIDE),
+      inputSchema: compactInput(TOOL_INPUTS.callers),
       annotations,
     },
     reads("callers"),

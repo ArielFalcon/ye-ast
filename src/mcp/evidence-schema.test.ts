@@ -6,7 +6,7 @@ import { unresolvedCallSiteSchema } from './composition-schema-parts.ts';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
 
 const validator = (schema: unknown) => new AjvJsonSchemaValidator().getValidator(schema as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
-import { recoveryControlShapeFor, validRecoveryControls, recoveryControlConstraintsFor, selectedOutputFor } from './evidence-schema.ts';
+import { recoveryControlShapeFor, validRecoveryControls, selectedOutputFor } from './evidence-schema.ts';
 
 test('unresolved request schemas preserve method-only facts and reject unstated methods or undefined keys', () => {
   const site = { path: 'client.ts', line: 3, symbol: 'Client.send', transport: 'http', reason: 'unresolved', evidence: [] };
@@ -49,35 +49,6 @@ test('a selection receipt states its page only when available', () => {
   assert.equal(schema.safeParse({...common, availability:'unavailable', reason:'unresolved'}).success, true);
   assert.equal(schema.safeParse({...common, availability:'unavailable', reason:'unresolved', page}).success, false);
   assert.equal(schema.safeParse({...common, kind:'projection', availability:'available', page}).success, false);
-});
-
-test('advertised control constraints match runtime for each branch', () => {
-  const handler = (owner: object) => ({kind:'handler-origins',owner,handler:{path:'a',symbol:'x',line:1}});
-  const local = {kind:'local'}, section = {kind:'section',repo:'r'};
-  const options = [
-    {}, {expect:`mcp-r1:${'a'.repeat(64)}`}, {page:{limit:1}},
-    {select:handler(local),page:{limit:1}}, {select:handler(section),page:{limit:1},workspace:{}},
-    {select:handler(section),page:{limit:1}}, {select:handler(local),page:{limit:1},workspace:{}},
-    {select:{kind:'module-origins',owner:local,module:{file:'a',snapshot:'head'}},page:{limit:1}},
-    {select:{kind:'cut-places',owner:{kind:'read',repo:'r',index:1},cutIndex:0},page:{limit:1},workspace:{}},
-    {select:{kind:'entrypoint-evidence',findingIndex:0},page:{limit:1}},
-    {select:{kind:'workspace-link-evidence',linkId:'id'},page:{limit:1},workspace:{}},
-    {select:{kind:'workspace-link-evidence',linkId:'id'},page:{limit:1}},
-    {select:{kind:'cut-places',owner:{kind:'entrypoints'},cutIndex:0},page:{limit:1}},
-    {select:{kind:'cut-places',owner:section,cutIndex:0},page:{limit:1}}, {select:{kind:'cut-places',owner:section,cutIndex:0},page:{limit:1},workspace:{}},
-    {select:{kind:'module-origins',owner:section,module:{file:'a',snapshot:'base'}},page:{limit:1},workspace:{}},
-    {select:handler(local),page:{limit:0}}, {select:handler(local),page:{limit:1,cursor:'x',extra:1}},
-    {select:handler(local),page:{limit:9007199254740992}},
-  ];
-  for (const tool of ['entrypoints','callers','impact'] as const) {
-    const base = z.strictObject({...recoveryControlShapeFor(tool),workspace:z.strictObject({}).optional()});
-    const json = z.toJSONSchema(base,{target:'draft-2020-12'});
-    const validate = validator({...json,...recoveryControlConstraintsFor(tool)});
-    for (const value of options) {
-      const result = base.safeParse(value);
-      assert.equal(validate(value).valid, result.success && validRecoveryControls(tool,result.data), `${tool}: ${JSON.stringify(value)}`);
-    }
-  }
 });
 
 test('receipts validate the same in runtime and draft-7 schema for every selection a tool allows', () => {

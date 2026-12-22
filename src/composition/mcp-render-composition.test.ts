@@ -14,7 +14,6 @@ import { createEvidenceComposition } from "../core/application/composition/evide
 import type { ComposeQuery } from "../mcp/query-schema.ts";
 /** The label of the line that closed a reply in the recorded run, which is measured in the format it was recorded in. */
 const RESULT_JSON_LABEL = "result JSON: ";
-import { renderEntrypointMap, renderImpact, renderOutline } from "../mcp/render.ts";
 import { blockBytes } from "../mcp/presentation-sharing.ts";
 import type { ComposeFull, CompositionResult, CoverageSummary, RepeatRequest } from "../mcp/composition-contract.ts";
 import type { ReadOwner } from "../core/ports/evidence-composition.port.ts";

@@ -243,13 +243,11 @@ test("the full guide names the budget field of an established walk bound, and no
 });
 
 test("the full workspace guide names the recorded owner only where another repository was walked", () => {
-  const empty: ImpactValue = { seeds: [], symbols: [], entrypoints: [], cost: { expansionsUsed: 0 } };
   const section = (value: ImpactValue): Fact<RepoImpact> => ({ ...base, status: "complete", value: { reads: [], impact: value, callSites: [], unmatched: [], external: [], unresolved: [] } });
-  const workspace = (sections: WorkspaceImpactValue["sections"], links: WorkspaceImpactValue["links"] = []): Fact<WorkspaceImpactValue> => ({
+  const workspace = (sections: WorkspaceImpactValue["sections"]): Fact<WorkspaceImpactValue> => ({
     ...base, status: "complete",
-    value: { workspace: { repos: Object.keys(sections), gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections, links },
+    value: { workspace: { repos: Object.keys(sections), gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections, links: [] },
   });
-  const link = { id: "link-a", from: { repo: "b", file: "call.ts", symbol: "send", line: 4 }, to: { repo: "a", kind: "http-route" as const, name: "GET /x", handler: { path: "route.ts", line: 9, symbol: "handler" } }, transport: "http" as const, basis: "route-overlap" as const, confidence: 1 };
   assert.doesNotMatch(renderWorkspaceImpact(workspace({ a: section(impact) }), "full"), /recorded owner/);
   assert.match(renderWorkspaceImpact(workspace({ a: section(impact), b: section(impact) }), "full"), /recorded owner/);
 });

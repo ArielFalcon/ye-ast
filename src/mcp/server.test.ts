@@ -2658,15 +2658,8 @@ test("contract consequences full states a finding several answers share once, va
   } finally { await session.close(); }
 });
 
-test("the workspace parameter names its repositories by a nested path, accepts gateways, and refuses what it does not define", async () => {
+test("a workspace that holds a key it does not define is refused before any query", async () => {
   const { session, calls } = await setup();
-  const tools = await session.listTools();
-  for (const name of ["ye_ast_callers", "ye_ast_impact"]) {
-    const workspace = tools.find((tool) => tool.name === name)?.inputSchema.properties?.["workspace"] as { properties?: Record<string, { items?: { properties?: Record<string, unknown> } }> } | undefined;
-    assert.ok(workspace?.properties?.["repos"]?.items?.properties?.["path"] !== undefined, name);
-    assert.ok(workspace?.properties?.["gateways"] !== undefined, name);
-  }
-
   const refused = await session.callTool("ye_ast_impact", { base: "main", workspace: { repos: [{ path: "/work/shop-web" }], remote: "https://example.test/x.git" } }).catch((error: Error) => error);
 
   assert.equal(refused instanceof Error || (refused as { isError?: boolean }).isError === true, true);
@@ -3354,15 +3347,11 @@ test("declared selector routes each local and workspace branch and preserves rel
   } finally { await session.close(); }
 });
 
-test("selector discovery, schema and runtime reject empty and unknown IDs without queries", async () => {
+test("an empty or unknown repository ID is refused without a query, and a declared one selects its clone", async () => {
   const { session, calls } = await setup({}, undefined, [{ path: "/work/z", repoId: "z" }, { path: "/work/a", repoId: "constructor" }, { path: "/work/proto", repoId: "__proto__" }]);
   try {
     assert.match(session.instructions!, /__proto__.*constructor.*shop.*z/s);
     for (const [name, args] of TOOL_CALLS) {
-      const schema = (await session.listTools()).find((tool) => tool.name === name)!.inputSchema;
-      const validate = validatorOf(schema);
-      assert.equal(validate({ ...args, repo: "" }).valid, false, name);
-      assert.equal(validate({ ...args, repo: "constructor" }).valid, true, name);
       for (const id of ["", "missing", "Shop", "/work/z"]) {
         const result = await session.callTool(name, { ...args, repo: id });
         assert.equal(result.isError, true, `${name} ${id}`);
@@ -4070,7 +4059,7 @@ test("workspace callers accept mixed live selectors and forward them", async () 
   } finally { await session.close(); }
 });
 
-test("mixed workspace selector schemas and runtime agree before dispatch", async () => {
+test("mixed workspace selectors are refused before dispatch, and the listed schema refuses those outside an opaque field", async () => {
   const { session, calls } = await setup();
   try {
     for (const [name, baseArgs, key, memberKey] of [
@@ -4085,11 +4074,11 @@ test("mixed workspace selector schemas and runtime agree before dispatch", async
       const good = { ...baseArgs, ...container, live: true, offline: true };
       assert.equal(validate(good).valid, true, name);
       assert.notEqual((await session.callTool(name, good)).isError, true, name);
-      for (const bad of [ { ...baseArgs, ...container, [key]: "  " }, { ...good, [key]: "HEAD" }, { ...good, live: false }, { ...good, extra: 1 }, { ...baseArgs, ...(memberKey === "repos" ? { repos: [{ ...member, revision: "HEAD" }] } : { workspace: { repos: [{ ...member, revision: "HEAD" }] } }) },
-        ...[{ ...member, live: false }, { ...member, path: " " }, { ...member, id: " " }].map((badMember) => ({ ...baseArgs, ...(memberKey === "repos" ? { repos: [badMember] } : { workspace: { repos: [badMember] } }) })),
-      ]) {
+      const atRoot = [{ ...baseArgs, ...container, [key]: "  " }, { ...good, [key]: "HEAD" }, { ...good, live: false }, { ...good, extra: 1 }];
+      const inMember = [{ ...member, revision: "HEAD" }, { ...member, live: false }, { ...member, path: " " }, { ...member, id: " " }].map((badMember) => ({ ...baseArgs, ...(memberKey === "repos" ? { repos: [badMember] } : { workspace: { repos: [badMember] } }) }));
+      for (const bad of [...atRoot, ...inMember]) {
         const before = calls.workspaceReads.length + calls.decisions.length + calls.workspaceCallers.length + calls.workspaceOfChange.length;
-        assert.equal(validate(bad).valid, false, JSON.stringify(bad));
+        assert.equal(validate(bad).valid, memberKey === "workspace" && !atRoot.includes(bad), JSON.stringify(bad));
         assert.equal((await session.callTool(name, bad)).isError, true);
         assert.equal(calls.workspaceReads.length + calls.decisions.length + calls.workspaceCallers.length + calls.workspaceOfChange.length, before);
       }
@@ -4260,7 +4249,6 @@ test("selected SDK responses bind all categories and modes to actual public sche
 test("invalid selection controls and cursor bindings fail before querying", async () => {
   const {session,calls} = await setup();
   try {
-    const tools = await session.listTools();
     const valid = {select:{kind:"entrypoint-evidence",findingIndex:0},page:{limit:1}};
     const cases = [
       {name:"ye_ast_entrypoints",args:{select:valid.select}},
@@ -4271,11 +4259,7 @@ test("invalid selection controls and cursor bindings fail before querying", asyn
       {name:"ye_ast_impact",args:{base:"main",select:{kind:"workspace-link-evidence",linkId:"x"},page:{limit:1}}},
       {name:"ye_ast_importers",args:{files:["a"],...valid}},
     ];
-    for (const c of cases) {
-      const schema = tools.find((t)=>t.name===c.name)!.inputSchema;
-      assert.equal(validatorOf(schema)(c.args).valid, false);
-      assert.equal((await session.callTool(c.name,c.args)).isError,true);
-    }
+    for (const c of cases) assert.equal((await session.callTool(c.name,c.args)).isError,true);
     assert.equal(calls.map.length+calls.callers.length+calls.ofChange.length+calls.importers.length,0);
     const result = await session.callTool("ye_ast_entrypoints",{...valid,page:{limit:1,cursor:"bad"}});
     assert.equal(result.isError,true);

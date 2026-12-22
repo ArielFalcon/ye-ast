@@ -363,6 +363,13 @@ mechanism that exists, `src/mcp/compact-schema.ts`:
 | `answerBytes` described as a ceiling: "Upper bound on the reply in bytes; a larger value adds nothing" | description | 23 of 133 calls sent it to get more |
 | Instructions: the selection and answer-reading paragraphs shrink to what no description says; repository roots and the cache root are added | `instructionsFor` | 4.4 KB to about 3 KB |
 
+Built in U13 (`compact-schema.ts`, `query-schema.ts`): one text per shape, derived from the zod object (`{path, id?,
+live?: true}`), opens the description of an opaque field and answers a value of another shape, with the keys it does
+not take. `replay` is opaque without an example, since it is only ever copied. The published schema no longer says
+which owners a `workspace` admits in a selection; the server answers it. `tools/list` went from 37.8 KB (36.7 KB before
+U12 moved the selection shapes into the descriptions) to 23.4 KB, and the instructions from 4.4 KB to 3.0 KB plus the
+declared roots.
+
 Target: tools/list from 35.4 KB to under 24 KB. The server keeps validating with the full zod schemas, so a wrong
 shape is still a typed fault. The risk is that a model writes an opaque field wrong more often; these fields were used
 in 5 of 133 calls, and the evaluation counts invalid calls per field (§6).

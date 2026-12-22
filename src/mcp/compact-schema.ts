@@ -1,19 +1,35 @@
 import type { z } from "zod";
 
-const SHARED_FIELDS = new Set(["repo", "revision", "head", "live", "offline", "scope", "include", "exclude", "mode", "workspace", "repos", "gateways"]);
+/** Fields the server instructions explain once for every tool, published without a description. */
+const SHARED_FIELDS = new Set(["repo", "revision", "head", "live", "offline", "scope", "include", "exclude", "mode", "repos", "gateways"]);
+/** Fields published as an object whose description holds its shape and one example; the server validates the whole shape. */
+const OPAQUE_FIELDS = new Set(["select", "workspace", "budget", "replay"]);
+/** Lists whose items are published the same way. */
+const OPAQUE_ITEMS = new Set(["queries"]);
+
+type JsonSchema = Record<string, unknown>;
+const isSchema = (value: unknown): value is JsonSchema => value !== null && typeof value === "object" && !Array.isArray(value);
+const opaque = ({ description }: JsonSchema): JsonSchema => ({ type: "object", ...(description === undefined ? {} : { description }) });
 
 function publishedField(name: string, schema: unknown): unknown {
-  if (!SHARED_FIELDS.has(name) || schema === null || typeof schema !== "object" || Array.isArray(schema)) return schema;
-  const { description: _description, ...rest } = schema as Record<string, unknown>;
-  return rest;
+  if (!isSchema(schema)) return schema;
+  if (OPAQUE_FIELDS.has(name)) return opaque(schema);
+  if (OPAQUE_ITEMS.has(name) && isSchema(schema["items"])) return { ...published(schema), items: opaque(schema["items"]) };
+  const { description, ...rest } = published(schema);
+  return SHARED_FIELDS.has(name) || description === undefined ? rest : { ...rest, description };
 }
 
-function withOpaque(value: unknown, opaque: Readonly<Record<string, string>>): unknown {
-  if (Array.isArray(value)) return value.map((item) => withOpaque(item, opaque));
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, key === "properties" && child !== null && typeof child === "object"
-    ? Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, name in opaque ? { type: "object", description: opaque[name] } : publishedField(name, withOpaque(schema, opaque))]))
-    : withOpaque(child, opaque)]));
+/** Keywords that tell a caller nothing: the bound every safe integer has, a text that is not empty, a nested object that is closed. */
+const saysNothing = (keyword: string, value: unknown, root: boolean): boolean =>
+  (keyword === "maximum" && value === Number.MAX_SAFE_INTEGER) || (keyword === "minLength" && value === 1) || (keyword === "additionalProperties" && value === false && !root);
+
+/** A generated schema as a client lists it: explained fields bare, nested shapes opaque, empty keywords gone. */
+function published(schema: JsonSchema, root = false): JsonSchema {
+  return Object.fromEntries(Object.entries(schema).filter(([keyword, value]) => !saysNothing(keyword, value, root)).map(([keyword, value]) => {
+    if (keyword === "properties" && isSchema(value)) return [keyword, Object.fromEntries(Object.entries(value).map(([name, field]) => [name, publishedField(name, field)]))];
+    if (Array.isArray(value)) return [keyword, value.map((item) => isSchema(item) ? published(item) : item)];
+    return [keyword, isSchema(value) ? published(value) : value];
+  }));
 }
 
 /**
@@ -53,10 +69,9 @@ const ROOT_COMBINATORS = ["allOf", "anyOf", "oneOf"] as const;
 
 /**
  * Keep the root object visible to clients while retaining every runtime refinement and the declared cross-field
- * constraints. A root combinator cannot be published, so it fails instead of being dropped. `opaque` publishes the named
- * properties, at any depth, as described objects whose shape the agent copies from an answer or another tool.
+ * constraints. A root combinator cannot be published, so it fails instead of being dropped.
  */
-export function compactInput<T extends z.ZodType>(schema: T, opaque: Readonly<Record<string, string>> = {}): { "~standard": T["~standard"] } {
+export function compactInput<T extends z.ZodType>(schema: T): { "~standard": T["~standard"] } {
   const standard = schema["~standard"];
   return {
     "~standard": {
@@ -67,7 +82,7 @@ export function compactInput<T extends z.ZodType>(schema: T, opaque: Readonly<Re
           const result = standard.jsonSchema.input(options);
           const combinator = ROOT_COMBINATORS.find((key) => key in result);
           if (combinator !== undefined) throw new Error(`a published input root must not carry ${combinator}; use crossField`);
-          return withOpaque(result, opaque) as typeof result;
+          return published(result, true) as typeof result;
         },
       },
     },
