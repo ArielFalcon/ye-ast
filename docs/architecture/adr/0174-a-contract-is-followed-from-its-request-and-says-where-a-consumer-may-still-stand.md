@@ -32,11 +32,21 @@ calls was an unknown flow. All 60 answers were `complete`, and each held at leas
    frontier.
 3. **A method is the nearest declaration of the class's hierarchy**, for the walk as for the language: `this.convert(x)`
    enters the method a base class of the snapshot declares.
-4. **Nobody calls it is a fact where it can be proven.** The answer lists in `uncalled` each function the value ends at
-   because the given repositories write no call of it. It needs proof that only a written call runs the function: a function
-   of a module, or a method without a decorator whose class, and each class below it, has no type of a library above it, is
-   never handed on as a value and is decorated, if at all, only as an injectable: a component, a directive or a pipe is
-   called from templates and hosts. Without that proof a library may call it, and the place stays a frontier (`no-caller`).
+4. **Nobody calls it is a fact only where nothing says otherwise.** An index without a caller says what the index reads,
+   not what the repositories write. The answer lists in `uncalled` a function the value ends at, for a response and for a
+   request alike, when three things hold:
+   - its name is written nowhere else in the text of the given repositories: any token of a script, any word of a
+     template or of another text, tests and languages no reader covers included, comments apart. What holds no code a
+     JavaScript engine runs (data, styles, prose, a JVM source) is not searched;
+   - only a written call runs it. A function a module exports may be called by the convention of a loader, so it never
+     qualifies. A method qualifies when it has no decorator and its class, and each class below it, has no type of a library
+     above it, is never handed on as a value and is decorated, if at all, only as an injectable: a component, a directive
+     or a pipe is called from templates and hosts;
+   - no code reads an instance of its class by a computed key.
+
+   Otherwise the place stays a frontier (`no-caller`) that names, once per file, where the name is written. A repository read
+   live, a narrowed scope, a skipped entry or a budget leaves text unread, so it proves nothing. Residual: a key computed on a
+   receiver whose class the code does not state.
 5. **An answer that may hide a consumer is `partial`.** Each place a consumer may stand behind is a cut of the answer: a
    request that may be the operation and an unqualified link (`join-unsettled`), a response lost before its last use
    (`use-unproven`), one cut per place, so the status carries their count. They are frontiers of a walk in the sense of

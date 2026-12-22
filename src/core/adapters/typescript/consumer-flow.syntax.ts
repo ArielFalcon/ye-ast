@@ -38,6 +38,12 @@ export function namedFunction(node: FunctionNode): NamedFunction | undefined {
   return name === undefined ? undefined : { node, name, declaration: node };
 }
 
+/** Whether the statement that declares a function or a variable of the module exports it. */
+export function isExported(declaration: ts.Node): boolean {
+  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+  return hasModifier(statement, ts.SyntaxKind.ExportKeyword);
+}
+
 /** The value a function returns whenever it completes: its expression body, or the one `return` that ends its block. */
 export function onlyReturn(fn: FunctionNode): ts.Expression | undefined {
   if (fn.body === undefined) return undefined;

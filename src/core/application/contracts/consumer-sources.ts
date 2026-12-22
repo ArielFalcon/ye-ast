@@ -3,6 +3,8 @@ import type { FrameworkPlugin } from "../../ports/framework-plugin.port.ts";
 import { sourceUnreadable } from "../../domain/contracts/consumer-flow.ts";
 import type { Hypothesis } from "../../domain/contracts/hypothesis.ts";
 import { provenanceOf, sortedEngines, type BuildOutputInput, type Cut } from "../../domain/shared/fact.ts";
+import { mayCallTypeScript } from "../../domain/contracts/caller-text.ts";
+import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { nameTail } from "../../domain/shared/call-place.ts";
@@ -14,6 +16,7 @@ import type { RequestUrlPart } from "../../domain/topology/request-url.ts";
 import { compositeBase } from "../../domain/topology/composite-inputs.ts";
 import type { Link } from "../../domain/topology/link.ts";
 import { excludedFrom, inferHosts, matchDeclaredOperation, matchHttpCallSite, similarRoutes, type Gateway, type RepositoryEntrypoints } from "../../domain/topology/link-match.ts";
+import type { WrittenNames } from "../../ports/written-names.port.ts";
 import type { AngularMetadataReader } from "../../ports/angular-metadata.port.ts";
 import type { CodeGraphReader, GraphSymbol } from "../../ports/code-graph.port.ts";
 import { buildOutputCuts, type DeclaredBuildOutput } from "../../domain/shared/build-outputs.ts";
@@ -70,6 +73,8 @@ export interface ConsumerSourcesDeps {
   checkerInputs?: RevisionSources;
   /** The build outputs a host declared for a repository at a root. */
   declaredOutputs?: (repo: string) => readonly DeclaredBuildOutput[] | undefined;
+  /** Finds a name in the text of every given repository; without it no function is stated to have no caller. */
+  writtenNames?: WrittenNames;
   /** The call sites of a repository with their places; absent means a link keeps the site the join reported. */
   callSites?: PlacedCallSiteReader;
 }
@@ -214,6 +219,34 @@ export function createConsumerSources(deps: ConsumerSourcesDeps): ConsumerSource
             };
           };
 
+          const texts = new Map<string, Promise<Result<readonly SourceFile[] | undefined, WorkspaceFault>>>();
+          /** Every text of a repository that may call a TypeScript function, read when the first name is looked for; none when a scope, a budget or a skipped entry leaves some out. */
+          const textOf = async (plan: ReadPlan): Promise<Result<readonly SourceFile[] | undefined, WorkspaceFault>> => {
+            const trust = (await declaredTrustOf(deps.heads, plan.at.declared)) ?? "untrusted";
+            const prepared = await prepareCommit({ ...deps.heads, sourceSelection: mayCallTypeScript }, plan.at.source, plan.at.revision, readScope, context.selection, { scope: context.scope, trust }, context.signal);
+            if (!prepared.ok) return prepared;
+            const { stopped, skipped } = prepared.value.tree.export;
+            if (stopped !== undefined || skipped.length > 0) return { ok: true, value: undefined };
+            const read = await prepared.value.sources(context.signal);
+            return read.ok ? { ok: true, value: read.value.sources } : read;
+          };
+          const writtenElsewhere: ConsumerSession["writtenElsewhere"] = async (declaration) => {
+            if (deps.writtenNames === undefined || context.scope.include.length + context.scope.exclude.length > 0) return "not-read";
+            const found: RepositoryEvidence[] = [];
+            for (const plan of context.plans) {
+              if (plan.kind !== "read") return "not-read";
+              const { repoId } = plan.at;
+              if (!texts.has(repoId)) texts.set(repoId, textOf(plan));
+              const text = await texts.get(repoId)!;
+              if (!text.ok || text.value === undefined) return "not-read";
+              const places = deps.writtenNames.placesOf(text.value, nameTail(declaration.symbol));
+              const own = repoId === declaration.repo ? places.findIndex(({ path, line }) => path === declaration.file && line === declaration.line) : -1;
+              const others = places.filter((_, index) => index !== own);
+              found.push(...new Map(others.toReversed().map((place) => [place.path, { ...place, repo: repoId }])).values());
+            }
+            return found.sort((a, b) => compareText(a.repo, b.repo) || compareText(a.path, b.path));
+          };
+
           /** A repository is read once, by whichever session asks first; a session that asks meanwhile waits for that reading, and a failed reading is made again by the next. */
           const readingOf = (plan: ReadPlan): Promise<Result<Reading, WorkspaceFault>> => {
             const held = readings.get(plan.at.repoId);
@@ -301,6 +334,7 @@ export function createConsumerSources(deps: ConsumerSourcesDeps): ConsumerSource
                   askMemberFrontier(frontiers, repo, member);
                   return occurrencesOfMember(reading?.graph, inboundOf(repo, reading), member);
                 },
+                writtenElsewhere,
                 flow: { follow: (carrier) => reached.get(carrier.site.repo)?.flow.follow(carrier) ?? sourceUnreadable(carrier.site) },
                 templates: { follow: (carrier) => reached.get(carrier.site.repo)?.templates.follow(carrier) ?? sourceUnreadable(carrier.site) },
                 placedSites: (repo) => reached.get(repo)?.placedSites() ?? Promise.resolve(NOT_READ),

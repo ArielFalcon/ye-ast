@@ -695,7 +695,7 @@ over every repository of the workspace, its own included: a call two repositorie
 call sites whose target no read could evaluate and that may call the operation are listed as one `unknown` item; when no
 call site links, that item also names the handler. A call site is left out of it only by what it states ("Requests that
 cannot be the operation"). An answer is `partial` with one cut at each place a consumer may stand behind, and lists in
-`uncalled` the client functions the value ends at because nobody calls them (ADR-0174). Output is
+`uncalled` the client functions the value ends at because no given repository writes their name again (ADR-0174). Output is
 sorted and reproducible; the hypothesis is echoed as normalized (a single change as written, a combined one as its
 list), with its assumed old guarantee and, for a rename, the property's new path, for a wrapped array, the path of its
 elements, once. F0 had no MCP, CLI or protocol surface; the family is exposed on every surface by

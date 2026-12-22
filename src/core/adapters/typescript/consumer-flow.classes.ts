@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
-import { constantValue, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { constantValue, declaredType, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { angularCoreExport, injectedClass } from "./angular-injection.ts";
 import { extendedInSight, handedOnNames } from "./class-extensions.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
@@ -203,7 +203,7 @@ function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
 
 /**
  * Whether only a written call runs a method. The member carries no decorator, and for its class and each class below it,
- * whose instances run it too: no decorator does more than make it injectable, no type above it is one of a library,
+ * whose instances run it too: no code reads it by a computed key, no decorator does more than make it injectable, no type above it is one of a library,
  * whose code would call the members it declares, and it is never handed to code that could build and drive an instance of
  * it. A class is handed on by any value use but the ones that only obtain or register an instance: `inject(X)`,
  * `X.member`, `instanceof X` and an element of a `providers` list.
@@ -211,7 +211,7 @@ function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
 export function runsWhereWritten(program: Program, ref: ClassRef, name: string): boolean {
   const member = memberDeclaration(ref.cls, name);
   const decorated = member !== undefined && ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0;
-  return !decorated && familyOf(program, ref.cls).every(({ unit, cls }) =>
+  return !decorated && !keyedClasses(program).has(ref.cls) && familyOf(program, ref.cls).every(({ unit, cls }) =>
     cls.name !== undefined && !handedOn(program).has(cls.name.text) && (ts.getDecorators(cls) ?? []).every((decorator) => onlyInjectable(unit, decorator)) && ownHierarchy(program, unit, cls, new Set()));
 }
 
@@ -226,6 +226,39 @@ function ownHierarchy(program: Program, unit: Unit, declaration: ts.ClassDeclara
     const above = owner?.tree.statements.find((statement): statement is ts.ClassDeclaration | ts.InterfaceDeclaration => (ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement)) && statement.name?.text === (origin as { name: string }).name);
     return owner !== undefined && above !== undefined && ownHierarchy(program, owner, above, seen);
   });
+}
+
+const KEYED = new WeakMap<Program, ReadonlySet<ts.ClassDeclaration>>();
+
+/** The classes a member of which some code reads by a key that is no literal, through `this`, an injected instance or a name declared of the class: those above and below that class too, whose members its instances hold. */
+function keyedClasses(program: Program): ReadonlySet<ts.ClassDeclaration> {
+  const held = KEYED.get(program);
+  if (held !== undefined) return held;
+  const keyed = new Set<ts.ClassDeclaration>();
+  const visit = (unit: Unit, node: ts.Node): void => {
+    if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression) && !ts.isNumericLiteral(node.argumentExpression)) {
+      const ref = instanceClass(program, unit, unwrapped(node.expression));
+      for (const { cls } of ref === undefined ? [] : [...lineage(program, ref), ...familyOf(program, ref.cls)]) keyed.add(cls);
+    }
+    node.forEachChild((child) => visit(unit, child));
+  };
+  for (const unit of program.index.units.values()) visit(unit, unit.tree);
+  KEYED.set(program, keyed);
+  return keyed;
+}
+
+/** The class of the instance an expression denotes: `this`, one the framework injects, or a name or a field declared of the class. */
+function instanceClass(program: Program, unit: Unit, receiver: ts.Expression): ClassRef | undefined {
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword) {
+    const cls = thisClass(receiver);
+    return cls !== undefined && ts.isClassDeclaration(cls) ? { unit, cls } : undefined;
+  }
+  const injected = injectedInstance(program, unit, receiver);
+  if (injected !== undefined) return injected;
+  const field = ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword ? thisClass(receiver)?.members.find((member) => ts.isPropertyDeclaration(member) && propertyNameText(member.name) === receiver.name.text) : undefined;
+  const type = ts.isIdentifier(receiver) ? declaredType(receiver) : field !== undefined && ts.isPropertyDeclaration(field) ? field.type : undefined;
+  const name = type === undefined ? undefined : typeName(type);
+  return name === undefined ? undefined : classNamed(program, unit, name);
 }
 
 const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();

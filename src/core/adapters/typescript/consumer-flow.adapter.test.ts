@@ -269,11 +269,14 @@ test("a returned value hands back the return carrier of the function as written"
 test("a function runs only where the sources call it unless a library may: through a type above its class, a decorator, or the class handed on as a value, for the class or one below it", async () => {
   const called = async (lines: readonly string[], symbol = "load", more: readonly string[] = []) => {
     const files = [source("a.ts", ["import { Outside } from 'elsewhere'", ...lines]), source("b.ts", ["import { Svc } from './a'", ...more])];
-    const line = files[0]!.content.split("\n").findIndex((text) => text.includes(`${symbol}(`)) + 1;
+    const line = files[0]!.content.split("\n").findIndex((text) => text.includes(`${symbol}(`) || text.includes(`${symbol} =`)) + 1;
     return (await follow(files, { kind: "return", repo: "repo", file: "a.ts", symbol, line }, "owner")).calledOnlyWhereWritten === true;
   };
   const svc = (heritage = "", member = "load() { return 1 }") => [`export class Svc ${heritage} {`, member, "}"];
-  assert.equal(await called(["export function load() { return 1 }"]), true);
+  assert.equal(await called(["function load() { return 1 }"]), true);
+  assert.equal(await called(["export function load() { return 1 }"]), false, "a loader calls the exports of a module by their convention");
+  assert.equal(await called(["const load = () => 1"]), true);
+  assert.equal(await called(["export const load = () => 1"]), false);
   assert.equal(await called(svc()), true);
   assert.equal(await called([...svc("extends Base implements Own"), "class Base {}", "interface Own {}"]), true);
   assert.equal(await called(svc("implements Outside")), false);
@@ -288,6 +291,10 @@ test("a function runs only where the sources call it unless a library may: throu
   assert.equal(await called(svc(), "load", ["import { inject } from '@angular/core'", "const page = { providers: [Svc] }; const own = inject(Svc); Svc.name"]), true);
   assert.equal(await called(svc(), "load", ["import { inject } from './own'", "const own = inject(Svc)"]), false);
   assert.equal(await called(svc(), "load", ["export const routes = [{ canActivate: [Svc] }]"]), false);
+  assert.equal(await called(svc(), "load", ["import { inject } from '@angular/core'", "class Page { svc = inject(Svc); run(name) { return this.svc[name]() } }"]), false, "a computed key may name it");
+  assert.equal(await called(svc(), "load", ["class Page { run(svc: Svc, name) { return svc[name]() } }"]), false);
+  assert.equal(await called(svc(), "load", ["class Page extends Svc { run(name) { return this[name]() } }"]), false);
+  assert.equal(await called(svc(), "load", ["class Page { run(rows: Row[], at) { return rows[at] } }"]), true);
 });
 
 test("an argument to a repository function reaches its parameter, same file or imported", async () => {

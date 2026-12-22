@@ -58,9 +58,11 @@ interface Workbench {
   callSiteReads: () => number;
 }
 
-function workbench(layout: { routes: Record<string, Entrypoint[]>; calls: Record<string, CallSite[]> }): Workbench {
+function workbench(layout: { routes: Record<string, Entrypoint[]>; calls: Record<string, CallSite[]>; texts?: Record<string, Record<string, string>>; scope?: { include: string[]; exclude: string[] }; skipped?: readonly unknown[] }): Workbench {
   const exported: string[] = [];
   const flowReads: string[] = [];
+  const written = new Map<string, Record<string, string>>();
+  let scratches = 0;
   let callSiteReads = 0;
   const repos = [...new Set([...Object.keys(layout.routes), ...Object.keys(layout.calls)])].sort();
   const repositories = repos.map((repo) => ({
@@ -82,7 +84,7 @@ function workbench(layout: { routes: Record<string, Entrypoint[]>; calls: Record
   };
   const context = {
     plans: repos.map((repo) => ({ kind: "read", at: { source: `/${repo}`, declared: `/${repo}`, repoId: repo, revision: "HEAD" } })),
-    scope: { include: [], exclude: [] },
+    scope: layout.scope ?? { include: [], exclude: [] },
     selection: () => true,
     preparation: { obtain: (_key: string, _deps: unknown, build: (root: string, keep: ReadScope["keep"]) => Promise<unknown>) => build("/root", (sources) => [...sources]) },
     signal: undefined,
@@ -95,9 +97,15 @@ function workbench(layout: { routes: Record<string, Entrypoint[]>; calls: Record
       },
     } as never,
     heads: {
-      vcs: { exportCommit: async (repo: string) => { exported.push(repo); return { ok: true, value: { files: [], skipped: [] } }; } },
-      reader: { read: async () => [] },
-      scratch: { create: async () => "/scratch", remove: async () => undefined },
+      vcs: {
+        exportCommit: async (repo: string, _sha: string, destination: string, plan: { write(path: string): boolean }) => {
+          exported.push(repo);
+          written.set(destination, layout.texts?.[repo.slice(1)] ?? {});
+          return { ok: true, value: { files: Object.keys(layout.texts?.[repo.slice(1)] ?? {}).map((path) => ({ path, blob: path, written: plan.write(path) })), skipped: layout.skipped ?? [] } };
+        },
+      },
+      reader: { read: async (root: string, paths: readonly string[]) => paths.map((path) => ({ path, content: written.get(root)![path]! })) },
+      scratch: { create: async () => `/scratch-${++scratches}`, remove: async () => undefined },
       graph: { index: async () => ({ ok: false, fault: { kind: "stage-failed", detail: "" } }) },
       digest: { of: () => "d" },
       matcher: { matches: () => true },
@@ -112,6 +120,7 @@ function workbench(layout: { routes: Record<string, Entrypoint[]>; calls: Record
     templateFlow: { follow: () => ({ uses: [], next: [], frontiers: [] }) },
     relations: { extract: async () => assert.fail("the code graph is unavailable here") } as never,
     engines: {},
+    writtenNames: { placesOf: (files, name) => files.flatMap(({ path, content }) => content.split("\n").flatMap((text, index) => (text === name ? [{ path, line: index + 1 }] : []))) },
   });
   return { withWorkspace: async (use) => { const answered = await sources.withWorkspace({ repo: { path: "/api", id: "api" } }, use); assert.ok(answered.ok); return answered.value; }, exported, flowReads, callSiteReads: () => callSiteReads };
 }
@@ -125,6 +134,24 @@ const settled = async (session: Promise<{ ok: boolean; value?: ConsumerSession }
 const carrierIn = (repo: string): Carrier => ({ site: { kind: "return", repo, file: "src/client.ts", symbol: "load", line: 1 }, path: [] as never });
 
 const SERVED = { api: [route("GET /orders", "/orders"), route("GET /items", "/items")] };
+
+test("a function's name is looked for in the text of every given repository, reached or not, and nothing is said where one could not be read whole", async () => {
+  const texts: Record<string, Record<string, string>> = {
+    api: { "src/main/java/Load.java": "load", "src/main/resources/static/app.js": "x\nload" },
+    web: { "src/client.ts": "load", "src/client.spec.ts": "load\nload", "src/page.html": "load", "README.md": "load", "node_modules/a/index.js": "load" },
+  };
+  const elsewhere = async (scope: { include: string[]; exclude: string[] } = { include: [], exclude: [] }, skipped: readonly unknown[] = []) => {
+    const bench = workbench({ routes: SERVED, calls: { web: [call("web", "/orders", 3)] }, texts, scope, skipped });
+    return bench.withWorkspace(async (workspace) => (await settled(workspace.session(hypothesis("/orders")))).writtenElsewhere({ repo: "web", file: "src/client.ts", symbol: "Client.load", line: 1 }));
+  };
+  assert.deepEqual(await elsewhere(), [
+    { repo: "api", path: "src/main/resources/static/app.js", line: 2 },
+    { repo: "web", path: "src/client.spec.ts", line: 1 },
+    { repo: "web", path: "src/page.html", line: 1 },
+  ]);
+  assert.equal(await elsewhere({ include: ["src/**"], exclude: [] }), "not-read");
+  assert.equal(await elsewhere(undefined, [{ path: "vendor", reason: "submodule" }]), "not-read");
+});
 
 test("hypotheses asked at once on a prepared workspace read each repository once", async () => {
   const bench = workbench({ routes: SERVED, calls: { web: [call("web", "/orders", 3), call("web", "/items", 5)] } });

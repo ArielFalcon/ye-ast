@@ -10,7 +10,7 @@ import type { PlacedCallSite, PlacedOrigin } from "../../domain/topology/call-si
 import { excludedFrom } from "../../domain/topology/link-match.ts";
 import type { Link } from "../../domain/topology/link.ts";
 import type { HypothesesRequest, ContractConsequencesQueries } from "../../ports/contract-consequences-queries.port.ts";
-import type { ConsumerCaller, ConsumerCallers, ConsumerMemberOccurrences, ConsumerPlacedSites, ConsumerSession, ServingWorkspace } from "../../ports/consumer-sources.port.ts";
+import type { ConsumerCaller, ConsumerCallers, ConsumerMemberOccurrences, ConsumerPlacedSites, ConsumerSession, ServingWorkspace, WrittenElsewhere } from "../../ports/consumer-sources.port.ts";
 import type { Origin } from "../../domain/contracts/request-origin.ts";
 import type { ArgumentOrigins, RequestOriginReader } from "../../ports/request-origins.port.ts";
 import { createContractConsequencesQueries } from "./contract-consequences-queries.ts";
@@ -65,6 +65,8 @@ interface Setup {
   members?: Record<string, ConsumerMemberOccurrences>;
   serving?: ConsumerSession["serving"];
   unresolvedCalls?: ConsumerSession["unresolvedCalls"];
+  /** Where the repositories write the name of a function besides its declaration; nowhere by default. */
+  writtenElsewhere?: WrittenElsewhere;
   ambiguousCalls?: ConsumerSession["ambiguousCalls"];
   property?: string;
   change?: HypothesisInput["change"];
@@ -101,6 +103,7 @@ function setup(options: Setup = {}) {
     unresolvedCalls: options.unresolvedCalls ?? [],
     ambiguousCalls: options.ambiguousCalls ?? [],
     callers: (declaration) => (asked.push(declaration.symbol), options.callers?.[declaration.symbol] ?? { kind: "found", callers: [] }),
+    writtenElsewhere: async () => options.writtenElsewhere ?? [],
     memberOccurrences: ({ member }) => options.members?.[member] ?? { kind: "found", occurrences: [] },
     flow: { follow: (carrier) => (followed.push(carrier), options.flow?.[carrierKey(carrier.site)] ?? NO_FLOW) },
     templates: { follow: (carrier) => (templated.push(carrier), options.templates?.[carrierKey(carrier.site)] ?? NO_FLOW) },
@@ -402,6 +405,12 @@ test("a response whose function nobody calls has no consumer when only written c
 
   assert.deepEqual([written.value.status, written.value.findings], ["complete", []]);
   assert.deepEqual(written.value.uncalled, [{ repo: "web", path: "src/owner.service.ts", line: 8 }]);
+  const flow = { ...returning(), [carrierKey(returnOf())]: { ...NO_FLOW, calledOnlyWhereWritten: true as const } };
+  const named = await setup({ flow, writtenElsewhere: [{ repo: "shop", path: "src/owner.spec.ts", line: 4 }] }).ask();
+  assert.deepEqual([verdictsOf(named), named.value.uncalled], [["no-caller"], undefined]);
+  assert.deepEqual(named.value.findings[0]!.evidence.slice(-2), [{ repo: "shop", path: "src/owner.spec.ts", line: 4, via: "written-name" }, { repo: "web", path: "src/owner.service.ts", line: 8, via: "no-caller" }]);
+  const unread = await setup({ flow, writtenElsewhere: "not-read" }).ask();
+  assert.deepEqual([verdictsOf(unread), unread.value.uncalled], [["no-caller"], undefined]);
   const fact = await setup({ flow: returning() }).ask();
   assert.deepEqual([verdictsOf(fact), fact.value.uncalled], [["no-caller"], undefined]);
 });
@@ -1102,6 +1111,9 @@ test("a request whose parameter nobody can pass, because only written calls run 
 
   assert.deepEqual(producers(fact), ["review@10"]);
   assert.deepEqual(fact.value.uncalled, [{ repo: "web", path: SERVICE, line: 9 }]);
+  const named = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader, flow, writtenElsewhere: [{ repo: "web", path: "src/add.spec.ts", line: 4 }] }).ask();
+  assert.deepEqual([producers(named), named.value.uncalled], [["unknown unresolved-callers:no-caller@9", "review@10"], undefined]);
+  assert.ok(named.value.findings.some(({ evidence }) => evidence.some(({ path, via }) => path === "src/add.spec.ts" && via === "written-name")));
 });
 
 test("a function with no callers, unresolved callers or an unproven caller is a frontier, never an absent origin", async () => {
