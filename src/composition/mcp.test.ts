@@ -371,7 +371,7 @@ test("a cache directory is resolved against the working directory and the querie
   h.start(["--cache", "store"]);
   const initialized = await h.call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
   h.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-  assert.match((initialized.result as { instructions: string }).instructions, /answer: answers\/<tool>\/<key>\/answer\.json" under \/work\/projects\/store/);
+  assert.match((initialized.result as { instructions: string }).instructions, /answer: answers\/<tool>\/<key>\*\/answer\.json" under \/work\/projects\/store/);
   const reply = await h.call("tools/call", { name: "ye_ast_entrypoints", arguments: {} });
   assert.deepEqual(h.cached, ["/work/projects/store"]);
   assert.equal(named.length, 1);

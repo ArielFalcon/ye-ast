@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { answerPointer, delivered, envelopeText, RESULT_META, unnamedRootLines } from "./envelope.ts";
@@ -7,7 +11,19 @@ import type { SemanticQuery } from "../query-schema.ts";
 const declared = [{ repoId: "shop", path: "/work/shop" }];
 const query = (workspace?: unknown): SemanticQuery => ({ name: "ye_ast_callers", arguments: { targets: [], ...(workspace === undefined ? {} : { workspace }) } }) as unknown as SemanticQuery;
 
-test("the pointer is the folder's last three segments, never the host path", () => {
+test("the pointer opens as it is written, from a folder of that key and no other, and never holds the host path", () => {
+  const root = mkdtempSync(join(tmpdir(), "ye-ast-"));
+  try {
+    const key = "d5a31c1a40eb71b0".padEnd(64, "0");
+    for (const [name, text] of [[key, "mine"], [key.replace("d5a31c1a40eb", "d5a31c1a40ec"), "other"]] as const) {
+      mkdirSync(join(root, "answers/trace", name), { recursive: true });
+      writeFileSync(join(root, "answers/trace", name, "answer.json"), text);
+    }
+    const pointer = answerPointer(join(root, "answers/trace", key));
+    assert.equal(pointer, "answer: answers/trace/d5a31c1a40eb*/answer.json");
+    assert.equal(execFileSync("/bin/sh", ["-c", `cat ${pointer.slice("answer: ".length)}`], { cwd: root, encoding: "utf8" }), "mine");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+
   assert.equal(answerPointer("/home/dev/.cache/ye-ast/answers/trace/abc"), "answer: answers/trace/abc/answer.json");
   assert.equal(answerPointer("C:\\cache\\answers\\trace\\abc"), "answer: answers/trace/abc/answer.json");
 });

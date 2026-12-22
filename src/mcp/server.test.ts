@@ -1023,7 +1023,7 @@ test("the server instructions tell the agent when to call every tool", async () 
   const { session } = await setup();
   const tools = await session.listTools();
   for (const tool of tools) assert.ok(session.instructions?.includes(tool.name), tool.name);
-  assert.match(session.instructions ?? "", /answer: answers\/<tool>\/<key>\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/);
+  assert.match(session.instructions ?? "", /answer: answers\/<tool>\/<key>\*\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/);
   await session.close();
 });
 
@@ -4974,7 +4974,7 @@ test("a clone neither the instructions nor the request named is pointed to in an
 test("the instructions name every declared repository with its root and the cache the closing pointer is relative to", () => {
   const text = instructionsFor({ path: "/work/shop", repoId: "shop" }, [{ path: "/work/shop", repoId: "shop" }, { path: "/work/web", repoId: "web" }], "/home/dev/.cache/ye-ast");
   assert.match(text, /declared repositories \(id -> root\): shop -> \/work\/shop, web -> \/work\/web\./);
-  assert.match(text, /answer: answers\/<tool>\/<key>\/answer\.json" under \/home\/dev\/\.cache\/ye-ast/);
+  assert.match(text, /answer: answers\/<tool>\/<key>\*\/answer\.json" under \/home\/dev\/\.cache\/ye-ast/);
 });
 
 test("the writer is no part of what a read query family receives", () => {

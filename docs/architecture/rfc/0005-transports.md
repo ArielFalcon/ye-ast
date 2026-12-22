@@ -265,7 +265,7 @@ descriptions of `detail: "full"` predate this contract; this section supersedes 
 
 Every successful result uses one text content block: the status line, one `snapshot:` line per repository read, the
 narrowing lines the caller asked for, the findings (summary or details) and one closing line, `answer:
-answers/<tool>/<key>/answer.json` (relative to the cache directory the server instructions name) or `no answer file
+answers/<tool>/<key>*/answer.json` (the first 12 digits of the key, relative to the cache directory the server instructions name) or `no answer file
 written: <reason>`
 ([ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md)). The result
 fields (mode, status, snapshot, recovery, an unknown reason) are in `_meta` under `ye-ast/result`, with or without a
@@ -437,7 +437,7 @@ With ye-ast's per-user cache directory, the MCP also writes every answer of a re
 `<cache>/answers/<tool>/<key>/` (and `answers/compose/<key>/` for a composition) holding `answer.json` (the full JSON projection, its guide as the first field),
 `summary.txt` and `details.txt` ([ADR-0110](../adr/0110-every-mcp-answer-is-also-written-as-a-folder-of-files-an-agent-can-query.md)),
 so an agent can query the parts it needs with `jq` or `python`. The files are a delivery artifact ye-ast never reads
-back. Summary and details text end with `answer: answers/<tool>/<key>/answer.json`, relative to the cache directory
+back. Summary and details text end with `answer: answers/<tool>/<key>*/answer.json`, with the first 12 digits of the key, relative to the cache directory
 ([ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md)), and every reply carries the absolute folder in
 `_meta` under `ye-ast/answer-files`, a response-level sibling of the fact like the live freshness signal, never one of
 its fields. `answer.json` is the only delivery of the full result: the MCP has no `full` mode

@@ -31,8 +31,9 @@ every reply of a session (121 of 127 for the scope).
 1. The text of a `summary` or `details` reply is: the status line, one `snapshot:` line per repository read with its
    full sha (`merge base:` on `impact`), the narrowing lines only when the caller narrowed, the sections, and one
    closing line.
-2. The closing line is `answer: answers/<tool>/<key>/answer.json`, relative to the cache root the server instructions
-   name once. The absolute folder stays in `_meta` under `ye-ast/answer-files`. The section inventory is not
+2. The closing line is `answer: answers/<tool>/<key>*/answer.json`, relative to the cache root the server instructions
+   name once: the first 12 digits of the key, and `*` for the rest of the folder's name, which a shell completes, so the
+   path opens as it is written. The absolute folder stays in `_meta` under `ye-ast/answer-files`. The section inventory is not
    printed; an omitted part is named by the elision line of its section (ADR-0160).
 3. A reply with no folder keeps `no answer file written: <reason>` (ADR-0113 decision 4).
 4. The fields `mode`, `status`, `snapshot`, `recovery` and an unknown `reason` are delivered in `_meta` under

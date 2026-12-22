@@ -332,14 +332,14 @@ A reply is:
 status: partial (cuts: 6 unresolved-link callee-unknown)
 snapshot: application@6b000b5d23a36c45e01472471b84a44fa2464044
 <sections>
-answer: answers/trace/d5a31c1a...40eb71b0/answer.json
+answer: answers/trace/d5a31c1a40eb*/answer.json
 ```
 
 | Part today | Where it goes | Why |
 |---|---|---|
 | `result JSON: {mode, status, snapshot, recovery}` | `_meta["ye-ast/result"]` on the reply and the same fields in `answer.json` (already there) | `mode`, `status` and `snapshot` are the first lines of the text; `recovery.query` is the request. A client that branches reads `_meta`; an agent that replays reads `answer.json` |
 | `Recovery recipe and resultIdentity: ...` line | removed | It only pointed at the line above |
-| `answer files: <absolute folder> — answer.json (...): <inventory>; summary.txt, details.txt` | one closing line `answer: answers/<tool>/<key>/answer.json`, relative to the cache root the instructions name once; the absolute folder stays in `_meta["ye-ast/answer-files"]`; the inventory is what the W6 lines already name | 350 bytes become about 100; no host path in the text |
+| `answer files: <absolute folder> — answer.json (...): <inventory>; summary.txt, details.txt` | one closing line `answer: answers/<tool>/<key>*/answer.json` (12 digits of the key; a shell completes `*`), relative to the cache root the instructions name once; the absolute folder stays in `_meta["ye-ast/answer-files"]`; the inventory is what the W6 lines already name | 350 bytes become about 100; no host path in the text |
 | `no answer file written: <reason>` | unchanged (ADR-0113 decision 4) | It is a fact about this reply |
 | `repository root: <id> -> <path>` | the instructions list every declared repository with its root; `answer.json` keeps `repositoryRoots`. A reply names the repositories neither the instructions nor the request placed (a persisted member) and points there: `repository roots of <ids>: answer.json repositoryRoots` | A session constant, and no reply prints a host path |
 | `declared scope: languages ...; frameworks ...` | the instructions state it for the launch repository; a reply prints it only when it differs from that | Identical in 121 of 127 replies |
