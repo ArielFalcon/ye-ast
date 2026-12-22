@@ -42,7 +42,8 @@ every function value, and the walk already said it of the calls beside the reque
 - A request under an unlisted callback is an effect with its target and, with a workspace, a link marked `deferred`,
   instead of an `effect-unplaced` cut.
 - Steps the index recorded inside a callback gain the `deferred` mark, and the links below them with it (ADR-0061).
-- The `argument` rows of the framework tables (ADR-0137) lose their only reader.
+- The `argument` rows of the framework tables (ADR-0137) lost their only reader and are removed, with the RxJS plugin,
+  which held nothing else, and the `invocations` of the plugin port, which no plugin fills.
 
 ## Not decided here
 

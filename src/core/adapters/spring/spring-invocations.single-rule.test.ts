@@ -19,7 +19,7 @@ function sourceFiles(directory: string): { path: string; content: string }[] {
 const FILES = sourceFiles(SOURCE).filter((file) => !file.path.endsWith(".test.ts") && !file.path.endsWith(".testing.ts"));
 const holders = (literal: string): string[] => FILES.filter((file) => file.content.includes(`"${literal}"`)).map((file) => file.path).sort();
 
-for (const row of SPRING_INVOCATIONS.rows.filter((candidate) => candidate.by !== "argument")) {
+for (const row of SPRING_INVOCATIONS.rows) {
   test(`the row type ${row.type} is written only in its table`, () => {
     assert.deepEqual(holders(row.type), [TABLE]);
   });

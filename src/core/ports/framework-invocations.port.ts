@@ -54,17 +54,7 @@ export type InvocationRow =
   /** An annotation that makes a method declare a pointcut other pointcuts may name. */
   | { readonly by: "pointcut"; readonly type: string }
   /** An annotation that makes a member of an aspect add supertypes to the types its pattern selects. */
-  | { readonly by: "introduction"; readonly type: string }
-  /** A function-valued argument of an export of a package that the export runs later, if at all. */
-  | {
-      readonly by: "argument";
-      readonly module: string;
-      /** The export, then the members written after it (`["map"]`). */
-      readonly path: readonly string[];
-      readonly argument: number;
-      /** The property names of an object literal written at that argument whose function values the export also runs later; empty when only a function is read there. */
-      readonly observerKeys: readonly string[];
-    };
+  | { readonly by: "introduction"; readonly type: string };
 
 /** One framework's table of what it invokes. */
 export interface FrameworkInvocations {
