@@ -65,7 +65,7 @@ only the port and the answer's assembly change.
 | `answers[].derivedFrom` | `ofChange` only: the operation, the property, the rules of the differences it answers (RFC-0022 P6) and its contract places at base and head |
 | `answers[].status` | `complete`, `partial` with its cuts, or `unknown` with its reason (an operation no repository serves, a workspace read that failed for it) |
 | `answers[].findings` | uses or producers with their verdicts, and frontiers as `unknown` findings, as today |
-| `answers[].uncalled` | the functions the value ends at because no code of the given repositories calls them; absent when there is none (ADR-0172 decision 4) |
+| `answers[].uncalled` | the functions the value ends at because no code of the given repositories calls them; absent when there is none (ADR-0174 decision 4) |
 | `change` | `ofChange` only: `base`, `head`, the resolved `snapshots`, and the `derivation` section; retained even when `answers` is empty |
 | `change.derivation` | a fact whose value holds every classified difference (rule, level, side, operation, property, delta, places; RFC-0022 P6) and the frontiers of the derivation (unreadable contract, unsupported delta, unclassified difference, unread request, unserved or ambiguous operation) as `unknown` findings, a derivation frontier on the request naming its side; `partial` preserves the source-read cuts from both base and head, and `unknown` carries its reason and evidence without a value |
 
@@ -81,7 +81,7 @@ Derivation coverage is evaluated independently of the hypothesis answers. Source
 derivation recorded as an `unknown` finding does not itself create a cut: as RFC-0002 rule 2 requires, an exhaustive
 collection may be complete while containing unknown items. A frontier of a hypothesis section that may hide a consumer
 does: a request that may be the operation, or a response lost before its last use, is a place the walk never reached
-beyond, so the section is `partial` with one cut per place (ADR-0172 decision 5). Completeness states coverage, never that the change is safe
+beyond, so the section is `partial` with one cut per place (ADR-0174 decision 5). Completeness states coverage, never that the change is safe
 or that every contract place was understood.
 
 | Case | Required result |

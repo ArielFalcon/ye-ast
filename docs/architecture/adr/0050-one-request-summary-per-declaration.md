@@ -22,7 +22,7 @@ Decision 3 is partially superseded by [ADR-0052](0052-request-knowledge-is-indep
 identified request occurrences are retained independently of enumeration completeness, with relevant gaps still blocking
 the conclusions they can invalidate.
 
-Decision 1 is amended by [ADR-0172](0172-a-contract-is-followed-from-its-request-and-says-where-a-consumer-may-still-stand.md):
+Decision 1 is amended by [ADR-0174](0174-a-contract-is-followed-from-its-request-and-says-where-a-consumer-may-still-stand.md):
 the summary says how the request's own call observes the response, and the flow walk reads what the functions around that
 call do with it.
 

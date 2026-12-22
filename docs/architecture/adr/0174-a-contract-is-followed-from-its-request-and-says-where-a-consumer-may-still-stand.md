@@ -1,4 +1,4 @@
-# ADR-0172: a contract is followed from its request, and the answer says where a consumer may still stand
+# ADR-0174: a contract is followed from its request, and the answer says where a consumer may still stand
 
 - Status: Accepted, 2026-12-22, owner.
 - Decision source: Owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la corrección

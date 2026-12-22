@@ -505,7 +505,7 @@ sequence.
 | the shape is on its own substitution path | call | `unknown (unresolved)`, cause `recursive`, evidence = the declaration and the call |
 | a declaration's body could not be read | call | `unknown (unresolved)`, cause `source-not-read`, `unreadableSources` |
 | an argument leaves the verb, or the path, unnamed | call | `unknown (unresolved)`, cause `destination-undecidable`, `stated` = the stated request |
-| the call issues one request inside other functions | flow | the value from the call that issues it, entered through each call (ADR-0172 decision 2) |
+| the call issues one request inside other functions | flow | the value from the call that issues it, entered through each call (ADR-0174 decision 2) |
 | the call issues different requests, or the request's own options do not say how the response is observed | flow | one frontier, `cause: "unmodelled-flow"`, `detail: "request-summary:<cause>"` |
 | a construct that holds the value is outside the holder table | flow | one frontier, `cause: "unmodelled-sink"`, `detail: "holder:<name>"` |
 
@@ -702,7 +702,7 @@ wrapper states a hole and that call supplies it), and `requestKind` rejects that
 records `no call at the reported site`. Assert one `use` at the `name` read with the carrier at the `subscribe`, and
 **no** such frontier. Fails today for exactly that reason.
 *Variants beyond the observed case:* a wrapper returning `observe: 'response'` starts the value under `body`; a wrapper
-that drops the response has no use of it and no frontier (ADR-0172 decision 2).
+that drops the response has no use of it and no frontier (ADR-0174 decision 2).
 
 *GREEN acceptance:* both tests pass; the file's existing tests for a direct `http.get` site are unchanged (the leaf path
 is preserved). Real probes: `repro/plan-shopizer.json` gains the two uses at `option.component.ts:101` and `:127`, which
