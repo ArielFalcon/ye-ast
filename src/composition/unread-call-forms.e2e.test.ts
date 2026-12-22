@@ -86,7 +86,7 @@ after(() => rmSync(workspace, { recursive: true, force: true }));
 interface Trace {
   status: string;
   cuts?: readonly Cut[];
-  value: { steps: readonly { file: string; symbol: string; at?: { line: number } }[] };
+  value: { steps: readonly { file: string; symbol: string; at?: { line: number }; external?: readonly { module?: string; names: readonly string[] }[] }[] };
 }
 
 async function trace(target: string): Promise<Trace> {
@@ -109,8 +109,10 @@ test("a call on super whose superclass the sources do not declare is no step in 
   assert.deepEqual(called(await trace("Forms.java:onSuper")), { steps: [], cuts: [] });
 });
 
-test("a call on a class literal is no step in a repository homonym", async () => {
-  assert.deepEqual(called(await trace("Forms.java:onClassLiteral")), { steps: [], cuts: [`receiver-unproven ${JAVA}/Forms.java:20 Forms.class.getSimpleName`] });
+test("a call on a class literal runs the member of java.lang.Class, never a repository homonym", async () => {
+  const fact = await trace("Forms.java:onClassLiteral");
+  assert.deepEqual(called(fact), { steps: [], cuts: [] });
+  assert.deepEqual(fact.value.steps.flatMap(({ external = [] }) => external.map(({ module, names }) => [module, names])), [["java.lang", ["Forms.class.getSimpleName"]]]);
 });
 
 test("two calls that start at one place and read differently are a cut, never a step in one of them", async () => {

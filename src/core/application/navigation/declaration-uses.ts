@@ -7,7 +7,7 @@ import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresol
 import type { ImportOrigins, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
 import type { DeclarationModel, ModelDeclaration } from "./declaration-model.ts";
 import { branchesOf, type DeclarationBranch } from "../../domain/shared/declaration-tree.ts";
-import type { EdgeTargets, FollowedEdge } from "./edge-targets.ts";
+import { followsUnproven, settlementOf, type EdgeTargets, type FollowedEdge } from "./edge-targets.ts";
 import { ownMembersOf, type GraphNavigation } from "./graph-navigation.ts";
 
 /**
@@ -135,7 +135,7 @@ export async function usesOf(branch: DeclarationBranch<ModelDeclaration>, input:
       continue;
     }
     const verdict = verdicts[index]!;
-    if (verdict.kind === "keep" && verdict.derivation === "name-match") {
+    if (verdict.kind === "keep" && (settlementOf(verdict) === "name-match" || !followsUnproven(verdict, target))) {
       unproved.push({ root: verdict.receiver ?? target.name, line: edge.line!, spelling: target.name });
       continue;
     }

@@ -183,3 +183,22 @@ test("every reader of one source list shares its resolver per option, and answer
   assert.deepEqual(await moduleResolverOf(sources, { jsonModules: true }).resolve("src/a.ts", "../data.json"), { file: "data.json" });
   assert.deepEqual(await shared.resolve("src/a.ts", "../data.json"), await createModuleResolver(async (file) => sources.find((source) => source.path === file)?.content, manifestPackages(sources)).resolve("src/a.ts", "../data.json"));
 });
+
+test("a specifier the sources resolve to nothing is bounded by the one file its text or its mapping leads to, and a JSON one by its whole name", async () => {
+  const files: Record<string, string> = {
+    "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@one/*": ["src/one/*"], "@two/*": ["src/two/*", "src/other/*"], "*": ["src/*"] } } }',
+    "src/one/view.tsx": "",
+  };
+  const listing = [...Object.keys(files), "src/i18n/en/menu.json", "src/one/late.vue", "src/two/late.vue"];
+  const resolver = createModuleResolver(async (file) => files[file], { dependencies: new Set(), declared: new Set() }, { jsonModules: true, listing });
+  const boundOf = async (specifier: string) => {
+    const { stem, namesNoFile } = (await resolver.resolve("src/app.ts", specifier)) as { stem?: string; namesNoFile?: true };
+    return { stem, namesNoFile };
+  };
+
+  assert.deepEqual(await boundOf("i18n/en.json"), { stem: "src/i18n/en.json", namesNoFile: true });
+  assert.deepEqual(await boundOf("./i18n/en.json"), { stem: "src/i18n/en.json", namesNoFile: true });
+  assert.deepEqual(await boundOf("@one/late"), { stem: "src/one/late", namesNoFile: undefined });
+  assert.deepEqual(await boundOf("@one/view"), { stem: "src/one/view", namesNoFile: undefined });
+  assert.deepEqual(await boundOf("@two/late"), { stem: undefined, namesNoFile: undefined });
+});

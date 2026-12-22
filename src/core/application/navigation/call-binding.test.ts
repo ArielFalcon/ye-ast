@@ -388,9 +388,10 @@ test("the outside supertypes of a declaration are asked once for the read", asyn
 /**
  * `takesNoCount` for a call `list.get` and the declaration `get` on line 3 of `Api.java`, over a pack that reads `written`
  * at every call and `accepted` by a declaration's first line; `homonym` adds a second `get` of the file on line 5.
- * How often each reading was asked, and how many sites it was asked for.
+ * `accepting`: the first lines of the declarations of the file that may accept the call. How often each reading was asked,
+ * and how many sites it was asked for.
  */
-async function noCount(written: ArgumentCount, accepted: Readonly<Record<number, AcceptedCounts>>, options: { homonym?: true; times?: number; absent?: true } = {}): Promise<{ excluded: readonly boolean[]; counts: number[]; accepts: number[] }> {
+async function noCount(written: ArgumentCount, accepted: Readonly<Record<number, AcceptedCounts>>, options: { homonym?: true; times?: number; absent?: true } = {}): Promise<{ excluded: readonly boolean[]; accepting: readonly number[]; counts: number[]; accepts: number[] }> {
   const nodes = [fakeNode("Api.get", "method", `${JAVA}/Api.java`, 3, 3, "get"), fakeNode("run", "method", `${JAVA}/Use.java`, 5, 9), ...(options.homonym ? [fakeNode("Api.get2", "method", `${JAVA}/Api.java`, 5, 5, "get")] : [])];
   const store = fakeCodeGraph(nodes, []);
   const navigation = createGraphNavigation(store, () => false);
@@ -408,7 +409,8 @@ async function noCount(written: ArgumentCount, accepted: Readonly<Record<number,
   const call = { body: body!, reference: { from: body!.id, file: `${JAVA}/Use.java`, line: 7, column: 4, name: "list.get", kind: "calls", candidates: [] } };
   let excluded: readonly boolean[] = [];
   for (let index = 0; index < (options.times ?? 1); index += 1) excluded = await bindings.takesNoCount([{ call, declaration: declaration! }, { call, declaration: declaration! }]);
-  return { excluded, counts, accepts };
+  const [accepting] = await bindings.accepting([{ call, among: store.symbolsInFiles([`${JAVA}/Api.java`]) }]);
+  return { excluded, accepting: accepting!.map(({ startLine }) => startLine), counts, accepts };
 }
 
 test("a call is no call of a declaration that does not accept the number of arguments it writes, unless either count is unknown (ADR-0084 decision 2)", async () => {
@@ -429,6 +431,17 @@ test("a homonym of the file that shares the declaration's anchor and accepts the
 
   assert.deepEqual((await noCount(count, { 3: { kind: "counts", count: 3 }, 5: { kind: "counts", count: 2 } }, { homonym: true })).excluded, [false, false]);
   assert.deepEqual((await noCount(count, { 3: { kind: "counts", count: 3 }, 5: { kind: "counts", count: 1 } }, { homonym: true })).excluded, [true, true]);
+});
+
+test("among homonyms, those that may accept the number of arguments stay, each on its own count, and all of them where the call's is unknown", async () => {
+  const both = { 3: { kind: "counts", count: 3 }, 5: { kind: "counts", count: 1, upward: true } } as const;
+  const accepting = async (written: ArgumentCount, accepted: Readonly<Record<number, AcceptedCounts>>) => (await noCount(written, accepted, { homonym: true })).accepting;
+
+  assert.deepEqual(await accepting({ kind: "count", count: 3 }, both), [3, 5]);
+  assert.deepEqual(await accepting({ kind: "count", count: 2 }, both), [5]);
+  assert.deepEqual(await accepting({ kind: "count", count: 0 }, both), []);
+  assert.deepEqual(await accepting({ kind: "count", count: 0 }, { 5: { kind: "counts", count: 1 } }), [3]);
+  assert.deepEqual(await accepting({ kind: "unknown" }, both), [3, 5]);
 });
 
 test("each call site and each declaration is read once for the read, in one batch", async () => {

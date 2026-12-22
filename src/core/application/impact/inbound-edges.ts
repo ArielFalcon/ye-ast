@@ -8,6 +8,7 @@ import { comparePosition, compareText, joinsFact } from "../../domain/shared/cod
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { ImplementedDeclarations } from "../../ports/import-origins.port.ts";
 import { createGraphNavigation, isInside } from "../navigation/graph-navigation.ts";
+import type { Construction } from "../navigation/constructions.ts";
 import { edgeKey, type FollowedEdge } from "../navigation/edge-targets.ts";
 import type { HeldUse } from "../navigation/written-uses.ts";
 
@@ -88,6 +89,8 @@ export interface EdgeCorrections {
   dropped: ReadonlySet<string>;
   /** By the declaration an import proves, or the type checker binds, the edge reaches, the edges the graph matched to another one. */
   into: ReadonlyMap<GraphNodeId, readonly FollowedEdge[]>;
+  /** By constructor, the places that run it: the index holds each one into the class, or records nothing of it. */
+  constructions?: ReadonlyMap<GraphNodeId, readonly Construction[]>;
   /** By `edgeKey`: how each kept edge whose receiver is a value is known (ADR-0029 decision 11), and each edge the type checker kept or moved (ADR-0037). */
   settled?: ReadonlyMap<string, ReceiverSettlement>;
   /** By method: the supertype declarations the port answered for it (RFC-0024 U4); a method without an answer keeps the by-name bridge. */
@@ -151,7 +154,10 @@ export function createInboundEdges(
       });
       for (const { edge, source } of placed) followed.push({ edge, source, target });
       const moved = (corrections.into.get(target.id) ?? []).filter(({ source }) => source.id !== target.id).map(({ edge, source }) => ({ edge, source, moved: true as const }));
-      into = [...placed.filter(({ edge }) => !corrections.dropped.has(edgeKey(edge))), ...moved];
+      const constructed = (corrections.constructions?.get(target.id) ?? [])
+        .filter(({ edge, source, proven }) => source.id !== target.id && (proven === true || !corrections.dropped.has(edgeKey(edge))))
+        .map(({ edge, source, proven }) => ({ edge, source, ...(proven === true ? { moved: true as const } : {}) }));
+      into = [...placed.filter(({ edge }) => !corrections.dropped.has(edgeKey(edge))), ...moved, ...constructed];
       intoCache.set(target.id, into);
     }
     return into;

@@ -28,8 +28,8 @@ export function isTypeScriptFile(path: string): boolean {
   return SOURCE.test(path) && !DECLARATION.test(path) && !INSTALLED_PACKAGES.test(path);
 }
 
-/** A module extension a specifier or a candidate path may carry, so its stem stands for every file of that name. */
-const MODULE_EXTENSION = /(\.d)?\.[cm]?[jt]sx?$|\.json$/;
+/** An extension of code a specifier or a candidate path may carry, so its stem stands for every file of that name; `.json` is none, since a specifier that writes it names that one file. */
+const MODULE_EXTENSION = /(\.d)?\.[cm]?[jt]sx?$/;
 
 /** The path a relative specifier names, without a module extension: every file it could resolve to has this stem. */
 export function moduleStem(path: string): string {

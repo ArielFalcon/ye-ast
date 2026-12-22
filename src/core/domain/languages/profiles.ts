@@ -18,11 +18,16 @@ export interface LanguageProfile {
   importOrder: ImportOrder;
   /** The keywords a constructor calls its superclass's and its own class's constructors with; none where the language has no such call. */
   chaining?: { inherited: string; own: string };
+  /**
+   * How a class runs its superclass's constructor: the keyword a constructor writes, and what a class that writes no
+   * constructor passes on, the arguments it is constructed with (ECMA-262 15.7.14) or none (JLS 8.8.9).
+   */
+  inheritedConstruction: { keyword: string; supplied: "forwards-arguments" | "passes-none" };
 }
 
-export const TYPESCRIPT_PROFILE: LanguageProfile = { language: "typescript", writes: isTypeScriptFile, reads: isTypeScriptSource, typing: "structural", importOrder: "significant" };
+export const TYPESCRIPT_PROFILE: LanguageProfile = { language: "typescript", writes: isTypeScriptFile, reads: isTypeScriptSource, typing: "structural", importOrder: "significant", inheritedConstruction: { keyword: "super", supplied: "forwards-arguments" } };
 
-export const JAVA_PROFILE: LanguageProfile = { language: "java", writes: isJavaSource, reads: isJavaSource, typing: "nominal", importOrder: "insignificant", chaining: { inherited: "super", own: "this" } };
+export const JAVA_PROFILE: LanguageProfile = { language: "java", writes: isJavaSource, reads: isJavaSource, typing: "nominal", importOrder: "insignificant", chaining: { inherited: "super", own: "this" }, inheritedConstruction: { keyword: "super", supplied: "passes-none" } };
 
 export const LANGUAGE_PROFILES: readonly LanguageProfile[] = [TYPESCRIPT_PROFILE, JAVA_PROFILE];
 

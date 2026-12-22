@@ -12,7 +12,8 @@ export type SourceReader = (file: string) => Promise<string | undefined>;
  * `namesNoFile` when no file of the snapshot's listing could be the target under any resolution TypeScript or a build
  * might apply: no listed path is a candidate the resolution considered, nor that candidate with any extension or under
  * it as a directory. `stem` when a relative specifier was read by its text alone (a readable, complete configuration
- * without `rootDirs`): every file it could name is the stem with an extension or under it as a directory.
+ * without `rootDirs`), or a mapping of a complete configuration leads to one place: every file it could name is the stem
+ * with an extension or under it as a directory.
  */
 export type ModuleResolution = { file: string } | { external: true } | { unresolved: string; namesNoFile?: true; stem?: string };
 
@@ -29,6 +30,17 @@ function namesNoFile(listing: ReadonlySet<string> | undefined, candidates: reado
   const stems = [...new Set(candidates.flatMap((candidate) => [candidate, moduleStem(candidate)]))];
   for (const path of listing) if (stems.some((stem) => couldBeNamedBy(stem, path))) return false;
   return true;
+}
+
+const INSTALLED = /(^|\/)node_modules\//;
+/** The declaration file of a module of another extension: `en.d.json.ts` stands for `en.json` (`allowArbitraryExtensions`). */
+const DECLARED_EXTENSION = /\.d(\.[^./]+)\.ts$/;
+
+/** The one stem every candidate outside the installed packages has, a directory's own entries under it included; nothing when a mapping leads to several. */
+function onlyStem(candidates: readonly string[]): { stem?: string } {
+  const stems = [...new Set(candidates.filter((candidate) => !INSTALLED.test(candidate)).map((candidate) => moduleStem(candidate.replace(DECLARED_EXTENSION, "$1"))))];
+  const outer = stems.filter((stem) => !stems.some((other) => stem.startsWith(`${other}/`)));
+  return outer.length === 1 ? { stem: outer[0]! } : {};
 }
 
 /** "No inputs were found": the host lists no directory, so every configuration reports it. */
@@ -221,10 +233,11 @@ export function createModuleResolver(read: SourceReader, packages: ManifestPacka
       if (declared) return { unresolved: ownPackage };
       const unmatched = `${specifier} matches no \`paths\` or \`baseUrl\` entry of ${config.file}`;
       const candidates = probed.filter((file) => !file.endsWith("/package.json")).map((file) => file.slice(1));
-      return config.complete && namesNoFile(listing, candidates) ? { unresolved: unmatched, namesNoFile: true } : { unresolved: unmatched };
+      return config.complete ? { unresolved: unmatched, ...(namesNoFile(listing, candidates) ? { namesNoFile: true as const } : {}), ...onlyStem(candidates) } : { unresolved: unmatched };
     }
     if (resolved.isExternalLibraryImport === true) return declared ? { unresolved: ownPackage } : { external: true };
-    return typeScriptTarget(specifier, resolved);
+    const target = typeScriptTarget(specifier, resolved);
+    return "unresolved" in target ? { ...target, ...onlyStem([resolved.resolvedFileName.slice(1)]) } : target;
   };
 
   return {

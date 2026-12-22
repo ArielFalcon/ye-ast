@@ -1,6 +1,6 @@
 import { sharesRuntime } from "../../domain/languages/call-targets.ts";
 import { isChaining, profileOf } from "../../domain/languages/profiles.ts";
-import { isClassKind } from "../../domain/impact/edge-policy.ts";
+import { isClassKind, isConstructedKind } from "../../domain/impact/edge-policy.ts";
 import { calleeOf } from "../../domain/shared/call-place.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
@@ -235,17 +235,13 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
   /** The class a declaration constructs: the class itself, or the class whose constructor it is. */
   function typeConstructed(node: GraphSymbol): GraphSymbol | undefined {
     if (isClassKind(node.kind)) return node;
-    const [owner] = navigation.ownersOf(node).filter((type) => isClassKind(type.kind));
+    const [owner] = navigation.ownersOf(node).filter((type) => isConstructedKind(type.kind));
     return owner !== undefined && (node.name === owner.name || node.name === "constructor") ? owner : undefined;
   }
 
-  /** Whether a binding reaches `node`: its target, or for `new C()` the one constructor `node` is of the class it binds. */
-  function reaches(binding: SettledBinding, call: UnboundCall, node: GraphSymbol): boolean {
-    const target = binding.kind === "declaration" || binding.kind === "receiver" ? binding.target : undefined;
-    if (target === undefined) return false;
-    if (target.id === node.id) return true;
-    const constructors = call.reference.kind === "instantiates" && isClassKind(target.kind) ? navigation.membersOf(target).filter((member) => typeConstructed(member)?.id === target.id) : [];
-    return constructors.length === 1 && constructors[0]!.id === node.id;
+  /** Whether a binding reaches `node`. A construction binds its class: which constructor it runs is `Constructions`'. */
+  function reaches(binding: SettledBinding, node: GraphSymbol): boolean {
+    return (binding.kind === "declaration" || binding.kind === "receiver") && binding.target?.id === node.id;
   }
 
   return {
@@ -285,7 +281,7 @@ export function createReverseCalls({ store, navigation, reconciled, bindings, or
           const read = await bindingOf(call);
           const { binding } = read;
           const occurrence = referenceKey(call.reference);
-          if (reaches(binding, call, node)) {
+          if (reaches(binding, node)) {
             const edge: GraphEdge = { source: call.body.id, target: node.id, kind: call.reference.kind, line: call.reference.line, column: call.reference.column, confidence: null, provenance: null, synthesizedBy: null, resolvedFrom: null };
             edges.push({ edge, source: call.body, target: node });
             if (occurrence !== undefined && binding.kind === "declaration") settled.push({ node, occurrence, via: call.body });

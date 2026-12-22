@@ -14,6 +14,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { SourceTokens } from "../../ports/source-tokens.port.ts";
 import type { TemplateCalls, TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
+import { statedConstructors } from "../navigation/constructions.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
 import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
 import { implementedContractsOf } from "../navigation/implemented-contracts.ts";
@@ -413,7 +414,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
         const reconciled = reconciledCalls(targets, declarationUses());
         const read = origins();
         if (targets.bindings === undefined || reconciled === undefined || syntaxOf === undefined || read === undefined) return undefined;
-        const constructs = async (node: GraphSymbol): Promise<boolean> => (await syntaxOf(node.file)).callables.some((callable) => callable.construction && callable.name === node.name && callable.start <= node.startLine && node.startLine <= callable.nameLine);
+        const constructs = statedConstructors(syntaxOf);
         const readable = tree.sources.filter((file) => isReadSource(file.path));
         return createReverseCalls({ store, navigation: navigation(), reconciled, bindings: targets.bindings, origins: read, importedDeclarations: targets.importedDeclarations, sources: readable, constructs, ...(retained === undefined ? {} : { retained }) });
       },

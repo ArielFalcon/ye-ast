@@ -130,6 +130,8 @@ of traversal facts records the policy in its own validity key.
 | Edge into a reached node | Followed | Why |
 |---|---|---|
 | `calls`, `instantiates` from a function, method, class or the initializer of a class field | yes | behaviour depends on the target |
+| a type of a nominal language ← a place that writes its simple name as the first name of a chain (`X.m()`, `X.VALUE.name()`, `X::m`), read from the sources and bound by the file's scoping ([ADR-0169](../adr/0169-a-qualified-name-is-a-use-of-the-type-it-names.md)) | yes, `reference`, `proven`, from the innermost declaration that writes it, when the type is a seed or is reached whole; a place where the scoping leaves several types is a `hidden-caller` cut | the index ends such a use at the member, or records nothing when no source declares the member |
+| a constructor ← a construction of its class (the `instantiates` edge the index ends at the class, or one ye-ast recovered) whose number of arguments that constructor alone accepts, a constructor of a subclass that chains to it, written or not, a construction of a subclass that writes no constructor, or a constant of its enum ([ADR-0168](../adr/0168-a-constructor-is-depended-on-by-whoever-runs-it.md)) | yes, known as the edge into the class is; `proven` for a chaining call; a construction several constructors accept, or none, is a `hidden-caller` cut | the index states no edge into a constructor |
 | an unresolved `this.<member>` or `this.<member>.<rest>` inside the class that declares the member | yes | the class's own code uses the member |
 | `references` into a function, method, value or class | yes | the source uses it |
 | `references` into an interface or type alias (a DTO) | yes; a TypeScript type written as a property's type, which the index places at the property, from the interface, class or type alias that declares the property, read from the sources | a type change breaks its users; qayaba does not follow these. The type that holds the property is reached by its own reference, so its users follow, not only its subtypes (ADR-0017) |
@@ -150,9 +152,10 @@ of traversal facts records the policy in its own validity key.
 | an edge whose name is a root spelled alone (`x`) that an import binds, when the module statements and the graph's `imports` edge at the binding join it to another declaration than the edge's target | to the joined declaration instead | codegraph links a use of an imported constant to a same-named function elsewhere; the binding proves which declaration the name is. A binding the join does not prove, or a longer chain (`x.m`, whose member the binding does not name), keeps the edge as the graph wrote it, with no cut. The walk also reads, for each symbol it reaches, the edges of the files that import it whose bare name the join binds to it |
 | an edge whose name is a root spelled alone (`X`) whose binding names its declaration and the file that declares it (a Java type by its scoping), when the edge reaches another file | to that declaration when the graph places it at that containment path, otherwise no | codegraph gives a Java record no node and matches a use of it to the constructor of a homonym record in another package; the scoping proves which type the name is. An edge into the declaring file keeps its target |
 | an edge whose name is a root spelled alone (`x`) in a value position that a simple parameter of the nearest function, method or constructor binds, with no class, namespace or rebinding of the name between them | no | codegraph links a call of a parameter to a repository declaration of the same name; the parameter's value is whatever the callers pass, so the edge names no declaration. A local variable, a destructured binding, a type position or a use inside a class keeps the edge: its value may come from the declaration |
-| a call the source writes that the index records nothing of (a recovered call, [ADR-0041](../adr/0041-one-call-reconciliation-for-every-family.md) decision 8), into a reached declaration it is looked up by: its own name, an import alias in the importing file, a class's name for `new`, Java `super` in a direct subclass's file and `this` in the class's own file | yes, `proven` at the call's line when the base binding reaches the declaration (for `new C()`, `C`'s one constructor); Java chaining by the constructor `receiverMethods` names at the call's arity | codegraph records no call of some initializers (a `signalStore(...)` whose methods hold a member call broken across lines) and none of Java constructor chaining |
+| a call the source writes that the index records nothing of (a recovered call, [ADR-0041](../adr/0041-one-call-reconciliation-for-every-family.md) decision 8), into a reached declaration it is looked up by: its own name, an import alias in the importing file, a class's name for `new`, Java `super` in a direct subclass's file and `this` in the class's own file | yes, `proven` at the call's line when the base binding reaches the declaration (for `new C()`, the class `C`); Java chaining by the constructor `receiverMethods` names at the call's arity | codegraph records no call of some initializers (a `signalStore(...)` whose methods hold a member call broken across lines) and none of Java constructor chaining |
 | an unresolved `this.f.m` in the class that declares the field `f`, or `l.m` in the declaration that takes an `inject()` local `l` at a site the extractor certifies, into what the base binding binds it to | yes, `proven`, at the declaration the class the field's or the local's origin holds declares nearest, or each one that class declares of the name | the index types neither a field nor a local; the call stays an unresolved reference, so its cut is unchanged (ADR-0041 open question 7) |
 | a Java `calls` edge whose place the receiver reading settles to another method than the edge's target | to that method instead, `proven` | codegraph matches a Java call by name; the declared receiver's type names the one method the language binds (ADR-0044 decision 1), and the same base binding settles the edge, so a nominal receiver's dependence is that type's declaration (RFC-0024 U2) |
+| a Java `calls` edge whose place the receiver reading settles to no method ([ADR-0170](../adr/0170-an-index-call-edge-is-resolved-only-where-something-besides-its-name-ties-it-to-its-target.md)) | yes, `resolved`, when the reading's candidates or a type the sources state for the receiver offer the target; `name-match` when nothing but the name does; no when the receiver's stated type, its hierarchy placed, declares no such member, when generated code supplies the member and the target has a body, and when the receiver's type lies outside the repository, with a `name-only` cut where the target may run under it | the index matches a call by its name; `vets.findAll()`, inherited from a library, is no call of another class's `findAll` |
 | containment | no | structure, not dependence |
 
 Edges ye-ast derives (interface bridges, Java declaration-to-type references, and the Angular injection and template relations of rows A2 and A4) enter through one port of
@@ -324,18 +327,21 @@ interface ImportersValue { files: ImportedFile[] }
 interface ImportedFile {
   file: string;
   importers: string[];        // files with an `imports` edge into the file or a symbol it declares, tests included
-  users: string[];            // files with an edge of any kind but `contains` into them, tests included, a name match excepted
+  users: string[];            // files that use them, tests included: an edge the edge policy reads as a use, or a relation read from the sources (ADR-0167)
   places?: { readonly file: string; readonly line: number }[]; // distinct recorded relationship places, sorted by file then line; absent when none
   unresolvedNamers: string[]; // files of a runtime that may reach the file (never Java for TypeScript nor the reverse) with an unresolved reference naming the file's stem or a symbol it declares, or whose only edges into it are name matches (ADR-0036)
 }
 ```
 
-`importers` and `users` are reported information, not walk edges, so tests count and the policy table does not apply,
-except for the one judgement of what an edge reaches (`EdgeTargets`): an edge whose name is rooted outside the repository,
-or that an import moves to a declaration of another file, makes no user of the file the graph matched;
-`users` is broader than the followed edges so that it contains qayaba's `importersOf`
-(qayaba@cfc69e3b `codegraph-store-reader.mjs:144`, which reads `imports`, any-kind and unresolved-name matches the same
-way). A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
+`importers` and `users` are reported information, not walk edges, so tests count and every edge kind that writes a use
+does (an `imports` edge, a decorator), whatever the kinds of its ends. What an edge is and what it reaches is read by the
+policy of the walk ([ADR-0167](../adr/0167-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md)):
+the edges codegraph synthesizes for a template or an interface bridge and `navigates` make no user, a heuristic edge no
+proof settles is a name match, and an edge whose name is rooted outside the repository, or that an import moves to a
+declaration of another file, makes no user of the file the graph matched (`EdgeTargets`). The injections and template uses
+of rows A2 and A4 make users, at the place that writes them: a template's own file for a template use. So does every
+type name a Java source writes, with or without an import, and a name the sources leave open makes a namer of the files
+that declare one of its candidates. A name matches when the reference's name or its tail is a declared name, or the reference's name holds the file's
 stem. The snapshot, `inputs.content` and `inputs.config` are `head`'s sha, the in-scope files of the revision and the
 requested targets (sorted) with the budget.
 
@@ -378,10 +384,11 @@ identities and binding chain.
 
 `impact.importers` is `complete` unless a cut applies: a requested file outside the declared scope or that the index
 holds no node of (`no-extractor`, with no entry for it), a file that loads modules by a computed name outside the tests
-(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a staged file
-the index did not hold (`no-extractor`), or an export cut. `unresolvedNamers` are reported in
-the value, not cut. Not yet read by `users`: the Angular injection and template relations of rows A2 and A4, and
-references from files outside the declared scope. An Angular impact whose relations
+(`unresolved-link`, and a load the reader read with a string-literal specifier is no cut, as for impact), a literal
+specifier no resolution settles that may name the file ([ADR-0167](../adr/0167-importers-reads-the-edges-by-the-shared-policy-and-adds-what-the-sources-write.md) decision 11), a staged file
+the index did not hold (`no-extractor`), an export cut, or, while a Java source does not parse, a source that writes the
+name of a type of the asked file and is no user of it (`relation-unread`). `unresolvedNamers` are reported in
+the value, not cut. Not yet read by `users`: references from files outside the declared scope. An Angular impact whose relations
 were all read carries no cut for them. Measured on one Angular store, about 15 % of the project's method names
 collide with an unresolved reference outside test files, so `unresolved-link` cuts will be frequent; they stay, since dropping them gives false `complete` facts, and receiver scoping waits for measurements.
 
@@ -632,7 +639,7 @@ with a change query at any commit whose written files are equal and survives an 
   - **Equality** on every shape and every step, on what facts read (the edge kinds the walk follows), lets live facts
     use `sync`, and lets the owner decide whether `sha` facts may read `sync`-derived indexes. The one difference
     found, the edges synthesized from a template a `sync` took alone, is named by the adapter: the live mirror records
-    those paths until its next full build, and a query that reads synthesized edges (`importers`, whose users count
+    those paths until its next full build, and a query that reads synthesized edges (`importers`, whose namers count
     them) builds the store in full first, while every other query keeps the synced store (ADR-0015).
   - **Any difference** refuses `sync` for live facts as well: each new `stateId` rebuilds the mirror's store in
     full until the engine is fixed, and the difference is recorded. This is stricter than ADR-0015 decision 3, which

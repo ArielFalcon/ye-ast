@@ -2,8 +2,11 @@ import type { ExternalCalls } from "../../core/domain/trace/trace-fact.ts";
 
 const STRING = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/gs;
 
-/** A call as its receiver chain spells it: the texts between its argument lists, and what each list shows. */
+/** A call as its receiver chain spells it: the texts between its argument lists, and each list as written. */
 interface Chain { texts: readonly string[]; lists: readonly string[] }
+
+/** Stands for the arguments a reply does not show. */
+const HIDDEN = "…";
 
 const OPENING = "([{", CLOSING = ")]}";
 /** An opening parenthesis that starts an argument list: it follows a name, a type argument or another call. */
@@ -50,17 +53,31 @@ function chainOf(name: string): Chain {
     const close = open < from ? undefined : closeOf(code, open);
     if (close === undefined) continue;
     texts.push(onOneLine(name.slice(from, open)));
-    lists.push(argumentsOf(name.slice(open + 1, close)).filter(isShown).map(onOneLine).join(", "));
+    lists.push(onOneLine(name.slice(open + 1, close)));
     from = close + 1;
   }
   return { texts: [...texts, onOneLine(name.slice(from))], lists };
 }
 
-const textOf = ({ texts, lists }: Chain): string => texts.map((text, index) => index < lists.length ? `${text}(${lists[index]})` : text).join("");
+/** An argument list as a reply writes it: the arguments it shows, and one mark for each run of others. */
+function shownList(list: string): string {
+  if (list === "") return "";
+  return argumentsOf(list).map((argument) => isShown(argument) ? argument.trim() : HIDDEN).filter((shown, index, all) => shown !== HIDDEN || all[index - 1] !== HIDDEN).join(", ");
+}
 
-/** Whether `whole` goes on where `start` ends and shows every argument it shows. */
+const textOf = ({ texts, lists }: Chain): string => texts.map((text, index) => index < lists.length ? `${text}(${shownList(lists[index]!)})` : text).join("");
+
+/** Whether `whole` goes on where `start` ends, with the same arguments; the engine leaves the last argument list of a name empty. */
 const continues = (whole: Chain, start: Chain): boolean =>
-  whole.lists.length > start.lists.length && start.texts.every((text, index) => text === whole.texts[index]) && start.lists.every((list, index) => list === "" || list === whole.lists[index]);
+  whole.lists.length > start.lists.length && start.texts.every((text, index) => text === whole.texts[index]) &&
+  start.lists.every((list, index) => list === whole.lists[index] || (list === "" && index === start.lists.length - 1));
+
+/** The texts, one that several calls share written once with their number. */
+function counted(texts: readonly string[]): string[] {
+  const times = new Map<string, number>();
+  for (const text of texts) times.set(text, (times.get(text) ?? 0) + 1);
+  return [...times].map(([text, count]) => count === 1 ? text : `${text} ×${count}`);
+}
 
 /**
  * The external calls of a step with each chain of calls written once, whole: the engine records every call of
@@ -71,7 +88,7 @@ export function chainsOf(groups: readonly ExternalCalls[]): { group: ExternalCal
   const chains = groups.map(({ names }) => names.map(chainOf));
   return groups.flatMap((group, index) => {
     const beside = group.kind === "unnamed" ? chains.flat() : chains[index]!;
-    const names = [...new Set(chains[index]!.filter((start) => !beside.some((whole) => continues(whole, start))).map(textOf))];
+    const names = counted(chains[index]!.filter((start) => !beside.some((whole) => continues(whole, start))).map(textOf));
     return names.length === 0 ? [] : [{ group, names }];
   });
 }
