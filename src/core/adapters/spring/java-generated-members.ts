@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { resolve } from "./java-declared-types.ts";
-import type { JavaFile, JavaProject, TypeDecl } from "./java-symbols.ts";
+import { annotationsOf, type JavaFile, type JavaProject, type TypeDecl } from "./java-symbols.ts";
 
 /**
  * A member the sources do not declare but a record or a Lombok annotation on the class adds (ADR-0067), or one a Spring
@@ -215,6 +215,5 @@ function accessLevelOf(argumentNodes: readonly Node[], type: TypeDecl, project: 
 const CONSTRUCTOR_GENERATING_ANNOTATIONS: ReadonlySet<string> = new Set(["NoArgsConstructor", "AllArgsConstructor", "RequiredArgsConstructor", "Data", "Value", "Builder", "SuperBuilder"]);
 
 export function mayGenerateConstructors(declaration: Node): boolean {
-  const modifiers = declaration.namedChildren.find((child) => child?.type === "modifiers");
-  return (modifiers?.namedChildren ?? []).some((annotation) => (annotation?.type === "marker_annotation" || annotation?.type === "annotation") && CONSTRUCTOR_GENERATING_ANNOTATIONS.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? ""));
+  return annotationsOf(declaration).some((annotation) => CONSTRUCTOR_GENERATING_ANNOTATIONS.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? ""));
 }

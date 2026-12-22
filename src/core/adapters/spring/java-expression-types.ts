@@ -163,7 +163,7 @@ function readWrittenType(sources: ExpressionTypingSources, type: Node, file: Jav
   if (written === "var") return unknown("declaration-untyped");
   const [head = ""] = written.split(".");
   const variable = typeVariableAround(type, head);
-  if (variable !== undefined) return comesBack(variable, type) ? unknown("recursive") : boundTypeOf(sources, variable, file);
+  if (variable !== undefined) return isInOwnBound(variable, type) ? unknown("recursive") : boundTypeOf(sources, variable, file);
   const resolved = resolve(type, file, sources.project, enclosingType(type, file, sources.project), type, true);
   if (resolved?.kind === "repository") {
     if (resolved.type === undefined) return unknown("type-unresolved");
@@ -233,7 +233,7 @@ function boundTypeOf(sources: ExpressionTypingSources, parameter: Node, file: Ja
 }
 
 /** Whether `written` stands in the bound of a type parameter that the bound of `variable` names, itself or through others: `T extends Comparable<T>`. */
-function comesBack(variable: Node, written: Node): boolean {
+function isInOwnBound(variable: Node, written: Node): boolean {
   let holder: Node | null = written;
   while (holder !== null && holder.type !== "type_bound") holder = holder.parent;
   const parameter = holder?.parent;
@@ -743,11 +743,23 @@ function readVariableType(sources: ExpressionTypingSources, declaration: Node, f
   return result;
 }
 
+/** What a typing has read of one file, by node. */
+interface FileReading {
+  types: Map<number, JavaExpressionType>;
+  /** The expressions whose operands are read, or being read. */
+  opened: Set<number>;
+  /** The types the type nodes state. */
+  written: Map<number, JavaType>;
+  /** The types of the variables; `reading` while an initializer is typed. */
+  variables: Map<number, JavaType | "reading">;
+  /** The local variables the names denote. */
+  declarations: Map<number, VariableInScope>;
+}
+
 /** What a typing has read, for the life of its sources: a derivation that records its reads holds its own (ADR-0116). */
 interface TypingReading {
   members: InheritedMembers;
-  /** By file, the types its expressions have and those whose operands are read or being read, the types its type nodes state, the types of its variables (`reading` while an initializer is typed) and the variables its names denote, by node. */
-  files: Map<JavaFile, { types: Map<number, JavaExpressionType>; opened: Set<number>; written: Map<number, JavaType>; variables: Map<number, JavaType | "reading">; declarations: Map<number, VariableInScope> }>;
+  files: Map<JavaFile, FileReading>;
 }
 
 const readings = new WeakMap<ExpressionTypingSources, TypingReading>();
@@ -758,7 +770,7 @@ function readingOf(sources: ExpressionTypingSources): TypingReading {
   return reading;
 }
 
-function fileReadingOf(sources: ExpressionTypingSources, file: JavaFile) {
+function fileReadingOf(sources: ExpressionTypingSources, file: JavaFile): FileReading {
   const { files } = readingOf(sources);
   let reading = files.get(file);
   if (reading === undefined) files.set(file, (reading = { types: new Map(), opened: new Set(), written: new Map(), variables: new Map(), declarations: new Map() }));

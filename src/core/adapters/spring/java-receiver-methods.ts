@@ -8,7 +8,7 @@ import type { LibraryReading, LibraryType } from "../../ports/library-signatures
 import type { AcceptedCounts, ArgumentCount, ConstructedClassSite, DeclaredSupertype, DeclaredSupertypes, ImplementedDeclarations, ImplementingSite, ImplicitChain, ImportOrigins, MethodPlace, ReceiverCallSite, ReceiverMethod, UnprovenCause } from "../../ports/import-origins.port.ts";
 import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
-import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
+import { declarationsProject, enclosingType, heldJavaProject, thisHolder, thisType, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { javaReceiverBindings } from "../tree-sitter/java-receiver-bindings.ts";
 import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, resolve, supertypesOf } from "./java-declared-types.ts";
 import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
@@ -194,21 +194,26 @@ function receiverMethodAt(invocations: readonly Node[] | undefined, file: JavaFi
   return !proves && reading.kind === "unproven" ? { kind: "unproven", repositoryWide: true, causes } : reading;
 }
 
+/** Everything that leaves the strict binding unproven over a read, each cause once, by place. */
 function bindingReach(files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], paths: readonly string[]): readonly UnprovenCause[] {
-  const causes: UnprovenCause[] = [
-    ...unparsed.map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
-    ...paths.filter(isUncoveredJvmSource).map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1, reach: "repository" })),
-    ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1, reach: "repository" })),
-  ];
-  for (const file of files) {
-    const pending = [file.root];
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (namesDynamicImplementation(node, file, project)) causes.push({ kind: "dynamic-implementation", path: file.path, line: node.startPosition.row + 1, reach: "repository" });
-      if ((node.type === "marker_annotation" || node.type === "annotation") && CALL_REWRITING_ANNOTATIONS.has(node.childForFieldName("name")?.text.split(".").at(-1) ?? "")) causes.push({ kind: "call-rewriting", path: file.path, line: node.startPosition.row + 1, reach: "repository" });
-      for (const child of node.namedChildren) if (child !== null) pending.push(child);
-    }
-  }
+  const causes = [...unreadSources(project, unparsed, paths), ...files.flatMap((file) => [...unprovenIn(file, project)])];
   return [...new Map(causes.map((cause) => [JSON.stringify([cause.path, cause.line, cause.kind]), cause])).values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
+}
+
+/** What a source writes that leaves every binding unproven: a JDK API that implements an interface at run time, whose value may stand for any declared type, and an annotation that rewrites calls. */
+function* unprovenIn(file: JavaFile, project: JavaProject): Generator<UnprovenCause> {
+  const causeAt = (kind: "dynamic-implementation" | "call-rewriting", node: Node): UnprovenCause => ({ kind, path: file.path, line: node.startPosition.row + 1, reach: "repository" });
+  const pending = [file.root];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (namesDynamicImplementation(node, file, project)) yield causeAt("dynamic-implementation", node);
+    if ((node.type === "marker_annotation" || node.type === "annotation") && CALL_REWRITING_ANNOTATIONS.has(node.childForFieldName("name")?.text.split(".").at(-1) ?? "")) yield causeAt("call-rewriting", node);
+    for (const child of node.namedChildren) if (child !== null) pending.push(child);
+  }
+}
+
+/** Whether a source writes nothing that leaves every binding unproven. */
+function provesAlone(file: JavaFile, project: JavaProject): boolean {
+  return unprovenIn(file, project).next().done === true;
 }
 
 function receiverMethodOf(invocation: Node, file: JavaFile, resolver: Resolver, proves: boolean): ReceiverMethod {
@@ -550,15 +555,11 @@ class DeadlineCut extends Error {
   }
 }
 
-/**
- * Whether the strict binding may prove anything over these files: the port's own conditions. A source the read left
- * unparsed, a JVM source no extractor reads, a declaration the project could not read, a dynamic implementation or a
- * call-rewriting annotation anywhere leaves every binding unproven.
- */
+/** Whether the strict binding may prove anything over these files, the port's own condition: `bindingReach` names no cause. */
 export function provesBinding(files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean): boolean {
   const known = provenBindings.get(project);
   if (known !== undefined && known.unreadJvm === unreadJvm && sameItems(known.files, files) && sameItems(known.unparsed, unparsed)) return known.proves;
-  const proves = readsEverySource(project, unparsed, unreadJvm) && !files.some((file) => namesAnyDynamicImplementation(file, project)) && !files.some(({ root }) => rewritesCalls(root));
+  const proves = !unreadJvm && unreadSources(project, unparsed, []).length === 0 && files.every((file) => provesAlone(file, project));
   provenBindings.set(project, { files, unparsed, unreadJvm, proves });
   return proves;
 }
@@ -573,7 +574,7 @@ export function provesFromIndex(project: JavaProject, ask: (question: string) =>
   if (unread.files.length > 0 || unread.unreadJvm || (JSON.parse(ask(questions.marked("call-rewriting"))) as string[]).length > 0) return false;
   return (JSON.parse(ask(questions.marked("dynamic-implementation"))) as string[]).every((path) => {
     const file = fileAt(path);
-    return file === undefined || !namesAnyDynamicImplementation(file, project);
+    return file === undefined || provesAlone(file, project);
   });
 }
 
@@ -602,11 +603,6 @@ function readsEveryDeclarationIn(ask: (question: string) => string): boolean {
   const unread = JSON.parse(ask(questions.unread())) as { files: readonly (readonly [path: string, state: DeclarationState["state"]])[]; unreadJvm: boolean };
   for (const [path, state] of unread.files) if (state === "declarations-only") ask(questions.file(path));
   return !unread.unreadJvm && unread.files.every(([, state]) => state === "declarations-only");
-}
-
-/** Whether the reader read every source: none left unparsed, no JVM source no extractor reads, no declaration the project could not read. */
-function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSource[], unreadJvm: boolean): boolean {
-  return unparsed.length === 0 && !unreadJvm && project.unreadable.length === 0;
 }
 
 /**
@@ -1284,17 +1280,6 @@ export function createResolver(project: JavaProject, generated = false, writes: 
   };
 }
 
-/** Whether a source names a JDK API that implements an interface at run time, whose value may stand for any declared type. */
-function namesAnyDynamicImplementation(file: JavaFile, project: JavaProject): boolean {
-  const pending: Node[] = [file.root];
-  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-    if (namesDynamicImplementation(node, file, project)) return true;
-    for (const child of node.namedChildren) if (child !== null) pending.push(child);
-  }
-  return false;
-}
-
-
 /** How many methods of the name a type body declares. */
 function declaredMethods(body: Node, name: string): number {
   return body.namedChildren.filter((member) => member?.type === "method_declaration" && member.childForFieldName("name")?.text === name).length;
@@ -1310,15 +1295,6 @@ function fieldAround(identifier: Node, file: JavaFile, project: JavaProject): bo
     const body = owner.node.childForFieldName("body");
     return body !== null && fieldsOf(body).some((declarator) => declarator.childForFieldName("name")?.text === identifier.text);
   });
-}
-
-function rewritesCalls(root: Node): boolean {
-  const pending: Node[] = [root];
-  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-    if ((node.type === "marker_annotation" || node.type === "annotation") && CALL_REWRITING_ANNOTATIONS.has(node.childForFieldName("name")?.text.split(".").at(-1) ?? "")) return true;
-    for (const child of node.namedChildren) if (child !== null) pending.push(child);
-  }
-  return false;
 }
 
 /** Method invocations by their member, `super(...)`/`this(...)` by their keyword and `new T(...)` by `T`'s simple name, at the place each starts. */

@@ -1,14 +1,13 @@
 import type { Node } from "web-tree-sitter";
 import { placeAt } from "../../domain/impact/impact-cuts.ts";
 import { type AdviceRuns, type InvocationRow } from "../../ports/framework-invocations.port.ts";
-import type { ImportOrigins, AdviceAt, AdvisedSite, UnprovenCause } from "../../ports/import-origins.port.ts";
+import type { ImportOrigins, AdviceAt, AdvisedSite } from "../../ports/import-origins.port.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
-import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import type { Hierarchy, Superclass } from "./java-hierarchy-types.ts";
-import { declarationsProject, heldJavaProject, withJavaSources, type UnparsedSource } from "./java-project.ts";
-import { createJavaProject, modifierWords, namedChildren, qualifiedTypeName, scopeOf, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
+import { declarationsProject, heldJavaProject, unreadSources, withJavaSources, type UnparsedSource } from "./java-project.ts";
+import { annotationsOf, createJavaProject, modifierWords, namedChildren, qualifiedTypeName, scopeOf, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 import { annotationUseOf, CONTROLLERS, createSpringAnnotations, isScannedBean, SCANNED_STEREOTYPES } from "./request-mapping.ts";
 import { SPRING_INVOCATIONS } from "./spring-invocations.ts";
 
@@ -144,11 +143,6 @@ export function readAspects(files: readonly JavaFile[], project: JavaProject, ro
     }
   }
   return { advice, unread, escapes };
-}
-
-function annotationsOf(declaration: Node | null): Node[] {
-  const modifiers = declaration?.namedChildren.find((child) => child?.type === "modifiers");
-  return (modifiers?.namedChildren ?? []).filter((child): child is Node => child?.type === "marker_annotation" || child?.type === "annotation");
 }
 
 /**
@@ -435,18 +429,13 @@ function parameterOf(pattern: string, index: number, { method, hierarchy }: Join
 }
 
 export function createJavaAdvice(parser: () => Promise<JavaParser>, sources: readonly SourceFile[], paths: readonly string[], hold: ParseHold | undefined, build: ProjectBuild, readHierarchy: (files: readonly JavaFile[], project: JavaProject) => Hierarchy): NonNullable<ImportOrigins["advice"]> {
-  const uncovered = paths.filter(isUncoveredJvmSource);
   return async (sites, signal) => {
     if (sites.length === 0) return [];
     const java = await parser();
     const answers = (files: readonly JavaFile[], project: JavaProject, unparsed: readonly UnparsedSource[]): AdviceAt[] => {
       const { aspects, hierarchy } = adviceReadingOf(files, project, readHierarchy);
       const read = new Set(files.map(({ path }) => path));
-      const unread = [
-        ...unparsed.filter(({ path }) => !read.has(path)).map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
-        ...uncovered.map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1, reach: "repository" })),
-        ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1, reach: "repository" })),
-      ];
+      const unread = unreadSources(project, unparsed.filter(({ path }) => !read.has(path)), paths);
       const none = aspects.advice.length === 0 && aspects.unread.length === 0;
       const causes = none ? unread.filter(({ path }) => mayHoldAspect(sources.find((source) => source.path === path))) : unread;
       const nothing: AdviceAt = { kind: "read", undecided: [], unread: [], ...(causes.length === 0 ? {} : { causes }) };

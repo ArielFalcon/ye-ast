@@ -3,10 +3,12 @@
  * keeps the sources and gives up its trees at the read's end (ADR-0155), and `heldJavaProject` reads one project over them, split
  * into the read's own sources and the declarations a host declared (V4.2).
  */
+import { isUncoveredJvmSource } from "../../domain/languages/path-class.ts";
 import { sourceKey } from "../../domain/shared/source-identity.ts";
 import { allUnits, type Units } from "../../domain/shared/work-units.ts";
 import { libraryPath, type LibrarySource } from "../../domain/topology/library-source.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
+import type { UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import type { Node } from "web-tree-sitter";
 import { enclosingBody } from "../tree-sitter/java-function-value-calls.ts";
@@ -107,6 +109,15 @@ async function buildHeldJavaProject(hold: ParseHold, parser: () => Promise<JavaP
     const project = createJavaProject(files, build);
     return { files: files.map((file) => ({ file, owned: owned.has(file.path) })), project, unparsed, declared: parsed.declared, declarations: declarationsProject(parsed, project, build), owns: (path: string) => owned.has(path) };
   });
+}
+
+/** The sources no reader of a project read: those left unparsed, those of a JVM language no extractor reads, and those whose declarations the project could not read. */
+export function unreadSources(project: JavaProject, unparsed: readonly UnparsedSource[], paths: readonly string[]): UnprovenCause[] {
+  return [
+    ...unparsed.map(({ path, line }): UnprovenCause => ({ kind: "unparsed-source", path, line, reach: "repository" })),
+    ...paths.filter(isUncoveredJvmSource).map((path): UnprovenCause => ({ kind: "unread-source", path, line: 1, reach: "repository" })),
+    ...project.unreadable.map(({ path }): UnprovenCause => ({ kind: "unreadable-declaration", path, line: 1, reach: "repository" })),
+  ];
 }
 
 /** Runs `use` with a reader of Java sources and frees every syntax tree it parsed once `use` returns or throws. */
