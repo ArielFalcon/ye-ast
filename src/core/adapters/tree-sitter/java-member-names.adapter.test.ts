@@ -13,17 +13,37 @@ test("Java method and constructor references name their referenced declarations"
 
 test("declarations retain method and constructor spans and their exact type containers", async () => {
   const answer = await read(["class Box {", "  Box() {}", "  void run() {}", "  interface Port { void send(); }", "}"]);
-  const callables = answer.declarations.filter(({ placementOnly }) => !placementOnly);
+  const callables = answer.declarations.filter(({ invoked }) => invoked);
   assert.deepEqual(callables.map(({ name, kind, span, container }) => [name, kind, span.start, container]), [
     ["Box", "method", { line: 2, column: 2 }, { line: 1, column: 0 }],
     ["run", "method", { line: 3, column: 2 }, { line: 1, column: 0 }],
     ["send", "method", { line: 4, column: 19 }, { line: 4, column: 2 }],
   ]);
-  assert.ok(callables.every(({ invoked, span }) => invoked && span.end.column > span.start.column));
+  assert.ok(callables.every(({ span }) => span.end.column > span.start.column));
+});
+
+test("every type and every member of a type is a declaration of its kind, under the declaration that holds it", async () => {
+  const { declarations } = await read([
+    "package p;",
+    "record Point(@Min(1) int x, int y) {",
+    "  static final int LIMIT = 1; static int count;",
+    "  Point { }",
+    "}",
+    "@interface Check { String message() default \"\"; int LEVEL = 2; }",
+    "interface Port { int MAX = 1, MIN = 0; }",
+    "enum Color { RED { int code() { return 1; } } }",
+  ]);
+  const at = ({ line, column }: { line: number; column: number }) => `${line}:${column}`;
+  const names = new Map([["1:0", "p"], ...declarations.map(({ name, span }) => [at(span.start), name] as const)]);
+  assert.deepEqual(declarations.map(({ name, kind, container }) => `${kind} ${container === undefined ? "" : names.get(at(container))}.${name}`), [
+    "class p.Point", "field Point.x", "field Point.y", "constant Point.LIMIT", "field Point.count", "method Point.Point",
+    "interface p.Check", "method Check.message", "constant Check.LEVEL", "interface p.Port", "constant Port.MAX", "constant Port.MIN",
+    "enum p.Color", "enum_member Color.RED", "method RED.code",
+  ]);
 });
 
 /** Each form: its source, the declared name read, and the signature of every declaration of that name, in source order. */
-const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], name: string, signatures: readonly string[]])[] = [
+const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], name: string, signatures: readonly (string | undefined)[]])[] = [
   ["a parameter list over several lines holds no comment, annotation or dropped modifier", [
     "class A {",
     "  @GetMapping(\"/owners\")",
@@ -41,7 +61,7 @@ const SIGNATURES: readonly (readonly [form: string, lines: readonly string[], na
   ["an interface", ["class A { private interface Port<T> extends B, C<T> { int LIMIT = 1; } }"], "Port", ["private Port<T> extends B, C<T>"]],
   ["an enum", ["public enum Color implements Paint { RED }"], "Color", ["public Color implements Paint"]],
   ["an annotation type", ["public @interface Audited { String value() default \"x\"; }"], "Audited", ["public Audited"]],
-  ["a field has no declaration to carry one, whatever it holds", ["class A { private Supplier<Integer> supply = () -> 1; }"], "supply", []],
+  ["a field carries none, whatever it holds", ["class A { private Supplier<Integer> supply = () -> 1; }"], "supply", [undefined]],
 ];
 
 test("a declaration carries its header as its signature", async () => {

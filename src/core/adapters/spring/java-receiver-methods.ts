@@ -437,9 +437,9 @@ export function createJavaArgumentCounts(parser: () => Promise<JavaParser>, sour
   };
 }
 
-/** The counts a method accepts, from the parameters its declaration states; `unknown` when one is neither a formal nor a variable-arity parameter. */
+/** The counts a method accepts, from the parameters its declaration states, the record's components for a compact constructor; `unknown` when one is neither a formal nor a variable-arity parameter. */
 function acceptedCountsOf(method: MethodDecl): AcceptedCounts {
-  const list = method.node.childForFieldName("parameters");
+  const list = (method.node.type === "compact_constructor_declaration" ? method.owner.node : method.node).childForFieldName("parameters");
   const parameters = list === null ? [] : namedChildren(list);
   if (list === null || parameters.some((parameter) => parameter.type !== "formal_parameter" && parameter.type !== "spread_parameter")) return UNKNOWN_COUNT;
   return hasVarargs(method) ? { kind: "counts", count: parameters.length - 1, upward: true } : { kind: "counts", count: parameters.length };

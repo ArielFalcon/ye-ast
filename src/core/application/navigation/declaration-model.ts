@@ -1,3 +1,4 @@
+import { EDGE_POLICY, FIELD_KINDS } from "../../domain/impact/edge-policy.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { branchesOf, declarationPath, declarationTree, selectedBySymbol, type DeclarationBranch } from "../../domain/shared/declaration-tree.ts";
@@ -67,9 +68,13 @@ export interface DeclarationModelDeps {
 const positioned = (a: ModelDeclaration, b: ModelDeclaration): number => a.startLine - b.startLine || a.startColumn - b.startColumn || compareText(a.name, b.name);
 const positionKey = ({ line, column }: SourcePosition): string => `${line}:${column}`;
 
+const TYPE_KINDS: readonly string[] = [...EDGE_POLICY.ownerKinds, "type_alias"];
+const VALUE_KINDS: readonly string[] = ["variable", "constant", ...FIELD_KINDS];
+
 function compatibleKind(indexed: string, written: DeclaredDeclaration["kind"]): boolean {
   if (indexed === written) return true;
-  if (written === "object" || written === "value") return ["variable", "constant", "property", "field"].includes(indexed);
+  if (TYPE_KINDS.includes(written)) return TYPE_KINDS.includes(indexed);
+  if (written === "object" || written === "value" || VALUE_KINDS.includes(written)) return VALUE_KINDS.includes(indexed);
   if (written === "accessor") return ["method", "property", "field"].includes(indexed);
   return ["method", "function"].includes(written) && ["method", "function"].includes(indexed);
 }
@@ -80,6 +85,13 @@ function compatibleKind(indexed: string, written: DeclaredDeclaration["kind"]): 
  */
 function isWrittenAt(indexed: SourceSpan, written: SourceSpan): boolean {
   return comparePositions(indexed.start, written.start) === 0 || (containsPosition(written, indexed.start) && comparePositions(indexed.end, written.end) === 0);
+}
+
+/** The declaration of `named`, the index's by name, that the syntax writes as `written`; none when the index has no node for it. */
+export function indexedAs<D extends GraphSymbol | ModelDeclaration>(written: DeclaredDeclaration, named: ReadonlyMap<string, readonly D[]>): D | undefined {
+  const candidates = (named.get(written.name) ?? []).filter(({ kind }) => compatibleKind(kind, written.kind)).map((declaration) => ({ ...declarationSpan(declaration), declaration }));
+  const aligned = candidates.filter(({ start, end }) => containsPosition(written.span, start) && comparePositions(end, written.span.end) === 0);
+  return owningBody(candidates, written.span.start)?.declaration ?? (aligned.length === 1 ? aligned[0]!.declaration : undefined);
 }
 
 export function createDeclarationModel({ store, declarationsIn, bindingsIn, sources = [], facts }: DeclarationModelDeps): DeclarationModel {
@@ -129,9 +141,7 @@ function join(file: string, symbols: readonly GraphSymbol[], containment: { sour
   const declarations = [...indexed];
   const joined = new Map<DeclaredDeclaration, ModelDeclaration>();
   for (const written of syntax) {
-    const candidates = (named.get(written.name) ?? []).filter(({ kind }) => compatibleKind(kind, written.kind)).map((declaration) => ({ ...declarationSpan(declaration), declaration }));
-    const aligned = candidates.filter(({ start, end }) => containsPosition(written.span, start) && comparePositions(end, written.span.end) === 0);
-    const existing = owningBody(candidates, written.span.start)?.declaration ?? (aligned.length === 1 ? aligned[0]!.declaration : undefined);
+    const existing = indexedAs(written, named);
     if (written.placementOnly && existing === undefined) continue;
     const declaration: ModelDeclaration = existing ?? { id: `syntax:${file}:${written.span.start.line}:${written.span.start.column}`, file, name: written.name, kind: written.kind, startLine: written.span.start.line, startColumn: written.span.start.column, endLine: written.span.end.line, endColumn: written.span.end.column, ...(written.signature === undefined ? {} : { signature: written.signature }) };
     if (!written.placementOnly) declaration.invoked = written.invoked;
@@ -167,6 +177,7 @@ function join(file: string, symbols: readonly GraphSymbol[], containment: { sour
     const aligned = (syntaxAt.get(positionKey(container)) ?? []).map(([, parent]) => parent).filter(({ id }) => id !== declaration.id);
     const parents = aligned.length > 0 ? aligned : (at.get(positionKey(container)) ?? []).filter(({ id }) => id !== declaration.id);
     const parent = parents.length === 1 ? parents[0] : undefined;
+    if (parent === undefined && pairs.some(({ source, target }) => target === declaration.id && !fileIds.includes(source))) continue;
     if (parent === undefined) {
       unplaced.add(declaration.id);
       for (let index = pairs.length - 1; index >= 0; index--) if (pairs[index]!.target === declaration.id) pairs.splice(index, 1);

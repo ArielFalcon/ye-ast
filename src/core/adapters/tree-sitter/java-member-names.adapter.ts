@@ -1,9 +1,9 @@
 import type { Node } from "web-tree-sitter";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
-import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, FunctionValueCall, ReceiverBinding, SyntaxCall } from "../../ports/declared-member-names.port.ts";
+import type { DeclaredCallable, DeclaredDeclaration, DeclaredMemberNames, DeclaredMemberNamesReader, DeclaredTypeKind, FunctionValueCall, ReceiverBinding, SyntaxCall } from "../../ports/declared-member-names.port.ts";
 import { isFunctionValueNode, javaFunctionValueCalls } from "./java-function-value-calls.ts";
-import type { SourceSpan } from "../../domain/shared/owning-body.ts";
+import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body.ts";
 import { javaReceiverBindings } from "./java-receiver-bindings.ts";
 import { javaSignature } from "./java-signature.ts";
 import type { JavaParser } from "./java-parser.adapter.ts";
@@ -18,8 +18,11 @@ const NAMED: readonly string[] = ["method_declaration", "enum_constant", "variab
 const MEMBER_FIELDS: readonly string[] = ["field_declaration", "constant_declaration"];
 /** Nodes that declare a type whose body runs code. */
 const TYPES: readonly string[] = ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration"];
+const CALLABLES: readonly string[] = ["method_declaration", "constructor_declaration", "compact_constructor_declaration"];
 /** Nodes that own the calls written in them, under their `name` field. */
-const NAMED_OWNERS: readonly string[] = [...TYPES, "method_declaration", "constructor_declaration", "compact_constructor_declaration"];
+const NAMED_OWNERS: readonly string[] = [...TYPES, ...CALLABLES];
+/** Every type declaration, by the kind of type the language makes it. */
+const TYPE_KINDS: ReadonlyMap<string, DeclaredTypeKind> = new Map([["class_declaration", "class"], ["record_declaration", "class"], ["interface_declaration", "interface"], ["annotation_type_declaration", "interface"], ["enum_declaration", "enum"]]);
 
 /**
  * The member names a Java source declares: the methods and fields of every type, local and anonymous classes included,
@@ -50,10 +53,15 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
     const name = node.childForFieldName("name");
     if (name !== null) names.add(name.text);
   };
+  const declare = (node: Node, member: Node, kind: DeclaredDeclaration["kind"], signed = false): void => {
+    const name = node.childForFieldName("name");
+    const container = containerOf(member);
+    if (name !== null) declarations.push({ name: name.text, kind, typeOrMember: true, invoked: kind === "method", span: spanOf(node), ...(container === undefined ? {} : { container }), ...(signed ? { signature: javaSignature(node, name) } : {}) });
+  };
   const functionValues: SourceSpan[] = [];
   const visit = (node: Node): void => {
     const functionValue = isFunctionValueNode(node) || isAnonymousMethod(node);
-    if (functionValue) functionValues.push({ start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } });
+    if (functionValue) functionValues.push(spanOf(node));
     const ownerName = NAMED_OWNERS.includes(node.type) || (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "")) ? node.childForFieldName("name") : null;
     const runsInEnclosingBody = isAnonymousBody(node) || (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "") && isAnonymousBody(node.parent?.parent));
     const owns = ownerName !== null || functionValue || runsInEnclosingBody;
@@ -81,20 +89,28 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
     }
     if (node.type === "variable_declarator" && MEMBER_FIELDS.includes(node.parent?.type ?? "") && node.childForFieldName("value") !== null && ownerName !== null) initializedFields.push({ name: ownerName.text, start: node.parent!.startPosition.row + 1, nameLine: ownerName.startPosition.row + 1 });
     if (node.type === "variable_declarator" ? MEMBER_FIELDS.includes(node.parent?.type ?? "") : NAMED.includes(node.type)) nameOf(node);
-    if (node.type === "method_declaration" || node.type === "constructor_declaration" || node.type === "compact_constructor_declaration") {
+    if (CALLABLES.includes(node.type)) {
       const name = node.childForFieldName("name");
       const modifiers = node.namedChildren.find((child) => child?.type === "modifiers")?.children ?? [];
       if (name !== null) callables.push({ ...(node.type === "method_declaration" ? {} : { construction: true as const }), name: name.text, start: node.startPosition.row + 1, nameLine: name.startPosition.row + 1, body: node.childForFieldName("body") !== null, overridable: node.type === "method_declaration" && !modifiers.some((modifier) => FIXED.includes(modifier?.type ?? "")) });
-      if (name !== null) {
-        const parent = owners.at(-2);
-        declarations.push({ name: name.text, kind: "method", invoked: true, span: { start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } }, ...(parent === undefined ? {} : { container: { line: parent.start, column: parent.startColumn } }), signature: javaSignature(node, name) });
+      declare(node, node, "method", true);
+    }
+    const type = TYPE_KINDS.get(node.type);
+    if (type !== undefined) declare(node, node, type, true);
+    if (node.type === "annotation_type_element_declaration") declare(node, node, "method", true);
+    if (node.type === "enum_constant") declare(node, node, "enum_member");
+    if (node.type === "constant_declaration" || node.type === "field_declaration") {
+      const words = node.namedChildren.find((child) => child?.type === "modifiers")?.children.map((word) => word?.type) ?? [];
+      const constant = node.type === "constant_declaration" || ["static", "final"].every((word) => words.includes(word));
+      for (const declarator of node.childrenForFieldName("declarator")) if (declarator !== null) declare(declarator, node, constant ? "constant" : "field");
+    }
+    if (node.type === "record_declaration") {
+      for (const component of node.childForFieldName("parameters")?.namedChildren ?? []) {
+        if (component?.type !== "formal_parameter") continue;
+        nameOf(component);
+        declare(component, component, "field");
       }
     }
-    if (TYPES.includes(node.type) || node.type === "annotation_type_declaration") {
-      const name = node.childForFieldName("name");
-      if (name !== null) declarations.push({ name: name.text, kind: "type", placementOnly: true, invoked: false, span: { start: { line: node.startPosition.row + 1, column: node.startPosition.column }, end: { line: node.endPosition.row + 1, column: node.endPosition.column } }, signature: javaSignature(node, name) });
-    }
-    if (node.type === "record_declaration") for (const component of node.childForFieldName("parameters")?.namedChildren ?? []) if (component?.type === "formal_parameter") nameOf(component);
     for (const child of node.namedChildren) if (child !== null) visit(child);
     if (owns) owners.pop();
   };
@@ -108,6 +124,20 @@ function derive(parser: JavaParser, file: SourceFile): DeclaredMemberNames {
     parsed.value.dispose();
   }
   return { names: [...names].sort(compareText), functionValueCalls, callables, declarations, receiverBindings, calls, functionValues, initializedFields };
+}
+
+const startOf = (node: Node): SourcePosition => ({ line: node.startPosition.row + 1, column: node.startPosition.column });
+const spanOf = (node: Node): SourceSpan => ({ start: startOf(node), end: { line: node.endPosition.row + 1, column: node.endPosition.column } });
+
+/** Where the declaration that holds `member` starts: the type, the enum constant or the callable around it, the anonymous body it is written in, or the file's package. */
+function containerOf(member: Node): SourcePosition | undefined {
+  let top = member;
+  for (let around = member.parent; around !== null; around = around.parent) {
+    if (TYPE_KINDS.has(around.type) || CALLABLES.includes(around.type) || around.type === "enum_constant" || isAnonymousBody(around)) return startOf(around);
+    top = around;
+  }
+  const inPackage = top.namedChildren.find((child) => child?.type === "package_declaration");
+  return inPackage === null || inPackage === undefined ? undefined : startOf(inPackage);
 }
 
 function isAnonymousMethod(node: Node): boolean {

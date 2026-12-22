@@ -107,7 +107,7 @@ test("a construction by a qualified name is one of the type that name spells, no
 });
 
 test("a construction of a record by its components is no call of the constructor it writes with another number of parameters", async () => {
-  assert.deepEqual(callers(await ask("src/main/java/p/Visits.java", "Visits")), ["Clinic.java:none resolved"]);
+  assert.deepEqual(callers(await ask("src/main/java/p/Visits.java", "Visits.Visits")), ["Clinic.java:none resolved"]);
 });
 
 test("a member of a global object no source declares is a name match, not a call of a class's method", async () => {

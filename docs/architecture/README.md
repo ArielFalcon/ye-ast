@@ -181,6 +181,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0168](adr/0168-a-constructor-is-depended-on-by-whoever-runs-it.md) | From a reached constructor the walk follows whoever runs it: a construction its number of arguments selects, a subclass constructor that chains to it, a construction of a subclass that writes none, an enum constant; an undecided construction is a cut. Amends 0017 | Accepted |
 | [0169](adr/0169-a-qualified-name-is-a-use-of-the-type-it-names.md) | `X.m()`, `X.VALUE.name()` and `X::m` are uses of the type `X` in a nominal language, read from the sources and bound by the language's scoping; a type entered through a member follows none. Amends 0083 decision 5 | Accepted |
 | [0170](adr/0170-an-index-call-edge-is-resolved-only-where-something-besides-its-name-ties-it-to-its-target.md) | An index call edge is `resolved` where a reading of the sources offers its target too, a `name-match` where only its name does, and none where the receiver's stated type rules the target out; a call on an outside type is a cut. Amends 0089 decision 1 | Accepted |
+| [0172](adr/0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md) | A type or a member the index has no node for (a record and what it holds, a constant of an interface, an element of an annotation type, a parameter property) is completed from the syntax when a reading is opened, with what its body writes, what names it and its supertypes, for every family | Accepted |
 
 ## Designs (RFC)
 

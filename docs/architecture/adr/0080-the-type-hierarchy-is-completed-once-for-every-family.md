@@ -1,6 +1,7 @@
 # ADR-0080: The type hierarchy is completed once, at the reading, for every family
 
-- Status: Accepted, 2026-11-13, owner
+- Status: Accepted, 2026-11-13, owner; extended by
+  [ADR-0172](0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md), 2026-12-22
 - Decision source: Owner's standing instruction of 2026-11-13: "No te detengas más a preguntarme, escoge tú la opción
   recomendada" (stop asking me; pick the recommended option yourself). The design below is the recommended one, adopted
   under it and reported to the owner afterwards.

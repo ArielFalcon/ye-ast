@@ -118,8 +118,6 @@ interface Options {
   /** The parse holds a query opens, as composition wires them. */
   holds?: ParseHolds;
   snapshotSources?: Partial<Record<string, SourceFile[]>>;
-  /** The files the unmodelled-constructs reader marks among the sources it receives. */
-  unmodelled?: readonly string[];
   typeBindings?: TypedOption;
   /** The source reader hands over only the files the export plan wrote, as the confined reader does. */
   readsPlanned?: true;
@@ -230,7 +228,6 @@ function setup(options: Options = {}) {
     ...(options.syntax && { memberNames: { memberNames: async (file: SourceFile) => ({ ...NOTHING_DECLARED, calls: (options.unresolved ?? []).filter((use) => use.file === file.path).map(({ line, column, name }) => ({ kind: "calls" as const, line, column: (column ?? 0) + 1, name, owners: [] })) }) } }),
     ...(options.written && { memberNames: { memberNames: async (file: SourceFile) => ({ ...NOTHING_DECLARED, calls: options.written![file.path] ?? [] }) } }),
     ...(options.syntaxDeclarations && { memberNames: { memberNames: async (file: SourceFile) => ({ ...NOTHING_DECLARED, declarations: options.syntaxDeclarations?.[file.path] ?? [] }) } }),
-    ...(options.unmodelled && { unmodelled: { extract: async (sources) => sources.map(({ path }) => path).filter((path) => options.unmodelled!.includes(path)) } }),
   };
   const request: AtRevision<ImpactOfChangeRequest> = { repo: "/repo", repoId: "repo", base: "base", head: "head", ...(options.signal && { signal: options.signal }) };
   const queries = createImpactQueries(deps);
@@ -2078,25 +2075,6 @@ test("public strongest reference keeps its locations and the observed call still
   const reached = answer.value.symbols.find((symbol) => symbol.symbol === "caller");
   assert.equal(reached?.confidence, 0.9);
   assert.deepEqual(reached?.via, { file: "src/A.java", symbol: "seed", lines: [5], basis: "reference", derivation: "resolved" });
-});
-
-const RECORDS = {
-  nodes: [fakeNode("origin", "function", "src/Point.java", 4, 6, "origin"), fakeNode("width", "function", "src/Size.java", 2, 2, "width")],
-  sources: [{ path: "src/Point.java", content: "" }, { path: "src/Size.java", content: "" }],
-  unmodelled: ["src/Point.java", "src/Size.java"],
-};
-
-test("a changed file whose declarations the graph cannot place keeps its seeds and cuts the answer there, and an unchanged one is not cut", async () => {
-  const answer = fact(await setup({ ...RECORDS, changes: { ok: true, value: [change("src/Point.java", { added: [{ start: 5, end: 5 }] })] } }).ask());
-
-  assert.deepEqual(answer.status === "partial" && answer.value.seeds.map((seed) => seed.symbol), ["origin"]);
-  assert.deepEqual(answer.status === "partial" && answer.cuts, [{ kind: "no-extractor", at: ["src/Point.java"], reason: "unmodelled", reach: { kind: "anything", runtime: "java" } }]);
-});
-
-test("callers of a symbol in a file the graph cannot place cut the answer at that file", async () => {
-  const answer = callersFact(await setup(RECORDS).callers({ targets: [{ file: "src/Point.java", symbol: "origin" }] }));
-
-  assert.deepEqual(answer.status === "partial" && answer.cuts, [{ kind: "no-extractor", at: ["src/Point.java"], reason: "unmodelled", reach: { kind: "anything", runtime: "java" } }]);
 });
 
 test("importers cut each file's unresolved module statements once, anchored at the file with its places after it", async () => {

@@ -78,8 +78,6 @@ import { signaturesOf, signHandler, syntaxOncePerFile } from "../navigation/sign
 import { absentFileEntries, heldPaths, snapshotFiles } from "../navigation/snapshot-files.ts";
 import { scopeNotice } from "../snapshot/scope-selection.ts";
 import { prepareCommit } from "../snapshot/prepared-snapshot.ts";
-import type { UnmodelledConstructsReader } from "../../ports/unmodelled-constructs.port.ts";
-import { unmodelledNote } from "../../domain/shared/unmodelled.ts";
 import { buildOutputCuts, type DeclaredBuildOutput } from "../../domain/shared/build-outputs.ts";
 import type { TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import type { AbsentCapability } from "../../ports/language-pack.port.ts";
@@ -118,8 +116,6 @@ export interface ImpactQueriesDeps extends HeadReaderDeps {
    */
   moduleReader?: ModuleDependenciesReader;
   declarationEvidence?: DeclarationEvidenceReader;
-  /** The changed or targeted files whose declarations the graph cannot place; without it no such file is cut. */
-  unmodelled?: UnmodelledConstructsReader;
   /**
    * The type checker over the build outputs a host declared (ADR-0037); without it, or with none declared, every answer
    * is the one ye-ast gave before.
@@ -221,8 +217,7 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
           const missing = snapshot.describe([...unknown, ...ranges.uncovered]);
           if (missing.length > 0) {
             const names = missing.map(unknownTargetKey).join(", ");
-            const unmodelled = await unmodelledIn(deps, headTree, unknown.map(({ file }) => file));
-            return { ok: false, fault: { kind: "unknown-symbol", detail: `no symbol at the revision for ${names}${unmodelledNote(unknown, unmodelled)}`, entries: missing } };
+            return { ok: false, fault: { kind: "unknown-symbol", detail: `no symbol at the revision for ${names}`, entries: missing } };
           }
           const { relations: found, fields, locals, memberUses, externalUses, reassignedUses, cuts: relationCuts = [], unresolved: unresolvedRelations = [] } = await reading.relations();
           if (signal?.aborted) return ABORTED;
@@ -231,11 +226,9 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
           const unresolved = reading.unresolved();
           const proofs = await reading.referenceProofs();
           if (signal?.aborted) return ABORTED;
-          const unmodelled = await unmodelledIn(deps, headTree, [...changes.map(({ path }) => path), ...requested.map(({ file }) => file)]);
-          if (signal?.aborted) return ABORTED;
           const typed = await reading.typed();
           if (typed === "aborted") return ABORTED;
-          const read = await impactOf({ store: reading.store, changes: ranges.changes, tokens: ranges.tokens, requested, componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, unmodelled, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
+          const read = await impactOf({ store: reading.store, changes: ranges.changes, tokens: ranges.tokens, requested, componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
           if (signal?.aborted) return ABORTED;
           const settled = settledRangeChanges(ranges.settled);
           const value = settled.length === 0 ? read.value : { ...read.value, settled };
@@ -515,11 +508,10 @@ export function createImpactQueries(deps: ImpactQueriesDeps): ImpactQueries {
         const retained = validated.get(file.path);
         return retained === undefined ? file : { ...file, removedNames: file.removedNames.filter((name) => retained.has(name)), removedOwners: removedOwners.get(file.path)! };
       });
-      const unmodelled = await unmodelledIn(deps, headTree, validatedChanges.filter((file) => !file.deleted).map(({ path }) => path));
       if (signal?.aborted) return ABORTED;
       const typed = await reading.typed();
       if (typed === "aborted") return ABORTED;
-      const read = await impactOf({ store: reading.store, changes: validatedChanges, tokens, requested: [], componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, unmodelled, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
+      const read = await impactOf({ store: reading.store, changes: validatedChanges, tokens, requested: [], componentsByResource, found, relationCuts, unresolvedRelations, fields, locals, memberUses, externalUses, reassignedUses, loads, headTree, summary, unresolved, budget: request.budget ?? {}, proofs, reading, typed: typed.typed, modules: namespaceModules(head, headTree, signal), signal });
       if (signal?.aborted) return ABORTED;
       const reached = { ...value, changedPaths: inventoryOf(validatedChanges), ...read.value };
       return { ok: true, value: impactFact(withOutputs(head.base(content, true), typed.outputs), reached, [...unaccounted([...fixed, ...typed.inputsLeftOut, ...buildOutputCuts(typed.buildOutputs), ...read.cuts]), ...moduleCuts], impactWalk(changes.map(({ path }) => path), reached)) };
@@ -641,13 +633,6 @@ function unknownFact(base: FactBase, reason: "index-unavailable" | "source-unrea
 }
 
 
-/** Which of `files` the graph cannot place, read from the head's own sources of those files only. */
-async function unmodelledIn(deps: ImpactQueriesDeps, headTree: CommitExtraction, files: readonly string[]): Promise<readonly string[]> {
-  if (deps.unmodelled === undefined) return [];
-  const asked = new Set(files);
-  return deps.unmodelled.extract(headTree.sources.filter(({ path }) => asked.has(path)));
-}
-
 interface WalkInput {
   store: CodeGraphReader;
   changes: readonly FileChange[];
@@ -673,8 +658,6 @@ interface WalkInput {
   unresolved: readonly GraphUnresolvedReference[];
   summary: Pick<IndexSummary, "filesNotIndexed">;
   budget: ImpactBudget;
-  /** The changed or targeted files whose declarations the graph cannot place. */
-  unmodelled: readonly string[];
   /** The two proofs the head's own imports make: what is outside the repository, and what a bare name binds to. */
   proofs?: ReferenceProofs;
   /** The read's assembled stages: its edge targets and the calls the index does not record. */
@@ -766,7 +749,6 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     ...unreadRelationCuts(unread, new Set(walked.map((symbol) => symbol.file)), templateOwners(componentsByResource)),
     ...summary.filesNotIndexed.map((file) => fileCut("no-extractor", file, "not-indexed")),
     ...selection.withoutSymbols.map((file) => fileCut("no-extractor", file, "no-symbols")),
-    ...input.unmodelled.map((file) => fileCut("no-extractor", file, "unmodelled")),
     ...(targets?.bindings?.causeCuts() ?? []),
   ], reassignedPlaces(reassignedUses ?? []));
   const signatureOf = await signaturesOf(input.reading.declarations, [...seeds, ...selection.syntaxSeeds, ...walk.reached].map(({ symbol }) => symbol).filter(({ kind }) => !isFileDependent(kind)));

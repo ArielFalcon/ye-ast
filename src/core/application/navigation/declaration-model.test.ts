@@ -70,7 +70,7 @@ test("a signature joins the declaration the syntax places under its name, whatev
   const send: DeclaredDeclaration = { ...declared("send", 6), placement: { kind: "nested", container: { line: 5, column: 0 } } };
   const constructor: DeclaredDeclaration = { ...declared("A", 11, 9), signature: "A()" };
   const written = [
-    header("go", "value", [1, 13], [1, 40]), header("handler", "method", [3, 4], [3, 31]), header("Port", "type", [5, 0], [7, 1]), send, constructor,
+    header("go", "value", [1, 13], [1, 40]), header("handler", "method", [3, 4], [3, 31]), header("Port", "interface", [5, 0], [7, 1]), send, constructor,
     { ...declared("around", 18), signature: "around(inner)" }, header("wrap", "method", [22, 0], [26, 1]),
   ];
 
@@ -78,9 +78,7 @@ test("a signature joins the declaration the syntax places under its name, whatev
   assert.deepEqual((await model.list(FILE)).map(({ name, symbol, signature }) => [name, symbol?.kind, signature]), [
     ["go", "function", "go header"], ["handler", "method", "handler header"], ["Port", "interface", "Port header"], ["send", undefined, undefined], ["A", "class", undefined], ["A", undefined, "A()"], ["around", "function", undefined], ["wrap", "function", undefined],
   ]);
-  const withoutTypes = createDeclarationModel({ store, declarationsIn: async () => written.filter(({ kind }) => kind !== "type") });
-  const placed = async (of: typeof model) => (await of.list(FILE)).map(({ name, path, placement }) => [name, path, placement]);
-  assert.deepEqual(await placed(model), await placed(withoutTypes), "a type read for its signature places nothing");
+  assert.deepEqual((await model.select(FILE, "Port.send")).map(({ startLine }) => startLine), [6], "a type the index starts after `export` still holds what its syntax holds");
 });
 
 test("indexed overloads retain the existing declaration-set target semantics", async () => {
@@ -122,6 +120,12 @@ test("index-only declarations require a file edge or a represented parent to est
   assert.equal((await model.select(FILE, "root"))[0]?.name, "root");
   assert.equal((await model.select(FILE, "unknown"))[0]?.path, undefined);
   assert.equal((await model.list(FILE)).find(({ name }) => name === "unknown")?.placement?.kind, "unplaced");
+});
+
+test("a declaration whose syntax holder no declaration stands for keeps the holder the index gives it", async () => {
+  const store = rootedGraph([fakeNode("A", "class", FILE, 1, 9), fakeNode("<Port$anon@2>", "class", FILE, 2, 5), fakeNode("send", "method", FILE, 3, 3)], [{ from: "A", to: "<Port$anon@2>", kind: "contains" }, { from: "<Port$anon@2>", to: "send", kind: "contains" }]);
+  const model = createDeclarationModel({ store, declarationsIn: async () => [{ ...declared("send", 3), container: { line: 2, column: 30 } }] });
+  assert.equal((await model.list(FILE)).find(({ name }) => name === "send")?.path, "A.<Port$anon@2>.send");
 });
 
 test("framework binding cannot overwrite proven lexical containment", async () => {

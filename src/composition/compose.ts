@@ -56,8 +56,6 @@ import { createPatternRedaction } from "../core/adapters/redaction/pattern-redac
 import { createJavaDataEffects } from "../core/adapters/spring/data-effects.adapter.ts";
 import { createJavaCallSites } from "../core/adapters/spring/java-call-sites.adapter.ts";
 import { createSpringRoutesExtractor } from "../core/adapters/spring/spring-routes.adapter.ts";
-import { createJavaRecordsReader } from "../core/adapters/tree-sitter/java-records.adapter.ts";
-import type { UnmodelledConstructsReader } from "../core/ports/unmodelled-constructs.port.ts";
 import { createJavaParser, createJavaTreeHolds } from "../core/adapters/tree-sitter/java-parser.adapter.ts";
 import { createAngularDeclarationReader } from "../core/adapters/typescript/angular-declarations.adapter.ts";
 import { createDynamicLoadReader } from "../core/adapters/typescript/dynamic-loads.adapter.ts";
@@ -254,7 +252,6 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
     const reader = merged.importOrigins(sources, paths, facts, hold, context, libraries);
     return staged(measurement === undefined || facts === undefined ? reader : measuredDerivedFacts(reader, facts, "import-origins", measurement), { origins: "import-origins", rootOrigins: "root-origins", rootBindings: "root-bindings", receiverMethods: "receiver-methods", declaredTypes: "declared-types" });
   };
-  const unmodelled = staged<UnmodelledConstructsReader>({ extract: async (sources) => createJavaRecordsReader(await javaParser()).extract(sources) }, { extract: "java-records" });
   const impactDeps: ImpactQueriesDeps = {
     frameworks,
     vcs,
@@ -283,7 +280,6 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
     moduleDependencies,
     moduleReader,
     declarationEvidence: createDeclarationEvidenceReader(),
-    unmodelled,
     absentCapabilities: absentCapabilitiesOf(packs),
     sourceSelection: isWritten,
     typeBindings: createTypeBindings({ trees: createDeclaredTrees(), digest, shutdown: options.signal }),
@@ -313,7 +309,6 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
     frameworks,
     ...headDeps,
     moduleReader,
-    unmodelled,
     importOrigins,
     memberNames,
     relations: impactDeps.relations,

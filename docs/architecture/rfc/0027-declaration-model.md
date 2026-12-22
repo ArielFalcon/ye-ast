@@ -758,3 +758,11 @@ root placement: a missing parent relation is not proof of file-level ownership. 
 containers; index-only roots require the file containment edge. Unplaced declarations remain visible with explicit
 placement evidence and are selectable by a bare name, but cannot acquire a fabricated dotted path. The lexical tree
 is separate from framework binding paths; binding selection does not rewrite lexical containment or prove execution.
+
+## Types and members the index has no node for
+
+[ADR-0172](../adr/0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md) extends B1 beyond
+callables: the syntax states every type and every member of a type, and the reading completes the index with those it
+lacks before any stage. The model joins a type with the node the index starts after what it leaves out (`export`, a
+decorator), so a type holds what its syntax holds; a declaration whose syntax holder no declaration stands for keeps the
+holder the index gives it.

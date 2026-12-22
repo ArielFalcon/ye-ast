@@ -136,9 +136,11 @@ function applicable(group: Group, args: readonly JavaExpressionType[], phase: Ov
   return verdicts.includes("no") ? "no" : verdicts.includes("undecided") ? "undecided" : "yes";
 }
 
-/** Whether a constructor the sources do not write may stand beside a written one: a record's canonical one (JLS 8.10.4), or one an annotation's processor adds. */
-export function mayHaveUnwrittenConstructor({ node }: TypeDecl): boolean {
-  return node.type === "record_declaration" || mayGenerateConstructors(node);
+/** Whether a constructor the sources do not write may stand beside a written one: a record's canonical one, unless the record writes it, compact or by its components' types (JLS 8.10.4), or one an annotation's processor adds. */
+export function mayHaveUnwrittenConstructor({ node, constructors }: TypeDecl): boolean {
+  const typesOf = (declaration: Node): string => (declaration.childForFieldName("parameters")?.namedChildren ?? []).filter((parameter) => parameter?.type === "formal_parameter").map((parameter) => parameter!.childForFieldName("type")?.text ?? "").join();
+  const writesCanonical = (): boolean => constructors.some((constructor) => constructor.node.type === "compact_constructor_declaration" || typesOf(constructor.node) === typesOf(node));
+  return (node.type === "record_declaration" && !writesCanonical()) || mayGenerateConstructors(node);
 }
 
 /**
