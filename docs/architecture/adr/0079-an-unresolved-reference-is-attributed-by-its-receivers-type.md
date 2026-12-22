@@ -1,6 +1,6 @@
 # ADR-0079: An unresolved reference is attributed by its receiver's type, not by the name it spells
 
-- Status: Accepted, 2026-11-13, owner; unit U1 amended by [ADR-0108](0108-a-call-of-an-own-instance-property-is-proven-at-the-property-and-a-reassignable-one-is-a-cut-that-says-where.md), 2026-11-16
+- Status: Accepted, 2026-11-13, owner; unit U1 amended by [ADR-0108](0108-a-call-of-an-own-instance-property-is-proven-at-the-property-and-a-reassignable-one-is-a-cut-that-says-where.md), 2026-11-16; decisions 5 and 7 amended 2026-12-22
 - Decision source: Owner's standing instruction of 2026-11-13: "No te detengas más a preguntarme, escoge tú la opción
   recomendada" (stop asking me; pick the recommended option yourself). The recommended design and the recommended
   answer of each question below are adopted under it and reported to the owner afterwards. It settles ADR-0041 open
@@ -154,8 +154,9 @@ Data interface into `Api.save`. Both are over-reports (a false dependence), not 
    seen below it, so the pack answers as today and the reference keeps its cut. The base maps the variant to a
    `receiver` binding with `outside: true` and the attributed set of decision 5. Trace reads the variant as it reads
    today's `unproven` answer, so trace's answers do not change.
-5. **Who may run under an outside type.** A reached method `D`, declared in type `O`, may run when a member `m` of an
-   outside type `T` is called, unless one of these proofs excludes it:
+5. **Who may run under an outside type.** In a language whose profile types nominally, a reached method `D`, declared in
+   type `O`, may run when a member `m` of an outside type `T` is called, unless one of these proofs excludes it
+   (decision 7 states the rule of a structural language):
    - `D` is static: an instance call never dispatches to a static method;
    - `ImportOrigins.outsideSupertypes` (new, decision 6) answers, for `D`'s place, the qualified names of the supertypes
      outside the repository of every type at or below `O`, and with no library signatures that list is empty and `T` is
@@ -186,11 +187,27 @@ Data interface into `Api.save`. Both are over-reports (a false dependence), not 
    port, and the router of language packs answers `capability-absent` for a pack without it. It is asked lazily, once per
    reached method that an outside-typed reference names, and memoized for the read. `implementedDeclarations` keeps its
    meaning: its `unknown` stays "any contract may apply".
-7. **TypeScript adds no rule.** A structural language cannot prove that a class is not assignable to a type from its
-   declared heritage, so its pack answers `outsideSupertypes` with `capability-absent`. A TypeScript reference settles
-   only through the proofs the chain already reads: a member proof of the relations (a property member included, T1),
-   `ExternalMemberUseOrigin` for a field that holds an outside value (T3), ADR-0029 decision 9 for an annotated receiver
-   (T4), and the type checker with a declared `node_modules` (ADR-0037 decision 10), which is the only owner of T2.
+7. **In a structural language the declared type excludes nothing; only what the receiver holds does.** A class fits an
+   outside type by its shape, without naming it, and so do an object literal and the class object itself through its
+   static members. So where the profile of `D`'s language is not nominal, `D` may run under every outside type, whatever
+   heritage `O` writes and whether or not `D` is static. No rule reads that `O` lacks a member of `T`: an assertion
+   makes a partial object legal. The rule reads the profile (ADR-0075), never a language. What excludes `D` is a proof
+   about the value, which the pack states on the answer (`holds`, or `exact` for the member of the value's own class):
+
+   | The receiver | Why no repository declaration runs, or which may |
+   |---|---|
+   | `holds: "library"`: a primitive (a value of a primitive keyword, a literal, a template), while the repository neither declares the library type of its name nor writes the member on a prototype | A primitive is no object of the repository. The object type of the same name (`String` for `string`) is a structural type and carries no mark |
+   | `holds: "library"`: what a framework's factory returned (ADR-0135 decision 8), read through a `const`, or through a `readonly`, `private` or `#` property its class stores nothing into | The declaration still holds what the factory made. A `let`, a parameter, or a property other code may store into carries no mark |
+   | `holds: "instance"`: `this` in a class whose `extends` chain ends at `T` (ADR-0090) | The value is an instance of a class, so the heritage question of decision 5 is the right one and is asked |
+
+   A package's class with private members is not a further row: the sources of the repository do not show those members,
+   and a declared `node_modules` is read by the type checker (ADR-0037 decision 10), which also stays the only owner of
+   T2. Every other TypeScript reference settles through the proofs the chain already reads: a member proof of the
+   relations (a property member included, T1) and `ExternalMemberUseOrigin` for a field that holds an outside value
+   (T3). An annotation with an outside object type (T4) settles nothing on its own, in `callers`, `impact` and `trace`
+   alike: the trust ADR-0029 decision 9 and [ADR-0135](0135-one-owner-types-a-typescript-receiver-in-a-fixed-order-of-proofs-and-every-family-asks-it.md)
+   decision 7 give a declared type no longer holds where a repository declaration of the member exists. Where none does,
+   the call stays an external leaf.
 8. **Library signatures are optional and only narrow.** Without `--jdk` and without a classpath, decision 5 excludes a
    declaration only by an empty list. With them (U3), `LibrarySignatureSource` supplies supertype closures, finality and
    the return types a library call in a chain declares (J5). `callers` and `impact` then accept `--jdk`, which amends

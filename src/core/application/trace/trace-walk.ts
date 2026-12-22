@@ -1,6 +1,7 @@
 import { isSeedable } from "../../domain/change/seeds.ts";
 import { profileOf } from "../../domain/languages/profiles.ts";
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
+import { replacesMember } from "../../domain/languages/javascript-prototypes.ts";
 import { CALL_EDGE_KINDS, EDGE_POLICY, FIELD_KINDS, isClassKind } from "../../domain/impact/edge-policy.ts";
 import { declarationAnchor, placeAt, repositoryWideCut } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique } from "../../domain/impact/importers-fact.ts";
@@ -125,11 +126,6 @@ function instanceOf(global: string, member: string): LeafRoot {
   return { path: [global, "prototype", member], member };
 }
 
-/** Whether a written path covers a call's path: it names the call's path or a path above it, `*` for any name; `open` lets it lie below too. */
-function covers(written: readonly string[], path: readonly string[], open = false): boolean {
-  return (open || written.length <= path.length) && written.every((segment, index) => index >= path.length || segment === "*" || segment === path[index]);
-}
-
 /** A call's path from the global after any name that holds the global object itself. */
 function fromGlobal(path: readonly string[], globalObjects: ReadonlySet<string>): readonly string[] {
   let start = 0;
@@ -230,8 +226,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const { paths, globalObjects, packages } = await (replacedRoots ??= origins.replacedRoots(signal));
     if ("module" in root) return [...packages].some((name) => root.module === name || root.module.startsWith(`${name}/`));
     const path = fromGlobal(root.path, globalObjects);
-    const onPrototype = (written: readonly string[]): boolean => (written.at(-2) === "prototype" || written.at(-2) === "*") && (written.at(-1) === "*" || written.at(-1) === root.member);
-    return paths.some((written) => (path.length > 0 && covers(written, path, root.open)) || onPrototype(written));
+    return paths.some((written) => replacesMember(written, path, root.member, root.open));
   };
   /** The 1-based place a reference is written at, which the binder reads a call by. */
   const placeOf = (reference: GraphUnresolvedReference): CallPlace => ({ file: reference.file, line: reference.line, column: reference.column + 1 });
@@ -405,7 +400,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     });
     return kept.length > 0 ? kept : constructors;
   };
-  /** An edge the reverse families leave for its outside receiver or for a member only the syntax states is read by the receiver reading here, which holds it unproven (ADR-0079, ADR-0093). */
+  /** An edge the reverse families leave for its outside receiver or for a member only the syntax states is kept here for the receiver reading to settle: as an external call, a step, or a cut (ADR-0079, ADR-0093). */
   const heldAtReceiver = (verdict: EdgeTarget): EdgeTarget => {
     if (verdict.kind !== "drop") return verdict;
     if (verdict.root.kind === "outside-receiver") return verdict.root.receiver === undefined ? { kind: "keep" } : { kind: "keep", receiver: verdict.root.receiver, derivation: "name-match" };

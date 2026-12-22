@@ -135,7 +135,7 @@ const notUse =
   (binding.kind === "declaration" && elsewhere(binding.target)) ||
   (binding.kind === "receiver" && binding.target !== undefined && elsewhere(binding.target)) ||
   (syntaxMemberOf(binding) !== undefined && elsewhere(syntaxMemberOf(binding)!)) ||
-  (binding.kind === "receiver" && binding.outside === true && binding.dispatch === undefined);
+  (binding.kind === "receiver" && binding.outside === true && (binding.dispatch === undefined || binding.dispatch.holds === "library"));
 if (notUse) notUses.add(declarationUseKey(anchor, referenceKey(c.reference)!));
 ```
 
@@ -154,9 +154,13 @@ R6 refines this case when the owners are known.
 reference the head binds to an existing declaration `D` depends on `D`. If `D` is part of the change (added or edited
 lines), the walk already reaches `D`'s dependents; if not, the removal did not change what the reference depends on.
 
-**R5. An outside receiver with a dispatch keeps the pair.** `binding.dispatch !== undefined` (Java: a receiver declared
-as a type outside the repository, ADR-0079) is not dropped: whether the removed method may still run under that type
-needs `mayRunUnder` over a declaration, and a removed declaration has none. The pair stays a candidate (Not covered).
+**R5. An outside receiver with a dispatch keeps the pair, unless it holds the library's own value.** A
+`binding.dispatch` (a receiver declared as a type outside the repository, ADR-0079) is not dropped on its type: whether
+the removed method may still run under that type needs `mayRunUnder` over a declaration, and a removed declaration has
+none. The pair stays a candidate (Not covered). `dispatch.holds === "library"` (a primitive, or what a framework's
+factory returned) answers without a declaration: `mayRunUnder` excludes every one under it (ADR-0079 decision 7), so the
+pair is dropped. An `exact` dispatch keeps the pair: a call on `super` binds outside the repository at head precisely
+when the change removed the member it bound at base.
 
 **R6 (U2). The owner relation.** For a candidate with `declaration.owners` defined and a binding of kind `receiver` with
 no `target`, `proof.type` a repository type `T` (`proof.link` is `field`, `local` or `syntax`), the pair is no use when
@@ -185,7 +189,7 @@ A pair whose binding is the one the member proof placed, or whose owner no longe
 | R2 `syntaxMemberOf` | The head binds the call to a declaration the syntax states, which is not the removed one | Conservatism, not a proof need: `syntaxMemberOf` answers none for a `replaceable` receiver (ADR-0093 decision 3), and the rule reuses it unchanged, so such a pair stays |
 | R3 | An equal anchor cannot separate the removed declaration from a remaining one | Kept: never dropped |
 | R6 | The reference binds to a member of `T`'s hierarchy; the removed member belonged to `O`; with both hierarchies closed, `O` is not in `T`'s and `T` is not in `O`'s, so the reference never named `O`'s member. The third conjunct covers a change that removed `T extends O` itself: that edit is in a changed file, so the relation at base may differ and the pair stays | A closed hierarchy that a structural type satisfies (TypeScript): the reference still binds by `T`'s own declared members, never `O`'s, so no use of `O`'s member can be written through `T` |
-| R5 | n/a | Kept |
+| R5 | A primitive, or a value a framework's factory made, is no object of the repository, so no declaration of it, present or removed, is the member called | A member the repository itself puts on the library type: the mark is withheld while head declares the type or writes the member; one the change removed with its declaration is the module-augmentation assumption of R2 |
 
 ### What the design does not do
 
@@ -270,8 +274,9 @@ other branches (the latency program, ADR-0116 to ADR-0121) edit the neighbouring
     link: "none", replaceable: true }, candidates: [], attributed: [], declaration: <a ModelDeclaration of
     src/sub.ts::write with no symbol> }`, line 9 the same as line 8 without `replaceable`, line 10 `{ kind: "receiver",
     proof: { link: "external", holds: "lib" }, candidates: [], attributed: [], outside: true, dispatch: { type: "lib.Api"
-    } }`, line 11 the same as line 10 without `dispatch`. Removed: `{ file: "src/old.ts", name: "write" }`. Expected: the
-    set holds the keys (`declarationUseKey("src/old.ts::write", referenceKey(reference))`) of lines 3, 4, 7, 9 and 11
+    } }`, line 11 the same as line 10 without `dispatch`, line 12 an outside receiver whose dispatch is `{ type: "String",
+    global: true, holds: "library" }`. Removed: `{ file: "src/old.ts", name: "write" }`. Expected: the
+    set holds the keys (`declarationUseKey("src/old.ts::write", referenceKey(reference))`) of lines 3, 4, 7, 9, 11 and 12
     only. Lines 5 (same anchor), 6 (`unbound`), 8 (a replaceable receiver whose only proof is a syntax declaration: a
     provider may substitute the receiver) and 10 (an outside receiver with a dispatch, R5) stay.
   - `impact-queries.test.ts`, `a removed declaration's cut leaves a reference a member proof binds to another declaration`.
@@ -459,7 +464,7 @@ other branches (the latency program, ADR-0116 to ADR-0121) edit the neighbouring
 | Case | What the engine answers | Why it stays |
 |---|---|---|
 | A Java removed declaration's owner | the cut as today, no `owners` | no Java reader of base owners exists; Java has 5 of the 32 baseline cuts and its names are mostly top-level classes and members of removed types, where the base reading (U4) is the proof route |
-| A reference through an outside receiver with a dispatch (Java) | kept | needs `mayRunUnder` over a declaration the removal destroyed (R5) |
+| A reference through an outside receiver with a dispatch that does not hold the library's own value | kept | needs `mayRunUnder` over a declaration the removal destroyed (R5) |
 | A removed declaration whose owner type is gone at head | owner relation not applied | the hierarchy of a type that no longer exists is not read at head; U4 reads it at base |
 | A reference through a type alias, a union or an `any` | kept | the binder proves no repository type for it |
 | A module augmentation of a library type | an external-proven reference is dropped | the assumption every external proof of the engine makes (ADR-0019) |

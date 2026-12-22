@@ -68,7 +68,7 @@ export function createThisReceiverReading({ treeOf, nodesAt, heritage, heritageF
       if (typeof proven === "string") {
         if (viaSuper) return { kind: "outside", type: proven, exact: true };
         const below = await implementationsBelow(site.file, owner, site.member);
-        return below.kind === "unproven" && below.candidates?.length === 0 ? { kind: "outside", type: proven } : below;
+        return below.kind === "unproven" && below.candidates?.length === 0 ? { kind: "outside", type: proven, holds: "instance" } : below;
       }
       const [above, ...others] = proven?.declarations ?? [];
       if (proven === undefined || above === undefined || others.length > 0 || !ts.isClassDeclaration(above)) return UNPROVEN;

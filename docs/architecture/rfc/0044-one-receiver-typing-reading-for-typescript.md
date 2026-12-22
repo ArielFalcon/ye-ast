@@ -128,19 +128,23 @@ export interface ReceiverTypingDeps {
 export function createReceiverTyping(deps: ReceiverTypingDeps): ReceiverTyping;
 ```
 
-Port contract. This RFC changes two port types, both additively; neither names a language.
+Port contract. This RFC changes two port types, both additively; neither names a language. ADR-0079 decision 7 adds a
+third optional mark to the `outside` answer, `holds`, for the value a structural type does not bound.
 
 `src/core/ports/import-origins.port.ts`, the `outside` member of `ReceiverMethod`. RFC-0043 ("Port changes") adds
-`noFunctionValue` and `module`; this RFC adds `global` (unit U3). The member after both:
+`noFunctionValue` and `module`; this RFC adds `global` (unit U3), and ADR-0079 decision 7 `holds`. The member after them:
 
 ```ts
   /**
    * ... (the existing text) ... `noFunctionValue`: the pack proves that no function value can be the receiver where the
    * call names this member. `module`: the module an external call under this type is listed under. `global`: the type
    * is a global of the language's libraries, so an external call under it is listed as a call of that global and is
-   * replaced by a write to the member through that global's prototype.
+   * replaced by a write to the member through that global's prototype. `holds`: what the pack proves of the value itself.
    */
-  | { kind: "outside"; type: string; exact?: true; noFunctionValue?: true; module?: string; global?: true };
+  | { kind: "outside"; type: string; exact?: true; noFunctionValue?: true; module?: string; global?: true; holds?: OutsideValue };
+
+/** `library`: a value no code of the repository makes; `instance`: an instance of a class whose hierarchy reaches the type. */
+export type OutsideValue = "library" | "instance";
 ```
 
 `src/core/ports/framework-cells.port.ts` (unit U5):
@@ -173,6 +177,7 @@ export interface OutsideDispatch {
   noFunctionValue?: true;
   module?: string;
   global?: true;
+  holds?: OutsideValue;
 }
 ```
 
@@ -276,10 +281,15 @@ for a global, `module#name` for a package or a cell.
 |---|---|---|
 | A1 | `package` | `{ kind: "outside", type: key, module, noFunctionValue? }`, plus `exact: true` when `proof` is `value` |
 | A2 | `global` | `{ kind: "outside", type: key, global: true, noFunctionValue? }`, plus `exact: true` when `proof` is `value` |
-| A3 | `cell`, and `site.member` is in `members` | `{ kind: "outside", type: key, module, noFunctionValue? }` |
+| A3 | `cell`, and `site.member` is in `members` | `{ kind: "outside", type: key, module, noFunctionValue? }`, plus `holds: "library"` when its declaration keeps its initialiser's value: a `const`, or a `readonly`, `private` or `#` property its class stores nothing into |
 | A4 | `cell`, and `site.member` is not in `members` | `{ kind: "unknown", reason: "capability-absent" }` |
 | A5 | `repository` with `nominal: true`, and every heritage clause of the class, of the types above it and of the types below it is proven | `{ kind: "unproven", candidates }`: the declarations of `site.member` with a body or an initialiser in the class, the repository types above it and the types below it, sorted by `(file, start)`; with none, `{ kind: "unknown", reason: "capability-absent" }` |
 | A6 | `repository` otherwise, and every `unknown` | `{ kind: "unknown", reason: "capability-absent" }` |
+
+A2 adds `holds: "library"` when the type comes from a primitive keyword or from a literal the language makes a primitive
+(not an array nor a regular expression), and the repository neither declares the global nor writes the member on a
+prototype. `String` written as a type names the object type, so it carries no mark. An outside answer of the `this`
+reading (ADR-0090) carries `holds: "instance"`.
 
 `noFunctionValue: true` is set when `site.member` is none of `call`, `apply`, `bind`. Until unit U3 the fields
 `module`, `global` and `noFunctionValue` are not written (U2a writes `type` and `exact` only).
@@ -295,7 +305,7 @@ The application names no language; every rule below is written against the port.
 |---|---|---|
 | B1 | A receiver binding that places nothing (no `outside`, no `target`, no `declaration`, nothing `attributed`) asks the receiver reading, in any language; an `outside` answer makes it `outside: true` with the answer's `dispatch` | `bindCalls`, the `unplaced` rule (`call-binding.ts:272`): the condition `hasTyping(reference.file, "nominal")` is removed |
 | B2 | A call the binder proves nothing about is a `declared` binding and is settled by the receiver reading | unchanged (`bindCalls`, `settleDeclared`) |
-| B3 | `callers` and `impact` attribute an outside receiver per declaration by `mayRunUnder` | unchanged (ADR-0079 decision 5: `edge-targets.ts` `declaredMethodsOf` and `unprovenInto`, `reverse-calls.ts`) |
+| B3 | `callers` and `impact` attribute an outside receiver per declaration by `mayRunUnder` | ADR-0079 decisions 5 and 7: in a structural language it keeps every declaration unless `holds` excludes it (`edge-targets.ts` `declaredMethodsOf` and `unprovenInto`, `reverse-calls.ts`) |
 | B7 | An index edge called on a value receiver whose receiver verdict is `keep` by `name-match` also reads the receiver reading: an outside receiver the target cannot run under drops the edge (`outside-receiver`, carrying the receiver's name), one it may run under keeps it `unproven` with the `dispatch` | `verdictsOf`, `edge-targets.ts:216`: `declaredMethodsOf` is asked for every kept edge, and its answer is read after `receiverVerdict` (unit U2b). `heldAtReceiver` (`trace-walk.ts:392`) gives `trace` the edge back with its receiver |
 | B4 | `trace` settles a receiver binding that carries a `dispatch` by the rule of an `outside` answer (RFC-0043 rules E1 to E6), before `settleReceiver` | `settleBinding`, `trace-walk.ts` (unit U3) |
 | B5 | A leaf under an answer with `global: true` is `{ kind: "global", name }` with the root `instanceOf(type, member)`; with a `module`, `{ kind: "import", module, name }` with the root `{ module }`; with neither, `{ kind: "unnamed", name }` | the `settleOutside` of RFC-0043 U8 (unit U3) |
@@ -310,13 +320,13 @@ What stays in `trace`: the `nominal` arm of the annotated block (a step at a rep
 | Rule | Why it cannot assert something false | The input that would break it, and how it is excluded |
 |---|---|---|
 | P1, `exact` (A1, A2) | The object is the one a `new X(...)` or a literal created, so its class is `X` itself and no subclass's member runs | A member replaced on the object (`v.add = f`), or on the prototype. The source reader binds `constructed` only where the value stays in its function (`staysLocal`, `function-value-calls.ts:109`); the owner also refuses T9 when the function holds an assignment, an update or a `delete` whose target is a property or element access on `x`. A prototype write is a replaced root (`leafUnlessReplaced`, unchanged) |
-| P2 (A1 to A3) | A `declared` answer is never `exact`: `callers`/`impact` keep every declaration that `mayRunUnder` keeps, and `trace` leaves only when the name closure of RFC-0043 keeps none | A repository class below the outside type that overrides the member: its owner has an outside supertype, so `mayRunUnder` keeps it. An object literal or an assigned property of the member's name: the name closure is `open`, the cut stays. A member replaced on a value that escaped: the assignment names the member, the name closure is `open` |
-| P2, residual | A repository class that declares the member, has no supertype outside the repository, and is passed where the outside type is declared (structural assignability, `any`, a cast) | Accepted by ADR-0029 (decision 9 and its consequences) for annotated receivers; ADR-0135 decision 7 restates it for every `declared` answer. Not widened: no new receiver form trusts more than an annotation |
+| P2 (A1 to A3) | A `declared` answer is never `exact`: `callers`/`impact` keep every declaration that `mayRunUnder` keeps, and `trace` leaves only when the name closure of RFC-0043 keeps none | A repository class of the type's shape, below it or not: `mayRunUnder` keeps every declaration of a structural language (ADR-0079 decision 7). An object literal or an assigned property of the member's name: the name closure is `open`, the cut stays. A member replaced on a value that escaped: the assignment names the member, the name closure is `open` |
+| `holds: "library"` (A2, A3) | A primitive, and what a framework's factory returned into a declaration nothing stores into again, are no object of the repository | A member the repository puts on the library type (`declare global`, `String.prototype.m = f`): the mark is withheld. A property a subclass redeclares with an asserted value: an assertion the type does not admit, outside the promise as `any` is |
 | A5 | Candidates are offered only for a nominal class with a wholly proven hierarchy, the same condition under which `trace` steps today (ADR-0029 decision 11) | A structural impostor of a non-nominal class: excluded, A6 answers `unknown` |
 | Rule F | The value is what a framework factory returned; only listed members are typed | A repository module shadowing the import name: the root must bind an import of the package (`outsideTypeOf`); a package the repository writes through is a replaced root |
 | `noFunctionValue` | Only `call`, `apply` and `bind` run the receiver itself when it is a function | A value typed with a package's function type alias: A1 withholds the mark for those three members, so RFC-0043 rule E4 keeps the cut |
 | B1 | The answer is the same one B2 already trusts; B1 only asks it for more calls | A proof the binder holds that the owner contradicts: B1 is asked only when the proof placed nothing |
-| Heritage | `mayRunUnder` reads `outsideSupertypes`; with an unproven heritage clause it answers `unknown`, and every declaration may run | Scoped only for a clause proven to name a package type (unit U6); any other unproven clause keeps the snapshot-wide refusal, because the class that writes it may be below any repository class |
+| Heritage | For `holds: "instance"`, `mayRunUnder` reads `outsideSupertypes`; with an unproven heritage clause it answers `unknown`, and every declaration may run | Scoped only for a clause proven to name a package type (unit U6); any other unproven clause keeps the snapshot-wide refusal, because the class that writes it may be below any repository class |
 
 ### What the design does not do
 
@@ -373,7 +383,8 @@ The soundness condition, by threat:
 
 | Threat | Covered by |
 |---|---|
-| A repository class extends or implements the outside type (directly or through a package type) and declares the member | its owner has an outside supertype: `mayRunUnder` keeps it (never applied to an `exact` answer, which is a value of the outside class itself) |
+| A repository class extends or implements the outside type (directly or through a package type) and declares the member | `mayRunUnder` keeps it (never applied to an `exact` answer, which is a value of the outside class itself) |
+| A repository class of the type's shape is passed where the outside type is declared, without naming it | `mayRunUnder` keeps every declaration of a structural language: the declared type is never the proof |
 | Declaration merging: a repository `interface X` or `namespace X` merged with an imported or global `X` | the name then binds a repository declaration: rule N answers `repository`, never `package` or `global` |
 | Module augmentation (`declare module "pkg" { interface X { m(): void } }`) | adds a signature, no body; a body the repository supplies is a write through the package or a prototype (next row) |
 | Prototype assignment (`X.prototype.m = f`, `Object.assign(X.prototype, ...)`) | a replaced root: `isReplaced` (`trace-walk.ts:210`) refuses the leaf; for the dependence families the assigned function is referenced where it is written |
@@ -989,7 +1000,7 @@ test file shows another convention, that convention wins and the report says so.
 | 3 | Is a reassigned binding typed? | By its declared type only, never as a value (ADR-0108's reading). Discarded: refusing it (loses the declared type the compiler enforces) |
 | 4 | Is a type assertion a proof? | No (rule W-). Discarded: trusting it like an annotation (an assertion is where the two disagree by statement). Owner may overturn |
 | 5 | The external-call rule for TypeScript: its own, or ADR-0133's? | ADR-0133's, with the pack's marks; `trace`'s two type arms are deleted. Some of today's external calls become cuts where a declaration may run or the name is open: those were unproven. Discarded: keeping the arms (a second path, and unsound for a transitive outside supertype). Owner may overturn |
-| 6 | Trust in a declared outside type when a repository class without outside supertypes declares the member | Kept as ADR-0029 decision 9 accepts it; restated in ADR-0135 decision 7. Discarded: keeping every homonym (the `name-only` row would never move). Owner may overturn |
+| 6 | Trust in a declared outside type when a repository class without outside supertypes declares the member | Not trusted: such a class fits the type by its shape, so the call may run it (ADR-0079 decision 7), and an answer without the cut would be a false `complete`. The `name-only` row moves only where the value is proven the library's own. Discarded: the trust of ADR-0029 decision 9 and ADR-0135 decision 7 |
 | 7 | Scope the heritage refusal for every unproven entry? | Only for a member path of a package (rule H); a call or any other expression may place its class below any repository class. Discarded: per-class scoping of every entry (unsound) |
 | 8 | The checker without `node_modules`: do it? | Only as the last level, over the program that already exists, accepted for repository classes and language globals, and only if M4 shows it settles places in two applications at no more than the base query's cost (ADR-0136). Discarded: always on (ADR-0018's cost), never (ADR-0111 already pays for the program). Owner may overturn |
 | 9 | A custom global `require` | Rule Q fails closed for the whole extraction when any source writes the name. Discarded: trusting the name (a false edge) |

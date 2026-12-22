@@ -866,16 +866,19 @@ test("an outside receiver leaves only when no declaration may run under its type
   const options = boundCall({ kind: "annotated", type: "Client", line: 8, column: 17 });
   const outside = { kind: "outside" as const, type: "net-kit#Client", module: "net-kit", noFunctionValue: true as const };
   const excluded = { [A]: { kind: "types" as const, types: [] }, [B]: { kind: "types" as const, types: [] } };
-  const leaf = await factOf({ ...options, receivers: { save: outside }, outsideSupertypes: excluded });
+  const leaf = await factOf({ ...options, receivers: { save: { ...outside, holds: "library" } }, outsideSupertypes: excluded });
   assert.deepEqual(valueOf(leaf).steps[0]?.external, [{ kind: "import", module: "net-kit", names: ["store.save"] }]);
   assert.deepEqual(cutsOf(leaf), []);
-  const open = await factOf({ ...options, receivers: { save: outside }, outsideSupertypes: { ...excluded, [A]: { kind: "types", types: ["net-kit#Base"] } } });
+  const structural = await factOf({ ...options, receivers: { save: outside }, outsideSupertypes: excluded });
+  assert.deepEqual(valueOf(structural).steps[0]?.external, undefined);
+  assert.deepEqual(cutsOf(structural), [["unresolved-link", [`${A}:9 store.save`, `${A}::save`, `${B}::Repo.save`]]]);
+  const open = await factOf({ ...options, receivers: { save: { ...outside, holds: "instance" } }, outsideSupertypes: { ...excluded, [A]: { kind: "types", types: ["net-kit#Base"] } } });
   assert.deepEqual(valueOf(open).steps[0]?.external, undefined);
   assert.deepEqual(cutsOf(open), [["unresolved-link", [`${A}:9 store.save`, `${A}::save`]]]);
-  const global = await factOf({ ...options, receivers: { save: { kind: "outside", type: "Map", global: true, noFunctionValue: true } }, outsideSupertypes: excluded });
+  const global = await factOf({ ...options, receivers: { save: { kind: "outside", type: "String", global: true, noFunctionValue: true, holds: "library" } }, outsideSupertypes: excluded });
   assert.deepEqual(valueOf(global).steps[0]?.external, [{ kind: "global", names: ["store.save"] }]);
   const callable = boundCall({ kind: "annotated", type: "Function", line: 8, column: 17 }, "call");
-  const functionCall = await factOf({ ...callable, nodes: [SVC, RUN, fakeNode("Other.call", "method", A, 30, 32, "call")], unresolved: [{ from: "run", name: "store.call", kind: "calls", file: A, line: 9, column: 4 }], receivers: { call: { kind: "outside", type: "Function", global: true } }, outsideSupertypes: excluded });
+  const functionCall = await factOf({ ...callable, nodes: [SVC, RUN, fakeNode("Other.call", "method", A, 30, 32, "call")], unresolved: [{ from: "run", name: "store.call", kind: "calls", file: A, line: 9, column: 4 }], receivers: { call: { kind: "outside", type: "Function", global: true, holds: "instance" } }, outsideSupertypes: excluded });
   assert.deepEqual(cutsOf(functionCall), [["unresolved-link", [`${A}:9 store.call`]]]);
   assert.equal(valueOf(functionCall).steps[0]?.external, undefined);
 });
@@ -953,19 +956,18 @@ test("an external leaf at or below a path the repository writes, under a package
   }
 });
 
-test("a member call on a receiver annotated with a library or a package type is a leaf under that type, and one whose type is unknown or replaced stays a cut", async () => {
+test("a member call on a receiver whose annotation proves a value of the library's own is a leaf under that type, and one whose type is unknown or replaced stays a cut", async () => {
   const annotated = (type: string): Options => boundCall({ kind: "annotated", type, line: 8, column: 20 });
   const cut = [["unresolved-link", ["src/a.ts:9 store.save", "src/a.ts::save", "src/b.ts::Repo.save"]]];
-  const outsideSupertypes = { [A]: { kind: "types" as const, types: [] }, [B]: { kind: "types" as const, types: [] } };
-  const globalAnswer = { kind: "outside" as const, type: "Storage", global: true as const, noFunctionValue: true as const };
-  const global = await factOf({ ...annotated("Storage"), receivers: { save: globalAnswer }, outsideSupertypes });
-  const imported = await factOf({ ...annotated("Store"), receivers: { save: { kind: "outside", type: "@ngrx/store#Store", module: "@ngrx/store", noFunctionValue: true } }, outsideSupertypes });
+  const globalAnswer = { kind: "outside" as const, type: "String", global: true as const, noFunctionValue: true as const, holds: "library" as const };
+  const global = await factOf({ ...annotated("string"), receivers: { save: globalAnswer } });
+  const imported = await factOf({ ...annotated("Cell"), receivers: { save: { kind: "outside", type: "@view/kit#Cell", module: "@view/kit", noFunctionValue: true, holds: "library" } } });
   const unknown = await factOf(annotated("Repo"));
   const ownerUnknown = await factOf({ ...annotated("Storage"), declared: { Storage: { kind: "global", name: "Storage" } } });
-  const replaced = await factOf({ ...annotated("Storage"), receivers: { save: globalAnswer }, outsideSupertypes, replaced: written(["Storage", "prototype", "save"]) });
+  const replaced = await factOf({ ...annotated("string"), receivers: { save: globalAnswer }, replaced: written(["String", "prototype", "save"]) });
 
   assert.deepEqual(valueOf(global).steps.flatMap((step) => step.external ?? []), [{ kind: "global", names: ["store.save"] }]);
-  assert.deepEqual(valueOf(imported).steps.flatMap((step) => step.external ?? []), [{ kind: "import", module: "@ngrx/store", names: ["store.save"] }]);
+  assert.deepEqual(valueOf(imported).steps.flatMap((step) => step.external ?? []), [{ kind: "import", module: "@view/kit", names: ["store.save"] }]);
   assert.deepEqual(cutsOf(unknown), cut);
   assert.deepEqual(cutsOf(ownerUnknown), cut);
   assert.deepEqual(cutsOf(replaced), [["unresolved-link", [`${A}:9 store.save`]]]);

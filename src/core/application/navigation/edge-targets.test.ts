@@ -79,7 +79,7 @@ const proofOf = (member: string, line: number, receiver = "Api", receiverLine = 
 const constructed = (name: string): ReceiverBinding => ({ line: 4, column: 5, receiver: "api", member: "load", holds: { kind: "constructed", name, line: 3, column: 15 } });
 
 test("an outside value receiver drops a name match only when the target cannot run under it", async () => {
-  const world = { ...TS, receiverBindings: [constructed("Missing")], receivers: { load: { kind: "outside" as const, type: "Map" } } };
+  const world = { ...TS, receiverBindings: [constructed("Missing")], receivers: { load: { kind: "outside" as const, type: "Map", holds: "instance" as const } } };
   const verdict = async (supertypes: OutsideSupertypes) => {
     const { store, targets } = edgeTargetsOf({ ...world, outside: { [OTHER]: supertypes } });
     const [source] = store.symbolsByIds(["run" as GraphNodeId]);
@@ -87,7 +87,7 @@ test("an outside value receiver drops a name match only when the target cannot r
     return (await targets.verdictsOf([{ source: source!, edge: edge!, target: store.symbolsByIds([edge!.target])[0]! }]))[0];
   };
   assert.deepEqual(await verdict({ kind: "types", types: [] }), { kind: "drop", root: { kind: "outside-receiver", type: "Map", receiver: "api" } });
-  assert.deepEqual(await verdict({ kind: "types", types: ["kit#Base"] }), { kind: "keep", receiver: "api", derivation: "name-match", unproven: { kind: "unproven", dispatch: { type: "Map" } } });
+  assert.deepEqual(await verdict({ kind: "types", types: ["kit#Base"] }), { kind: "keep", receiver: "api", derivation: "name-match", unproven: { kind: "unproven", dispatch: { type: "Map", holds: "instance" } } });
   assert.deepEqual(await verdictOf({ ...world, memberUses: [proofOf("Api.load", 2)] }, "run"), ["redirect", "Api.load"]);
 });
 
@@ -177,7 +177,7 @@ test("a call edge of a structural language is moved by a method reading, not fol
   const reading = (go: ReceiverMethod): World => ({ ...STRUCTURAL, receivers: { save: go } });
 
   assert.deepEqual(await verdictOf(reading({ kind: "method", file: STORE, start: 2, nameLine: 2 }), "run"), ["redirect", "Store.save"]);
-  assert.deepEqual(await unprovenOf({ ...reading({ kind: "outside", type: "kit#Base" }), outside: { [OTHER_STORE]: { kind: "types", types: [] } } }, ["Store.save"]), { follows: false, into: [] });
+  assert.deepEqual(await unprovenOf({ ...reading({ kind: "outside", type: "kit#Base", holds: "instance" }), outside: { [OTHER_STORE]: { kind: "types", types: [] } } }, ["Store.save"]), { follows: false, into: [] });
   assert.deepEqual(await unprovenOf(reading({ kind: "unproven" }), ["Store.save"]), { follows: true, into: [["Store.save", "name-only", true]] });
   assert.deepEqual(await verdictOf(reading({ kind: "unknown", reason: "capability-absent" }), "run"), ["keep", undefined]);
 });

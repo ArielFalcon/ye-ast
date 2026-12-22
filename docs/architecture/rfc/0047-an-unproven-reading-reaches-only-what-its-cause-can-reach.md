@@ -64,9 +64,6 @@ export const CUT_CAUSES = [
 `src/core/ports/import-origins.port.ts`:
 
 ```ts
-/** How far a cause of an unproven reading reaches: every call of the repository, or the calls the reading names. */
-export type UnprovenReach = "repository" | "call";
-
 /** One reason the reading proves less than its sources say, at the place that causes it. */
 export interface UnprovenCause {
   kind: Extract<CutCause, "unparsed-source" | "unread-source" | "unreadable-declaration" | "dynamic-implementation" | "call-rewriting">;
@@ -74,12 +71,18 @@ export interface UnprovenCause {
   path: string;
   /** 1-based; 1 where the cause is a whole file (an unread source, an unreadable declaration). */
   line: number;
-  reach: UnprovenReach;
+  /** How far the cause reaches: every call of the repository. */
+  reach: "repository";
 }
 
 // ReceiverMethod, the `unproven` variant:
 | { kind: "unproven"; candidates?: readonly MethodPlace[]; open?: true; repositoryWide?: true; causes?: readonly UnprovenCause[] }
 ```
+
+**The reach `call` is not built.** U0 measured no repository of the corpus where C4 to C7 fire, so U2, U3 and U4, the
+only units that produce it, are not built and the port does not name it. Everything below that speaks of a `call` reach
+(rows C4 to C7 of R1, R3, R4, the second column of R5, U2 to U4) is the design those units add, with the member, when a
+measurement shows their condition firing.
 
 Invariants of the `unproven` variant, held by one function `unprovenOf(causes, base)` (new, `java-receiver-methods.ts`):
 
@@ -336,13 +339,13 @@ withJavaSources(parser, (parse) => {
      - `receiverMethodAt(invocations, source, resolver, causes: readonly UnprovenCause[])` replaces the `proves: boolean` parameter: `proves = causes.length === 0`; `receiverMethodOf` still takes the boolean; the last line becomes `return !proves && reading.kind === "unproven" ? unprovenOf(causes, reading) : reading;` (it replaces `UNPROVEN_EVERYWHERE`, which is then unused and deleted).
      - In `analyze` (the non-kept path), `const causes = bindingReach(files, project, unparsed, unreadJvm, paths).repository`; pass it. In the kept derivation (`keptByReads`), `provesFromIndex` is replaced by `bindingReachFromIndex(project, asked, (at) => files.get(at), unreadJvm, paths)` with the same questions it asks today (`questions.unread()`, `questions.marked("call-rewriting")`, `questions.marked("dynamic-implementation")`) and, for the repository causes, the entries of the `unread` answer (`files` and `unreadJvm`). It must record the same questions in the same way (the kept answer is keyed by them): the RED test "a kept read derives again when an unread source appears" of `java-receiver-methods.test.ts` that exists for `provesFromIndex` is run unchanged.
      - Until U2 to U4, a `marked` call-rewriting or dynamic-implementation file contributes a `repository` entry (`call-rewriting` at the annotation's line, `dynamic-implementation` at the node's line; the line is read from the file the index names, as `provesFromIndex` already confirms dynamic files with `fileAt`).
-  4. `call-binding.ts`: in `createCallBindings`, `const recorded = new Map<string, UnprovenCause>()`; `receiverMethods` calls `origins.receiverMethods(sites, signal)` and for every answer with `kind === "unproven"` and `repositoryWide === true` stores each cause with `reach === "repository"` under `placeAt(path, line, kind)`; it returns the answers unchanged. `causeCuts()` returns `[]` when `recorded` is empty, else `[repositoryWideCut([...recorded.values()])]`. Replace the three internal calls (`memberOfReceiver`, the batch in `bindCalls`, `boundCalls`) by `receiverMethods(...)`.
+  4. `call-binding.ts`: in `createCallBindings`, `const recorded = new Map<string, UnprovenCause>()`; `receiverMethods` calls `origins.receiverMethods(sites, signal)` and for every answer with `kind === "unproven"` and `repositoryWide === true` stores each cause under `placeAt(path, line, kind)`; it returns the answers unchanged. `causeCuts()` returns `[]` when `recorded` is empty, else `[repositoryWideCut([...recorded.values()])]`. Replace the three internal calls (`memberOfReceiver`, the batch in `bindCalls`, `boundCalls`) by `receiverMethods(...)`.
   5. The four other call sites listed in Files: `edge-targets.ts` (`declaredMethodsOf`, the `origins.receiverMethods(asked.map(...))` call) uses `bindings.receiverMethods` where `bindings` is `EdgeTargets.bindings` (it is defined where the code runs: the function already reads `bindings.settleDeclared` on the next line); `reverse-calls.ts` `bindAll` and `trace-walk.ts` (the `pendingReferences` line and the `receiverSites` line) use the `bindings` they already hold.
   6. `impactOf` and the trace query: after the cuts are assembled, `...(targets?.bindings?.causeCuts() ?? [])` (impact) and `...bindings.causeCuts()` (trace; `edgeTargets.bindings` is defined there: the query throws otherwise). Do not add it in `importers`, `outline` or `consumer-sources`.
 - **RED tests:**
   - `java-receiver-methods.test.ts`, `an unproven answer states the causes that left the reading unproven, each at its place`: fixture `[STORE, JDBC, use("store.save(\"x\")"), broken]` with `broken = java("Broken.java", ["package app;", "", "class Broken {"])`. Compute the line: `const line = withJavaSources(await createJavaParser(), (parse) => parse([broken]).unparsed[0]!.line)`. Today: `{ kind: "unproven", repositoryWide: true }`. After: `{ kind: "unproven", repositoryWide: true, causes: [{ kind: "unparsed-source", path: broken.path, line, reach: "repository" }] }`. Same test: `methodAt(sources, "save", KOTLIN(sources))` gives `causes: [{ kind: "unread-source", path: "src/main/kotlin/Twin.kt", line: 1, reach: "repository" }]`; and the `@Delegate` fixture `delegating` (existing) gives `causes: [{ kind: "call-rewriting", path: delegating.path, line: 4, reach: "repository" }]` (line 4 is the field's annotation line in that fixture).
   - `impact-cuts.test.ts`, `the repository-wide cut names every cause once, sorted, and no cause gives no cut`: input two causes in reverse order plus a duplicate; expected one cut with `at: ["src/a/Broken.java:3", "src/b/Twin.kt:1"]`, `cause: ["src/a/Broken.java:3 unparsed-source", "src/b/Twin.kt:1 unread-source"]`, `reason: "receiver-unproven"`, `subReason: "repository-wide"`, `reach: { kind: "anything", runtime: "java" }`; `repositoryWideCut([])` is `undefined`.
-  - `call-binding.test.ts`, `the repository-wide causes of the answers a read asked are recorded once`: fake `origins.receiverMethods` answering `{ kind: "unproven", repositoryWide: true, causes: [c] }` for two sites and `{ kind: "unproven", causes: [other with reach "call"] }` for a third; after reading all three, `bindings.causeCuts()` is one cut whose `cause` holds `c` once and not `other`; before any read, `[]`.
+  - `call-binding.test.ts`, `the repository-wide causes of the answers a read asked are recorded once`: fake `origins.receiverMethods` answering `{ kind: "unproven", repositoryWide: true, causes: [c] }` for two sites and `{ kind: "unproven", causes: [other] }`, not repository-wide, for a third; after reading all three, `bindings.causeCuts()` is one cut whose `cause` holds `c` once and not `other`; before any read, `[]`.
   - `impact-queries.test.ts`, `a repository-wide cause makes callers partial with one cut`: `setup` with `origins` whose `receiverMethods` answers `{ kind: "unproven", repositoryWide: true, causes: [{ kind: "unparsed-source", path: "src/Broken.java", line: 3, reach: "repository" }] }` for the one unresolved call of the fixture of the neighbouring test of that file that exercises `declaredMethodsOf` (locate with `rg "repositoryWide" src/core/application/impact/impact-queries.test.ts`; if none exists, derive it from the member-proof test near "relationReader.extract"). Today: `status: "complete"`, no cut. After: `status: "partial"` and `cuts` holds the one cut above with `at: ["src/Broken.java:3"]`.
   - `trace`: the existing test that asserts a `receiver-unproven` per-call cut for a `repositoryWide` answer keeps its assertions (the per-call cut) and gains the one cause cut (assert both are in `cuts`, the cause cut once for two calls).
 - **Acceptance:** the five tests pass; the whole `java-receiver-methods.test.ts` passes after replacing `{ kind: "unproven", repositoryWide: true }` by the new value in the assertions the unit changes (lines of the two tests named in Problem); gate items:

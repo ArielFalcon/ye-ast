@@ -55,8 +55,9 @@ Options weighed:
    declaration's own does not prove a use of it, and does not prove a non-use: the pair stays. Where the removed
    declaration's owners are known and the binding's target belongs to another owner, the pair is dropped.
 4. **A binding the owner does not settle keeps the pair.** `unbound` and `declared` bindings, an outside receiver with
-   a dispatch, a receiver a provider may replace that only a syntax declaration binds, a reference with no unique key,
-   and a reference the reading did not answer keep the cut.
+   a dispatch whose value is not proven to be the library's own (ADR-0079 decision 7), a receiver a provider may replace
+   that only a syntax declaration binds, a reference with no unique key, and a reference the reading did not answer keep
+   the cut.
 5. **A proof of non-use is a proof about head only.** The head's binding is the compile-time binding (ADR-0036): the
    removed declaration does not exist at head, so a reference the head binds to an existing declaration or outside the
    repository does not depend on it; if that binding is part of the change, the walk already reaches its dependents.
@@ -82,6 +83,6 @@ Options weighed:
 
 ## Not decided here
 
-- Java owners of removed declarations, and a reference through an outside receiver with a dispatch: tracked in
-  RFC-0046 "Not covered".
+- Java owners of removed declarations, and a reference through an outside receiver with a dispatch that states no value:
+  tracked in RFC-0046 "Not covered".
 - A rule for declarations moved between files: RFC-0046 R8 leaves it out.

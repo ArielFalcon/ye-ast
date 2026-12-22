@@ -279,7 +279,7 @@ function readsMember(value: ts.Expression): boolean {
 }
 
 /** Whether an access is the target of an assignment, an update, a `delete` or a destructuring or iteration store. */
-function isWritten(access: ts.Expression): boolean {
+export function isWritten(access: ts.Expression): boolean {
   let node: ts.Node = access;
   while (ts.isParenthesizedExpression(node.parent) || ts.isArrayLiteralExpression(node.parent) || ts.isSpreadElement(node.parent) || ts.isPropertyAssignment(node.parent) || ts.isObjectLiteralExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
   const parent = node.parent;
@@ -293,7 +293,7 @@ function isWritten(access: ts.Expression): boolean {
  * Whether a member access, an element access, a destructured key or a reflecting call may name `name` on its receiver: a
  * key no string or numeric literal states, a rest element and a reflecting call without such a key may name every member.
  */
-function namesMember(node: ts.Node, name: string): boolean {
+export function namesMember(node: ts.Node, name: string): boolean {
   if (ts.isPropertyAccessExpression(node)) return node.name.text === name;
   if (ts.isElementAccessExpression(node)) return keyMayName(node.argumentExpression, name);
   if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {

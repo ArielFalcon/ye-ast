@@ -47,6 +47,28 @@ test("a local constructed value is exact unless its member is written through", 
   assert.deepEqual(await read(patched, 4, "cache", "get"), { kind: "outside", type: "Map", global: true, noFunctionValue: true });
 });
 
+test("a primitive is a value of the library's own; the object type of its name, and one whose member the repository may replace, are not", async () => {
+  const lines = ["function text(): string { return \"\"; }", "function run(s: string, n: string | null, o: String, d: number, r: RegExp) {", " s.trim();", " n!.trim();", " text().trim();", " `${s}!`.trim();", " d.toFixed();", " o.trim();", " r.test(s);", " [s].join();", "}"];
+  const holds = async (line: number, spelled: string, member: string, extra: readonly SourceFile[] = []) => {
+    const answer = await read([...sources.slice(0, 2), source("src/use.ts", ...lines), ...extra], line, spelled, member);
+    return answer?.kind === "outside" ? answer.holds : answer?.kind;
+  };
+  for (const [line, spelled, member] of [[3, "s.", "trim"], [4, "n!", "trim"], [5, "text()", "trim"], [6, "`", "trim"], [7, "d.", "toFixed"]] as const) assert.equal(await holds(line, spelled, member), "library", spelled);
+  for (const [line, spelled, member] of [[8, "o.", "trim"], [9, "r.", "test"], [10, "[s]", "join"]] as const) assert.equal(await holds(line, spelled, member), undefined, spelled);
+  assert.equal(await holds(3, "s.", "trim", [source("src/polyfill.ts", "String.prototype.trim = function trim() { return \"\"; };", "export {};")]), undefined);
+  assert.equal(await holds(3, "s.", "trim", [source("src/global.ts", "declare global { interface String { trim(): string } }", "export {};")]), undefined);
+  assert.equal(await holds(3, "s.", "trim", [source("src/polyfill.ts", "String.prototype.at = function at() { return \"\"; };", "export {};")]), "library");
+});
+
+test("a framework value is the library's own only where nothing stores another into its declaration", async () => {
+  const cells = { runOf: () => undefined, projections: new Set<string>(), typeOf: ({ module }: { module: string }) => module === "view-kit" ? { name: "Cell", members: new Set(["set"]), callable: true } : undefined };
+  const lines = ['import { cell } from "view-kit";', "const top = cell(0);", "let loose = cell(0);", "class Panel {", " readonly fixed = cell(0);", " private own = cell(0);", " open = cell(0);", " readonly late = cell(0);", " private moved = cell(0);", " constructor(other: any) { this.late = other; }", " run(next: any) {", "  this.moved = next;", "  top.set(1);", "  loose.set(1);", "  this.fixed.set(1);", "  this.own.set(1);", "  this.open.set(1);", "  this.late.set(1);", "  this.moved.set(1);", " }", "}"];
+  const input = [source("package.json", JSON.stringify({ dependencies: { "view-kit": "1.0.0" } })), source("src/panel.ts", ...lines)];
+  const calls = lines.flatMap((text, index) => (text.includes(".set(1)") ? [{ spelled: text.trim().split(".set")[0]!, site: { file: "src/panel.ts", line: index + 1, column: 3, member: "set" } }] : []));
+  const answers = await createImportOrigins(input, { cells }).receiverMethods(calls.map(({ site }) => site));
+  assert.deepEqual(calls.map(({ spelled }, index) => { const answer = answers[index]!; return [spelled, answer.kind === "outside" ? answer.holds : answer.kind]; }), [["top", "library"], ["loose", undefined], ["this.fixed", "library"], ["this.own", "library"], ["this.open", undefined], ["this.late", undefined], ["this.moved", undefined]]);
+});
+
 test("unproven heritage prevents nominal candidates throughout the snapshot", async () => {
   assert.deepEqual(await read([...sources, source("src/open.ts", "class Open extends factory() {}")], 12, "loadOrder()", "total"), { kind: "unknown" });
 });
