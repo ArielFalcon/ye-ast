@@ -706,8 +706,8 @@ test("directly invoked function values execute in their enclosing body while oth
     "}",
   ]);
   const owner = (name: string) => result.calls!.find((call) => call.callee === name)!.owners.at(-1)?.runsInEnclosingBody;
-  assert.deepEqual([owner("immediateArrow"), owner("immediateFunction"), owner("storedCall"), owner("passedCall"), owner("nestedCall"), owner("generatorCall"), owner("asyncCall")], [true, true, undefined, undefined, undefined, undefined, undefined]);
-  assert.deepEqual(result.functionValues.map(({ start }) => start.line), [4, 5, 6, 7, 8]);
+  assert.deepEqual([owner("immediateArrow"), owner("immediateFunction"), owner("storedCall"), owner("passedCall"), owner("nestedCall"), owner("generatorCall"), owner("asyncCall")], [true, true, undefined, undefined, undefined, undefined, true]);
+  assert.deepEqual(result.functionValues.map(({ start }) => start.line), [4, 5, 6, 7]);
 });
 
 test("given derived facts, the member names a file declares are derived once by its content across readers, and answer what they answer without facts", async () => {

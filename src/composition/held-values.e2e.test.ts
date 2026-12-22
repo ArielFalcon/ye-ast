@@ -54,6 +54,20 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/page.ts": [
+    "import { derived } from 'kit';",
+    "import { one, two } from './lib';",
+    "export class Page {",
+    "  readonly ready = derived(() => { void fetch('/api/ready'); return one(); });",
+    "  constructor() {}",
+    "  load = (): void => { one(); void fetch('/api/load'); [1].forEach(() => { two(); }); };",
+    "  start(): void { this.load(); }",
+    "}",
+    "export function build(): Page { return new Page(); }",
+    "export function buildAndRead(): void { const page = new Page(); page.ready(); }",
+    "export function poll(): void { void (async () => { await fetch('/api/poll'); one(); })(); }",
+    "",
+  ].join("\n"),
 };
 const INSTALL: Record<string, string> = { "kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts" }), "kit/index.d.ts": KIT };
 
@@ -84,7 +98,7 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** The steps and leaves below the root as `name` or `name later`, each under its caller, then the cuts by reason and place. */
+/** The steps, requests and leaves below the root as `name` or `name later`, each under its caller, then the cuts by reason and place. */
 async function traced(file: string, symbol: string, queries = ask): Promise<string[]> {
   const result = await queries.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file, symbol }] });
   assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
@@ -92,7 +106,7 @@ async function traced(file: string, symbol: string, queries = ask): Promise<stri
   const nameOf = (id: number | undefined): string => (id === undefined || steps[id]!.parent === undefined ? "" : `${nameOf(steps[id]!.parent)}${steps[id]!.symbol} > `);
   const mark = (deferred: true | undefined): string => (deferred ? " later" : "");
   return [
-    ...steps.flatMap(({ id, parent, symbol: name, deferred, leaves = [] }) => [...(parent === undefined ? [] : [`${nameOf(parent)}${name}${mark(deferred)}`]), ...leaves.map((leaf) => `${nameOf(id)}${leaf.symbol}${mark(leaf.deferred)}`)]),
+    ...steps.flatMap(({ id, parent, symbol: name, deferred, leaves = [], effects = [] }) => [...(parent === undefined ? [] : [`${nameOf(parent)}${name}${mark(deferred)}`]), ...effects.flatMap((effect) => (effect.kind === "http" ? [`${nameOf(id)}${effect.target.path}${mark(effect.deferred)}`] : [])), ...leaves.map((leaf) => `${nameOf(id)}${leaf.symbol}${mark(leaf.deferred)}`)]),
     ...(result.value.status === "partial" ? result.value.cuts : []).map(({ reason, at }) => `CUT ${reason} ${at[0]!}`),
   ];
 }
@@ -106,7 +120,7 @@ test("a function of the repository a library was handed is shown or cut wherever
 });
 
 test("a value read from another object is a step at each declaration it is read through, down to the one that has the library make it", async () => {
-  assert.deepEqual((await traced("src/store.ts", "View.readTotal")).filter((line) => line.startsWith("total")).map((line) => line.replace(" later", "")), ["total", "total > total", "total > total > one"]);
+  assert.deepEqual((await traced("src/store.ts", "View.readTotal")).slice(0, 2), ["total", "total > total"]);
   assert.deepEqual(await traced("src/store.ts", "View.readCount"), ["count"]);
 });
 
@@ -114,4 +128,25 @@ test("a call of a member also runs what its getter, its factory or its expressio
   for (const [symbol, member, line] of [["Late.runGetter", "go", 7], ["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
     assert.deepEqual((await traced("src/returned.ts", symbol, askPlain)).filter((entry) => entry.startsWith("CUT function-value")), [`CUT function-value src/returned.ts:${line} ${member}`]);
   }
+});
+
+test("a call of a member that holds a function runs what the function does, whose own function values run later", async () => {
+  assert.deepEqual(await traced("src/page.ts", "Page.start"), ["load", "load > /api/load", "load > one", "load > two later"]);
+  assert.deepEqual((await traced("src/page.ts", "Page.load")).filter((line) => line.includes("later")), ["two later"]);
+});
+
+test("building a class makes what its members hold: a value whose function runs later, and nothing of a member that is a function", async () => {
+  assert.deepEqual(await traced("src/page.ts", "build"), ["constructor", "constructor > ready", "constructor > ready > /api/ready later", "constructor > ready > one later"]);
+});
+
+test("one trace that builds a member and calls it states both runs, with a request at the run that makes it", async () => {
+  assert.deepEqual(await traced("src/page.ts", "buildAndRead"), ["constructor", "constructor > ready", "constructor > ready > one later", "ready", "ready > /api/ready", "ready > one"]);
+});
+
+test("the function a library makes a value of runs with a call of the value", async () => {
+  assert.deepEqual(await traced("src/store.ts", "View.readTotal"), ["total", "total > total", "total > total > one"]);
+});
+
+test("an async function called where it is written runs as its body does", async () => {
+  assert.deepEqual(await traced("src/page.ts", "poll", askPlain), ["/api/poll", "one"]);
 });

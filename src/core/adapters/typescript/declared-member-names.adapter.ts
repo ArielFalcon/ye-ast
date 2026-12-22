@@ -182,8 +182,9 @@ function derive(file: SourceFile): DeclaredMemberNames {
   return { names: [...names].sort(compareText), ...localReceivers(tree), callables, declarations, calls, functionValues, initializedFields, heldValues: heldValuesOf(tree) };
 }
 
+/** An async function called where it is written runs as the body of any async function does; a generator runs when something reads it. */
 function runsImmediately(node: ts.ArrowFunction | ts.FunctionExpression): boolean {
-  if (hasModifier(node, ts.SyntaxKind.AsyncKeyword) || (ts.isFunctionExpression(node) && node.asteriskToken !== undefined)) return false;
+  if (ts.isFunctionExpression(node) && node.asteriskToken !== undefined) return false;
   let expression: ts.Expression = node;
   while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent;
   return ts.isCallExpression(expression.parent) && expression.parent.expression === expression && expression.parent.questionDotToken === undefined;
