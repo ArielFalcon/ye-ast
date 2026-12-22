@@ -223,8 +223,6 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
     newStoreGeneration: () => randomUUID(),
     indexes,
   };
-  const bareEntrypoints = createEntrypointQueries({ vcs, scratch, holds, reader, extractor, digest, matcher, producer: { name: PRODUCER_NAME, version }, engines: entrypointEngines, live, snapshotCache: snapshotCache.snapshotCache, ...budget, ...trust });
-  const entrypoints = measurement === undefined ? bareEntrypoints : measuredEntrypoints(bareEntrypoints, measurement);
   const moduleDependencies = staged(createModuleDependenciesReader(), { extract: "module-dependencies" });
   let javaImportsReader: Promise<ModuleDependenciesReader> | undefined;
   const javaImports = staged<ModuleDependenciesReader>({ extract: async (sources, options) => (await (javaImportsReader ??= javaParser().then(createJavaImportsReader))).extract(sources, options) }, { extract: "java-imports" });
@@ -250,6 +248,8 @@ export function composeQueries(options: CompositionOptions = {}): ComposedQuerie
   const merged = routedReaders(packs);
   const { sourceTokens, modules: moduleReader } = merged;
   const memberNames = measurement === undefined ? merged.memberNames : measuredTalliedStages(merged.memberNames, { memberNames: "member-names" }, measurement);
+  const bareEntrypoints = createEntrypointQueries({ vcs, scratch, holds, reader, extractor, digest, matcher, producer: { name: PRODUCER_NAME, version }, engines: entrypointEngines, memberNames, live, snapshotCache: snapshotCache.snapshotCache, ...budget, ...trust });
+  const entrypoints = measurement === undefined ? bareEntrypoints : measuredEntrypoints(bareEntrypoints, measurement);
   const importOrigins = (sources: readonly SourceFile[], paths?: readonly string[], facts?: DerivedFacts, hold?: ParseHold, context?: readonly SourceFile[], libraries?: LibraryReading) => {
     const reader = merged.importOrigins(sources, paths, facts, hold, context, libraries);
     return staged(measurement === undefined || facts === undefined ? reader : measuredDerivedFacts(reader, facts, "import-origins", measurement), { origins: "import-origins", rootOrigins: "root-origins", rootBindings: "root-bindings", receiverMethods: "receiver-methods", declaredTypes: "declared-types" });

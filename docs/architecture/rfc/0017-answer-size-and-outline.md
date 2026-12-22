@@ -95,7 +95,7 @@ question an agent asks after `impact` names twelve files, and it is the one no q
 | Field | Shape | Why |
 |---|---|---|
 | `file` | repo-relative | every fact in this repository (RFC-0002) |
-| `declarations[]` | `{ kind, name, line, endLine, children? }` | `kind` uses the vocabulary the other facts already use (`function`, `method`, `class`, `type`, …); the span is the retrieval pointer; the top level holds the declarations the file contains, and `children` (same shape, line then name order, absent when none) the ones a `contains` edge places directly inside a declaration |
+| `declarations[]` | `{ kind, name, line, endLine, signature?, children? }` | `kind` uses the vocabulary the other facts already use (`function`, `method`, `class`, `type`, …); the span is the retrieval pointer; the top level holds the declarations the file contains, `signature` is the header on one line (ADR-0164), and `children` (same shape, line then name order, absent when none) the ones a `contains` edge places directly inside a declaration |
 | `imports[]` | repo-relative file | the strongest single signal for "does this file belong to my change" |
 | `unheld[]` | repo-relative file, at the value level | a requested file the index holds no node of: what it declares cannot be told, which is not "nothing" |
 

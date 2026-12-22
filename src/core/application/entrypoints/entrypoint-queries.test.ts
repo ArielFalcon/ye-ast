@@ -10,6 +10,9 @@ import type { ScratchDirectory } from "../../ports/scratch-directory.port.ts";
 import type { SourceReader } from "../../ports/source-reader.port.ts";
 import type { CommitExport, ExportBudget, ExportedFile, ExportPlan, ExportStop, SkippedEntry, Vcs, VcsFault } from "../../ports/vcs.port.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
+import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
+import type { DeclaredDeclaration } from "../../ports/declared-member-names.port.ts";
+import { NOTHING_DECLARED } from "../navigation/edge-targets.ts";
 import { createSnapshotDataCache } from "../snapshot/snapshot-data-cache.ts";
 import { declaredScope } from "../../domain/map/entrypoint-map.ts";
 import { isPackageManifest } from "../../domain/languages/typescript.ts";
@@ -135,6 +138,28 @@ test("a resolve fault is returned typed and leaves no scratch directory behind",
   const result = await createEntrypointQueries(deps).map(REQUEST);
   assert.deepEqual(result, { ok: false, fault: { kind: "unknown-revision", detail: "main" } });
   assert.deepEqual(removed, created);
+});
+
+test("a mapped handler carries the signature its source states, and only the sources of handlers are read for one", async () => {
+  const component: Finding<Entrypoint> = { status: "complete", value: { kind: "ui-route", name: "/home", path: "/home", component: { path: COMPONENT.path, symbol: "Home", line: 3 }, guards: [] }, evidence: [{ path: COMPONENT.path, line: 9 }] };
+  const unplaced: Finding<Entrypoint> = { status: "complete", value: { kind: "ui-route", name: "/lost", path: "/lost", component: "unknown", guards: [] }, evidence: [{ path: COMPONENT.path, line: 10 }] };
+  const declared: Readonly<Record<string, DeclaredDeclaration>> = {
+    "src/Orders.java": { name: "list", kind: "method", invoked: true, signature: "public List<Order> list(int page)", span: { start: { line: 7, column: 2 }, end: { line: 9, column: 3 } } },
+    [COMPONENT.path]: { name: "Home", kind: "class", invoked: true, signature: "Home implements OnInit", span: { start: { line: 2, column: 0 }, end: { line: 8, column: 1 } } },
+  };
+  const { deps } = setup({ files: [ORDERS, BILLING, COMPONENT], extract: async () => ({ findings: [route("/orders", 7), route("/orders/all", 7), route("/elsewhere", 30), component, unplaced], readingCuts: [] }) });
+  const read: string[] = [];
+  const result = await createEntrypointQueries({ ...deps, memberNames: { memberNames: async ({ path }) => (read.push(path), { ...NOTHING_DECLARED, declarations: declared[path] === undefined ? [] : [declared[path]] }) } }).map(REQUEST);
+
+  assert.ok(result.ok);
+  const section = result.value.value.entrypoints;
+  assert.ok(section.status !== "unknown");
+  const values = section.value.flatMap((finding) => (finding.status === "complete" ? [finding.value] : []));
+  assert.deepEqual(values.map((entry) => [entry.name, entry.kind === "ui-route" ? entry.component : entry.handler]), [
+    ["GET /orders", { path: "src/Orders.java", symbol: "Orders.list", line: 7, signature: "public List<Order> list(int page)" }], ["GET /orders/all", { path: "src/Orders.java", symbol: "Orders.list", line: 7, signature: "public List<Order> list(int page)" }],
+    ["GET /elsewhere", { path: "src/Orders.java", symbol: "Orders.list", line: 30 }], ["/home", { path: COMPONENT.path, symbol: "Home", line: 3, signature: "Home implements OnInit" }], ["/lost", "unknown"],
+  ]);
+  assert.deepEqual(read, ["src/Orders.java", COMPONENT.path]);
 });
 
 test("an export fault is returned typed and the scratch directory is removed", async () => {

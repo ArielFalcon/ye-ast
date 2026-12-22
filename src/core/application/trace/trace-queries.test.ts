@@ -214,6 +214,15 @@ test("a resolved call is a step at its call site", async () => {
   assert.deepEqual([step.symbol, step.parent, step.at, step.via], ["helper", 0, { line: 8, column: 5 }, "call"]);
 });
 
+test("a step carries the signature of its declaration, so a call of one overload is told from a call of the other", async () => {
+  const written = (name: string, line: number, end: number, signature: string) => ({ name, kind: "method" as const, invoked: true, signature, span: { start: { line, column: 0 }, end: { line: end, column: 10_000 } } });
+  const nodes = [SVC, fakeNode("run", "method", A, 5, 20), fakeNode("text", "method", B, 30, 32, "put"), fakeNode("count", "method", B, 34, 36, "put"), fakeNode("bare", "method", B, 40, 42)];
+  const outward = [OUTWARD_CALL("text", B, 31), OUTWARD_CALL("count", B, 35), OUTWARD_CALL("bare", B, 41)];
+  const fact = await factOf({ nodes, edges: [call("run", "count", 6, 4), call("run", "text", 7, 4), call("run", "bare", 8, 4)], unresolved: outward, sources: [{ path: A, content: "" }, { path: B, content: "" }], declarations: { [A]: [written("run", 5, 20, "run()")], [B]: [written("put", 30, 32, "put(String text)"), written("put", 34, 36, "put(int count)")] } });
+
+  assert.deepEqual(valueOf(fact).steps.map((step) => [step.symbol, step.line, "signature" in step ? step.signature : "absent"]), [["run", 5, "run()"], ["put", 34, "put(int count)"], ["put", 30, "put(String text)"], ["bare", 40, "absent"]]);
+});
+
 test("a file the index did not hold cuts a trace only when it shares the runtime of a walked file", async () => {
   const fact = await factOf({ nodes: [SVC, RUN], edges: CONTAINS, notIndexed: ["src/Order.java", "src/c.ts"] });
   assert.deepEqual(reasonsOf(fact), [["src/c.ts", "not-indexed"]]);

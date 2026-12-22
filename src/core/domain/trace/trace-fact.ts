@@ -48,6 +48,8 @@ export interface TraceStep {
   kind: string;
   line: number;
   endLine?: number;
+  /** The declaration's header on one line, as its language's reader states it (ADR-0164); absent when no reader produced one. */
+  signature?: string;
   /** The call in the parent's body; absent on a root and on a member, and the column when the store places one (1-based). */
   at?: { line: number; column?: number };
   via?: TraceVia;

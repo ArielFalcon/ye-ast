@@ -6,12 +6,15 @@ import type { Result } from "../../domain/shared/result.ts";
 import type { EntrypointQueries } from "../../ports/entrypoint-queries.port.ts";
 import type { EntrypointMapFact, MapBase } from "../../domain/map/entrypoint-map.ts";
 import type { DeclaredScope } from "../../domain/shared/fact.ts";
+import type { DeclaredMemberNamesReader } from "../../ports/declared-member-names.port.ts";
+import type { DerivedFacts } from "../../ports/derived-facts.port.ts";
 import type { LiveFault } from "../../ports/live-queries.port.ts";
 import type { PathMatcher } from "../../ports/path-matcher.port.ts";
 import type { VcsFault } from "../../ports/vcs.port.ts";
 import { asFault, openLive, type LiveDeps } from "../live/live-tree.ts";
-import { factBaseOf, LIVE_REQUIRES_TRUSTED, trustOf, withScratch, type CommitExtraction, type SnapshotReaderDeps } from "../snapshot/read-snapshot.ts";
+import { ABORTED, factBaseOf, LIVE_REQUIRES_TRUSTED, trustOf, withScratch, type CommitExtraction, type SnapshotReaderDeps } from "../snapshot/read-snapshot.ts";
 import { prepareCommit } from "../snapshot/prepared-snapshot.ts";
+import { signEntrypoints, syntaxOncePerFile } from "../navigation/signatures.ts";
 import { heldPaths } from "../navigation/snapshot-files.ts";
 import { scopeNotice } from "../snapshot/scope-selection.ts";
 import type { ScopeFault } from "../../ports/scope-fault.port.ts";
@@ -21,6 +24,8 @@ export interface EntrypointQueriesDeps extends SnapshotReaderDeps {
   matcher: PathMatcher;
   /** Version of each engine the extractor runs on, by package name. */
   engines: Readonly<Record<string, string>>;
+  /** Reads the signature of each handler from its source; without it no handler carries one. */
+  memberNames?: DeclaredMemberNamesReader;
   /** What a live query reads; without it a live query is refused as under `untrusted`. */
   live?: LiveDeps;
 }
@@ -29,8 +34,9 @@ function mapReading(scope: DeclaredScope, matches: PathMatcher["matches"]): Path
   return exportSelection(scope, matches, isEntrypointReadingInput);
 }
 
-function scopedMap(base: MapBase, extracted: CommitExtraction, selected: PathSelection): EntrypointMapFact {
-  const findings = extracted.findings.filter((finding) => finding.evidence[0] !== undefined && selected(finding.evidence[0].path));
+async function scopedMap(base: MapBase, extracted: CommitExtraction, selected: PathSelection, reader: DeclaredMemberNamesReader | undefined, facts: DerivedFacts | undefined): Promise<EntrypointMapFact> {
+  const mapped = extracted.findings.filter((finding) => finding.evidence[0] !== undefined && selected(finding.evidence[0].path));
+  const findings = reader === undefined ? mapped : await signEntrypoints(mapped, syntaxOncePerFile(reader, new Map(extracted.sources.map((source) => [source.path, source])), facts));
   const readingCuts = extracted.readingCuts.filter((cut) => cut.at[0] !== undefined && selected(cut.at[0]));
   return buildEntrypointMap(base, findings, extracted.export, readingCuts);
 }
@@ -60,8 +66,8 @@ export function createEntrypointQueries(deps: EntrypointQueriesDeps): Entrypoint
           snapshot: { repo: repoId, kind: "live" as const, head: head.value, stateId: tree.stateId },
           ...(notice.value === undefined ? {} : { scopeSelection: notice.value }),
         };
-        const map: Result<EntrypointMapFact, VcsFault> = { ok: true, value: scopedMap(base, extracted.value, selected) };
-        return map;
+        const map: Result<EntrypointMapFact, VcsFault> = { ok: true, value: await scopedMap(base, extracted.value, selected, deps.memberNames, readers.value.facts) };
+        return signal?.aborted ? ABORTED : map;
       }, (tree) => pinLiveSnapshot(deps, { repo, scope, trust, root: tree.root, export: tree.export }, hold, signal));
       return opened.ok ? opened.value : { ok: false, fault: asFault(opened.fault) };
     } finally {
@@ -92,7 +98,8 @@ export function createEntrypointQueries(deps: EntrypointQueriesDeps): Entrypoint
         const { export: mapExport } = extracted.value;
         const declaredConfig = deps.budget === undefined ? {} : { exportBudget: { maxEntries: deps.budget.maxEntries, maxBytes: deps.budget.maxBytes } };
         const base = factBaseOf(deps, { repoId, sha, trust, scope, content: contentFingerprint(mapExport), declaredConfig, engines: deps.engines });
-        return { ok: true, value: scopedMap({ ...base, ...(notice.value === undefined ? {} : { scopeSelection: notice.value }) }, extracted.value, selected) };
+        const map = await scopedMap({ ...base, ...(notice.value === undefined ? {} : { scopeSelection: notice.value }) }, extracted.value, selected, deps.memberNames, prepared.value.facts);
+        return signal?.aborted ? ABORTED : { ok: true, value: map };
       });
     },
   };

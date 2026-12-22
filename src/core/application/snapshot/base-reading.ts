@@ -15,13 +15,14 @@ import type { SourceTokens } from "../../ports/source-tokens.port.ts";
 import type { TypeBindings, TypeTarget } from "../../ports/type-bindings.port.ts";
 import { overloadImplementationsOf } from "../navigation/call-binder.ts";
 import { createDeclarationUses, unresolvedOncePerFile, type DeclarationUses, type UnresolvedIn } from "../navigation/declaration-uses.ts";
-import { createEdgeTargets, edgeKey, NOTHING_DECLARED, type EdgeTargets } from "../navigation/edge-targets.ts";
+import { createEdgeTargets, edgeKey, type EdgeTargets } from "../navigation/edge-targets.ts";
 import { implementedContractsOf } from "../navigation/implemented-contracts.ts";
 import { createGraphNavigation } from "../navigation/graph-navigation.ts";
 import { completedHierarchy, unplacedReached, type CompletedHierarchy, type UnplacedSupertype } from "../navigation/supertype-completion.ts";
 import { createDeclarationModel, type DeclarationModel } from "../navigation/declaration-model.ts";
 import { callsThroughOrigins, createOriginCalls, type OriginCalls } from "../navigation/origin-calls.ts";
 import { typedCallsOf } from "../navigation/proven-calls.ts";
+import { syntaxOncePerFile } from "../navigation/signatures.ts";
 import { createReconciledCalls, linesOncePerFile, type ContradictedRecord, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { referenceProofsOf, unresolvedOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
 import { createReverseCalls, type ReverseCalls } from "../navigation/reverse-calls.ts";
@@ -302,20 +303,7 @@ export function createBaseReadings(deps: BaseReadingDeps): BaseReadings {
     const facts = prepared?.facts;
     const sources = new Map(tree.sources.map((file) => [file.path, file]));
     const reader = deps.memberNames;
-    const syntax = new Map<string, Promise<DeclaredMemberNames>>();
-    const syntaxOf =
-      reader === undefined
-        ? undefined
-        : (path: string): Promise<DeclaredMemberNames> => {
-            const file = sources.get(path);
-            if (file === undefined) return Promise.resolve(NOTHING_DECLARED);
-            let read = syntax.get(path);
-            if (read === undefined) {
-              read = reader.memberNames(file, facts);
-              syntax.set(path, read);
-            }
-            return read;
-          };
+    const syntaxOf = reader === undefined ? undefined : syntaxOncePerFile(reader, sources, facts);
     const lineOf = linesOncePerFile(sources);
     const memberStages = (deps.frameworks ?? []).flatMap((plugin) => plugin.members === undefined ? [] : [{ languages: plugin.languages, stage: plugin.members(tree.sources) }]);
     const declarations = createDeclarationModel({ store, declarationsIn: async (file) => (await syntaxOf?.(file))?.declarations ?? [], bindingsIn: async (path) => {

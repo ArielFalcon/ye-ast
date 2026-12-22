@@ -370,12 +370,25 @@ The form of the parts:
   container, they neither add a declaration to the model nor place one. Such a type has kind `type`. A TypeScript
   class keeps its kind `class` and its placement.
 
-**How it reaches a fact.** The declaration model (`core/application/navigation/declaration-model.ts`) already joins a
-`DeclaredDeclaration` to its graph symbol by position; `ModelDeclaration` gains `signature`. One application helper,
-`signaturesOf(model, places)`, answers the signatures of a set of declaration places, reading only the files of those
-places (per-file derived facts, kept by path and content like the readings beside them, ADR-0077). The value types
-that name a declaration gain an optional `signature`: `OutlineDeclaration`, `ImpactedSymbol`, `Seed`, `Handler`,
-`TraceStep`. One owner derives it (the reader); the use cases only carry it.
+**How it reaches a fact.** The declaration model (`core/application/navigation/declaration-model.ts`) joins each
+signature to the declaration of its name the syntax writes at the same place, in a pass of its own: both start
+together, or the index leaves out a leading part (`export`, a decorator, a variable's name) and both end together. The
+kind the index gives never decides it, since an arrow a variable holds is a `function` there and one a class property
+holds is a `method`. The pass places nothing. `ModelDeclaration` carries the `signature`, and the value types that name
+a declaration gain it as an optional field: `OutlineDeclaration`, `ImpactedSymbol`, `Seed`, `Handler`, `TraceStep`.
+One owner derives it (the reader); the use cases only carry it, through `core/application/navigation/signatures.ts`:
+
+- `signaturesOf(model, declarations)` answers the signatures of the declarations an answer names, reading only their
+  files. The outline takes them from the model it already lists.
+- A handler is a place, not a graph symbol, and the entrypoint map opens no index. It is joined to the reader's own
+  declarations by file, line and simple name, over the per-file facts the reader keeps; where several declarations
+  match, or none, it has no signature. Its `symbol` stays qualified beside it.
+- The handlers of the entrypoint map and of the entrypoints an impact answer reaches, adds or alters carry it. The
+  handler of a removed entrypoint does not, since the base is not read for it, and neither do the handlers of links
+  and of changed contracts.
+- A signature describes a handler and is no part of its identity: no comparison of handlers reads it.
+- The composition of answers (`compose`) does not carry it.
+- An index that holds no node for a declaration, as for a Java `record`, leaves its signature out of the outline.
 
 **Trust and redaction.** A signature is repository text read as data through the readers that already parse the
 snapshot; nothing is run. It leaves the process inside the fact, through the same redaction the public fact already

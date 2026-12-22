@@ -204,6 +204,7 @@ interface TraceValue {
 interface TraceStep {
   id: number; parent?: number; depth: number;
   file: string; symbol: string; kind: string; line: number; endLine?: number;
+  signature?: string;                              // the declaration's header on one line (ADR-0164)
   at?: { line: number; column?: number };          // the call in the parent
   via?: "call" | "own-member" | "reference" | "member" | "dispatch" | "template";
   deferred?: true;

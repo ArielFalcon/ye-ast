@@ -327,7 +327,7 @@ test("map names the routes of an Angular app beside the Spring routes of the sam
     items.map((item: { status: string; value?: { name: string }; reason?: string; evidence: { path: string; line: number }[] }) => `${item.evidence[0]?.path}:${item.evidence[0]?.line} ${item.value?.name ?? item.reason}`),
     ["src/OrderController.java:10 GET /orders/{id}", "web/src/app/app.routes.ts:5 /home", "web/src/app/app.routes.ts:7 no-extractor", "web/src/app/orders/orders.routes.ts:1 /orders/:id"],
   );
-  assert.deepEqual(items[1].value.component, { path: "web/src/app/home.ts", symbol: "Home", line: 2 });
+  assert.deepEqual(items[1].value.component, { path: "web/src/app/home.ts", symbol: "Home", line: 2, signature: "Home" });
   assert.equal(first.inputs.engines.typescript, installedVersion("typescript"));
   assert.deepEqual(Object.keys(first.inputs.engines).toSorted(), ["tree-sitter-java", "typescript", "web-tree-sitter"]);
 });
@@ -604,12 +604,12 @@ test("workspace impact replays persisted moving members from their original cont
   assert.ok(!mismatch.ok && mismatch.fault.kind === "workspace-replay-mismatch");
 });
 
-test("a measured map writes its commit resolution, export, materialize, entrypoint and Java parse stages before its query line", async () => {
+test("a measured map writes its commit resolution, export, materialize, entrypoint, Java parse and handler syntax stages before its query line", async () => {
   const lines: string[] = [];
   await mapOf({ measure: (line) => lines.push(line) });
 
   const records = lines.map((line) => JSON.parse(line).ye_ast as { event: string; stage?: string });
-  assert.deepEqual(records.filter((record) => record.event !== "cache").map((record) => record.stage ?? record.event), ["resolve-commit", "export", "materialize", "entrypoints", "java-parse", "query"]);
+  assert.deepEqual(records.filter((record) => record.event !== "cache").map((record) => record.stage ?? record.event), ["resolve-commit", "export", "materialize", "entrypoints", "java-parse", "member-names", "query"]);
 });
 
 test("a repeated map lists the commit again but writes none of its files when the snapshot data is kept", async () => {
@@ -622,7 +622,7 @@ test("a repeated map lists the commit again but writes none of its files when th
 
   assert.deepEqual(second, first);
   const repeated = lines.slice(firstLines).map((line) => JSON.parse(line).ye_ast as { event: string; stage?: string });
-  assert.deepEqual(repeated.filter((record) => record.event !== "cache").map((record) => record.stage ?? record.event), ["resolve-commit", "export", "query"]);
+  assert.deepEqual(repeated.filter((record) => record.event !== "cache").map((record) => record.stage ?? record.event), ["resolve-commit", "export", "member-names", "query"]);
 });
 
 test("a measured composition writes cache lines for the snapshot data it keeps, and none when measurement is off", async () => {
@@ -674,7 +674,7 @@ test("a trace over a real index charges an anonymous callback to its encloser, d
   assert.ok(answer.ok);
   assert.equal(answer.value.status, "complete", JSON.stringify(answer));
   assert.deepEqual(answer.value.status === "complete" && answer.value.value.steps, [{
-    id: 0, depth: 0, file: "src/flow.ts", symbol: "run", kind: "function", line: 1, endLine: 6,
+    id: 0, depth: 0, file: "src/flow.ts", symbol: "run", kind: "function", line: 1, endLine: 6, signature: "run(items: number[]): number[]",
     leaves: [{ symbol: "helper", file: "src/flow.ts", start: 7, end: 9 }, { symbol: "named", file: "src/flow.ts", start: 3, end: 3, deferred: true }],
     external: [{ kind: "global", names: ["items.forEach", "items.map"] }],
   }]);

@@ -83,9 +83,13 @@ function referenced(reference: UntraversedReference): OutlineImport {
 
 const COMPUTED_SPECIFIER = "a computed expression names the module";
 
+function signatureOf({ signature }: ModelDeclaration): Pick<OutlineDeclaration, "signature"> {
+  return signature === undefined ? {} : { signature };
+}
+
 function outlined({ declaration, children }: DeclarationBranch<ModelDeclaration>): OutlineDeclaration {
   const nested = children.map(outlined);
-  return { kind: declaration.kind, name: declaration.name, line: declaration.startLine, endLine: declaration.endLine, ...(declaration.placement === undefined ? {} : { placement: declaration.placement }), ...(nested.length > 0 && { children: nested }) };
+  return { kind: declaration.kind, name: declaration.name, line: declaration.startLine, endLine: declaration.endLine, ...signatureOf(declaration), ...(declaration.placement === undefined ? {} : { placement: declaration.placement }), ...(nested.length > 0 && { children: nested }) };
 }
 
 export interface FocusRead {
@@ -135,7 +139,7 @@ export async function readFocus(store: CodeGraphReader, selectors: readonly Outl
 }
 
 function focused(file: string, selector: string, branch: DeclarationBranch<ModelDeclaration>, declarations: number): OutlineFocus {
-  const ancestors = branch.ancestors.map(({ kind, name, startLine, endLine }) => ({ kind, name, line: startLine, endLine }));
+  const ancestors = branch.ancestors.map((ancestor) => ({ kind: ancestor.kind, name: ancestor.name, line: ancestor.startLine, endLine: ancestor.endLine, ...signatureOf(ancestor) }));
   return { file, selector, ...(branch.declaration.path === undefined ? {} : { path: branch.declaration.path }), ancestors, declaration: outlined(branch), omitted: declarations - ancestors.length - branchesOf([branch]).length };
 }
 
