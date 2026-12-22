@@ -264,9 +264,23 @@ function inScope(type: JavaType): JavaType {
   return { ...scoped, ...(type.args === undefined ? {} : { args: type.args.map((argument) => argument === undefined ? undefined : inScope(argument)) }) };
 }
 
+/**
+ * The type a member of `owner` writes with what the receiver states for each type variable of `owner` in it, at any depth
+ * of its type arguments (JLS 4.5.2); none where the receiver states nothing it names. A variable the receiver leaves open
+ * keeps the reading its declaration has.
+ */
+function statedTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType): JavaType | undefined {
+  const stated = typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
+  if (stated !== undefined || written.type !== "generic_type") return stated;
+  const declared = writtenTypeOf(sources, written, owner.file);
+  if ((declared.kind !== "repository" && declared.kind !== "library") || declared.args === undefined) return undefined;
+  const nodes = written.namedChildren.find((child) => child?.type === "type_arguments")?.namedChildren ?? [];
+  return { ...declared, args: declared.args.map((argument, index) => (nodes[index] == null ? undefined : statedTypeOf(sources, nodes[index], owner, receiver)) ?? argument) };
+}
+
 /** The type a member of `owner` writes, as a value of the receiver's type has it; none where it is a type variable nothing states. */
 function memberTypeOf(sources: ExpressionTypingSources, written: Node, owner: TypeDecl, receiver: RepositoryJavaType | undefined): JavaType | undefined {
-  const stated = receiver === undefined ? undefined : typeStatedFor(written, owner, receiver, createExpressionTyping(sources));
+  const stated = receiver === undefined ? undefined : statedTypeOf(sources, written, owner, receiver);
   return stated ?? (typeVariableAround(written) !== undefined ? undefined : writtenTypeOf(sources, written, owner.file));
 }
 

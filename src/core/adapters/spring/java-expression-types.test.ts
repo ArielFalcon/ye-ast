@@ -315,6 +315,26 @@ test("a member's type is what the receiver states for the type variable it write
   assert.deepEqual(await typeAt(sources, "dogs.pet()"), animal);
 });
 
+test("a type variable a member writes among its type arguments is what the receiver states, at any depth, and keeps its declaration's reading for a raw receiver, a wildcard or a variable of the method", async () => {
+  const sources = [
+    java("Animal.java", ["package app;", "class Animal {}"]),
+    java("Dog.java", ["package app;", "class Dog extends Animal {}"]),
+    java("Page.java", ["package app;", "import java.util.*;", "class Page<K, T extends Animal> { List<Optional<T>> items; Page<T, Dog> next() { return null; } <T> List<T> as(Object x) { return null; } }"]),
+    java("DogPage.java", ["package app;", "class DogPage<L> extends Page<L, Dog> {}"]),
+    java("Use.java", ["package app;", "class Use {", " void run(Page<String, Dog> own, DogPage<String> dogs, Page raw, Page<String, ?> open) {", "  use(own.items, own.next(), own.as(dogs), dogs.items, raw.items, open.items);", " }", "}"]),
+  ];
+  const dog = { kind: "repository", type: "app.Dog" };
+  const items = (argument: unknown) => ({ kind: "library", fqn: "java.util.List", basis: "declared-jdk", args: [{ kind: "library", fqn: "java.util.Optional", basis: "declared-jdk", args: [argument] }] });
+  const read = (text: string) => typeAt(sources, text, librariesOf());
+  assert.deepEqual(await read("own.items"), items(dog));
+  assert.deepEqual(await read("dogs.items"), items(dog));
+  assert.deepEqual(await read("own.next()"), { kind: "repository", type: "app.Page", args: [dog, dog] });
+  const declared = { kind: "repository", type: "app.Animal", bound: true, atMost: true };
+  assert.deepEqual(await read("raw.items"), items(declared));
+  assert.deepEqual(await read("open.items"), items(declared));
+  assert.deepEqual(await read("own.as(dogs)"), { kind: "library", fqn: "java.util.List", basis: "declared-jdk", args: [{ kind: "unknown", cause: "type-variable" }] });
+});
+
 const U2_USE = java("Use.java", [
   "package app;", "import java.util.List;", "class Use {",
   " void run(Order order, List<Order> orders, Object any) {",

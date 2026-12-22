@@ -72,6 +72,13 @@ test("a chain through library calls names the method of the type the signatures 
   assert.deepEqual(await methodWith(librariesOf(), [order, text], "trim"), { kind: "outside", type: "java.lang.String", module: "java.lang", noFunctionValue: true });
 });
 
+test("an accessor a processor adds returns its field's type with the arguments the receiver states", async () => {
+  const order = java("Order.java", ["package app;", "", "public class Order {", "  public void ship() {}", "}"]);
+  const page = java("Page.java", ["package app;", "", "@lombok.Getter class Page<T> { private java.util.List<T> data; }"]);
+  const call = use("page.getData().get(0).ship()", [], "Page<Order> page");
+  assert.deepEqual(await methodWith(librariesOf(), [order, page, call], "ship"), method(order, 4));
+});
+
 test("a call on a library constant uses its field signature for the receiver", async () => {
   const call = use("Boolean.TRUE.booleanValue()", [], "");
   assert.deepEqual(await methodWith(librariesOf(), [call], "booleanValue"), { kind: "outside", type: "java.lang.Boolean", module: "java.lang", noFunctionValue: true });
