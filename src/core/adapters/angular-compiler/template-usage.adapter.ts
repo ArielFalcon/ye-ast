@@ -76,9 +76,9 @@ function effects(template: Pick<TemplateUnit, "path" | "text" | "firstLine">): T
     if (ast instanceof PropertyRead) {
       if (ast.receiver instanceof ThisReceiver) return { written: `this.${ast.name}` };
       if (ast.receiver instanceof ImplicitReceiver) return isLocal(ast) ? "template-local" : { written: `this.${ast.name}` };
-      return written([ast.receiver], (receiver) => `${receiver}.${ast.name}`);
+      return written([ast.receiver], (receiver) => `${ast.receiver instanceof LiteralPrimitive ? `(${receiver})` : receiver}.${ast.name}`);
     }
-    if (ast instanceof SafePropertyRead) return written([ast.receiver], (receiver) => `${receiver}?.${ast.name}`);
+    if (ast instanceof SafePropertyRead) return written([ast.receiver], (receiver) => `${ast.receiver instanceof LiteralPrimitive ? `(${receiver})` : receiver}?.${ast.name}`);
     if (ast instanceof KeyedRead) return written([ast.receiver, ast.key], (receiver, key) => `${receiver}[${key}]`);
     if (ast instanceof SafeKeyedRead) return written([ast.receiver, ast.key], (receiver, key) => `${receiver}?.[${key}]`);
     if (ast instanceof Call) return written([ast.receiver, ...ast.args], (callee, ...args) => `${callee}(${args.join(", ")})`);
