@@ -91,8 +91,10 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save(account: Account): Observable<{}> [method]`. */
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
   label: string;
+  /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
+  signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
   /** The places that prove the row beyond its own place. Printed in `details` only. */
   evidence?: readonly Place[];
@@ -111,6 +113,8 @@ export interface Section {
   role: SectionRole;
   layout: "by-file" | "list" | "tree";
   rows: readonly Row[];
+  /** The rows are the declarations asked for, so both modes print their signatures. */
+  signatures?: true;
   /** The one section `page` pages when no `select` is given. At most one per presentation. */
   primary?: true;
 }
@@ -451,6 +455,14 @@ line:
 | `outline` declarations | yes | yes |
 | Rows whose name is ambiguous in their group (overloads) in any family | yes | yes |
 | `callers`/`impact` symbols, entrypoint handlers, trace steps | no | yes |
+
+Built in U17b: the mappers give a row both labels and the writer alone chooses. Names are ambiguous when one file holds
+them, inside one section, at different lines. A qualified symbol stands where the signature has its last name (`public
+Dto OwnerController.show(int id)`), so the symbol a selection or a follow-up call takes is still in the row; a name
+that is not one word (`default`, `[Symbol.iterator]`) is written before the signature. A reply states a signature once,
+at the first row it prints of that declaration (rule 1 of §3.2): the handler, the seed and the class of a symbol already
+listed keep their bare names. An overload states it at every row. Without that rule the `details` of an impact of 200
+symbols grew 19 %; with it, 14 %.
 
 Cost: parameters and return type add about 30 to 50 bytes to a row that prints it. An outline of two files (25 rows)
 grows by about 1 KB, less than the envelope and repeated context it loses (§4). It is kept only if the evaluation

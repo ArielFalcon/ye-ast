@@ -7,7 +7,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { effectText } from "../../presentation.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, declarationRow, linkRow } from "../rows.ts";
+import { callSiteRow, cutSection, linkRow, namedLabel } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const STEPS_SECTION = "value.steps";
@@ -58,10 +58,9 @@ function stepRow(step: TraceStep, key: string, children: readonly Row[]): Row {
     ...(step.seen === undefined ? [] : [{ name: "seen", value: `#${step.seen}` }]),
   ];
   return {
-    ...declarationRow(step.file, step),
     key,
     place: placeOf(step.file, step.line, step.endLine),
-    label: `#${step.id} ${step.symbol}`,
+    ...namedLabel(step.symbol, step.signature, (named) => `#${step.id} ${named}`),
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     childrenAreAnswer: true,
     ...(children.length === 0 ? {} : { children }),

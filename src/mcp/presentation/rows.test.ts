@@ -116,3 +116,31 @@ test("propagated evidence preserves distinct columns for links and unlinked call
     assert.match(text, /src\/chain\.ts:9:4,9:17 via body/);
   }
 });
+
+test("the signature stands in the place of the name, its owner kept, and is no part of a key", () => {
+  const signed = (symbol: string, signature: string) => declarationRow("A.java", { file: "A.java", symbol, line: 3, basis: "requested", signature }).signature?.label;
+  assert.equal(signed("save", "public Order save(Order order)"), "public Order save(Order order)");
+  assert.equal(signed("Orders.save", "public Order save(Order order)"), "public Order Orders.save(Order order)");
+  assert.equal(signed("Shop.Orders.of", "static <T extends Order> Orders of(T first)"), "static <T extends Order> Orders Shop.Orders.of(T first)");
+  assert.equal(signed("Orders.Orders", "public Orders(Orders other)"), "public Orders.Orders(Orders other)");
+  assert.equal(signed("Shop.Box", "public Box<T extends Box> extends Base"), "public Shop.Box<T extends Box> extends Base");
+  assert.equal(signed("Shop.Box", "public Box extends BaseBox"), "public Shop.Box extends BaseBox");
+  assert.equal(signed("Orders.item", "public List<item> item(int at)"), "public List<item> Orders.item(int at)");
+  assert.equal(signed("Orders.[Symbol.iterator]", "[Symbol.iterator](): Iterator<Order>"), "Orders.[Symbol.iterator]: [Symbol.iterator](): Iterator<Order>");
+  assert.equal(signed("default", "load(id: string): Order"), "default: load(id: string): Order");
+  const method = { kind: "method", name: "save", line: 10, endLine: 12 };
+  const row = declarationRow("A.java", { ...method, signature: "save(int id)" });
+  assert.equal(row.label, "save [method]");
+  assert.equal(row.signature?.label, "save(int id) [method]");
+  assert.equal(row.key, declarationRow("A.java", method).key);
+});
+
+test("the handler of an entrypoint carries its signature whether the entrypoint was found or reached", () => {
+  const handler = { path: "src/A.java", symbol: "A.get", line: 7, signature: "public Dto get(int id)" };
+  const found = entrypointRow({ status: "complete", evidence: [], value: { kind: "http-route", name: "GET /a", method: "GET", path: "/a", handler, basePath: { status: "unknown", reason: "unresolved", evidence: [] } } });
+  const reached = entrypointRow({ kind: "http-route", name: "GET /a", handler, depth: 2, confidence: 1, seeds: [] });
+  for (const row of [found, reached]) {
+    assert.equal(row.label, "http-route GET /a -> A.get");
+    assert.deepEqual(row.signature, { text: "public Dto get(int id)", names: "A.get", label: "http-route GET /a -> public Dto A.get(int id)" });
+  }
+});

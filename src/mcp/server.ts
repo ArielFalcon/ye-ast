@@ -89,7 +89,7 @@ When to call:
 - ye_ast_decisions: what only the user can settle about a workspace.
 - ye_ast_compose: several of these queries merged into one answer.
 
-Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq; _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery (identity and pinned query). mode details adds evidence places and cuts to the rows of summary. "+N more" counts the rows left out and names their list in answer.json. "next:" names what lifts a cut or gap.
+Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq; _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery (identity and pinned query). mode details adds signatures, evidence places and cuts to the rows of summary. "+N more" counts the rows left out and names their list in answer.json. "next:" names what lifts a cut or gap.
 complete holds within the declared scope and what the caller narrowed; complete (N undecided) has N unknown rows; partial keeps its findings and lists cuts, the points where the analysis stopped; unknown never means no impact. A row is a static reference: it need not execute. confidence is how surely it was resolved, not how safe a change is. A number before a row is its zero-based position in its list; "origins" and "steps" name rows by it, and an origin is an association, not a call chain.
 Paths, given or printed, are relative to their repository; base-side lines belong to the merge-base commit, not to your working copy. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
 
@@ -725,7 +725,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_outline",
     {
       title: "Shape of files",
-      description: "Declarations with spans, nested by containment, and where imports lead; no source text. files lists files whole. focus selects declarations by dotted path or line, with their containers, members, a count of the rest and what their bodies use outside, without imports. A file the index lacks is a cut.",
+      description: "Declarations with their signatures and spans, nested by containment, and where imports lead; no source text. files lists files whole. focus selects declarations by dotted path or line, with their containers, members, a count of the rest and what their bodies use outside, without imports. A file the index lacks is a cut.",
       inputSchema: compactInput(TOOL_INPUTS.outline),
       annotations,
     },

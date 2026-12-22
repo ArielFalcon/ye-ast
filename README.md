@@ -558,6 +558,10 @@ Also:
   follow-up is a fresh read: compare its head and stateId with the earlier result; a past live state cannot be requested.
 - A place carries its span when its declaration is longer than one line: `src/a.ts:3-9`. An impacted symbol or a seed
   prints the same span (`3-9 A.seed`), so a read can name exactly the range it needs.
+- A declaration of a language with a signature reader (TypeScript, JavaScript, Java) prints its header in the place of
+  its name: always in `outline`, and wherever one file holds several declarations of that name; for the symbols of
+  `callers` and `impact`, entrypoint handlers and trace steps, in `details`. A reply states it once per declaration. A
+  bare name there means an earlier row stated it or no reader produced one, never that it takes no parameters.
 - A symbol reached through another one prints `via <file>:<symbol> at <lines>`: the lines are **inside the symbol itself**,
   the places where it depends on what reached it; a recorded dependency does not by itself prove a change is needed. When the store places no line for that dependence, the same slot names what it is instead: `(call)`,
   `(reference)`, `(contains)`, `(dispatch)`, `(relation)`, `(import)`; none of them is a missing answer. An `at` list with

@@ -11,7 +11,6 @@ import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
 import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
 import { linkIdentity, type Link, type UnlinkedCallSite } from "../../core/domain/topology/link.ts";
 import type { OutwardName } from "../../core/domain/topology/outward-name.ts";
-import type { TraceStep } from "../../core/domain/trace/trace-fact.ts";
 import { FIXED_LAYER_DIRECTORY } from "../../core/ports/fixed-layer-store.port.ts";
 import { WORKSPACE_MANIFEST_FILE } from "../../core/ports/workspace-defaults.port.ts";
 import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
@@ -19,7 +18,7 @@ import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
 import type { Place, Qualifier, Row, Section } from "./model.ts";
 
-export type DeclarationSource = Seed | ImpactedSymbol | TraceStep | OutlineDeclaration;
+export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
 function qualifiersOf(declaration: DeclarationSource): Qualifier[] {
   if ("fanIn" in declaration) {
@@ -33,6 +32,20 @@ function qualifiersOf(declaration: DeclarationSource): Qualifier[] {
   return "basis" in declaration ? [{ name: declaration.basis }] : [];
 }
 
+/** A signature that says whose declaration it is: the symbol stands where the signature has its last name, or beside it where that name is not one word. */
+function ownedSignature(symbol: string, signature: string): string {
+  const name = symbol.slice(symbol.lastIndexOf(".") + 1);
+  const word = /^[\p{ID_Continue}$#]+$/u.test(name) ? `(?<![\\p{ID_Continue}$#])${name.replaceAll("$", "\\$")}` : undefined;
+  const at = word === undefined ? -1 : [`${word}(?=[<(])`, `${word}(?![\\p{ID_Continue}$])`].map((pattern) => signature.search(new RegExp(pattern, "u"))).find((index) => index >= 0) ?? -1;
+  return at < 0 ? `${symbol}: ${signature}` : `${signature.slice(0, at)}${symbol}${signature.slice(at + name.length)}`;
+}
+
+/** The label that names a declaration, and the one that states its signature in the place of the name. */
+export function namedLabel(symbol: string, signature: string | undefined, labelOf: (named: string) => string): Pick<Row, "label" | "signature"> {
+  const label = labelOf(symbol);
+  return signature === undefined ? { label } : { label, signature: { text: signature, names: symbol, label: labelOf(ownedSignature(symbol, signature)) } };
+}
+
 /** The row of a declaration; its key is the repository, file, line and symbol, so overloads and moves stay distinct. */
 export function declarationRow(file: string, declaration: DeclarationSource, repo?: string): Row {
   const name = "symbol" in declaration ? declaration.symbol : declaration.name;
@@ -42,7 +55,7 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
   return {
     key: [repo ?? "", file, String(declaration.line), name].join("\0"),
     place,
-    label: "kind" in declaration ? `${name} [${declaration.kind}]` : name,
+    ...namedLabel(name, declaration.signature, (named) => "kind" in declaration ? `${named} [${declaration.kind}]` : named),
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(children === undefined || children.length === 0 ? {} : { children: children.map((child) => declarationRow(file, child, repo)) }),
   };
@@ -142,7 +155,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   return {
     key,
     ...(place === undefined ? {} : { place }),
-    label: `${entrypoint.kind} ${entrypoint.name} -> ${handler === undefined ? "component unknown" : handler.symbol}`,
+    ...namedLabel(handler?.symbol ?? "component unknown", handler?.signature, (named) => `${entrypoint.kind} ${entrypoint.name} -> ${named}`),
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(evidence.length === 0 ? {} : { evidence }),
     ...(children.length === 0 ? {} : { children }),
@@ -164,7 +177,7 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
   return {
     key: entrypointKey(repo, reached.kind, reached.name ?? "", place),
     place,
-    label: `${name} -> ${reached.handler.symbol}`,
+    ...namedLabel(reached.handler.symbol, reached.handler.signature, (named) => `${name} -> ${named}`),
     qualifiers,
     ...(observations.length === 0 ? {} : { children: observations, childrenAreAnswer: true }),
     ...(options.seeds === undefined ? {} : { evidence: reached.seeds.flatMap((index) => { const seed = options.seeds![index]; return seed === undefined ? [] : [{ path: seed.file, line: seed.line, ...(seed.endLine === undefined ? {} : { endLine: seed.endLine }) }]; }) }),
