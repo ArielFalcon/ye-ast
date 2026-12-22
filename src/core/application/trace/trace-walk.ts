@@ -111,6 +111,9 @@ export interface TraceWalk {
  */
 type LeafRoot = { module: string } | { path: readonly string[]; member: string; open?: true };
 
+/** A call as its source writes it: its spelling and its 1-based line. */
+type WrittenCall = Pick<GraphUnresolvedReference, "file" | "line" | "name">;
+
 /** The leaf root of a call on an instance of a type from outside the repository: its module, or `<global>.prototype.<member>`. */
 function rootOfHolds(holds: string, member: string): LeafRoot {
   const at = holds.lastIndexOf("#");
@@ -138,6 +141,13 @@ function fromGlobal(path: readonly string[], globalObjects: ReadonlySet<string>)
 function externalOf(holds: string, name: string): ExternalCall {
   const module = holds.slice(0, holds.lastIndexOf("#"));
   return module === "global" ? { kind: "global", name } : { kind: "import", module, name };
+}
+
+/** The leaf of a call on a receiver outside the repository, in the best shape its answer states (ADR-0133 decision 6), and what the repository must not replace. */
+function leafOf(outside: OutsideDispatch | undefined, name: string, spelled: string): { call: ExternalCall; root: LeafRoot } {
+  if (outside?.global === true) return { call: { kind: "global", name: spelled }, root: instanceOf(outside.type, name) };
+  if (outside?.module !== undefined) return { call: { kind: "import", module: outside.module, name: spelled }, root: { module: outside.module } };
+  return { call: { kind: "unnamed", name: spelled }, root: { path: [], member: name } };
 }
 
 type JoinPoint = "unproven" | "none";
@@ -404,8 +414,23 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   /** The child a call reaches, marked `exact` when the receiver reading states the call is not virtual. */
   const exactly = (child: Child, receiver: ReceiverMethod | undefined): Child => (receiver?.kind === "method" && receiver.exact === true ? { ...child, exact: true } : child);
   /** Whether the call's own source binds its receiver to a function value, which a library member such as `call` runs. */
-  const holdsFunctionValue = async (reference: GraphUnresolvedReference, receiver: string, member: string): Promise<boolean> =>
+  const holdsFunctionValue = async (reference: WrittenCall, receiver: string, member: string): Promise<boolean> =>
     (await syntaxIndexOf(reference.file)).functionValueCalls.has(functionValueKey({ line: reference.line, receiver, member }));
+  /**
+   * The closed world (RFC-0013 R6), which every branch asks before it cuts a member call for its receiver: `proven` when
+   * the call may run none of the repository, since `named`, the declarations its name may run, is empty, `holders`, the
+   * sources that state the name in a value position and the function value the call's source binds its receiver to, is
+   * empty, and no prototype the repository writes supplies the member.
+   */
+  const closedWorld = async (reference: WrittenCall, name: string, named: readonly GraphSymbol[]): Promise<{ proven: boolean; holders: readonly string[] }> => {
+    if (named.length > 0 || calleeOf(reference.name).form !== "member") return { proven: false, holders: [] };
+    const receiver = receiverOf(reference.name);
+    const holders = [
+      ...((await memberDeclarations()).get(name) ?? []).filter((file) => mayRunDeclarationOf(reference.file, file)).map((file) => declarationAnchor(file, name)),
+      ...(receiver !== undefined && (await holdsFunctionValue(reference, receiver, name)) ? [declarationAnchor(reference.file, receiver)] : []),
+    ];
+    return { proven: holders.length === 0 && !(await isReplaced({ path: [], member: name })), holders };
+  };
   const childAt = (symbol: GraphSymbol, line: number | null, column: number | null, spelling: string, via: TraceVia, deferred?: true): Child => ({
     symbol,
     place: { line, column, spelling, target: symbol.id },
@@ -551,14 +576,9 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
      */
     const settleByName = async (reference: GraphUnresolvedReference, name: string, named: readonly GraphSymbol[], replaced = false, subReason?: CutSubReason): Promise<void> => {
       if (named.length > 0) return void cuts.push(unresolvedAt(reference, named, undefined, subReason));
-      const receiver = receiverOf(reference.name);
-      const declared = [
-        ...((await memberDeclarations()).get(name) ?? []).filter((file) => mayRunDeclarationOf(reference.file, file)).map((file) => declarationAnchor(file, name)),
-        ...(receiver !== undefined && (await holdsFunctionValue(reference, receiver, name)) ? [declarationAnchor(reference.file, receiver)] : []),
-      ];
-      const cut = () => cuts.push(callCut(placeAt(reference.file, reference.line, reference.name), sortedUnique([...reference.candidates, ...declared]), undefined, subReason));
-      if (declared.length === 0 && !replaced) await leafUnlessReplaced({ kind: "unnamed", name: reference.name }, { path: [], member: name }, cut);
-      else cut();
+      const { proven, holders } = await closedWorld(reference, name, named);
+      if (proven && !replaced) external.push({ kind: "unnamed", name: reference.name });
+      else cuts.push(callCut(placeAt(reference.file, reference.line, reference.name), sortedUnique([...reference.candidates, ...holders]), undefined, subReason));
     };
     const keptUnder = async (dispatch: OutsideDispatch, name: string, from: string): Promise<readonly GraphSymbol[] | "open"> => {
       const named = bindings.namedDeclarations(name, from, true);
@@ -572,23 +592,24 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       return named.filter((_, index) => verdicts[index]);
     };
     const settleOutside = async (reference: GraphUnresolvedReference, name: string, outside: Extract<ReceiverMethod, { kind: "outside" }>, referenced = false): Promise<void> => {
-      const spellings = receiverOf(reference.name) === undefined
+      const spellings = calleeOf(reference.name).form === "bare"
         ? [...new Set((writtenAt.get(`${reference.line}:${reference.column + 1}:${name}`) ?? []).map((call) => call.name))]
         : [reference.name];
       if (spellings.length === 1) reference = { ...reference, name: spellings[0]! };
       const cut = (declarations: readonly GraphSymbol[], anchors: readonly string[] = []): void => {
         cuts.push(callCut(placeAt(reference.file, reference.line, reference.name), sortedUnique([...reference.candidates, ...declarations.map(candidateOf), ...anchors]), undefined, "receiver-outside"));
       };
-      const kept = outside.exact === true ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
+      const leaves = outside.exact === true || (await closedWorld(reference, name, membersNamed(name, reference.file))).proven;
+      const kept = leaves ? [] : await keptUnder(outsideDispatchOf(outside), name, reference.file);
       if (kept === "open") return cut(membersNamed(name, reference.file));
-      const held = outside.exact === true ? [] : (await Promise.all(spellings.map(async (spelling) => {
+      const held = leaves ? [] : (await Promise.all(spellings.map(async (spelling) => {
         const receiver = receiverOf(spelling);
         return receiver !== undefined && await holdsFunctionValue(reference, receiver, name) ? declarationAnchor(reference.file, receiver) : undefined;
       }))).filter((anchor): anchor is string => anchor !== undefined);
-      if (kept.length > 0 || held.length > 0 || (outside.exact !== true && outside.noFunctionValue !== true)) return cut(kept, held);
+      if (kept.length > 0 || held.length > 0 || (!leaves && outside.noFunctionValue !== true)) return cut(kept, held);
       if (referenced) return;
-      const leaf: ExternalCall = outside.global === true ? { kind: "global", name: reference.name } : outside.module === undefined ? { kind: "unnamed", name: reference.name } : { kind: "import", module: outside.module, name: reference.name };
-      await leafUnlessReplaced(leaf, outside.global === true ? instanceOf(outside.type, name) : outside.module === undefined ? { path: [], member: name } : { module: outside.module }, () => cut([]));
+      const { call, root } = leafOf(outside, name, reference.name);
+      await leafUnlessReplaced(call, root, () => cut([]));
     };
     /**
      * A construction the receiver reading settles as one the language supplies, of the class at the place it names:
@@ -690,7 +711,10 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         if (constructors.length !== 1) return void cuts.push(unresolvedAt(reference, constructors.length > 0 ? constructors : [binding.target], "constructor-unsettled"));
         return void children.push(thisMarked(childAt(constructors[0]!, reference.line, reference.column, reference.name, "call"), !instantiated && isThisCall(reference.name)));
       }
-      if ((binding.kind === "receiver" || binding.kind === "unbound") && binding.unproven === true) return void cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", cause ?? causeOfBinding(binding)));
+      if ((binding.kind === "receiver" || binding.kind === "unbound") && binding.unproven === true) {
+        if ((await closedWorld(reference, name, membersNamed(name, reference.file))).proven) return void external.push({ kind: "unnamed", name: reference.name });
+        return void cuts.push(unresolvedAt(reference, binding.candidates, "receiver-unproven", cause ?? causeOfBinding(binding)));
+      }
       if (binding.kind === "receiver" && binding.dispatch !== undefined) return settleOutside(reference, name, { kind: "outside", ...binding.dispatch });
       if (binding.kind === "receiver") return settleReceiver(reference, name, binding.candidates, binding.proof, binding.target, false, () => undefined, binding.declaration);
       if (binding.kind === "outside") {
@@ -881,7 +905,12 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         const root: LeafRoot = binding.origin.kind === "external" ? { module: binding.origin.module } : { path: [binding.origin.name], member: call.callee ?? call.name, open: true };
         if (await isReplaced(root)) body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), [], undefined, "unproven"));
         else body.external.push(binding.origin.kind === "external" ? { kind: "import", module: binding.origin.module, name: call.name } : { kind: "global", name: call.name });
-      } else if (!call.deferred || call.kind === "references") body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
+      } else if (!call.deferred || call.kind === "references") {
+        const name = call.callee ?? call.name;
+        const leaf = leafOf(binding.kind === "receiver" ? binding.dispatch : undefined, name, call.name);
+        if ((await closedWorld(calls[index]!.reference, name, membersNamed(name, declaration.file))).proven && !(await isReplaced(leaf.root))) body.external.push(leaf.call);
+        else body.cuts.push(callCut(placeAt(declaration.file, call.line, call.name), binding.kind === "unbound" || binding.kind === "receiver" ? binding.candidates.map(candidateOf) : [], (binding.kind === "unbound" || binding.kind === "receiver") && binding.unproven === true ? "receiver-unproven" : undefined, binding.kind === "unbound" ? binding.cause : binding.kind === "receiver" ? causeOfBinding(binding) : undefined));
+      }
     }
     return body;
   }

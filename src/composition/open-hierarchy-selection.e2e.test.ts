@@ -136,7 +136,7 @@ test("a static call through the name of a class whose only unread supertypes are
 
 test("a static call with an argument whose type is unproven keeps its cut", async () => {
   const fact = await trace("byStaticUnknown");
-  assert.deepEqual(cuts(fact), [["receiver-unproven", `${JAVA}/Uses.java:36 parse`], ["callee-unknown", `${JAVA}/Uses.java:36 raw.trim`]]);
+  assert.deepEqual(cuts(fact), [["receiver-unproven", `${JAVA}/Uses.java:36 parse`]]);
   assert.deepEqual(reached(fact), []);
 });
 

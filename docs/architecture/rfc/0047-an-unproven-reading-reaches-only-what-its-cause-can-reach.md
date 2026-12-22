@@ -193,7 +193,10 @@ language. When the owner's answer is `unproven` and carries no `candidates`, the
 set when the owner's answer was `unproven` (here and in `settleDeclared` for an `unproven` method). `callCut` in
 `trace-walk.ts` takes the reason `receiver-unproven` whenever the binding says `unproven === true`, whatever the
 candidate count (this amends the ADR-0042 table row "receiver-unproven when candidates are listed" to "or when the
-receiver reading answered unproven").
+receiver reading answered unproven"). The cut is for a call that may run the repository's code: `trace` asks RFC-0013 R6
+first, and a member call whose name nothing in scope declares is an external call whatever the receiver reading answered.
+That no declaration has the name is a proof, not a by-name list, so ADR-0142 decision 1 does not forbid it. The question
+is asked with the declarations of the name in scope, never with the binding's empty `candidates`, which prove nothing.
 
 Kept unchanged by this rule, and stated in "Not covered": `settleDeclared`'s `namedDeclarations` fallback (ADR-0106
 decision 1), because `trace` converts `outside` and a type-variable `method` into `unproven` locally
@@ -420,7 +423,7 @@ withJavaSources(parser, (parse) => {
   1. `ReceiverMemberAnswer` gains `unproven?: true`. In `memberOfReceiver`, the final line becomes: `if (answered?.kind === "unproven" && answered.candidates === undefined) return { candidates: [], unproven: true }; return { candidates: offered ?? binder.membersAbove(type, member) };` (`offered` stays for the `candidates` case).
   2. `proven(proof, name, candidates, place)` (the function that builds a typed `receiver` binding) copies `unproven: true` onto the binding it returns, and `attributed` is `[]` (it already is when `typed` has no `target`).
   3. `settleDeclared`: where `method?.kind === "unproven"`, the returned `unbound` binding gets `unproven: true`; its `candidates` stay as today (not covered).
-  4. `callCut` callers in `trace-walk.ts` (list them with `rg "callCut\(" src/core/application/trace/trace-walk.ts`): where the binding at hand has `unproven === true`, pass `"receiver-unproven"` as the reason; where the walk holds only a candidate list, nothing changes.
+  4. `callCut` callers in `trace-walk.ts` (list them with `rg "callCut\(" src/core/application/trace/trace-walk.ts`): where the binding at hand has `unproven === true`, ask `closedWorld` with the declarations of the name in scope, list the call as external when it is proven, and otherwise pass `"receiver-unproven"` as the reason; where the walk holds only a candidate list, nothing changes.
   5. Fitness: extend `RULES` in `edge-targets.single-rule.test.ts` with `{ concept: "the declarations a member call may run when its receiver's type is proven", pattern: /binder\.membersAbove\(/, owner: "core/application/navigation/call-binding.ts", pending: [] }`. Read the file first and copy the shape of an existing row; add `pending` entries only for files the pattern already matches outside the owner at the time of the merge, each with the reason, and report them.
 - **RED tests:**
   - `call-binding.test.ts`, `an unproven receiver the owner could not read lists no declaration of the name`: use the file's `nominalReceiver()` (`Port` interface with `load3` and `load4`, `PORT_CALL`) with `receivers: { load: { kind: "unproven" } }`. Today `binding.candidates` and `binding.attributed` hold `["load3", "load4"]`; after both are `[]` and `binding.unproven === true`. A sibling assertion in the same file's neighbours: the existing test "an unproven receiver names the candidates its owner read, never the repository's set of the name" (`{ kind: "unproven", candidates: [...] }`) passes unchanged, and a `{ kind: "unknown" }` answer still lists `["load3", "load4"]`.

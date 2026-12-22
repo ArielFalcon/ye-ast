@@ -805,8 +805,7 @@ test("a controller implementing an interface that a declared OpenAPI generator e
   const found = await trace("src/main/java/shop/OrdersController.java:OrdersController.get");
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "load", "fetch"]);
   assert.deepEqual(found.value.steps.flatMap((step) => step.effects ?? []).map((effect) => (effect.kind === "http" ? effect.target.path : undefined)), ["/users/1"]);
-  assert.equal(found.status, "partial");
-  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/OrdersService.java:8 http.getForObject"]]);
+  assert.equal(found.status, "complete");
 });
 
 test("the same controller without a declared generator keeps the cut at its first step", async () => {
@@ -856,8 +855,7 @@ test("a controller of a generated interface reaches the one adapter of a port an
   const found = await trace(HEXAGONAL_ROOT);
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "checkout", "customer", "customer"]);
   assert.deepEqual(httpPaths(found.value), ["/customers/1"]);
-  assert.equal(found.status, "partial");
-  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/CustomersAdapter.java:7 http.getForObject"]]);
+  assert.equal(found.status, "complete");
 });
 
 test("a port with two implementations stays a dispatch cut", async () => {
@@ -872,8 +870,7 @@ test("a function value whose context proves a library type leaves the one-method
   const found = await trace(HEXAGONAL_ROOT);
   assert.deepEqual(found.value.steps.map((step) => step.symbol), ["get", "checkout", "customer", "customer"]);
   assert.deepEqual(httpPaths(found.value), ["/customers/1"]);
-  assert.equal(found.status, "partial");
-  assert.deepEqual(found.cuts?.map(({ reason, at }) => [reason, at[0]]), [["callee-unknown", "src/main/java/shop/CustomersAdapter.java:7 http.getForObject"]]);
+  assert.equal(found.status, "complete");
 });
 
 test("a function value that may implement the port, or whose context is unsettled, keeps the dispatch cut (ADR-0044 decision 5)", async () => {

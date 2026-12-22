@@ -275,27 +275,18 @@ test("a call on a variable a pattern, a resource, an enhanced for, a typed lambd
     enhancedFor: ["Store.java:save@86"],
     catchSingle: ["Failure.java:save@99"],
   };
-  const print = (file: string, line: number) => `receiver-unproven ${JAVA}/${file}.java:${line} System.out.println`;
-  const cuts: Readonly<Record<string, readonly string[]>> = {
-    switchRule: [print("Store", 3), print("Use", 12)], switchGroup: [print("Store", 3), print("Use", 22)],
-    switchGuard: [print("Store", 3), print("Store", 4), print("Use", 29)], switchRecord: [print("Store", 3), print("Use", 36)],
-    instanceofNestedRecord: [print("Store", 3)], instanceofPlain: [print("Store", 3)], instanceofNegated: [print("Store", 3)],
-    instanceofAnd: [print("Store", 4), print("Use", 59)], resource: [print("Store", 3)], existingResource: [print("Store", 3)],
-    enhancedFor: [print("Store", 3)], catchSingle: [print("Failure", 3), print("Use", 97)],
-  };
-  for (const [method, steps] of Object.entries(expected)) assert.deepEqual(await trace(method), { steps, cuts: cuts[method] }, method);
+  for (const [method, steps] of Object.entries(expected)) assert.deepEqual(await trace(method), { steps, cuts: [] }, method);
   assert.deepEqual((await trace("typedLambda")).steps, ["Store.java:save@91"]);
 });
 
 test("a name read after the scope of the pattern variable ends is the field again", async () => {
-  const prints = [`receiver-unproven ${JAVA}/Other.java:3 System.out.println`, `receiver-unproven ${JAVA}/Store.java:3 System.out.println`];
-  assert.deepEqual(await trace("afterInstanceof"), { steps: ["Store.java:save@118", "Other.java:save@120"], cuts: prints });
-  assert.deepEqual(await trace("afterSwitch"), { steps: ["Store.java:save@125", "Other.java:save@128"], cuts: [...prints, `receiver-unproven ${JAVA}/Use.java:126 System.out.println`] });
+  assert.deepEqual(await trace("afterInstanceof"), { steps: ["Store.java:save@118", "Other.java:save@120"], cuts: [] });
+  assert.deepEqual(await trace("afterSwitch"), { steps: ["Store.java:save@125", "Other.java:save@128"], cuts: [] });
 });
 
 test("a var takes its initializer type while multi-catch and undecided pattern variables stay unproven", async () => {
-  assert.deepEqual(await trace("inferred"), { steps: ["Store.java:save@113"], cuts: [`receiver-unproven ${JAVA}/Store.java:3 System.out.println`] });
-  for (const [method, line, print] of [["catchMulti", 107, 105], ["instanceofUndecided", 69, 66]] as const) {
-    assert.deepEqual(await trace(method), { steps: [], cuts: [`receiver-unproven ${JAVA}/Use.java:${print} System.out.println`, `receiver-unproven ${JAVA}/Use.java:${line} save`] }, method);
+  assert.deepEqual(await trace("inferred"), { steps: ["Store.java:save@113"], cuts: [] });
+  for (const [method, line] of [["catchMulti", 107], ["instanceofUndecided", 69]] as const) {
+    assert.deepEqual(await trace(method), { steps: [], cuts: [`receiver-unproven ${JAVA}/Use.java:${line} save`] }, method);
   }
 });
