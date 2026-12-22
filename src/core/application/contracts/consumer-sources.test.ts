@@ -354,7 +354,7 @@ function readingWorkbench(layout: ReadingLayout): { withWorkspace: Workbench["wi
     } as never,
     heads: heads as never,
     digest: { of: () => "d" },
-    consumerReaders: async () => ({ flow: { follow: () => ({ uses: [], next: [], frontiers: [] }) }, origins: { ofBody: async () => [], ofArgument: async () => ({ kind: "omitted" }) } }),
+    consumerReaders: async () => ({ flow: { follow: () => ({ uses: [], next: [], frontiers: [], calledOnlyWhereWritten: true }) }, origins: { ofBody: async () => [], ofArgument: async () => ({ kind: "omitted" }) } }),
     metadata: { read: async () => ({ classes: [] }) } as never,
     templateFlow: { follow: () => ({ uses: [], next: [], frontiers: [] }) },
     relations,
@@ -362,6 +362,7 @@ function readingWorkbench(layout: ReadingLayout): { withWorkspace: Workbench["wi
     importOrigins: layout.importOrigins ?? (() => importOrigins),
     memberNames: { memberNames: async (file) => layout.syntax[file.path] ?? NOTHING_DECLARED },
     ...(layout.typeAnswer === undefined ? {} : { typeBindings: { of: async () => layout.typeAnswer! } }),
+    callSites: { placed: async () => [] },
     checkerInputs: { resolve: async () => ({ ok: true, value: sha }), filesAt: async () => ({ ok: true, value: { files: [], cuts: [] } }) },
     ...(layout.declaredOutputs === undefined ? {} : { declaredOutputs: () => layout.declaredOutputs }),
   });

@@ -173,8 +173,9 @@ test("a consumer call two repositories serve equally cuts only the answers whose
   const orders = await consequences("nullable", ["web", "billing"]);
   const invoices = await consequences("nullable", ["web", "billing"], "/api/invoices");
 
-  assert.equal(orders.value.status, "complete");
-  assert.deepEqual(invoices.value.status === "partial" && invoices.value.cuts.map(({ at, reason }) => [at[0], reason]), [["src/app/invoice.service.ts", "join-unsettled"]]);
+  const unsettled = ({ value }: typeof orders) => (value.status === "partial" ? value.cuts.filter(({ reason }) => reason === "join-unsettled").map(({ at }) => at[0]) : []);
+  assert.deepEqual(unsettled(orders), []);
+  assert.deepEqual(unsettled(invoices), ["src/app/invoice.service.ts", `src/app/invoice.service.ts:${lineOf(INVOICE_CLIENT, "this.http.get")}`]);
 });
 
 const used = (value: HypothesisAnswer, line: number) => {
@@ -320,7 +321,7 @@ test("a call site whose URL no read can evaluate is listed beside the missing li
 
   const fact = await consequences("nullable");
 
-  assert.deepEqual([fact.status, fact.value.status], ["complete", "complete"]);
+  assert.deepEqual([fact.status, fact.value.status], ["partial", "partial"]);
   assert.equal(fact.value.findings.length, 1);
   const [item] = fact.value.findings;
   assert.ok(item?.status === "unknown");
@@ -331,7 +332,7 @@ test("a call site whose URL no read can evaluate is listed beside the missing li
   ]);
 });
 
-test("a publish whose destination no read can decide cannot carry an HTTP operation: the answer stays complete and lists no item for it (ADR-0042 fixture 6)", async () => {
+test("a publish whose destination no read can decide cannot carry an HTTP operation: the answer lists no item for it and is not cut by it (ADR-0042 fixture 6)", async () => {
   const events = `package shop;
 
 import org.springframework.kafka.core.KafkaTemplate;
@@ -347,7 +348,7 @@ class Events {
 
   const fact = await consequences("nullable");
 
-  assert.deepEqual([fact.status, fact.value.status], ["complete", "complete"]);
+  assert.deepEqual(fact.value.status === "partial" && fact.value.cuts.map(({ reason, at }) => [reason, ...at]), [["use-unproven", `src/app/order.component.ts:${lineOf(COMPONENT, "String(value)")}`]]);
   assert.equal(fact.value.findings.some((finding) => finding.evidence.some((place) => place.path === "src/main/java/shop/Events.java")), false);
 });
 
@@ -438,7 +439,7 @@ test("an OpenAPI schema that makes a property nullable derives the hypothesis be
   assert.deepEqual(change.derived[0]!.places.head.path, DOCUMENT_FILE);
   const unguarded = change.derived[0]!.answer.findings.find((finding) => finding.status === "complete" && finding.evidence[0]?.line === lineOf(TEMPLATE, "order.customer.name"));
   assert.equal(unguarded?.status === "complete" && unguarded.value.verdict.kind, "incompatible");
-  assert.deepEqual([change.derivation.value.frontiers, change.derivation.status, change.fact.status], [[], "complete", "complete"]);
+  assert.deepEqual([change.derivation.value.frontiers, change.derivation.status], [[], "complete"]);
   assert.deepEqual(readdirSync(scratchRoot), []);
 });
 

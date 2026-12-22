@@ -9,7 +9,7 @@ import { decideProducer, firstRejectedWrite, type Origin, type SettledOrigin } f
 import { decideUse } from "../../domain/contracts/verdict.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
-import { type CallSiteReach, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
+import { ANYTHING, type CallSiteReach, type Cut, type CutReason, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
 import type { Link, LinkBasis } from "../../domain/topology/link.ts";
 import { callSiteReach, type PlacedCallSite } from "../../domain/topology/call-site.ts";
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
@@ -19,6 +19,7 @@ import type { RequestOriginReader } from "../../ports/request-origins.port.ts";
 import type { Result } from "../../domain/shared/result.ts";
 import { isCallOf } from "./consumer-sources.ts";
 import { httpRouteName } from "../../domain/entrypoints/http-route.ts";
+import { placeAt } from "../../domain/impact/impact-cuts.ts";
 
 /** The bases that say the call reaches this operation; the others say it may, and are reported where they stop. */
 const QUALIFIED_BASES: ReadonlySet<LinkBasis> = new Set(["exact", "base-path"]);
@@ -111,14 +112,28 @@ export async function answerOn(workspace: PreparedWorkspace, base: FactBase, hyp
   const selected = selectCalls(session.value, operation);
   if (!selected.ok) return unknown("unresolved", selected.fault);
   const followed = hypothesis.target === "response" ? await consequencesOf(session.value, selected.value, hypothesis) : await producersOf(session.value, selected.value, hypothesis);
-  const body: AnswerBody = { ...stated, ...followed };
-  const remaining = [...workspace.cuts.flatMap((cut) => (cut.reason === "section-partial" ? workspace.sectionCuts[cut.at[0]!] ?? [cut] : [cut])), ...session.value.cutsAfterWalk()];
+  const { lost, ...found } = followed;
+  const body: AnswerBody = { ...stated, ...found };
+  const remaining = [...workspace.cuts.flatMap((cut) => (cut.reason === "section-partial" ? workspace.sectionCuts[cut.at[0]!] ?? [cut] : [cut])), ...session.value.cutsAfterWalk(), ...cutsAt("join-unsettled", selected.value.open), ...cutsAt("use-unproven", lost)];
   const sealed = withCuts(base, body, remaining, { kind: "operation", transport: "http", excludes: session.value.excludes });
   return { answer: sealed.status === "partial" ? { ...body, status: "partial", cuts: sealed.cuts } : { ...body, status: "complete" }, sites: selected.value.sites.toSorted(compareEvidence) };
 }
 
+/** What one hypothesis was answered with, and the places a value was lost at, behind which a consumer may stand. */
+type Followed = Pick<AnswerBody, "findings" | "silent" | "uncalled"> & { lost: readonly Unread[] };
+
 /** An item of the answer that may hide a consumer or a producer. */
 type Unread = Extract<ConsequenceFinding<UseConsequence | ProducerConsequence>, { status: "unknown" }>;
+
+/** A cut per item, where it stopped: every undecided request of it, or the last place its value was seen at. */
+function cutsAt(reason: CutReason, items: readonly Unread[]): Cut[] {
+  const cuts = items.map(({ evidence }): Cut => {
+    const requests = evidence.filter((place) => place.via === UNRESOLVED_CALL);
+    const at = (requests.length > 0 ? requests : evidence.slice(-1)).map(({ path, line }) => placeAt(path, line));
+    return { kind: "unresolved-link", at: [...new Set(at)], reason, reach: ANYTHING };
+  });
+  return [...new Map(cuts.map((cut) => [canonicalJson(cut), cut])).values()];
+}
 
 const UNRESOLVED_CALL = "unresolved-call-site";
 
@@ -174,7 +189,7 @@ function selectCalls(session: ConsumerSession, operation: string): Result<CallSe
   return { ok: true, value: { qualified, open, unlinked, sites } };
 }
 
-async function consequencesOf(session: ConsumerSession, selected: CallSelection, hypothesis: ResponseHypothesis): Promise<Pick<AnswerBody, "findings" | "silent" | "uncalled">> {
+async function consequencesOf(session: ConsumerSession, selected: CallSelection, hypothesis: ResponseHypothesis): Promise<Followed> {
   const uses: ConsequenceFinding<UseConsequence>[] = [];
   const lost: Unread[] = [];
   const uncalled: RepositoryEvidence[] = [];
@@ -258,7 +273,7 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     }
   }
 
-  return { ...(hypothesis.change.values === undefined ? {} : { silent }), ...uncalledOf(uncalled), findings: [...selected.open, ...selected.unlinked, ...uses, ...lost].sort(compareFindings) };
+  return { ...(hypothesis.change.values === undefined ? {} : { silent }), ...uncalledOf(uncalled), findings: [...selected.open, ...selected.unlinked, ...uses, ...lost].sort(compareFindings), lost };
 }
 
 /** The placed sites of each repository a qualified link starts in, read once per repository by the session that holds it. */
@@ -367,11 +382,11 @@ const linkOf = (link: Link): UseConsequence["link"] => ({ id: link.id, basis: li
  * The producers of a request body: each qualified HTTP call site that sends the operation's request, with what it can
  * write at the changed property, followed backward from the call through the callers of the functions that pass it on.
  */
-async function producersOf(session: ConsumerSession, selected: CallSelection, hypothesis: RequestHypothesis): Promise<Pick<AnswerBody, "findings" | "silent" | "uncalled">> {
+async function producersOf(session: ConsumerSession, selected: CallSelection, hypothesis: RequestHypothesis): Promise<Followed> {
   const findings: AnswerBody["findings"][number][] = [...selected.open, ...selected.unlinked];
   const uncalled: RepositoryEvidence[] = [];
   for (const link of selected.qualified) findings.push(...(await producerOf(session, link, hypothesis, session.requestOrigins(link.from.repo), uncalled)));
-  return { ...uncalledOf(uncalled), findings: findings.sort(compareFindings) };
+  return { ...uncalledOf(uncalled), findings: findings.sort(compareFindings), lost: [] };
 }
 
 /** The functions nobody of the given repositories calls, once each: the value ends there. */

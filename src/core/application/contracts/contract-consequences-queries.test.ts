@@ -341,7 +341,21 @@ test("a link that is not qualified is not followed: it is an unknown item that n
 
   assert.deepEqual(followed, []);
   assert.deepEqual(verdictsOf(fact), ["link-basis:suffix"]);
-  assert.equal(fact.status, "complete");
+});
+
+test("an answer is cut at each place a consumer may stand behind: a request that may be the operation and a response lost on its way, but not where no request is in doubt nor where only a producer's write is unread", async () => {
+  const cutsOf = ({ value }: Awaited<ReturnType<ReturnType<typeof setup>["ask"]>>) => (value.status === "partial" ? value.cuts.map(({ kind, at, reason }) => [kind, at, reason]) : value.status);
+  const lost = { uses: [use(20)], next: [], frontiers: [31, 32, 32].map((line) => ({ at: { path: "src/page.ts", line }, cause: "unmodelled-sink" as const, reason: "unresolved" as const, hops: [{ step: "assign" as const, evidence: { path: "src/page.ts", line: 30 } }] })) };
+  const unresolvedCalls = [{ repo: "web", file: "src/x.ts", line: 4, symbol: "load", evidence: [{ path: "src/base.ts", line: 9 }] }, { repo: "web", file: "src/a.ts", line: 9, symbol: "save" }];
+
+  assert.deepEqual(cutsOf(await setup({ flow: { [carrierKey(siteOf())]: lost }, unresolvedCalls }).ask()), [
+    ["unresolved-link", ["src/a.ts:9", "src/x.ts:4"], "join-unsettled"],
+    ["unresolved-link", ["src/page.ts:31"], "use-unproven"],
+    ["unresolved-link", ["src/page.ts:32"], "use-unproven"],
+  ]);
+  assert.deepEqual(cutsOf(await setup({ links: [link({ basis: "suffix" })] }).ask()), [["unresolved-link", ["src/owner.service.ts:10"], "join-unsettled"]]);
+  assert.equal(cutsOf(await setup({ links: [] }).ask()), "complete");
+  assert.equal(cutsOf(await setup({ target: "request", method: "get", change: "required" }).ask()), "complete");
 });
 
 test("every qualified basis is followed", async () => {

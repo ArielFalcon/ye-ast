@@ -66,7 +66,11 @@ export interface AnswerBody {
   findings: readonly ConsequenceFinding<UseConsequence | ProducerConsequence>[];
 }
 
-/** `partial` names what cut the answer; `unknown` is a hypothesis nothing could be followed for, with the reason. */
+/**
+ * `partial` names what cut the answer, each place a consumer may stand behind included: a request that may be the
+ * operation, and a response lost before its last use. What a producer writes and nobody could read leaves its verdict in
+ * review and hides no producer. `unknown` is a hypothesis nothing could be followed for, with the reason.
+ */
 export type HypothesisAnswer = AnswerBody & ({ status: "complete" } | { status: "partial"; cuts: readonly [Cut, ...Cut[]] } | { status: "unknown"; reason: UnknownReason; detail: string });
 
 /** One difference a change made to a contract, classified by the rule of its delta; a derived answer follows the ones its hypothesis answers. */
