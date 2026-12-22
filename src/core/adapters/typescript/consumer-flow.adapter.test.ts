@@ -238,7 +238,7 @@ test("a returned value hands back the return carrier of the function as written"
   assert.deepEqual(steps(result), ["pipe>map>return"]);
 });
 
-test("a function runs only where the sources call it unless a library may: through a type above its class, a decorator, or the class handed on as a value", async () => {
+test("a function runs only where the sources call it unless a library may: through a type above its class, a decorator, or the class handed on as a value, for the class or one below it", async () => {
   const called = async (lines: readonly string[], symbol = "load", more: readonly string[] = []) => {
     const files = [source("a.ts", ["import { Outside } from 'elsewhere'", ...lines]), source("b.ts", ["import { Svc } from './a'", ...more])];
     const line = files[0]!.content.split("\n").findIndex((text) => text.includes(`${symbol}(`)) + 1;
@@ -251,6 +251,12 @@ test("a function runs only where the sources call it unless a library may: throu
   assert.equal(await called(svc("implements Outside")), false);
   assert.equal(await called([...svc("implements Own"), "interface Own extends Outside {}"]), false);
   assert.equal(await called(svc("", "@Listen() load() { return 1 }")), false);
+  assert.equal(await called(["@Component({ template: '<b (click)=\"load()\"></b>' })", ...svc()]), false);
+  assert.equal(await called(["import { Injectable } from '@angular/core'", "@Injectable({ providedIn: 'root' })", ...svc()]), true);
+  assert.equal(await called(["import { Injectable } from 'elsewhere'", "@Injectable()", ...svc()]), false);
+  assert.equal(await called(svc(), "load", ["@Component({ templateUrl: './b.html' }) class Page extends Svc {}"]), false);
+  assert.equal(await called(svc(), "load", ["class Page extends Svc implements Outside {}"]), false);
+  assert.equal(await called(svc(), "load", ["class Page extends Svc {}"]), true);
   assert.equal(await called(svc(), "load", ["const page = { providers: [Svc] }; const own = inject(Svc); Svc.name"]), true);
   assert.equal(await called(svc(), "load", ["export const routes = [{ canActivate: [Svc] }]"]), false);
 });

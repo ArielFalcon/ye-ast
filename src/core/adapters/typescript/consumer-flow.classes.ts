@@ -2,7 +2,7 @@ import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { injectedClass } from "./angular-injection.ts";
+import { angularCoreExport, injectedClass } from "./angular-injection.ts";
 import { constructorParameters, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -72,11 +72,12 @@ export function isOverridden(program: Program, method: ts.Node): boolean {
   const owner = member.parent;
   if (!ts.isClassDeclaration(owner) || !ts.isClassElement(member) || member.name === undefined) return false;
   const name = propertyNameText(member.name);
-  for (const unit of program.index.units.values()) for (const cls of unit.classes.values()) {
-    if (cls === owner || name === undefined || memberDeclaration(cls, name, false) === undefined) continue;
-    if (lineage(program, { unit, cls }).some((above) => above.cls === owner)) return true;
-  }
-  return false;
+  return name !== undefined && familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
+}
+
+/** A class and the classes of the snapshot below it. */
+function familyOf(program: Program, cls: ts.ClassDeclaration): ClassRef[] {
+  return [...program.index.units.values()].flatMap((unit) => [...unit.classes.values()].map((candidate) => ({ unit, cls: candidate }))).filter((ref) => lineage(program, ref).some((above) => above.cls === cls));
 }
 
 /** The declared instance a member access reads, using the same receiver proof for local and cross-file flow. */
@@ -130,17 +131,26 @@ function injectedLocal(unit: Unit, identifier: ts.Identifier): string | undefine
   return initializer === undefined ? undefined : injectedClass(initializer, unit);
 }
 
+/** The decorators of `@angular/core` that only let the framework build an instance: every other one binds the members of the class to a template, a host or a hook. */
+const INJECTABLE_DECORATORS: ReadonlySet<string> = new Set(["Injectable", "Service"]);
+
+function onlyInjectable(unit: Unit, { expression }: ts.Decorator): boolean {
+  const name = angularCoreExport(ts.isCallExpression(expression) ? expression.expression : expression, unit);
+  return name !== undefined && INJECTABLE_DECORATORS.has(name);
+}
+
 /**
- * Whether only a written call runs a method: the member carries no decorator, no type above its class is one of a
- * library, whose code would call the members it declares, and the class itself is never handed to code that could build
- * and drive an instance of it. A class is handed on by any value use but the ones that only obtain or register an
- * instance: `inject(X)`, `X.member`, `instanceof X` and an element of a `providers` list.
+ * Whether only a written call runs a method. The member carries no decorator, and for its class and each class below it,
+ * whose instances run it too: no decorator does more than make it injectable, no type above it is one of a library,
+ * whose code would call the members it declares, and it is never handed to code that could build and drive an instance of
+ * it. A class is handed on by any value use but the ones that only obtain or register an instance: `inject(X)`,
+ * `X.member`, `instanceof X` and an element of a `providers` list.
  */
 export function runsWhereWritten(program: Program, ref: ClassRef, name: string): boolean {
   const member = memberDeclaration(ref.cls, name);
   const decorated = member !== undefined && ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0;
-  const className = ref.cls.name?.text;
-  return !decorated && className !== undefined && !handedOn(program).has(className) && ownHierarchy(program, ref.unit, ref.cls, new Set());
+  return !decorated && familyOf(program, ref.cls).every(({ unit, cls }) =>
+    cls.name !== undefined && !handedOn(program).has(cls.name.text) && (ts.getDecorators(cls) ?? []).every((decorator) => onlyInjectable(unit, decorator)) && ownHierarchy(program, unit, cls, new Set()));
 }
 
 /** Whether every type above a declaration is one the snapshot declares. */

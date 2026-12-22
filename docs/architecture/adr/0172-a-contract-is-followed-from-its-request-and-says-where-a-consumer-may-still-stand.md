@@ -34,8 +34,9 @@ calls was an unknown flow. All 60 answers were `complete`, and each held at leas
    enters the method a base class of the snapshot declares.
 4. **Nobody calls it is a fact where it can be proven.** The answer lists in `uncalled` each function the value ends at
    because the given repositories write no call of it. It needs proof that only a written call runs the function: a function
-   of a module, or a method without a decorator, in a class with no type of a library above it that is never handed on as a
-   value. Without that proof a library may call it, and the place stays a frontier (`no-caller`).
+   of a module, or a method without a decorator whose class, and each class below it, has no type of a library above it, is
+   never handed on as a value and is decorated, if at all, only as an injectable: a component, a directive or a pipe is
+   called from templates and hosts. Without that proof a library may call it, and the place stays a frontier (`no-caller`).
 5. **An answer that may hide a consumer is `partial`.** Each place a consumer may stand behind is a cut of the answer: a
    request that may be the operation and an unqualified link (`join-unsettled`), a response lost before its last use
    (`use-unproven`), one cut per place, so the status carries their count. They are frontiers of a walk in the sense of
