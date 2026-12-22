@@ -68,7 +68,10 @@ latency and 2 to 3.6 times the memory for a program with the library and depende
    parameter, an `infer`, a mapped type's key, a declaration in an enclosing block, namespace or the file), then the
    file's imports and the language's globals. The resolver itself still answers `none` for a name in a type position,
    and the `typeCount` test still holds: no type is created.
-9. A receiver annotated with a library, primitive or package type is an external leaf (trace slice 2, S5) only when no
+9. (Amended 2026-12-22 by [ADR-0079](0079-an-unresolved-reference-is-attributed-by-its-receivers-type.md) decision 7: in a
+   structural language an annotation with an outside object type excludes no repository declaration of the member; the
+   conditions below then prove an external leaf only for a member the repository does not declare, or for a primitive.)
+   A receiver annotated with a library, primitive or package type is an external leaf (trace slice 2, S5) only when no
    in-scope repository class or interface extends or implements that type and the type is not imported from one of the
    repository's own packages (the module resolver never resolves those to a package). A heritage name is followed
    through `const` aliases, type aliases and imports of the repository's own files to a repository class, interface or

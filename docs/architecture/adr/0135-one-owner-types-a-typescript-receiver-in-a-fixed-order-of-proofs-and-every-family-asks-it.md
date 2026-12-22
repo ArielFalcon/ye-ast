@@ -78,11 +78,11 @@ Verified at commit `62a41b28a`:
 6. **When the TypeScript pack marks "no function value".** For every member except `call`, `apply` and `bind`: only
    those run the receiver when it is a function. The object-literal and assigned-property cases are held by
    ADR-0133's name closure, not by the mark.
-7. **The trust in a declared type, stated.** A declared outside type is trusted against a repository class that
-   declares the member, has no supertype outside the repository and reaches the receiver only through structural
-   assignability, `any` or a cast. This is the limitation ADR-0029 accepts for an annotated receiver; it now holds
-   for every declared answer and for no other case. A repository class with any supertype outside the repository
-   keeps the call open.
+7. **What a declared outside type proves, stated.** The language is structural, so a declared outside type excludes no
+   repository declaration of the member: a class, an object literal or a class object fits it by its shape, through
+   `any` or through an assertion ([ADR-0079](0079-an-unresolved-reference-is-attributed-by-its-receivers-type.md)
+   decision 7). Where the repository declares the member, the call stays open unless the reading proves the value
+   itself (`holds`); where it declares none, the call is an external leaf.
 8. **Framework values are data.** [ADR-0055](0055-uncertainty-reaches-a-call-site-only-where-it-can-reach-a-request.md) owns the existing `FrameworkValueCells.runOf` execution reading; `typeOf` extends that same port additively. What a framework factory returns, and which members that value offers, is one
    table owned by the framework's plugin and read through the framework plugin port. The owner reads the composed
    table; no TypeScript adapter names a framework's factory.
