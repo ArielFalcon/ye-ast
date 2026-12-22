@@ -1,5 +1,5 @@
 import { isJsonModuleResource } from "../../domain/languages/typescript.ts";
-import { isJavaSource } from "../../domain/languages/java.ts";
+import { profileOf } from "../../domain/languages/profiles.ts";
 import { NOT_DECLARED_KINDS, sortedUnique, stemOf, unresolvedNamersOf, unresolvedPlacesOf, type ImportedFile, type ImportPlace } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge, isOwnerKind } from "../../domain/impact/edge-policy.ts";
@@ -156,10 +156,12 @@ function consumersByFile(modules: ModuleDependencies | undefined): ReadonlyMap<s
  * is one place, at the first line that writes the name.
  */
 export function unreadNamesOf(files: readonly ImportedFile[], sources: readonly SourceFile[], store: Pick<CodeGraphReader, "symbolsInFiles">): UnreadRelation[] {
-  return files.filter(({ file }) => isJavaSource(file)).flatMap(({ file, users }) => {
+  return files.flatMap(({ file, users }) => {
+    const language = profileOf(file);
+    if (language?.typeScope !== "package") return [];
     const names = new Set([stemOf(file), ...store.symbolsInFiles([file]).filter(({ kind }) => isOwnerKind(kind)).map(({ name }) => name)]);
     const known = new Set([file, ...users]);
-    return sources.filter(({ path }) => isJavaSource(path) && !known.has(path)).flatMap(({ path, content }) => {
+    return sources.filter(({ path }) => language.reads(path) && !known.has(path)).flatMap(({ path, content }) => {
       for (const { 0: word, index } of content.matchAll(/[\p{L}_$][\p{L}\p{N}_$]*/gu)) if (names.has(word)) return [{ path, line: content.slice(0, index).split("\n").length, reason: word }];
       return [];
     });
