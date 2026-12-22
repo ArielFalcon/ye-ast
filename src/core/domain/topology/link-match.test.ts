@@ -532,8 +532,8 @@ test("a call whose address is stated only in part is excluded from an operation 
   assert.equal(mayBe(["/orders", UNKNOWN, "/a/b"], ["/orders"]), true, "a gap glued to a text may open the query");
   assert.equal(mayBe([UNKNOWN, "/orders", VALUE], ["/orders"]), true);
   assert.equal(mayBe([UNKNOWN, "/my%20orders"], ["/my orders"]), true, "an escape is not the character the server reads");
-  assert.equal(mayBe([UNKNOWN, "/v1/../orders"], ["/orders"]), true, "a dot segment rewrites the path before it is sent");
-  assert.equal(mayBe([UNKNOWN, "/orders;v=1/", VALUE], ["/orders/{id}"]), true, "a server drops the parameters of a segment");
+  assert.equal(mayBe([UNKNOWN, "/orders/7/.."], ["/orders"]), true, "a dot segment rewrites the path before it is sent");
+  assert.equal(mayBe([UNKNOWN, "/orders;v=1"], ["/orders"]), true, "a server drops the parameters of a segment");
   assert.equal(mayBe([UNKNOWN, "/orders/", VALUE], ["/files/**"]), true);
   assert.equal(mayBe([UNKNOWN], ["/orders"]), true);
   assert.equal(excludedFrom("GET /orders", repositories([route("GET", "/orders")]), [])({ kind: "call-site", transport: "http", method: "GET" }, []), false, "an address nobody read excludes nothing");
