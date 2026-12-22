@@ -268,8 +268,8 @@ export class Walker {
     return { path: this.unit.file, line: lineOf(this.unit.tree, node) };
   }
 
-  frontierAt(node: ts.Node, cause: FrontierCause, detail: string | undefined, hops: readonly Hop[], reason: UnknownReason = "unresolved"): void {
-    this.frontiers.push({ file: this.unit.file, pos: node.getStart(this.unit.tree), value: { at: this.at(node), cause, reason, ...(detail === undefined ? {} : { detail }), hops } });
+  frontierAt(node: ts.Node, cause: FrontierCause, detail: string | undefined, hops: readonly Hop[], reason: UnknownReason = "unresolved", guarded?: FlowUse): void {
+    this.frontiers.push({ file: this.unit.file, pos: node.getStart(this.unit.tree), value: { at: this.at(node), cause, reason, ...(detail === undefined ? {} : { detail }), hops, ...(guarded === undefined ? {} : { guarded }) } });
   }
 
   private holderOfCall(call: ts.CallExpression): HolderRow | undefined {
@@ -319,20 +319,24 @@ export class Walker {
     this.frontiers.push({ file: this.unit.file, pos: 0, value: { at: { path: this.unit.file, line }, cause: "unmodelled-flow", reason: "unresolved", detail, hops: [] } });
   }
 
-  private frontier(node: ts.Node, cause: FrontierCause, detail: string | undefined, t: Trail, reason: UnknownReason = "unresolved"): void {
+  private frontier(node: ts.Node, cause: FrontierCause, detail: string | undefined, t: Trail, reason: UnknownReason = "unresolved", guarded?: FlowUse): void {
     const key = `${node.pos}\0${cause}\0${detail}\0${reason}\0${JSON.stringify(t.origin)}\0${JSON.stringify(t.hops)}`;
     if (this.reportedFrontiers.has(key)) return;
     this.reportedFrontiers.add(key);
-    this.frontierAt(node, cause, detail, t.hops, reason);
+    this.frontierAt(node, cause, detail, t.hops, reason, guarded);
   }
 
   private use(node: ts.Node, t: Trail, path: AccessPath, operation: UseOperation, guards: readonly Guard[]): void {
+    this.uses.push({ file: this.unit.file, pos: node.getStart(this.unit.tree), value: this.useAt(node, t, path, operation, guards) });
+  }
+
+  private useAt(node: ts.Node, t: Trail, path: AccessPath, operation: UseOperation, guards: readonly Guard[]): FlowUse {
     const reachingGuards = guards.flatMap((guard): Guard[] => {
       if (startsWith(guard.covers, t.origin)) return [guard];
       const relation = relatePaths(guard.covers, t.origin);
       return guard.kind !== "non-null-assertion" && (relation === "exact" || relation === "beyond") ? [{ kind: "case", covers: t.origin, evidence: guard.evidence }] : [];
     });
-    this.uses.push({ file: this.unit.file, pos: node.getStart(this.unit.tree), value: { site: this.at(node), path, changed: t.origin, operation, guards: reachingGuards, hops: t.hops } });
+    return { site: this.at(node), path, changed: t.origin, operation, guards: reachingGuards, hops: t.hops };
   }
 
   private hopped(t: Trail, step: FlowStep, node: ts.Node, rewrite?: readonly PathMapping[]): Trail {
@@ -633,7 +637,7 @@ export class Walker {
   }
 
   private leave(at: ts.Node, site: CarrierSite, t: Trail): void {
-    if (t.guards.some((guard) => protects(guard, t.origin))) return this.frontier(at, "unmodelled-flow", "guard does not cross a boundary", t);
+    if (t.guards.some((guard) => protects(guard, t.origin))) return this.frontier(at, "unmodelled-flow", "guard does not cross a boundary", t, "unresolved", this.useAt(at, t, t.origin, { steps: [], end: { kind: "consume", as: "handed-on" } }, t.guards));
     this.next.push({ file: this.unit.file, pos: at.getStart(this.unit.tree), value: { carrier: { site, path: t.origin }, hops: t.hops } });
   }
 

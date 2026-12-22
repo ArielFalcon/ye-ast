@@ -147,6 +147,8 @@ export interface FlowFrontier {
   /** What the cause alone does not say, such as the link basis. */
   detail?: string;
   hops: readonly Hop[];
+  /** The guarded hand-over the walk stops at: a change whose every introduced value the guards keep out goes no further than here. */
+  guarded?: FlowUse;
 }
 
 /** What one reader found at one carrier. Every list is in source order; nothing is sorted across readers. */

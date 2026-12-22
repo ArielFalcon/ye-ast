@@ -773,11 +773,13 @@ test("results are in source order and identical across runs", async () => {
   assert.deepEqual(uses(first), ["3 owner.name|owner []", "4 owner.id|owner []", "5 owner.name|owner []"]);
 });
 
-test("a guard on the value does not cross a boundary: the flow is lost there, not reported unguarded", async () => {
+test("a guard on the value does not cross a boundary: the flow stops there with what is handed over and its guards, not reported unguarded", async () => {
   const file = source("g.ts", ["class Page {", "  owner: Owner", "  use(order: Order) {", "    if (order.owner) { this.owner = order.owner }", "  }", "}"]);
   const result = await follow([file], { kind: "parameter", repo: "repo", file: "g.ts", symbol: "use", line: at(3), index: 0 }, "owner");
   assert.deepEqual(next(result), []);
   assert.deepEqual(frontiers(result), ["4 unmodelled-flow:guard does not cross a boundary"]);
+  const handed = result.frontiers[0]!.guarded!;
+  assert.deepEqual([dotted(handed.path), dotted(handed.changed), handed.operation, handed.guards.map(guardText)], ["[]", "[]", { steps: [], end: { kind: "consume", as: "handed-on" } }, ["condition truthy true"]]);
 });
 
 test("set and next on a member write it, they do not read it", async () => {

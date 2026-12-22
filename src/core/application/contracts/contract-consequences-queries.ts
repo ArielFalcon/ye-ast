@@ -2,11 +2,11 @@ import { withCuts } from "../../domain/shared/question.ts";
 import { formatAccessPath, relatePaths, type AccessPath } from "../../domain/contracts/access-path.ts";
 import { consequencesFact, OLD_ACCEPTANCE, OLD_GUARANTEE, type AnswerBody, type ConsequenceFinding, type ConsequencesValue, type HypothesisAnswer, type LocatedHop, type ProducerConsequence, type UseConsequence } from "../../domain/contracts/consequence-fact.ts";
 import { writtenChange } from "../../domain/contracts/change.ts";
-import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowResult, type Hop } from "../../domain/contracts/consumer-flow.ts";
+import { carrierKey, siteFile, siteLine, type Carrier, type CarrierSite, type EnteredCall, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse, type Hop } from "../../domain/contracts/consumer-flow.ts";
 import { formatHypothesis, parseHypothesis, type Hypothesis, type RequestHypothesis, type ResponseHypothesis } from "../../domain/contracts/hypothesis.ts";
 import { writtenRequestChange } from "../../domain/contracts/request-change.ts";
 import { decideProducer, firstRejectedWrite, type Origin, type SettledOrigin } from "../../domain/contracts/request-origin.ts";
-import { decideUse } from "../../domain/contracts/verdict.ts";
+import { decideUse, type Verdict } from "../../domain/contracts/verdict.ts";
 import { canonicalJson } from "../../domain/shared/canonical-json.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import { ANYTHING, type CallSiteReach, type Cut, type CutReason, type Evidence, type Fact, type FactBase, type UnknownReason } from "../../domain/shared/fact.ts";
@@ -232,13 +232,7 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
     const flowKey = canonicalJson(carrier);
     const result = flows.get(flowKey) ?? read(session, carrier);
     flows.set(flowKey, result);
-    for (const use of result.uses) {
-      const verdict = decideUse(use, hypothesis.change);
-      if (verdict === undefined) continue;
-      if (verdict.kind === "silent") {
-        silent++;
-        continue;
-      }
+    const report = (use: FlowUse, verdict: Verdict): void => {
       const evidence = [use.site, ...(verdict.kind === "admits" ? verdict.guards.map((guard) => guard.evidence) : []), ...carried].map((place) => located(place, repo));
       const value: UseConsequence = {
         repo,
@@ -250,8 +244,17 @@ async function consequencesOf(session: ConsumerSession, selected: CallSelection,
         chain: locatedHops([...chain, ...use.hops], repo),
       };
       uses.push({ status: "complete", evidence, value });
+    };
+    for (const use of result.uses) {
+      const verdict = decideUse(use, hypothesis.change);
+      if (verdict?.kind === "silent") silent++;
+      else if (verdict !== undefined) report(use, verdict);
     }
-    for (const frontier of result.frontiers) lost.push(frontierItem(frontier, chain, repo, carried));
+    for (const frontier of result.frontiers) {
+      const verdict = frontier.guarded === undefined ? undefined : decideUse(frontier.guarded, hypothesis.change);
+      if (verdict?.kind === "admits") report(frontier.guarded!, verdict);
+      else lost.push(frontierItem(frontier, chain, repo, carried));
+    }
     for (const next of result.next) {
       const entered = entriesAfter(carrier, next, entries);
       if (entered === "recursion") lost.push(frontierItem({ at: next.hops.at(-1)?.evidence ?? placeOf(carrier, chain), cause: "unmodelled-flow", reason: "unresolved", detail: "recursion", hops: [] }, chain, repo, [...carried, ...(next.evidence ?? [])]));
