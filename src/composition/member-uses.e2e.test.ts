@@ -114,6 +114,8 @@ const TS: Record<string, string> = {
     "export function loaded(): string { return load<Vet>().name; }",
     "export function tagged(): string { return tag().name; }",
   ].join("\n") + "\n",
+  "kiosk/tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ES2020\", \"moduleResolution\": \"bundler\", \"module\": \"ES2022\" }, \"include\": [\".\"] }\n",
+  "kiosk/page.ts": "import { tag } from \"far\";\nexport function shown(): string { return tag().name; }\n",
   "web/vet.component.ts": [
     "import { Component, computed, inject } from \"@angular/core\"; import { Log, Site } from \"./model\";",
     "@Component({ selector: \"app-vet\", standalone: true, templateUrl: \"./vet.component.html\" })",
@@ -208,7 +210,7 @@ test("a name a method and a field share asks for the method, and the field's own
 });
 
 test("a TypeScript property is used by a read, a destructuring, a typed object literal and an assignment, and a place the compiler types as nothing is a cut", async () => {
-  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["far.ts:3 name", "far.ts:4 name", "use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
+  assert.deepEqual(await usersOf("web/model.ts", "Vet.name"), { status: "partial", users: ["build use.ts:3=", "first use.ts:4", "rename use.ts:5=", "taken use.ts:14"], open: ["page.ts:2 name", "far.ts:3 name", "far.ts:4 name", "use.ts:12 name", "use.ts:6 name", "use.ts:7 name"] }, "an object of the interface's shape may be one; an object that lacks a member is not");
   assert.deepEqual((await usersOf("web/model.ts", "Mode.On")).users, ["labelled use.ts:10"]);
 });
 
