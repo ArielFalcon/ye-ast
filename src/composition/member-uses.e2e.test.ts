@@ -79,6 +79,20 @@ const FILES: Record<string, string> = Object.fromEntries([
     "  long of(Object held) { return held instanceof Coin(long value, String[] labels) ? value : 0; }",
     "}",
   ]),
+  java("Titled", ["interface Titled { String getTitle(); }"]),
+  java("Book", ["import lombok.Data;", "@Data", "class Book implements Titled {", "  private String title;", "  private String cover;", "}"]),
+  java("Label", ["import lombok.Data;", "import lombok.With;", "import lombok.experimental.Accessors;", "@Data", "@Accessors(chain = true)", "class Label {", "  @With private String text;", "  private String size;", "}"]),
+  java("Note", ["class Note {", "  String getText() { return \"\"; }", "}"]),
+  java("Desk", [
+    "import lib.Lib;",
+    "class Desk {",
+    "  String title(Book book) { return book.getTitle(); }",
+    "  String titled(Titled any) { return any.getTitle(); }",
+    "  void text(Label label) { label.withText(\"x\").setSize(\"y\"); }",
+    "  String far() { return Lib.make().getText(); }",
+    "  String note(Note note) { return note.getText(); }",
+    "}",
+  ]),
   java("Op", ["enum Op {", "  ADD { int run() { return 1; } },", "  SUB;", "  int run() { return 0; }", "}"]),
   java("Calc", ["class Calc {", "  int add() { return Op.ADD.run(); }", "}"]),
   java("Visits", [
@@ -247,6 +261,15 @@ test("a record pattern uses every component by its position, and its type; a com
   assert.deepEqual(await usersOf("Coin", "Coin.cents"), { status: "complete", users: ["of Purse.java:3"], open: [] });
   assert.deepEqual(await usersOf("Coin", "Coin.tags"), { status: "complete", users: ["count Coin.java:3", "of Purse.java:3"], open: [] });
   assert.deepEqual((await usersOf("Coin", "Coin")).users, ["Purse Purse.java:3"]);
+});
+
+test("a generated accessor that implements a declared method uses its field, called on the class or on the type above", async () => {
+  assert.deepEqual(await usersOf("Book", "Book.title"), { status: "complete", users: ["title Desk.java:4", "titled Desk.java:5"], open: [] });
+});
+
+test("a field whose generator is not modelled opens every call its members may have, never one bound to another type", async () => {
+  assert.deepEqual((await usersOf("Label", "Label.text")).open, ["Desk.java:6 text", "Desk.java:7 text"]);
+  assert.deepEqual((await usersOf("Label", "Label.size")).open, ["Desk.java:6 size"]);
 });
 
 test("an enum constant with a body of its own is used where it is named", async () => {

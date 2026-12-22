@@ -7,7 +7,7 @@ import type { ParseHold } from "../../ports/parse-holds.port.ts";
 import { declaredName, declaredVariablesOnce, declaresInScope, declaresLocal, recordComponentsOf } from "../tree-sitter/java-declared-variables.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { fieldTypeInScope, fieldTypeOf } from "./java-ambiguous-names.ts";
-import { generatedCallsOf } from "./java-generated-members.ts";
+import { generatedCallsOf, generatedMember } from "./java-generated-members.ts";
 import type { KeptReads } from "./java-kept-reads.ts";
 import { enclosingType, heldJavaProject, thisType, withJavaSources, type UnparsedSource } from "./java-project.ts";
 import { createResolver, generatesSettledMembers, provesBinding, provesFromIndex } from "./java-receiver-methods.ts";
@@ -15,6 +15,9 @@ import { createJavaProject, supertypeClauses, typeNodeName, type JavaFile, type 
 
 /** Where a name declares something or names what is no variable: a type, a label, a package, the key of an annotation's element. */
 const NAMES_NO_VARIABLE: ReadonlySet<string> = new Set(["labeled_statement", "break_statement", "continue_statement", "package_declaration", "import_declaration", "scoped_identifier", "marker_annotation", "annotation", "inferred_parameters", "type_pattern", "record_pattern", "record_pattern_component", "scoped_type_identifier"]);
+
+/** The tokens whose text names nothing: a type is no member, and a comment, a string or a character writes no code. */
+const NO_NAME: ReadonlySet<string> = new Set(["type_identifier", "line_comment", "block_comment", "string_literal", "string_fragment", "multiline_string_fragment", "escape_sequence", "character_literal"]);
 
 /** The member a site names: the type that declares it and what of the sources may write its name for it. */
 interface Member {
@@ -87,7 +90,13 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
       const typed = selector == null ? undefined : resolver.typing.typeOf(selector, file);
       return typed?.kind === "repository" ? (typed.type === member.type ? "ours" : "other") : typed === undefined || typed.kind === "unknown" ? "open" : "other";
     };
-    const verdictOnCall = (node: Node, member: Member, file: JavaFile): Verdict => {
+    const isAbove = (above: TypeDecl, type: TypeDecl): boolean => above !== type && project.hierarchy(type).types.includes(above);
+    /**
+     * A call of a name a member generated for the field may have. One the sources bind to another field's accessor or to a
+     * method declared outside the types above the member's is another's; one bound to a method above runs the accessor that
+     * implements it, as a read through a type above is a use of the member (ADR-0176).
+     */
+    const verdictOnCall = (node: Node, spelled: string, arity: number | undefined, member: Member, file: JavaFile): Verdict => {
       const reference = node.type === "method_reference";
       const named = reference ? resolver.referenceOf(node, file) : resolver.settledMember(node, file);
       if (named !== undefined && "generated" in named) {
@@ -95,15 +104,20 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
         const field = "field" in made ? made.field : undefined;
         return field?.type !== member.type || field.name !== member.name ? "other" : proves() ? "ours" : "open";
       }
-      if (named !== undefined) return "other";
+      const accessor = (arity === undefined ? [0, 1] : [arity]).map((count) => generatedMember(member.type, project, spelled, count)).find((made) => made !== undefined && "field" in made);
+      const isModelled = generated && accessor !== undefined && "field" in accessor && accessor.field?.name === member.name && accessor.field.type === member.type;
+      if (named !== undefined && "method" in named) return !isAbove(named.method.owner, member.type) ? "other" : isModelled && proves() ? "ours" : "open";
       const object = reference ? node.namedChildren[0] : node.childForFieldName("object");
-      if (object == null) return "other";
+      const isNear = (type: TypeDecl): boolean => type === member.type || isAbove(member.type, type) || isAbove(type, member.type);
+      if (object == null || object.type === "this" || object.type === "super") {
+        for (let around = enclosingType(node, file, project); around !== undefined; around = object == null ? around.outer : undefined) if (isNear(around)) return "open";
+        return "other";
+      }
       const typed = resolver.typing.receiverTypeOf(object, file);
       const receiver = typed.kind === "type-name" ? typed.names : typed;
-      if (receiver.kind === "repository") return project.hierarchy(receiver.type).types.includes(member.type) ? "open" : "other";
+      if (receiver.kind === "repository") return isNear(receiver.type) ? "open" : "other";
       return receiver.kind === "unknown" ? "open" : "other";
     };
-
     /** A record pattern reads every component by its position (JLS 14.30.2): the pattern at each place that may take the member's record apart. */
     const patternsOf = (member: Member, file: JavaFile): { node: Node; verdict: Verdict }[] => {
       const index = recordComponentsOf(member.type.node).findIndex((component) => declaredName(component)?.text === member.name);
@@ -120,7 +134,7 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
     return sites.map((site): MemberUses => {
       const member = memberAt(site, byPath.get(site.file), project);
       if (member === undefined) return { kind: "unknown" };
-      const calls = generated ? generatedCallsOf(member, project) : [];
+      const calls = generatedCallsOf(member, project, !generated);
       const spellings = [...new Set([member.name, ...calls.map(({ name }) => name)])];
       const written = new RegExp(`(?<![\\w$])(?:${spellings.map((name) => name.replaceAll("$", "\\$")).join("|")})(?![\\w$])`, "g");
       const uses: MemberUse[] = [];
@@ -138,12 +152,16 @@ export function createJavaMemberUses(parser: () => Promise<JavaParser>, sources:
         if (!readable && calls.length === 0) continue;
         for (const { 0: spelled, index } of (contents.get(file.path) ?? "").matchAll(written)) {
           const node = file.root.descendantForIndex(index, index + spelled.length);
-          if (node?.type !== "identifier" || node.text !== spelled || node.parent === null) continue;
+          if (node === null || NO_NAME.has(node.type)) continue;
+          if (node.type !== "identifier" || node.text !== spelled || node.parent === null) {
+            keep("open", node, file.path, false);
+            continue;
+          }
           const place = placeOfName(node);
           if (place === undefined) continue;
           if (place.kind === "call") {
-            const call = calls.find(({ name, arity }) => name === spelled && (place.arity === undefined || place.arity === arity));
-            if (call !== undefined) keep(verdictOnCall(node.parent, member, file), node, file.path, call.arity === 1);
+            const call = calls.find(({ name, arity }) => name === spelled && (place.arity === undefined || arity === undefined || place.arity === arity));
+            if (call !== undefined) keep(verdictOnCall(node.parent, spelled, place.arity, member, file), node, file.path, (place.arity ?? call.arity) === 1);
           } else if (readable && spelled === member.name) {
             keep(place.kind === "member" ? verdictOnReceiver(place.object, member, file) : verdictOnName(node, member, file), node, file.path, isAssigned(place.kind === "member" ? node.parent : node));
           }
