@@ -208,6 +208,12 @@ test("a bare call of a method of Object in a class body the project does not pla
   assert.deepEqual(await methodWith(librariesOf(), [anonymous], "toString", "toString()"), { kind: "outside", type: "java.lang.Runnable", module: "java.lang", exact: true });
 });
 
+test("a bare call in the body of an enum constant names no method of the enum where that body declares the name", async () => {
+  const kind = (body: string) => java("Use.java", ["package app;", "", "enum Use {", `  A { void go() { step(); } ${body} };`, "  void step() {}", "}"]);
+  assert.deepEqual(await methodAt([kind("")], "step", undefined, "step()"), method(kind(""), 5));
+  assert.deepEqual(await methodAt([kind("void step() {}")], "step", undefined, "step()"), { kind: "unproven" });
+});
+
 test("members whose parameter types settle to different types are distinct overloads, and the same type however spelled is one signature", async () => {
   const value = java("Value.java", ["package app;", "", "public class Value {}"]);
   const homonym = java("other/Value.java", ["package app.other;", "", "public class Value {}"]);

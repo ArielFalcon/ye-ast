@@ -809,7 +809,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       if (held !== undefined) continue;
       if (holder.type === "enum_constant") {
         const constant = thisType(holder, file, project);
-        return constant === undefined ? "unproven" : { type: constant, typeName: false };
+        return constant === undefined || (name !== undefined && declaredMethods(body, name) > 0) ? "unproven" : { type: constant, typeName: false };
       }
       if (outward && name !== undefined && holder.type === "object_creation_expression" && declaredMethods(body, name) === 0) {
         const written = holder.childForFieldName("type");
