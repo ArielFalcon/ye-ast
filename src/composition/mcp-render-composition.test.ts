@@ -329,7 +329,7 @@ test("a composition counts a type that only contains a dependent, and names a tr
     sourceFixture("callers-local", { value: { ...callers, symbols: [...callers.symbols, holder, { ...holder, symbol: "Holder.find", kind: "method", line: 8, via: { ...holder.via!, basis: "call" } }] } }),
     sourceFixture("trace", { value: { roots, steps, readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } } }),
   ]), "details");
-  assert.match(text, /\+1 class holding a dependent/);
+  assert.match(text, /\+1 enclosing class/);
   assert.match(text, /reached \[method\]/);
   assert.doesNotMatch(text, /reached[^\n]* \[class\]/);
   assert.match(text, /src\/api\.ts:gone/);

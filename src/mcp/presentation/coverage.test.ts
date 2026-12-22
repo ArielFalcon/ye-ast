@@ -70,7 +70,7 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^symbol of depth 0$/, "a seed the row of the symbol states"],
   [/^changed path$/, "an origin the row of the changed path states"],
   [/^possible replacement$/, "only in summary, on the row it may replace; details lists each"],
-  [/^\w+ holding a dependent$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
+  [/^enclosing \w+$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
   [/^compatible difference$/, "a difference that breaks no consumer has no consequence to follow"],
   [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
 ];

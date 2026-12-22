@@ -404,10 +404,10 @@ complete call chain. Its symbol evidence covers the nearest recorded consequence
 symbols are counted, with a literal listing when shorter. An origin names the changed symbol, whose row has its place.
 Cut details keep anchors and limits while counting repeated reference places. A row whose content another row states, and
 background such as library dependencies, are counted by what they are in both modes, under the file or the row they
-belong to. An unknown entrypoint is counted only when another row states its cause, and a changed file is always a row. Use `answer.json` for exhaustive symbols,
-seeds, associations, reference places and names. Counted omissions concern presentation, while `partial` and cuts
-describe missing analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original
-impact fact.
+belong to. An unknown entrypoint is counted only when another row states its cause, and a changed file is always a row.
+Use `answer.json` for exhaustive symbols, seeds, associations, reference places and names. Counted omissions concern
+presentation, while `partial` and cuts describe missing analysis coverage. Related `outline`, `callers` or `importers`
+queries do not filter the original impact fact.
 
 A reply carries no instructions: how to call a tool is in its description and in the server instructions. A `next:` line
 appears only for a cut or gap of that answer and names the argument, flag or tool that lifts it. The guide in

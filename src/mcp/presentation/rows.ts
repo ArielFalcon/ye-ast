@@ -27,7 +27,7 @@ import type { Place, QualifiedName, Qualifier, Row, Section, Words } from "./mod
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
 /** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
-export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} holding a dependent` } } : {};
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `enclosing ${kind}` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
@@ -363,7 +363,7 @@ export function qualifiedEvidence(evidence: Evidence, repo?: string): Place {
   return { ...evidencePlace(evidence), ...(owner === undefined ? {} : { repo: owner }) };
 }
 
-/** The row of an outward name or of the decision about one; a library dependency is a fact beside the question, so it is counted. */
+/** The row of an outward name or of the decision about one; a library dependency is background, so it is counted. */
 export function nameRow(source: OutwardName | Decision, repo?: string): Row {
   const decision = "subject" in source ? source : undefined;
   const evidence = source.evidence.map(place => qualifiedEvidence(place, repo));

@@ -258,7 +258,7 @@ One presentation, two readings of it:
 | `answer` rows, tier 0 | all | all |
 | `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | all |
 | Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4); of a `context` row, counted as in `summary` |
-| Rows beside the question (`counted`, §3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same |
+| Counted rows (§3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same, but for the kinds only `summary` counts |
 | `completeness` | one line per cut kind and cause, with counts | each cut with its places |
 | `context` | rows up to `LISTED_ITEMS` per section, then W6 | all |
 | Children | printed where the family marks them as the answer (trace steps, outline members) | all |

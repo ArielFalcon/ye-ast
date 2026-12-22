@@ -163,7 +163,7 @@ const placeToken = ({ path, line, endLine }: Place) => `place ${path}${line === 
 
 const evidenceTokens = (place: Place) => [placeToken(place), ...(place.via === undefined ? [] : [`via ${/^[\w.-]+/.exec(place.via)?.[0]}`])];
 
-/** The identities a presentation only counts: its rows beside the question, and the places that prove a `context` row. */
+/** The identities a presentation only counts: its counted rows, and the places that prove a `context` row. */
 export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
   const rows = sections.flatMap((section) => section.rows.flatMap(withParts).map((row) => ({ row, role: section.role })));
   const counted = sections.flatMap((section) => section.rows.flatMap(withParts)).filter((row) => row.counted !== undefined).flatMap(withParts);
