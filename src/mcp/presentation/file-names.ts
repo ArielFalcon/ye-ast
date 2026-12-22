@@ -20,7 +20,8 @@ const SHORTENED = "…/";
 /**
  * How a reply names its files (W10): the first time in full, and afterwards by `…/` and the shortest end of the path no
  * other of `files` has, with the repository where that is shorter or the only way to tell two of them apart, or in full
- * where that is no longer. `home` is the repository of a place that names none.
+ * where that is no longer. `home` is the one repository the reply reads: a name states it only where another repository has
+ * the same path.
  */
 export class FileNames {
   private readonly endings = new Map<string, number>();
@@ -43,7 +44,7 @@ export class FileNames {
   key(file: Place): string { return `${this.repo(file)}\0${file.path}`; }
 
   full({ repo, path }: Place): string {
-    const stated = repo ?? (this.home !== "" && this.paths.get(path)! > 1 ? this.home : undefined);
+    const stated = repo !== undefined && repo !== this.home ? repo : this.home !== "" && this.paths.get(path)! > 1 ? this.home : undefined;
     return `${stated === undefined ? "" : `${stated}:`}${path}`;
   }
 
@@ -93,5 +94,5 @@ export const shortenedEnd = (name: string): string | undefined => name.startsWit
 /** A text with every file in full, for a comparison or an identity. */
 export const plainText = (words: Words): string => typeof words === "string" ? words : words.map((part) => isFile(part) ? `${part.repo === undefined ? "" : `${part.repo}:`}${part.path}${spanOf(part)}` : part).join("");
 
-export const spanText = ({ line, column, endLine }: Place): string => line === undefined ? "" : `${line}${column === undefined ? "" : `:${column}`}${endLine === undefined ? "" : `-${endLine}`}`;
+export const spanText = ({ line, column, endLine }: Place): string => line === undefined ? "" : `${line}${column === undefined ? "" : `:${column}`}${endLine === undefined || endLine === line ? "" : `-${endLine}`}`;
 const spanOf = (place: Place): string => place.line === undefined ? "" : `:${spanText(place)}`;

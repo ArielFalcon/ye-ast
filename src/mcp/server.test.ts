@@ -924,7 +924,7 @@ test("the outline focus forwards its selectors and answers each match under its 
   assert.equal(calls.outline[0]?.files, undefined);
   assert.match(text, /src\/Api\.ts:10-20 get \[method\] \(path app\.Api\.get, selector Api\.get, omitted 14\)/);
   assert.match(text, /:12-14 inner \[function\]/);
-  assert.match(text, /ancestors:\n {2}src\/Api\.ts:1-1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
+  assert.match(text, /ancestors:\n {2}src\/Api\.ts:1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
   await session.close();
 });
 
@@ -1894,7 +1894,7 @@ test("a seed the impacted symbols state is counted, and one they do not keeps it
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   for (const mode of ["summary", "details"]) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
-    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 impacted symbol of depth 0: answer\.json value\.seeds$/m);
+    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 symbol of depth 0: answer\.json value\.seeds$/m);
   }
   await session.close();
 });
@@ -1954,7 +1954,7 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
-  assert.match(text, /^seeds \(1\): \+1 impacted symbol of depth 0: answer\.json value\.seeds$/m);
+  assert.match(text, /^seeds \(1\): \+1 symbol of depth 0: answer\.json value\.seeds$/m);
   assert.match(text, /origins A\.seed/);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
   await session.close();
@@ -2623,7 +2623,7 @@ test("a workspace answer lists the links across repositories with their basis, t
   const text = textOf(result);
   assert.match(text, /^repositories declared by: the request$/m);
   assert.match(text, /orders-api -> shop \(route-overlap\)/);
-  assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}shop:src\/OrderController\.java:17 -> OrderController\.one/);
+  assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}src\/OrderController\.java:17 -> OrderController\.one/);
   assert.match(text, /shop-web unmatched:\n {2}…\/order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
   assert.match(text, /shop-web external:\n {2}…\/order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
   assert.match(text, /no local repository serves: \+1 outward name: answer\.json/);
@@ -2641,7 +2641,7 @@ test("a workspace link into a handler serving a changed contract operation says 
 
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE }));
 
-  assert.match(text, /linkId "1", reach 1\)[\s\S]*shop:openapi\/api\.yaml:6 calls operation altered GET \/orders\/\{id\} \(getOrder\) response/);
+  assert.match(text, /linkId "1", reach 1\)[\s\S]*@head openapi\/api\.yaml:6 calls operation altered GET \/orders\/\{id\} \(getOrder\) response/);
   await session.close();
 });
 
@@ -2825,7 +2825,7 @@ test("a workspace answer names each unresolved call site with its declaration, i
   const text = textOf(await session.callTool("ye_ast_workspace", {}));
 
   assert.match(text, /^unresolved call sites in shop:$/m);
-  assert.match(text, /shop:src\/app\/order\.api\.ts\n +9-12 OrderApi\.create \(http\) GET \/orders/);
+  assert.match(text, /\n {2}src\/app\/order\.api\.ts\n +9-12 OrderApi\.create \(http\) GET \/orders/);
   assert.doesNotMatch(text, /\(the file itself\)/);
   assert.match(text, /cuts for repository shop:[\s\S]*unresolved-link/);
   await session.close();

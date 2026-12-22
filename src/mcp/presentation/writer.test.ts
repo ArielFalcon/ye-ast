@@ -141,6 +141,14 @@ test("a file named again is `…/` and the shortest end no other file of the rep
   ]);
 });
 
+test("a reply over one repository names it only where another one has the same path, and a span of one line is its line", () => {
+  const places: Place[] = [{ repo: "app", path: "src/a.ts", line: 3, endLine: 3 }, { repo: "app", path: "src/b.ts", line: 4, endLine: 5 }, { repo: "web", path: "src/b.ts", line: 6 }];
+  const printed = (presentation: Presentation) => write(presentation, "summary").text.split("\n").filter((line) => line.includes("label-")).map((line) => line.trim().split(" ")[0]);
+  const one = base([answer(places.map((place, index) => row(`${index}`, place)), "list")]);
+  assert.deepEqual(printed(one), ["src/a.ts:3", "app:src/b.ts:4-5", "web:src/b.ts:6"]);
+  assert.deepEqual(printed({ ...one, snapshots: [...one.snapshots, { repo: "web", kind: "sha", sha }] }), ["app:src/a.ts:3", "app:src/b.ts:4-5", "web:src/b.ts:6"]);
+});
+
 test("the same presentation written twice gives the same bytes and is not mutated", () => {
   const presentation = generated(7);
   const before = structuredClone(presentation);

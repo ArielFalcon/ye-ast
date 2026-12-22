@@ -85,7 +85,7 @@ test("unresolved and inherited gaps retain cause, libraries, requests, causal ev
   assert.equal(details.split("cause.ts").length - 1, 1);
   const summary = renderWorkspace(fact(value), "summary");
   assert.match(summary, /status: complete \(4 undecided\)/);
-  assert.match(summary, /^inherited gaps in web:\n {2}\S*src\/cause\.ts\n {4}10 unresolved\/source-not-read \(http, through Client\)\n {6}\+2 call of Orders, \+1 call of b: answer\.json value\.sections\.web\.value\.inherited$/m);
+  for (const text of [summary, details]) assert.match(text, /^inherited gaps in web:\n {2}\S*src\/cause\.ts\n {4}10 unresolved\/source-not-read \(http, through Client\)\n {6}\S*src\/o\.ts:5 Orders\.find\n {6}\S*src\/a\.ts:1 Orders\.save \(1 place\)\n {6}\S*src\/b\.ts:3 b GET \/users$/m, "each undecided call is a row in both modes, and says only what the row of its gap does not");
   assert.match(summary, /9 send \(http\) POST \/unknown/, "a call site without a link stays a row");
 });
 

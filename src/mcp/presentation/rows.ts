@@ -26,7 +26,7 @@ import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
 /** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
-export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that only contains a dependent` } } : {};
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that holds a dependent` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
@@ -155,15 +155,20 @@ function entrypointKey(repo: string | undefined, kind: string, name: string, pla
   return [repo ?? "", kind, name, place?.path ?? "", String(place?.line ?? "")].join("\0");
 }
 
-function unknownRow(finding: Extract<Finding<Entrypoint>, { status: "unknown" }>, repo?: string): Row {
+/** What leaves an entrypoint undecided; under the row of the declaration it was reached at, only what that row does not say. */
+function unknownRow(finding: Extract<Finding<Entrypoint>, { status: "unknown" }>, repo?: string, declaration?: Handler): Row {
   const [first, ...others] = finding.evidence;
+  const { symbol, ...cause } = finding.subject ?? {};
   const place = first === undefined ? undefined : placeOfEvidence(first);
-  const rest = first?.via === undefined && first?.confidence === undefined ? others : finding.evidence;
+  const isStated = first !== undefined && declaration !== undefined && first.path === declaration.path && first.line === declaration.line && first.endLine === declaration.endLine;
+  const annotated = (evidence: Evidence): Place => evidence.via === cause.raisedBy && evidence.confidence === undefined ? placeOfEvidence(evidence) : evidencePlace(evidence);
+  const isPlaceAlone = first === undefined || (annotated(first).via === undefined && first.confidence === undefined);
+  const rest = isPlaceAlone ? others : finding.evidence;
   return {
     key: entrypointKey(repo, "unknown", `${finding.reason}${subjectText(finding.subject)}`, place),
-    ...(place === undefined ? {} : { place }),
-    label: `unknown (${finding.reason})${subjectText(finding.subject)}`,
-    ...(rest.length === 0 ? {} : { evidence: rest.map(evidencePlace) }),
+    ...(place === undefined || isStated ? {} : { place }),
+    label: `unknown (${finding.reason})${subjectText(symbol === undefined || symbol === declaration?.symbol ? cause : finding.subject)}`,
+    ...(rest.length === 0 ? {} : { evidence: rest.map(annotated) }),
   };
 }
 
@@ -242,7 +247,7 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, { seed
     ...confidenceQualifiers(reached.confidence),
     ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: [placeOfHandler(reached.declaredAt)] }]),
   ];
-  const observations = reached.kind === "unknown" ? [...new Map(reached.observations.map((observation) => [unknownRow(observation, repo).key, unknownRow(observation, repo)])).values()] : [];
+  const observations = reached.kind === "unknown" ? [...new Map(reached.observations.map((observation) => unknownRow(observation, repo, reached.handler)).map((row) => [row.key, row])).values()] : [];
   return {
     key: entrypointKey(repo, reached.kind, reached.name ?? "", place),
     place,
@@ -269,8 +274,8 @@ export const externalRows = (groups: readonly ExternalCalls[], keyOf: (group: Ex
   chainsOf(groups).map(({ group, names }) => ({ key: keyOf(group), label: `external ${group.kind === "import" ? group.module : group.kind}: ${names.join(", ")}` }));
 
 /** What an unknown entrypoint is counted as where another row of its file states what it says. */
-export const STATED_BY_KNOWN = "unknown entrypoint whose handler has a known one of that kind";
-export const STATED_BY_HOLDER = "unknown entrypoint whose cause the row of its type states";
+export const STATED_BY_KNOWN = "unknown entrypoint of a known handler and kind";
+export const STATED_BY_HOLDER = "unknown entrypoint with the cause of its type";
 
 /** An entrypoint of a list as far as another one may state it. */
 export interface StatedEntrypoint {
@@ -425,14 +430,17 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
   };
 }
 
-/** A gap whose cause lies in a declaration its callers inherit it from; a summary counts the calls by the type that makes them, so it says between which services the gap lies. */
+/** A gap whose cause lies in a declaration its callers inherit it from, with each call it leaves undecided, which says only what the gap does not. */
 export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
-  const callerType = (symbol: string) => symbol.includes(".") ? symbol.slice(0, symbol.lastIndexOf(".")) : symbol;
   return {
     key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]),
     place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
     qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
-    childrenAreAnswer: true, children: gap.callers.map(caller => ({ ...callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo), counted: { as: `call of ${callerType(caller.symbol)}`, in: "summary" as const } })),
+    childrenAreAnswer: true, children: gap.callers.map(caller => ({
+      ...callSiteRow({ ...caller, reason: gap.reason, transport: gap.transport, diagnostic: gap.diagnostic, evidence: caller.through ?? [] }, repo),
+      label: `${caller.symbol}${caller.stated === undefined ? "" : ` ${statedRequestText({ ...caller, transport: gap.transport })}`}`,
+      qualifiers: caller.deferred === true ? [{ name: "deferred" }] : [],
+    })),
   };
 }
 

@@ -99,6 +99,13 @@ test("a reached unknown entrypoint keeps each distinct observation as a child, a
   const observation = { status: "unknown", reason: "no-extractor", evidence: [{ path: "src/W.java", line: 3 }] } as const;
   const unknown = entrypointRow({ kind: "unknown", handler: { path: "src/W.java", symbol: "W.run", line: 3 }, depth: 1, confidence: 1, seeds: [], observations: [observation, observation] });
   assert.deepEqual(unknown.children?.map((child) => child.label), ["unknown (no-extractor)"]);
+  const at = (line: number, endLine: number) => ({ path: "src/W.java", line, endLine });
+  const causes = [{ ...observation, evidence: [{ ...at(3, 9), via: "lib.Api" }, { ...at(5, 6), via: "lib.Api" }], subject: { symbol: "W", raisedBy: "lib.Api" } }, { ...observation, evidence: [at(4, 4)], subject: { candidate: "http-route", symbol: "W.other", raisedBy: "Api" } }] as const;
+  const held = entrypointRow({ kind: "unknown", handler: { ...at(3, 9), symbol: "W" }, depth: 1, confidence: 1, seeds: [], observations: causes });
+  assert.deepEqual(held.children?.map(({ place, label, evidence }) => ({ place, label, evidence })), [
+    { place: undefined, label: "unknown (no-extractor) (raised by lib.Api)", evidence: [at(5, 6)] },
+    { place: at(4, 4), label: "unknown (no-extractor) for http-route W.other (raised by Api)", evidence: undefined },
+  ], "a cause says only what the row of its declaration does not");
   const ui = entrypointRow({ kind: "ui-route", name: "/x", handler: { path: "src/X.ts", symbol: "X", line: 1 }, depth: 0, confidence: 1, seeds: [], declaredAt: { path: "src/r.ts", line: 9 } });
   assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: [{ path: "src/r.ts", line: 9 }] });
 });

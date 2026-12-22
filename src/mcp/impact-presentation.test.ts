@@ -35,7 +35,7 @@ test("workspace links locate handlers and preserve the recorded reach order", ()
   };
   const output = renderWorkspaceImpact({ ...base, status: "complete", value });
   assert.match(output, /b:forward\.ts[\s\S]*12 forward -> c GET \/x[^\n]*reach first, next/);
-  assert.match(output, /a:call\.ts[\s\S]*4 call -> b GET \/x[^\n]*reach first/);
+  assert.match(output, /\n {2}call\.ts\n {4}4 call -> b GET \/x[^\n]*reach first/);
   assert.match(output, /c:route\.ts:9 -> handler/);
   assert.match(output, /b:route\.ts:9 -> handler/);
 });
@@ -132,7 +132,7 @@ test("a type reached only because it contains a dependent is counted under its f
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value }, mode);
     assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
-    assert.match(text, /^ {4}\+1 class that only contains a dependent: answer\.json value\.symbols$/m);
+    assert.match(text, /^ {4}\+1 class that holds a dependent: answer\.json value\.symbols$/m);
   }
 });
 
@@ -322,7 +322,7 @@ test("every changed path is a row, and a seed, a modified origin and a changed p
     const text: string = renderImpact({ ...fact, value }, mode);
     const section = (title: string) => new RegExp(`^${title} \\((\\d+)\\):\\n((?: {2}.*\\n?)+)`, "m").exec(text)!.slice(1).map((part) => part.trimEnd());
     assert.deepEqual(section("changed paths"), ["3", "  src/dep-0.ts walked\n  src/dep-1.ts walked, deleted\n  src/quiet.ts settled"]);
-    assert.deepEqual(section("module origins"), ["3", "  src/dep-1.ts deleted\n  src/unlisted.ts modified\n  +1 modified file of the changed paths: answer.json value.modules.origins"]);
-    assert.deepEqual(section("seeds"), ["3", "  src/dep-1.ts\n    2 dep1 (top-level)\n  src/holder.ts\n    1 Holder (lines)\n  +1 impacted symbol of depth 0: answer.json value.seeds"]);
+    assert.deepEqual(section("module origins"), ["3", "  src/dep-1.ts deleted\n  src/unlisted.ts modified\n  +1 changed path: answer.json value.modules.origins"]);
+    assert.deepEqual(section("seeds"), ["3", "  src/dep-1.ts\n    2 dep1 (top-level)\n  src/holder.ts\n    1 Holder (lines)\n  +1 symbol of depth 0: answer.json value.seeds"]);
   }
 });

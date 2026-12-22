@@ -26,6 +26,8 @@ const LEGACY_RUN_ROW = /^ *findingIndex \d+: (\d+(?:-\d+)?)$/;
 const ANNOTATION = /\b(via|confidence) (?:[\w.-]+:(?=[^\s:]+\/))?([\w.-]+)/g;
 const SYMBOL = /-> (?:\S+:\d+(?:-\d+)? )?(\S+)/g;
 const IDENTITY = /(?<!for )\b(http-route|ui-route|listener|job|callback) (.+?)(?: ->| \(depth\b| \[findingIndex \d+\]|$)/;
+/** A cause under the row of its declaration, which states the symbol: the kind it may be, if any, and what raised it. */
+const CAUSE = /^ +(?:\S+ )?unknown \(([^)]+)\)( for [\w-]+)?( \(raised by [^)]+\))/;
 const UNKNOWN = /\bunknown \((?!depth\b)[^)]+\)(?: for [^(\n]*?(?= \(raised by| \S+:\d|\s*\[findingIndex|$))?(?: \(raised by [^)]+\))?/;
 
 /** The identities a text states; see the file comment for the forms. */
@@ -35,6 +37,7 @@ export function tokensOf(reply: string): Set<string> {
   let file: string | undefined;
   let inCuts = false;
   let groupFile: string | undefined;
+  let declaration: string | undefined;
   for (const line of text.split("\n")) {
     if (!line.startsWith(" ")) { file = undefined; groupFile = undefined; inCuts = line === "cuts:"; }
     const place = (value: string) => tokens.add(`${inCuts ? "cut " : ""}place ${value}`);
@@ -64,6 +67,9 @@ export function tokensOf(reply: string): Set<string> {
     for (const match of line.matchAll(ANNOTATION)) tokens.add(`${match[1]} ${match[2]}`);
     const unknown = UNKNOWN.exec(line);
     if (unknown !== null) tokens.add(`entry ${unknown[0]}`);
+    declaration = /unknown -> (\S+)/.exec(line)?.[1] ?? declaration;
+    const cause = CAUSE.exec(line);
+    if (cause !== null && declaration !== undefined) tokens.add(`entry unknown (${cause[1]})${cause[2] ?? " for"} ${declaration}${cause[3]}`);
     const identity = IDENTITY.exec(line);
     if (identity !== null) tokens.add(`entry ${identity[1]} ${identity[2]}`);
   }
@@ -146,12 +152,15 @@ export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
   ]);
 }
 
+/** A span of one line, which a legacy text wrote as `14-14`, is its line. */
+const oneLine = (token: string): string => token.replace(/:(\d+)-\1$/, ":$1");
+
 /** I1: every identity the legacy text of `mode` stated is stated by the new text of that mode, or by a documented exception. */
 export function assertNoFactLost(mode: ResponseMode, legacy: readonly string[], texts: Record<ResponseMode, string>, { movedToDetails = new Set(), counted = new Set() }: NoFactLost = {}): void {
-  const now = tokensOf(texts[mode]);
-  const later = tokensOf(texts.details);
+  const now = new Set([...tokensOf(texts[mode])].map(oneLine));
+  const later = new Set([...tokensOf(texts.details)].map(oneLine));
   const hasCount = /\+\d+ |\b\d+ places?\)/.test(texts[mode]);
-  const lost = legacy.filter((token) => !now.has(token) && !(mode === "summary" && movedToDetails.has(token) && later.has(token)) && !(counted.has(token) && hasCount));
+  const lost = legacy.map(oneLine).filter((token) => !now.has(token) && !(mode === "summary" && movedToDetails.has(token) && later.has(token)) && !(counted.has(token) && hasCount));
   assert.deepEqual(lost, [], `${mode}: the legacy text states identities the new text does not`);
 }
 

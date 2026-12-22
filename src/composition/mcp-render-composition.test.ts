@@ -314,10 +314,10 @@ test("an unknown entrypoint is counted under its declaration when the row of its
   const text = renderComposition(resultOf([sourceFixture("entrypoints", { value }), sourceFixture("callers-local", { value: { ...callers, entrypoints: [...callers.entrypoints, unknown("Type", 1, 90, cause), unknown("Type.run", 10, 20, cause), unknown("Beside.run", 60, 62, finding(known, 60, 62))] } })]), "details");
   const under = (symbol: string) => new RegExp(`^ {4}\\d+-\\d+ N\\d+ ${symbol.replace(".", "\\.")}\\n((?: {6,}.*\\n)*)`, "m").exec(text)![1]!;
   assert.match(under("Type"), /reached unknown/);
-  assert.match(under("Type.run"), /^ {6}\+1 unknown entrypoint whose cause the row of its type states[^\n]*\n$/);
+  assert.match(under("Type.run"), /^ {6}\+1 unknown entrypoint with the cause of its type[^\n]*\n$/);
   assert.match(under("Beside.run"), /reached unknown/);
   assert.match(text, /77-78 unknown entrypoint finding/);
-  assert.equal(text.match(/\+1 unknown entrypoint whose cause the row of its type states/g)?.length, 1);
+  assert.equal(text.match(/\+1 unknown entrypoint with the cause of its type/g)?.length, 1);
 });
 
 test("a composition counts a type that only contains a dependent, and names a trace target only when it selected no step", () => {
@@ -329,7 +329,7 @@ test("a composition counts a type that only contains a dependent, and names a tr
     sourceFixture("callers-local", { value: { ...callers, symbols: [...callers.symbols, holder, { ...holder, symbol: "Holder.find", kind: "method", line: 8, via: { ...holder.via!, basis: "call" } }] } }),
     sourceFixture("trace", { value: { roots, steps, readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } } }),
   ]), "details");
-  assert.match(text, /\+1 class that only contains a dependent/);
+  assert.match(text, /\+1 class that holds a dependent/);
   assert.match(text, /reached \[method\]/);
   assert.doesNotMatch(text, /reached[^\n]* \[class\]/);
   assert.match(text, /src\/api\.ts:gone/);
@@ -361,7 +361,7 @@ test("every recorded declaration is stated by exactly one row, whatever sections
       for (const id of entity.anchors) {
         const anchor = result.graph.anchors.find(item => item.id === id)!;
         assert.ok(block.includes(anchor.symbol));
-        assert.ok(block.includes(`${anchor.line}${anchor.endLine === undefined ? "" : `-${anchor.endLine}`}`));
+        assert.ok(block.includes(`${anchor.line}${anchor.endLine === undefined || anchor.endLine === anchor.line ? "" : `-${anchor.endLine}`}`));
       }
     }
   }

@@ -102,7 +102,7 @@ test("an option resting on exactly the places its decision prints says so once, 
   const text = renderDecisions({ ...base, status: "complete", value: { repositories: [], source: "request", decisions } } as never, "details");
   assert.equal(text.split("evidence-location.ts:7").length - 1, 1);
   assert.match(text, /orders \(link\)/);
-  assert.match(text, /orders-core \(artifact\)\n +evidence: …\/a-long-repeated-supporting-evidence-location\.ts:11/);
+  assert.match(text, /orders-core \(artifact\)\n +evidence: src\/a-long-repeated-supporting-evidence-location\.ts:11/);
 });
 
 test("repeated free-text policy applies only to decisions that allow it", async () => {

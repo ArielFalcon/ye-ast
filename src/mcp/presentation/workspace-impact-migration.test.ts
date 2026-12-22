@@ -11,7 +11,7 @@ test("workspace impact maps links, owners, gateways and incomplete repository fa
   for (const mode of ["summary", "details"] as const) {
     const text = write(model, mode).text;
     for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing"]) assert.ok(text.includes(required), `${mode}: ${required}`);
-    assert.match(text, mode === "details" ? /caller\.ts:33 caller/ : /^ {4}30 unresolved\/destination-undecidable \(http\)\n {6}\+1 call of caller: answer\.json value\.sections\.web\.value\.inherited$/m);
+    assert.match(text, /^ {4}30 unresolved\/destination-undecidable \(http\)\n {6}web:src\/caller\.ts:33 caller$/m);
   }
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });
