@@ -1013,8 +1013,6 @@ test("library static calls, constructions and constructor references are exact o
   assert.deepEqual(await methodAt([use('java.util.function.Supplier<java.util.ArrayList<String>> f = java.util.ArrayList<String>::new', [], "")], "ArrayList", undefined, "java.util.ArrayList<String>::new"), { kind: "outside", type: "java.util.ArrayList", exact: true, module: "java.util" });
   const inherited = java("Use.java", ["package app;", "import com.lib.Widget;", "class Use extends com.lib.Base {", " void run() { new Widget(); }", "}"]);
   assert.deepEqual(await methodAt([inherited], "Widget"), { kind: "outside", type: "com.lib.Widget", exact: true, module: "com.lib" });
-  const anonymous = use("new java.util.ArrayList<String>() {}", [], "");
-  assert.deepEqual(await methodAt([anonymous], "ArrayList"), { kind: "unknown" });
 });
 
 test("an implicit java.lang name under an unread superclass needs declared signatures", async () => {
@@ -1070,6 +1068,15 @@ test("a bare call names the outside type its one static import names, unless a c
   assert.deepEqual(await answer(implicit, "valueOf"), unproven);
   const holder = java("Holder.java", ["package app;", "class Holder {}"]);
   assert.deepEqual(await answer(importing("class Use", "max(1, 2)", "", "app.Holder.Made"), "max", [holder]), unproven);
+});
+
+test("a class body on a library type runs that type's constructor where it holds only what the construction runs", async () => {
+  const made = (body: string, type = "java.util.ArrayList<String>") => methodAt([use(`new ${type}() ${body}`, [], "")], type.split("<")[0]!.split(".").at(-1)!);
+  const outside = { kind: "outside", type: "java.util.ArrayList", module: "java.util", exact: true };
+  assert.deepEqual(await made("{ /* filled */ String first = \"\"; { add(first); } }"), outside);
+  assert.deepEqual(await made("{ { add(\"\"); } public int size() { return 0; } }"), { kind: "unknown" });
+  assert.deepEqual(await made("{ class Inner { void go() {} } }"), { kind: "unknown" });
+  assert.deepEqual(await made("{ { hashCode(); } }", "Use"), { kind: "unknown" });
 });
 
 test("a call on a value of a library class its class file states final runs exactly that class's member", async () => {

@@ -49,6 +49,8 @@ const UNKNOWN_DECLARATIONS: ImplementedDeclarations = { kind: "unknown" };
 const UNKNOWN_SUPERTYPES: DeclaredSupertypes = { kind: "unknown" };
 const UNKNOWN_COUNT = { kind: "unknown" } as const satisfies ArgumentCount & AcceptedCounts;
 export { OBJECT_METHODS } from "./java-symbols.ts";
+/** The members of a class body that hold only code its construction runs, and comments. */
+const INITIALIZER_MEMBERS: ReadonlySet<string> = new Set(["field_declaration", "block", "line_comment", "block_comment"]);
 /** Nodes the grammar places among a call's arguments that are no argument. */
 const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
 const ROOT_CLASS = "java.lang.Object";
@@ -1234,12 +1236,19 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     return type.node.type === "class_declaration" && !type.isAbstract && arity === 0 && type.constructors.length === 0 && !mayGenerateConstructors(type.node) ? { kind: "supplied", ...typePlace(type) } : undefined;
   };
 
-  /** What `new T(...)` runs where the language supplies `T`'s constructor; none for a class body, a qualified creation or any other type. */
+  /**
+   * What `new T(...)` runs where the language or a library type supplies `T`'s constructor; none for a qualified creation
+   * or any other type. A class body on a library type runs that type's constructor and then its own initializers (JLS
+   * 15.9.5, 12.5); one that declares a method or a type holds code the construction does not run, which leaves none.
+   */
   const creationOf = (creation: Node, file: JavaFile): ReceiverMethod | undefined => {
     const written = creation.childForFieldName("type");
-    if (creation.children[0]?.type !== "new" || written === null || creation.namedChildren.some((child) => child?.type === "class_body")) return undefined;
+    if (creation.children[0]?.type !== "new" || written === null) return undefined;
+    const body = creation.namedChildren.find((child) => child?.type === "class_body");
+    if (body != null && !body.namedChildren.every((member) => member !== null && INITIALIZER_MEMBERS.has(member.type))) return undefined;
     const typed = typing.writtenType(written, file);
     if (typed.kind === "library") return { kind: "outside", type: typed.fqn, module: packageOf(typed.fqn), exact: true };
+    if (body != null) return undefined;
     const type = repositoryType(written, file, written);
     return type === undefined ? undefined : suppliedConstruction(type, argumentCount(creation));
   };
