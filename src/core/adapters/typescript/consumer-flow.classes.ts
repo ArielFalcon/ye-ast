@@ -2,7 +2,8 @@ import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
 import { constantValue, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
-import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
+import { angularCoreExport, injectedClass } from "./angular-injection.ts";
+import { extendedInSight, handedOnNames } from "./class-extensions.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
 /** A class of the snapshot with the unit that declares it. */
@@ -84,9 +85,9 @@ export function classMethodOf({ node, name }: NamedFunction): ClassMethod | unde
   return { owner: member.parent, name, abstract: ts.isMethodDeclaration(node) && hasModifier(node, ts.SyntaxKind.AbstractKeyword) };
 }
 
-/** Whether a class of the snapshot below the one that declares a method declares its name again, so an instance may run another. */
-export function isOverridden(program: Program, { owner, name }: ClassMethod): boolean {
-  return familyOf(program, owner).some(({ cls }) => cls !== owner && memberDeclaration(cls, name, false) !== undefined);
+/** Whether an instance may run another declaration of a method than the class's own: a class below declares its name again, or one the snapshot does not name may. */
+export function mayBeOverridden(program: Program, { owner, name }: ClassMethod): boolean {
+  return familyOf(program, owner).some(({ cls }) => (cls !== owner && memberDeclaration(cls, name, false) !== undefined) || !extendedInSight(cls, handedOn(program), program.importable));
 }
 
 const FAMILIES = new WeakMap<Program, ReadonlyMap<ts.ClassDeclaration, readonly ClassRef[]>>();
@@ -229,25 +230,8 @@ function ownHierarchy(program: Program, unit: Unit, declaration: ts.ClassDeclara
 
 const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();
 
-/** The names the sources write in value position where the value goes on, whatever they name. */
 function handedOn(program: Program): ReadonlySet<string> {
-  const held = HANDED_ON.get(program);
-  if (held !== undefined) return held;
-  const names = new Set<string>();
-  const visit = (unit: Unit, node: ts.Node): void => {
-    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
-    if (ts.isIdentifier(node) && !obtains(unit, node)) names.add(node.text);
-    node.forEachChild((child) => visit(unit, child));
-  };
-  for (const unit of program.index.units.values()) visit(unit, unit.tree);
-  HANDED_ON.set(program, names);
-  return names;
-}
-
-function obtains(unit: Unit, node: ts.Identifier): boolean {
-  const { parent } = node;
-  if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
-  if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
-  if (ts.isCallExpression(parent)) return parent.expression === node || injectedToken(parent, unit) === node;
-  return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
+  const held = HANDED_ON.get(program) ?? handedOnNames(program.index.units.values());
+  HANDED_ON.set(program, held);
+  return held;
 }

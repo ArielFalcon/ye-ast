@@ -290,6 +290,7 @@ test("a value a repository function builds is what its one return writes, with t
   assert.deepEqual(show(await body(from("  async convert(vet) { return vet }"), 4, "id")), ["frontier call-result@4"]);
   assert.deepEqual(show(await body(from("  convert(vet) { return this.convert(vet) }"), 4, "id")), ["frontier call-result@6"]);
   assert.deepEqual(show(await body([...from("  convert(vet) { return { id: null } }"), "class Other extends Page { convert(vet) { return vet } }"], 4, "id")), ["frontier call-result@4"]);
+  assert.deepEqual(show(await body([...from("  convert(vet) { return { id: null } }"), "const other = class extends Page { convert(vet) { return vet } }"], 4, "id")), ["frontier call-result@4"]);
 });
 
 test("a body a function declared by the module builds is read, since no class can declare it again", async () => {

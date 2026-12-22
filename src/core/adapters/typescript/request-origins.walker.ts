@@ -4,7 +4,7 @@ import type { Hop } from "../../domain/contracts/consumer-flow.ts";
 import type { BranchCondition, Origin, OriginFrontierReason, OriginTrail, OriginValue } from "../../domain/contracts/request-origin.ts";
 import { keepsLeft, wireOf, type WrittenValue } from "../../domain/languages/javascript.ts";
 import type { ArgumentOrigins } from "../../ports/request-origins.port.ts";
-import { classMethodOf, isOverridden, memberDeclaration } from "./consumer-flow.classes.ts";
+import { classMethodOf, mayBeOverridden, memberDeclaration } from "./consumer-flow.classes.ts";
 import { resolveFunction } from "./consumer-flow.resolution.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 import type { Program } from "./consumer-flow.index.ts";
@@ -224,7 +224,7 @@ export class OriginWalker {
     const target = unit === undefined ? undefined : resolveFunction(this.program, unit, call.expression);
     if (target?.kind !== "function" || isAsyncOrGenerator(target.named.node) !== undefined) return undefined;
     const method = classMethodOf(target.named);
-    if (method !== undefined && isOverridden(this.program, method)) return undefined;
+    if (method !== undefined && mayBeOverridden(this.program, method)) return undefined;
     for (let held = frame; held !== undefined; held = held.parent) if (held.function === target.named.node) return undefined;
     const value = onlyReturn(target.named.node);
     return value === undefined ? undefined : { function: target.named.node, value };

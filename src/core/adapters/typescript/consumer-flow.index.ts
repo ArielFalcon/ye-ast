@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { isTypeScriptSource } from "../../domain/languages/typescript.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
+import { isImportable } from "./class-extensions.ts";
 import { moduleShape } from "./module-shape.ts";
 import type { RawImport } from "./module-shape.ts";
 import { createDeclarationLookup, type Declaration } from "./declaration-lookup.ts";
@@ -27,6 +28,8 @@ export interface FlowIndex {
 
 export interface Program {
   index: FlowIndex;
+  /** Whether another repository can import the sources. */
+  importable: boolean;
 }
 
 export async function buildProgram(files: readonly SourceFile[]): Promise<Program> {
@@ -56,7 +59,7 @@ export async function buildProgram(files: readonly SourceFile[]): Promise<Progra
     }
   }
   const index: FlowIndex = { units, origin: (file, local) => origins.get(`${file}\0${local}`) };
-  return { index };
+  return { index, importable: isImportable(files) };
 }
 
 function describe(file: string, tree: ts.SourceFile, imports: ReadonlyMap<string, RawImport>): Unit {

@@ -22,6 +22,7 @@ import { readRequestValue, valueHasParameter, valueUnknown, type RequestValue } 
 import { addWrittenRoots, type WrittenRoots } from "./written-roots.ts";
 import type { RequestShape, RequestSummary, ResultShape, SummaryGap } from "../../domain/topology/request-summary.ts";
 import { ANONYMOUS_DEFAULT, recoveredModuleShape, type ModuleShape } from "./module-shape.ts";
+import { extendedInSight, handedOnNames, isImportable } from "./class-extensions.ts";
 import { constantValue } from "./consumer-flow.syntax.ts";
 import { createDeclarationLookup, type DeclarationLookup } from "./declaration-lookup.ts";
 
@@ -523,11 +524,7 @@ function methodDeclared(declaration: ts.ClassDeclaration, name: string): ReturnT
   return implementations[0] ?? functions[0];
 }
 
-/** The methods of one name a call can run: an abstract declaration only stands for the ones that implement it, so it is left alone where the snapshot holds none. */
-function implementing(methods: readonly HeldMethod[]): readonly HeldMethod[] {
-  const written = methods.filter(({ method }) => !hasModifier(method, ts.SyntaxKind.AbstractKeyword));
-  return written.length === 0 ? methods : written;
-}
+const isAbstract = ({ method }: HeldMethod): boolean => hasModifier(method, ts.SyntaxKind.AbstractKeyword);
 
 function parameterNames(parameters: readonly ts.ParameterDeclaration[]): RunTime {
   return new Set(parameters.flatMap((parameter) => bindingNames(parameter.name)));
@@ -590,6 +587,8 @@ class Reader {
   private readonly unsafeEncoder: boolean;
   private readonly fileOf: (from: string, specifier: string) => Promise<string | undefined>;
   private readonly declarationOf: DeclarationLookup;
+  private handedOn: ReadonlySet<string> | undefined;
+  private readonly importable: boolean;
   /** The classes of the snapshot that extend a class, by the declaration their `extends` resolves to; built once, when first read. */
   private subclassIndex: Promise<ReadonlyMap<ts.ClassDeclaration, readonly HeldClass[]>> | undefined;
 
@@ -789,6 +788,7 @@ class Reader {
     values: readonly FrameworkValueFactory[] = [],
     private readonly cells: readonly FrameworkValueCells[] = [],
   ) {
+    this.importable = isImportable(files);
     this.unsafeEncoder = [...shapes.values()].some((shape) => shape.unsafeEncoder);
     this.fileOf = async (from, specifier) => {
       const resolved = await modules.resolve(from, specifier);
@@ -818,7 +818,7 @@ class Reader {
     }
     if (method === "ambiguous" || overrides === undefined) return gap;
     if (method === undefined) return undefined;
-    const candidates = implementing([method, ...overrides]).map((item) => {
+    const candidates = (await this.implementing([method, ...overrides])).map((item) => {
       const owner = ownClassDeclaration(item.method);
       return owner?.name === undefined ? undefined : { key: `${item.shape.source.fileName}\0${owner.name.text}.${name}`, file: item.shape.source.fileName, body: item.method.body };
     });
@@ -1482,7 +1482,7 @@ class Reader {
     if (inherited === undefined || inherited === "ambiguous") return UNDECIDABLE;
     const overrides = receiver.virtual ? await this.overrides(receiver.declaration, callee.name.text, new Set()) : [];
     if (overrides === undefined) return UNDECIDABLE;
-    const methods = implementing([inherited, ...overrides]);
+    const methods = await this.implementing([inherited, ...overrides]);
     let agreed: Read | undefined;
     for (const { shape: held, method } of methods) {
       const visited = `${held.source.fileName}\0method ${method.pos}`;
@@ -1548,6 +1548,26 @@ class Reader {
       found.push(...below);
     }
     return found;
+  }
+
+  /** The methods of one name a call can run: an abstract declaration runs nothing itself, so it is no candidate beside its implementations where the snapshot names every class that can hold one. */
+  private async implementing(methods: readonly HeldMethod[]): Promise<readonly HeldMethod[]> {
+    const written = methods.filter((held) => !isAbstract(held));
+    if (written.length === 0 || written.length === methods.length) return methods;
+    for (const { method } of methods.filter(isAbstract)) {
+      const owner = ownClassDeclaration(method);
+      if (owner === undefined || !(await this.familyInSight(owner, new Set()))) return methods;
+    }
+    return written;
+  }
+
+  private async familyInSight(declaration: ts.ClassDeclaration, seen: Set<ts.ClassDeclaration>): Promise<boolean> {
+    if (seen.has(declaration)) return true;
+    seen.add(declaration);
+    this.handedOn ??= handedOnNames([...this.shapes.values()].map(({ source, imports, declared }) => ({ tree: source, imports, declared })));
+    if (!extendedInSight(declaration, this.handedOn, this.importable)) return false;
+    for (const below of await this.subclassesOf(declaration)) if (!(await this.familyInSight(below.declaration, seen))) return false;
+    return true;
   }
 
   /** What a call writes: what every return of the function it names writes, undecided when one is or two disagree. */
