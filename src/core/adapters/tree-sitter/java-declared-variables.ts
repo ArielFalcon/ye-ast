@@ -54,7 +54,7 @@ function declaredVariables(scope: Node): DeclaredVariables {
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (VARIABLE_DECLARATIONS.has(node.type)) {
       const name = node.childForFieldName("name")?.text;
-      if (name !== undefined) (node.parent?.type === "field_declaration" ? fields.add(name) : keepLocal(name, node));
+      if (name !== undefined) (node.parent?.type === "field_declaration" || node.parent?.type === "constant_declaration" ? fields.add(name) : keepLocal(name, node));
     }
     if (node.type === "identifier" && PATTERN_OR_LAMBDA.has(node.parent?.type ?? "")) keepLocal(node.text, node);
     for (const child of node.namedChildren) if (child !== null) pending.push(child);

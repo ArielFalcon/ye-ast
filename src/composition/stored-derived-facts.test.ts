@@ -91,7 +91,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-receiver-bindings": [1, "90990e5ddeb91598c35caee6778aaeb4bcfbeca882230eda67aed1a064c6760d"],
   "java-unproven-receiver-bindings": [1, "13ad509415cf6b92554d5c697c59d7ef9fe9cab8686ab216d5676b911921d0cd"],
   "java-declarations": [4, "59a853a37051542aa9e4d64ea5e394852d0052252bfd57bff9ea9ac6ccdd9b5e"],
-  "java-relations": [4, "079d1ced5d5f2e6b9d9afba92b5bec96996ee6f37298b722e353d7386a5f7b4c"],
+  "java-relations": [5, "24aa13309e6660b3169d6120a641436c2bb8d06616f7f1a6eda1b09100a6c91b"],
   "java-entrypoints": [2, "e9b26b8ea5e2ac9dcd78b0605518fe1330f66910e1ba77456083d14eaaef291a"],
   "java-callbacks": [2, "56dc0cfc7d3a07335e20bfc5f887cc1cf8a483d38937742762a2c9ff7e92c158"],
   "java-receiver-sites": [17, "a6a10152c6d15d73ae90cb581762317393860044cdc48be40a7f8ed1250657d0"],

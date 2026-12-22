@@ -1,7 +1,8 @@
 # ADR-0172: The declarations a source writes are completed once, at the reading, for every family
 
 - Status: Accepted, 2026-12-22, owner; extends [ADR-0049](0049-every-written-callable-is-a-declaration.md) and
-  [ADR-0080](0080-the-type-hierarchy-is-completed-once-for-every-family.md)
+  [ADR-0080](0080-the-type-hierarchy-is-completed-once-for-every-family.md), amends decision 6 of
+  [ADR-0083](0083-the-reads-of-a-java-constant-are-read-from-the-sources.md)
 - Decision source: the owner, 2026-12-22: "las mejoras y correcciones hechas no deben ser parches puntuales, sino la
   corrección robusta del problema raíz" and "Sigue con todo el proceso de mejora", ordering the program whose census
   found these gaps.
@@ -38,7 +39,10 @@ the constructor with no argument.
 3. **A name the index left unresolved because it lacked the type** is bound by the language's scoping (`rootBindings`)
    and becomes the edge the index would hold; one the scoping does not settle stays unresolved.
 4. **A completed type has the supertypes it writes**, placed as ADR-0080 places the others.
-5. **No family knows of a gap in the index.** The marker that cut every answer about a file with a record, and the rules
+5. **What can be asked is read.** A constant of an interface is read as a constant of a class is (ADR-0083). An
+   annotation that states an element is a use of the element by the annotated declaration, `value` for a lone argument;
+   where several types carry the annotation's name, a cut toward each.
+6. **No family knows of a gap in the index.** The marker that cut every answer about a file with a record, and the rules
    that read a record's constructors as functions of no container, are removed. `outline` completes the files it lists;
    the other families, every source, kept under the index as the stages that read it are (ADR-0143).
 

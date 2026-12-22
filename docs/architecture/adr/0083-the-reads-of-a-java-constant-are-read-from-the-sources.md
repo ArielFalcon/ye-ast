@@ -1,6 +1,7 @@
 # ADR-0083: The reads of a Java constant are read from the sources
 
-- Status: Accepted, 2026-11-14, owner; decision 5 amended by [ADR-0169](0169-a-qualified-name-is-a-use-of-the-type-it-names.md), 2026-12-22
+- Status: Accepted, 2026-11-14, owner; decision 5 amended by [ADR-0169](0169-a-qualified-name-is-a-use-of-the-type-it-names.md), 2026-12-22; extended by
+  [ADR-0172](0172-the-declarations-a-source-writes-are-completed-once-for-every-family.md), 2026-12-22
 - Decision source: Owner's standing instruction of 2026-11-13: "No te detengas más a preguntarme, escoge tú la opción
   recomendada" (stop asking me; pick the recommended option yourself). The design below is the recommended one, adopted
   under it and reported to the owner afterwards.

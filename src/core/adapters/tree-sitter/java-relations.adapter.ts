@@ -25,6 +25,24 @@ export function javaTypeReferences(root: Node): readonly Node[] {
   return found;
 }
 
+/** What an annotation writes: the name of its type, and each element it states, `value` for a lone argument (JLS 9.7.3). */
+export interface JavaAnnotation {
+  name: Node;
+  elements: readonly { element: string; at: Node }[];
+}
+
+export function javaAnnotations(root: Node): readonly JavaAnnotation[] {
+  return root.descendantsOfType("annotation").flatMap((annotation) => {
+    const name = annotation?.childForFieldName("name");
+    if (name === null || name === undefined) return [];
+    const written = (annotation!.childForFieldName("arguments")?.namedChildren ?? []).filter((argument) => argument !== null && !argument.type.endsWith("comment"));
+    return [{ name, elements: written.map((argument) => {
+      const key = argument!.type === "element_value_pair" ? argument!.childForFieldName("key") : null;
+      return { element: key?.text ?? "value", at: key ?? argument! };
+    }) }];
+  });
+}
+
 /**
  * A name written in an expression that a type may begin (JLS 6.5.2): a chain of plain identifiers that a field access
  * reads, a call is made on or a method reference is qualified by, whole. `typeSegments`: how many of its leading

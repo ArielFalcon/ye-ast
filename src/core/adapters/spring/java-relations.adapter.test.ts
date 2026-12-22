@@ -180,7 +180,7 @@ test("a type an expression names by its package-qualified name is a reference at
   ].join("\n"))]);
   assert.deepEqual(answer.cuts, []);
   assert.deepEqual(answer.unresolved, []);
-  assert.deepEqual(referencesIn(answer), ["Mark->Kind:2", "Uses->Inner:11", "Uses->Inner:12", "Uses->Kind:10", "Uses->Kind:9", "Uses->Mark:8", "Uses->Mark:9", "Uses->Store:14", "Uses->Store:5", "Uses->Store:6", "Uses->Store:7", "Uses->Store:8", "helper->CACHE:4", "marked->CACHE:8", "member->X:12", "nested->X:11", "read->CACHE:5", "simple->CACHE:13"]);
+  assert.deepEqual(referencesIn(answer), ["Mark->Kind:2", "Uses->Inner:11", "Uses->Inner:12", "Uses->Kind:10", "Uses->Kind:9", "Uses->Mark:8", "Uses->Mark:9", "Uses->Store:14", "Uses->Store:5", "Uses->Store:6", "Uses->Store:7", "Uses->Store:8", "helper->CACHE:4", "kinded->kind:9", "marked->CACHE:8", "marked->value:8", "member->X:12", "nested->X:11", "read->CACHE:5", "simple->CACHE:13"]);
 });
 
 test("a variable in scope named like a package's first segment makes the qualified expression its own, whether a parameter, a local, a field or an inherited one", async () => {
@@ -238,7 +238,7 @@ test("a simple name a static import binds to a member of a repository type is a 
   ].join("\n")), qualified("fx/use/CaseLabel.java", "import static fx.store.Kind.A;\nclass CaseLabel { int kind(fx.store.Kind k) {\n  switch (k) { case A: return 1; default: return 2; } } }")]);
   assert.deepEqual(answer.cuts, []);
   assert.deepEqual(importedUnplaced(answer), []);
-  assert.deepEqual(referencesIn(answer), ["Binds->Consts:14", "Binds->Consts:16", "Binds->Kind:12", "Binds->Kind:14", "Binds->Store:10", "Binds->Store:11", "Binds->Store:13", "Binds->Store:8", "Binds->Store:9", "CaseLabel->Kind:3", "Mark->Kind:2", "Sub->Store:2", "chain->CACHE:9", "helper->CACHE:4", "marked->CACHE:11", "read->CACHE:8", "ref->CACHE:10"]);
+  assert.deepEqual(referencesIn(answer), ["Binds->Consts:14", "Binds->Consts:16", "Binds->Kind:12", "Binds->Kind:14", "Binds->Store:10", "Binds->Store:11", "Binds->Store:13", "Binds->Store:8", "Binds->Store:9", "CaseLabel->Kind:3", "Mark->Kind:2", "Sub->Store:2", "chain->CACHE:9", "helper->CACHE:4", "kinded->kind:12", "marked->CACHE:11", "marked->value:11", "name->NAME:14", "read->CACHE:8", "ref->CACHE:10", "size->SIZES:16"]);
 });
 
 test("a static method a repository type declares or inherits is called through its static import when nothing around the call declares the name", async () => {
@@ -321,10 +321,11 @@ test("a read of a constant is a reference from the declaration that writes it, w
     "  int pick(String s) { switch (s) { case Keys.CACHE: return 1; default: return 0; } }",
     "  String values() { return Keys.plain + new Keys().owned; }",
     "  enum Mode { ON(Keys.CACHE); Mode(String s) {} }",
+    "  interface Kept { String KEPT = Keys.CACHE; }",
     "}",
   ].join("\n")), qualified("fx/use/Imports.java", "import static fx.store.Keys.CACHE;\nclass Imports { String read() { return CACHE; } }"), qualified("fx/use/OnDemand.java", "import static fx.store.Keys.*;\nclass OnDemand { String read() { return CACHE.trim(); } }")]);
   assert.deepEqual(constantsIn(answer), [
-    "COPY@4->CACHE:4", "Mode@18->CACHE:18", "OTHER@4->CACHE:4", "Reads@3->CACHE:5", "Reads@6->CACHE:6", "Reads@6->CACHE:7", "annotated@8->CACHE:8", "inherited@9->CACHE:9",
+    "COPY@4->CACHE:4", "KEPT@19->CACHE:19", "Mode@18->CACHE:18", "OTHER@4->CACHE:4", "Reads@3->CACHE:5", "Reads@6->CACHE:6", "Reads@6->CACHE:7", "annotated@8->CACHE:8", "inherited@9->CACHE:9",
     "lambda@15->CACHE:15", "pick@16->CACHE:16", "read@3->CACHE:3", "read@3->CACHE:3", "typed@10->CACHE:10", "typed@10->CACHE:11", "typed@10->CACHE:12", "typed@10->CACHE:13",
   ].toSorted());
   assert.deepEqual(unsettledIn(answer), []);
@@ -497,4 +498,16 @@ test("an advice reaches every join point it may select: a default method and an 
   ]);
   const advised = answer.relations.flatMap((finding) => finding.status === "complete" && finding.value.kind === "advised-by" ? [`${finding.value.from.path}:${finding.value.from.line} ${finding.value.from.symbol}`] : []);
   assert.deepEqual(advised.sort(), ["app/Remote.java:3 lookup", "app/Remote.java:4 twice", "app/Size.java:4 grow", "app/Stored.java:3 save"]);
+});
+
+test("an element an annotation states is a reference of the annotated declaration to it, and a cut toward each candidate where two modules declare the annotation", async () => {
+  const twice = ["one", "two"].map((module) => ({ path: `${module}/fx/other/Note.java`, content: "package fx.other;\npublic @interface Note { String value(); }" }));
+  const settled = { path: "fx/use/Settled.java", content: "package fx.use;\nimport fx.store.Mark;\nclass Settled {\n  @Mark(value = \"a\") void run() {}\n}" };
+  const open = { path: "fx/use/Open.java", content: "package fx.use;\nimport fx.other.Note;\nclass Open {\n  @Note(\"a\") void run() {}\n}" };
+
+  const answer = await createJavaRelations(createJavaParser).extract([MARK, KIND, ...twice, settled, open]);
+
+  const elements = answer.relations.flatMap((finding) => (finding.status === "complete" && finding.value.to.symbol === "value" ? [`${finding.value.from.symbol} ${finding.value.to.path}:${finding.value.to.line} at ${finding.value.at?.path}:${finding.value.at?.line}`] : []));
+  assert.deepEqual(elements, ["run fx/store/Mark.java:2 at fx/use/Settled.java:4"]);
+  assert.deepEqual(answer.cuts.map(({ at, reach }) => [at, reach]), ["one/fx/other/Note.java::value", "two/fx/other/Note.java::value"].map((element) => [[element, "fx/use/Open.java:4 value"], { kind: "callers-of", declarations: [element] }]));
 });

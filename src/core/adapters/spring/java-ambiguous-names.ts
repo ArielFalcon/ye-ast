@@ -214,7 +214,7 @@ function methodsIn(members: readonly (Node | null)[], interfaceLike: boolean): D
   });
 }
 
-/** A `static final` field a class, an enum or a record declares: the index's kind `constant`, which `callers` can be asked for. */
+/** A `static final` field: one a class, an enum or a record declares with both words, and every field of an interface or an annotation type (JLS 9.3). */
 export interface DeclaredConstant {
   type: TypeDecl;
   name: Node;
@@ -246,7 +246,8 @@ const isField = (owner: FieldOwner): owner is DeclaredField => typeof owner === 
 export function constantNamesOf(type: TypeDecl): Node[] {
   const body = type.node.childForFieldName("body");
   const members = body === null ? [] : body.namedChildren.flatMap((child) => (child?.type === "enum_body_declarations" ? child.namedChildren : [child]));
-  return members.flatMap((member) => (member?.type !== "field_declaration" || !["static", "final"].every((word) => modifierWords(member).includes(word)) ? [] : member.childrenForFieldName("declarator").flatMap((declarator) => declarator?.childForFieldName("name") ?? [])));
+  const isConstant = (member: Node): boolean => member.type === "constant_declaration" || (member.type === "field_declaration" && ["static", "final"].every((word) => modifierWords(member).includes(word)));
+  return members.flatMap((member) => (member === null || !isConstant(member) ? [] : member.childrenForFieldName("declarator").flatMap((declarator) => declarator?.childForFieldName("name") ?? [])));
 }
 
 function declaredConstant(type: TypeDecl, head: string): DeclaredConstant | undefined {

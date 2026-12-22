@@ -108,6 +108,12 @@ test("what a declaration without a node writes is its own: its calls make it a c
   assert.deepEqual((await callers("src/model.ts", "make")).at, ["1 method constructor model.ts:6 call"], "the default of a parameter runs in the constructor that writes it");
 });
 
+test("a constant of an interface and an element of an annotation type are used where the sources read or state them", async () => {
+  assert.deepEqual(await callers("Sized", "Sized.MIN"), { status: "complete", seeds: ["MIN:3"], at: ["1 constant BOTH Pet.java:5 reference", "1 constant TWICE Sized.java:5 reference", "1 field age Pet.java:4 reference"] });
+  assert.deepEqual(await callers("Check", "Check.message"), { status: "complete", seeds: ["message:3"], at: ["1 class Pet Pet.java:2 reference"] });
+  assert.deepEqual((await callers("Check", "Check.value")).at, ["1 field age Pet.java:4 reference"], "a lone argument states the element `value`, and a marker states none");
+});
+
 test("a method of a record implements the method of the interface the record states", async () => {
   assert.deepEqual((await callers("Visits", "Visits.size")).at, ["0 method size Sized.java: dispatch", "1 method count Client.java:6 call", "1 method own Client.java:8 call"]);
 });
