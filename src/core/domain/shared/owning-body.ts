@@ -40,8 +40,10 @@ export function declarationSpan(declaration: { startLine: number; startColumn: n
 
 /**
  * Whether a place inside a body runs when the body does: no function value stands between them. A value containing the
- * whole body is that body or its ancestor.
+ * whole body is that body or its ancestor, and `run` are the values a run of the body runs itself, as a call of a
+ * property that holds a function runs that function.
  */
-export function executesInBody(body: SourceSpan, values: readonly SourceSpan[], at: SourcePosition): boolean {
-  return !values.some((value) => containsPosition(value, at) && !(containsPosition(value, body.start) && comparePositions(body.end, value.end) <= 0));
+export function executesInBody(body: SourceSpan, values: readonly SourceSpan[], at: SourcePosition, run: readonly SourceSpan[] = []): boolean {
+  const isRun = (value: SourceSpan): boolean => run.some(({ start, end }) => comparePositions(start, value.start) === 0 && comparePositions(end, value.end) === 0);
+  return !values.some((value) => containsPosition(value, at) && !(containsPosition(value, body.start) && comparePositions(body.end, value.end) <= 0) && !isRun(value));
 }

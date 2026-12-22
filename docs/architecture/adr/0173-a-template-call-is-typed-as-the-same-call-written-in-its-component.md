@@ -30,14 +30,16 @@ the reader gave the spelling of the callee, and a spelling does not say whether 
 2. A `written` callee is typed in the module of its class, by a function added after the source's last line whose `this`
    is the component with its type parameters. The function adds no member to the class and moves no place, so no other
    answer changes. A source with a syntax error, and a class that is not a named declaration of its module, are not typed.
+   A callee whose own text does not parse back to the one expression it states is left untyped alone.
    Angular's type-check block is not rebuilt: a `template-local` call stays unknown.
-3. The bindings stand at the call's place in the template, and the page plan is settled by `runs` (ADR-0172 decision 5):
+3. The bindings stand at the call's place in the template, and the page plan is settled by `runs` (ADR-0172 decision 8):
    the one declaration is a step `via: "template"`, library code an external call of the page, listed once per spelling.
    Anything else is a `page-unplanned` cut, with the sub-reason `template-local` where that is the cause.
 4. A call of an own method is the member's step, as before. A call of a field asks for the value the field holds, and is a
-   cut when nothing proves it.
+   cut when nothing proves it. A field that holds a library's value made of a function of the repository is a step where
+   that function runs (ADR-0171 decision 5).
 5. A template also gives values to objects: a member of a literal it writes, and one it assigns. Each supplies its member
-   to any type (ADR-0172 decision 2) unless its value is a literal, a negation or a comparison.
+   to any type (ADR-0172 decision 5) unless its value is a literal, a negation or a comparison.
 6. Every expression of a template is read, at the place its source has it.
 
 ## Consequences

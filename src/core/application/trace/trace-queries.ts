@@ -39,7 +39,7 @@ import { NOTHING_DECLARED } from "../navigation/edge-targets.ts";
 import type { RelationExtractor } from "../relations/relation-extractor.ts";
 import { createHeadReader, type FactSpec, type HeadReaderDeps, type HeadReading } from "../snapshot/head-reading.ts";
 import type { CommitExtraction } from "../snapshot/read-snapshot.ts";
-import { isTraceRoot, walkTrace } from "./trace-walk.ts";
+import { isTraceRoot, walkTrace, type PlacedWrite } from "./trace-walk.ts";
 import { placeEffects } from "./trace-effects.ts";
 import { comparePlacement } from "../../domain/trace/data-effect-site.ts";
 import type { DataEffectReader } from "../../ports/data-effect-reader.port.ts";
@@ -148,6 +148,8 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
           const sources = new Set(head.tree.sources.map((file) => file.path));
           let declared: Promise<ReadonlyMap<string, readonly string[]>> | undefined;
           const memberDeclarations = () => (declared ??= declaringFiles(head.tree.sources.filter((file) => head.selected(file.path)), (file) => syntaxOf(file.path)));
+          let writes: Promise<readonly PlacedWrite[]> | undefined;
+          const memberWrites = () => (writes ??= (async () => (await Promise.all(head.tree.sources.filter(({ path }) => head.selected(path)).map(async ({ path }) => ((await syntaxOf(path)).memberWrites ?? []).map((write) => ({ ...write, file: path }))))).flat())());
           const rootFiles = [...new Set(declarations.map((target) => target.file))];
           const syntaxCalls = new Set<GraphNodeId>();
           for (const file of rootFiles) {
@@ -179,7 +181,7 @@ export function createTraceQueries(deps: TraceQueriesDeps): TraceQueries {
           if (origins === undefined || edgeTargets?.bindings === undefined || reconciled === undefined) throw new Error("a trace binds calls through the base binder, which needs the syntax and the relations' proofs");
           const pageRoots = new Set(selections.flatMap(({ target, selection }) => (isEntrypointTarget(target) ? selection.seeds.map(({ symbol }) => symbol.id) : [])));
           const pages = pageRoots.size === 0 ? {} : { pages: { roots: pageRoots, of: pagePlans(store, reading.relations) } };
-          const walk = await walkTrace(roots, { store, unresolvedIn, origins, targets: edgeTargets, bindings: edgeTargets.bindings, uses: reading.declarationUses(), reconciled, inScope: head.selected, memberDeclarations, syntaxOf, budget, entered: pageRoots, implemented: () => reading.implementedContracts(), ...(typed.typed === undefined ? {} : { typed: { calls: typed.typed, declarationsIn: (file: string) => reading.declarations.list(file) } }), ...pages, ...(signal === undefined ? {} : { signal }) });
+          const walk = await walkTrace(roots, { store, unresolvedIn, origins, targets: edgeTargets, bindings: edgeTargets.bindings, uses: reading.declarationUses(), reconciled, inScope: head.selected, memberDeclarations, memberWrites, syntaxOf, budget, entered: pageRoots, implemented: () => reading.implementedContracts(), ...(typed.typed === undefined ? {} : { typed: { calls: typed.typed, declarationsIn: (file: string) => reading.declarations.list(file) } }), ...pages, ...(signal === undefined ? {} : { signal }) });
           if (walk === "aborted") return ABORTED;
           const { callSites, dataSites } = effectSites(deps, head, request, typed);
           const effectCuts = await placeEffects(walk.roots, {

@@ -388,6 +388,7 @@ every fact an answer holds:
 | A depth or hub cut at the very bound the request set | that `budget` field; an expansion budget is not named, because the cut does not say which walk spent it |
 | A deadline, as a cut or as the reason of an unknown | a narrower scope or fewer targets |
 | A one-implementation port that waits for a JDK | `--jdk` |
+| A TypeScript or template call open for want of its library's types, when the answer used no install and names none it left unused | `--node-modules` |
 | Names or gateways nothing given serves | `ye_ast_decisions` |
 | No workspace declared (`workspace`, `decisions`, workspace reads) | the argument that declares it, or `ye-ast init --workspace` |
 

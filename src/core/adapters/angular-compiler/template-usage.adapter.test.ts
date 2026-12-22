@@ -128,6 +128,7 @@ test("a call states what its callee is read from: the component's members, writt
     "form.at(0, !open, a === 1 ? b : null)?.[key].get('b')": "this.form.at(0, (!this.open), ((this.a === 1) ? this.b : null))?.[this.key].get",
     "(form ?? other).get?.('a')": "((this.form ?? this.other)).get",
     "save()()": "this.save()",
+    "5 .get()": "(5).get",
   };
   for (const [expression, callee] of Object.entries(written)) assert.deepEqual(read(expression), { written: callee }, expression);
   assert.equal(read("item.get()", "@for (item of items; track item) {", "}"), "template-local");

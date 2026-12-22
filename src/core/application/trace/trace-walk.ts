@@ -11,7 +11,7 @@ import { boundCut, CAPABILITY_ABSENT, distinctEvidence, type CallCause, type Evi
 import { calleeOf, compactSpelling, compareOccurrence, receiverOf, type OrderedPlace } from "../../domain/shared/call-place.ts";
 import type { TraceVia } from "../../domain/trace/trace-fact.ts";
 import type { ExternalCall, TraceDeclaration, WalkedStep } from "../../domain/trace/trace-tree.ts";
-import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
+import type { DeclaredCallable, DeclaredMemberNames, FunctionValueCall, HeldValue, MemberWrite, ReceiverBinding } from "../../ports/declared-member-names.port.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { DeclaredType, DispatchTargets, ImplementedDeclarations, ImplicitChain, ImportOrigins, MethodPlace, ReceiverMethod, ReplacedRoots, UnprovenCause } from "../../ports/import-origins.port.ts";
 import type { TraceBudget } from "../../ports/trace-queries.port.ts";
@@ -23,8 +23,9 @@ import { unsettledBy, type DeclarationUses, type UnresolvedIn } from "../navigat
 import { callEdgesOf, placeKey, valueEdgesOf, type OwnedCall, type ReconciledCalls } from "../navigation/reconciled-calls.ts";
 import { causeOfBinding, causeOfProof, causeOfReading, memberSiteOf, outsideDispatchOf, receiverSiteOf, type CallBinding, type CallBindings, type DeclaredBinding, type OutsideDispatch } from "../navigation/call-binding.ts";
 import { indexedDeclaration, type ModelDeclaration } from "../navigation/declaration-model.ts";
-import { provenKey, typedDeclaration } from "../navigation/proven-calls.ts";
-import type { TypeTarget } from "../../ports/type-bindings.port.ts";
+import { provenKey } from "../navigation/proven-calls.ts";
+import type { TypedPlace, TypeTarget } from "../../ports/type-bindings.port.ts";
+import { comparePositions, containsPosition, declarationSpan, executesInBody, owningBody, type SourceSpan } from "../../domain/shared/owning-body.ts";
 
 type TraceNode = GraphSymbol | ModelDeclaration;
 
@@ -69,6 +70,8 @@ export interface TraceWalkInput {
    * record component), so a name only they declare still runs repository code.
    */
   memberDeclarations: () => Promise<ReadonlyMap<string, readonly string[]>>;
+  /** The writes that may give a member or a variable another function than its declaration states, over the in-scope sources. */
+  memberWrites?: () => Promise<readonly PlacedWrite[]>;
   /**
    * What a source's syntax states, read once per file: its callables, for each method the walk expands, and the member
    * calls whose receiver it binds to a function value, for a member call R6 reaches.
@@ -85,6 +88,8 @@ export interface TraceWalkInput {
   signal?: AbortSignal;
 }
 
+export type PlacedWrite = MemberWrite & { file: string };
+
 /** What a component runs as a page, beside its constructor and field initializers. */
 export interface PagePlan {
   /** The members the framework calls itself, in the order it calls them. */
@@ -92,7 +97,7 @@ export interface PagePlan {
   /** What template rendering calls, in template text order. */
   render?: PagePlan["handlers"];
   /** What event bindings call, in template text order: an own member, the method a proof names, or any other call by its spelling, with why none is named where the template says so. */
-  handlers: readonly ({ file: string; line: number; column: number } & ({ member: string } | { runs: TraceNode; exact?: true } | { calls: string; cause?: CutSubReason }))[];
+  handlers: readonly ({ file: string; line: number; column: number } & ({ member: string } | { runs: TraceNode; exact?: true; value?: LibraryValue } | { calls: string; cause?: CutSubReason }))[];
   /** The declarations its template uses, in template order. */
   children: readonly GraphSymbol[];
   cuts: readonly Cut[];
@@ -159,6 +164,18 @@ function provenLeafOf(proof: ReceiverProof, name: string, spelled: string): { ca
 
 type JoinPoint = "unproven" | "none";
 
+/**
+ * The library code a call of a value runs. `hands`: a function of the repository may be in what makes the value at the
+ * declaration. `through`: the declarations it is read through below that one. `ofReceiver`: the call is of a member of
+ * the value, so its library code is the caller's and what the value was handed runs later, if at all.
+ */
+interface LibraryValue {
+  leaf: ExternalCall;
+  hands?: true;
+  ofReceiver?: true;
+  through: readonly { node: TraceNode; hands?: true }[];
+}
+
 type Child = ({ symbol: GraphSymbol; declaration?: never } | { declaration: ModelDeclaration; symbol?: never }) & {
   place: OrderedPlace;
   via: TraceVia;
@@ -167,8 +184,10 @@ type Child = ({ symbol: GraphSymbol; declaration?: never } | { declaration: Mode
   construction?: true;
   /** A call that is not virtual runs this declaration itself: no dispatch is read below it (ADR-0087 decision 5). */
   exact?: true;
-  /** The library code a call of a property runs, when the type checker proves the property holds a library's value. */
-  runsLibrary?: ExternalCall;
+  /** What a call of a value runs, when the type checker proves a library made it. */
+  value?: LibraryValue;
+  /** A member the page's own plan calls: it runs there, beside being built. */
+  called?: true;
   /** A call on `this`, bare or on `super`: the receiver of the body that makes it is the one the declaration runs on. */
   thisCall?: true;
 }
@@ -179,8 +198,8 @@ function joinPointOf(child: Child, parent: JoinPoint): JoinPoint {
   return "unproven";
 }
 
-/** The call a cut stands for, by its place; `unlisted` when what leaves the repository there is no call of the body. */
-interface CutCall {
+/** A call of a body, by its place; `unlisted` when what leaves the repository there is no call the body makes. */
+interface BodyCall {
   file: string;
   line: number;
   column: number;
@@ -193,6 +212,8 @@ interface Body {
   children: Child[];
   external: ExternalCall[];
   cuts: Cut[];
+  /** Every call the body writes. */
+  written: readonly BodyCall[];
   /** For a class walked as a construction, the lines of the calls its own body makes there, sorted. */
   runs?: readonly number[];
 }
@@ -257,8 +278,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   const receiverAt = async (body: GraphSymbol, reference: GraphUnresolvedReference, member: string, receiver: string, spelling?: string): Promise<ReceiverProof> =>
     binder === undefined ? { link: "none" } : binder.receiverOf({ body, ...placeOf(reference), member, receiver, ...(spelling === undefined ? {} : { spelling }) });
   /** The call each cut of a walked body stands for, which the type checker may settle (`settledByType`). */
-  const cutCalls = new WeakMap<Cut, CutCall>();
-  const cutOfCall = (cut: Cut, { file, line, column, name }: CutCall): Cut => {
+  const cutCalls = new WeakMap<Cut, BodyCall>();
+  const cutOfCall = (cut: Cut, { file, line, column, name }: BodyCall): Cut => {
     cutCalls.set(cut, { file, line, column, name });
     return cut;
   };
@@ -474,7 +495,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
 
   /**
    * The members of a class that run code, by their declaration: for a root, methods and the properties or fields whose
-   * initializer makes calls; for a construction, every property or field whose initializer the syntax lists.
+   * initializer makes calls; for a construction, every member whose initializer the syntax lists, by what the syntax says it
+   * holds where it says so and by the kind of the index otherwise: one that holds a function runs nothing there.
    */
   const membersOf = async (node: GraphSymbol, construction = false): Promise<Child[]> => {
     if (!isClassKind(node.kind)) return [];
@@ -482,7 +504,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const members: GraphSymbol[] = [];
     for (const member of navigation.membersOf(node)) {
       const field = (FIELD_KINDS as readonly string[]).includes(member.kind);
-      if (construction ? field && initializers.some((initializer) => initializer.name === member.name && initializer.start <= member.startLine && member.startLine <= initializer.nameLine) : member.kind === "method" || (field && (await initializerCalls(member)))) members.push(member);
+      const isBuilt = initializers.some((initializer) => initializer.name === member.name && initializer.start <= member.startLine && member.startLine <= initializer.nameLine);
+      if (construction ? isBuilt && (field || ((await heldBy(member))?.holds ?? "function") !== "function") : member.kind === "method" || (field && (await initializerCalls(member)))) members.push(member);
     }
     return members.map((member) => childAt(member, member.startLine, null, member.name, "member"));
   };
@@ -540,13 +563,14 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
    * What a declaration's execution runs. `construction` walks a class as what constructing it runs beside a written
    * constructor's own body: the calls its body holds outside its members, between its first and last line (so neither a
    * decorator before it nor a member's calls), its field initializers, and, with `implicitSuper`, what its implicit
-   * `super()` runs.
+   * `super()` runs. `runs` are the function values this run of the declaration runs itself (`executesInBody`).
    */
-  async function bodyOf(node: GraphSymbol, root: boolean, construction?: { implicitSuper: boolean }, entered?: GraphSymbol): Promise<Body> {
+  async function bodyOf(node: GraphSymbol, root: boolean, runs: readonly SourceSpan[], construction?: { implicitSuper: boolean }, entered?: GraphSymbol): Promise<Body> {
     const within = (line: number | null): boolean => construction === undefined || (line !== null && node.startLine <= line && line <= node.endLine);
     const values = valueEdgesOf(store, node).filter((edge) => within(edge.line));
     const syntax = await syntaxOf(node.file);
     const calls = await reconciled.callsOf(node);
+    const isLater = (line: number, column: number): boolean => runs.length === 0 || !executesInBody(declarationSpan(node), syntax.functionValues, { line, column }, runs);
     const ownedCalls = (await reconciled.ownedIn(node.file)).get(node.id) ?? [];
     const writtenAt = Map.groupBy(ownedCalls, (call) => {
       const callee = calleeOf(call.name);
@@ -561,7 +585,8 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const valueRoots = new Map(
       [...called, ...passed].flatMap(({ target }, index) => {
         const verdict = verdicts[index]!;
-        return (verdict.kind === "keep" || verdict.kind === "redirect") && verdict.receiver !== undefined && ((FIELD_KINDS as readonly string[]).includes(target.kind) || target.kind === "function" || navigation.ownersOf(target).some((owner) => isClassKind(owner.kind))) ? [[index, verdict.receiver] as const] : [];
+        const reached = verdict.kind === "redirect" ? verdict.to : target;
+        return (verdict.kind === "keep" || verdict.kind === "redirect") && verdict.receiver !== undefined && ((FIELD_KINDS as readonly string[]).includes(reached.kind) || reached.kind === "function" || navigation.ownersOf(reached).some((owner) => isClassKind(owner.kind))) ? [[index, verdict.receiver] as const] : [];
       }),
     );
     const external: ExternalCall[] = [];
@@ -577,7 +602,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const chaining = profileOf(node.file)?.chaining;
       const chains = chaining === undefined || ((await reconciled.ownedIn(node.file)).get(node.id) ?? []).some((call) => call.name === chaining.inherited || call.name === chaining.own);
       for (const owner of navigation.ownersOf(node).filter((owner) => isClassKind(owner.kind))) {
-        const initializers = await bodyOf(owner, false, { implicitSuper: !chains });
+        const initializers = await bodyOf(owner, false, [], { implicitSuper: !chains });
         children.push(...initializers.children);
         external.push(...initializers.external);
         cuts.push(...initializers.cuts);
@@ -689,7 +714,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
      */
     const settleReceiver = async (reference: GraphUnresolvedReference, name: string, named: readonly GraphSymbol[], proof: ReceiverProof, target: GraphSymbol | undefined, returned: boolean, unproved: () => void, declaration?: ModelDeclaration): Promise<void> => {
       if (declaration !== undefined && !("replaceable" in proof && proof.replaceable)) {
-        children.push({ declaration, place: { line: reference.line, column: reference.column, spelling: reference.name, target: declaration.id }, via: "call", ...(declaration.deferredFactory ? { deferred: true } : {}) });
+        children.push({ declaration, place: { line: reference.line, column: reference.column, spelling: reference.name, target: declaration.id }, via: "call" });
         return;
       }
       const why = causeOfProof(proof);
@@ -781,14 +806,16 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const unsettled = unsettledBy([...indexed, ...missing.filter((reference) => reference.kind !== "references")], called);
     const bound = await bindings.bindCalls(unsettled.map((reference) => ({ body: node, reference })), signal);
     for (const [index, reference] of unsettled.entries()) await settleBinding(reference, bound[index]!);
-    /** A call inside a function value the body does not run that no record matches (R8): what leaves the repository there is no call this body makes. */
-    const later = await writtenBody(node, deferredOnly.filter((reference) => reference.kind !== "references").map((reference) => ({ kind: reference.kind as OwnedCall["kind"], name: reference.name, line: reference.line, column: reference.column + 1, owners: [], deferred: true })));
-    children.push(...later.children);
+    /** The calls inside a function value that no record matches (R8). What leaves the repository inside one this run does not run is no call this body makes. */
+    const unmatched = deferredOnly.filter((reference) => reference.kind !== "references").map((reference): OwnedCall => ({ kind: reference.kind as OwnedCall["kind"], name: reference.name, line: reference.line, column: reference.column + 1, owners: [], ...(isLater(reference.line, reference.column) ? { deferred: true as const } : {}) }));
+    const [now, later] = [await writtenBody(node, unmatched.filter((call) => !call.deferred)), await writtenBody(node, unmatched.filter((call) => call.deferred))];
+    children.push(...now.children, ...later.children);
+    external.push(...now.external);
     for (const cut of later.cuts) {
       const call = cutCalls.get(cut);
       if (call !== undefined) call.unlisted = true;
     }
-    cuts.push(...later.cuts);
+    cuts.push(...now.cuts, ...later.cuts);
     /** A reference only its declared type settles, such as `T::new`, runs nothing in the repository when the reading answers generated code. */
     const referencedRead = await bindings.bindCalls(references.map((reference) => ({ body: node, reference })), signal);
     const pendingReferences = referencedRead.flatMap((binding) => (binding.kind === "declared" ? [binding] : []));
@@ -875,7 +902,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       } else {
         const dropped = verdict.root;
         const place = callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf)), undefined, "unproven");
-        const suppliers = edge.line === null || edge.column === null ? 0 : input.typed?.calls.get(provenKey(node.file, edge.line, edge.column + 1, target.name))?.runs?.declarations.length ?? 0;
+        const suppliers = edge.line === null || edge.column === null ? 0 : input.typed?.calls.get(provenKey(node.file, edge.line, edge.column + 1, target.name))?.runs?.candidates.length ?? 0;
         if (suppliers > 0) cuts.push(place);
         else await leafUnlessReplaced(dropped.kind === "external" ? { kind: "import", module: dropped.module, name: target.name } : { kind: "global", name: target.name }, dropped.kind === "external" ? { module: dropped.module } : { path: ["name" in dropped ? dropped.name : target.name], member: target.name, open: true }, () => cuts.push(place));
       }
@@ -907,14 +934,16 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     }
     for (const cut of cuts) {
       const call = cutCalls.get(cut);
-      if (call !== undefined && calls.deferredPlaces.has(placeKey(call.line, call.column))) call.deferred = true;
+      if (call !== undefined && calls.deferredPlaces.has(placeKey(call.line, call.column)) && isLater(call.line, call.column)) call.deferred = true;
     }
     const sorted = children
-      .map((child) => (child.deferred === undefined && (child.via === "call" || child.via === "own-member") && calls.deferredPlaces.has(placeKey(child.place.line, child.place.column)) ? { ...child, deferred: true as const } : child))
+      .map((child) => (child.deferred === undefined && (child.via === "call" || child.via === "own-member") && calls.deferredPlaces.has(placeKey(child.place.line, child.place.column)) && isLater(child.place.line!, child.place.column!) ? { ...child, deferred: true as const } : child))
       .sort((a, b) => compareOccurrence(a.place, b.place));
-    if (construction === undefined) return { children: sorted, external, cuts };
+    const written = [...called.flatMap(({ edge: { line, column }, target: { name } }) => (line === null || column === null ? [] : [{ line, column, name }])), ...[...indexed, ...missing, ...ambiguous, ...deferredOnly].filter(({ kind }) => kind !== "references")]
+      .map(({ line, column, name }): BodyCall => ({ file: node.file, line, column, name, ...(calls.deferredPlaces.has(placeKey(line, column)) && isLater(line, column) ? { deferred: true as const } : {}) }));
+    if (construction === undefined) return { children: sorted, external, cuts, written };
     const lines = [...values.map((edge) => edge.line), ...called.map(({ edge }) => edge.line), ...[...indexed, ...missing, ...ambiguous, ...deferredOnly].map((reference) => reference.line), ...contradicted.map(({ record }) => record.line)];
-    return { children: sorted, external, cuts, runs: [...new Set(lines.filter((line) => line !== null))].sort((a, b) => a - b) };
+    return { children: sorted, external, cuts, written, runs: [...new Set(lines.filter((line) => line !== null))].sort((a, b) => a - b) };
   }
 
   async function syntaxBody(declaration: ModelDeclaration): Promise<Body> {
@@ -932,7 +961,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
   async function writtenBody(declaration: TraceNode, written: readonly OwnedCall[]): Promise<Body> {
     const calls = written.map((call) => ({ body: declaration, reference: { file: declaration.file, line: call.line, column: call.column - 1, kind: call.kind, name: call.name, candidates: [] } }));
     const bound = calls.length === 0 ? [] : await bindings.boundCalls(calls, signal);
-    const body: Body = { children: [], external: [], cuts: [] };
+    const body: Body = { children: [], external: [], cuts: [], written: calls.map(({ reference }, index) => ({ ...reference, ...(written[index]!.deferred ? { deferred: true as const } : {}) })) };
     for (const [index, binding] of bound.entries()) {
       const call = written[index]!;
       const deferred = call.kind === "references" || call.deferred ? true : undefined;
@@ -968,61 +997,84 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     return body;
   }
 
+  /** The innermost declaration of a name that holds a line, of the ones that hold code or a value. */
+  const placedAt = async ({ file, line, name }: TypedPlace): Promise<ModelDeclaration | undefined> =>
+    (await input.typed!.declarationsIn(file)).filter((declaration) => declaration.name === name && !isClassKind(declaration.kind) && declaration.startLine <= line && line <= declaration.endLine)
+      .toSorted((a, b) => comparePositions(declarationSpan(b).start, declarationSpan(a).start))[0];
+
   /**
-   * What the type checker proves a call runs: the one declaration of the repository its receiver's type can bring, or
-   * library code when it can bring none, with the property of a repository class that holds the library's value the call
-   * names, if it names one; nothing otherwise.
+   * What the type checker proves a call runs: the one declaration of the repository its receiver's own type states, or
+   * library code, with each declaration of the repository the value called is read through. One the trace cannot place is
+   * left out only when the library was handed no function there, or in `body` itself, whose own step has it.
    */
-  const typedRunOf = async ({ file, line, column, name }: CutCall): Promise<{ to: ModelDeclaration } | { leaf: ExternalCall; property?: GraphSymbol } | undefined> => {
+  const typedRunOf = async ({ file, line, column, name }: BodyCall, body: TraceNode): Promise<{ to: ModelDeclaration } | LibraryValue | undefined> => {
     const callee = calleeOf(name);
     const member = callee.form === "computed" ? undefined : callee.name;
     const target = member === undefined ? undefined : input.typed?.calls.get(provenKey(file, line, column + 1, member));
     const runs = target?.runs;
-    if (target === undefined || runs === undefined || member === undefined) return undefined;
+    if (runs === undefined || member === undefined) return undefined;
     if (runs.outside !== undefined) {
       const { outside } = runs;
-      if (runs.declarations.length > 0 || (await isReplaced("module" in outside ? { module: outside.module } : instanceOf(outside.global, member)))) return undefined;
-      const declared = target.kind === "repository" ? typedDeclaration(store, target) : undefined;
-      const property = declared !== undefined && (FIELD_KINDS as readonly string[]).includes(declared.kind) && navigation.ownersOf(declared).some((owner) => isClassKind(owner.kind)) ? { property: declared } : {};
-      return { leaf: "module" in outside ? { kind: "import", module: outside.module, name } : { kind: "global", name }, ...property };
+      if (await isReplaced("module" in outside ? { module: outside.module } : instanceOf(outside.global, member))) return undefined;
+      const through: LibraryValue["through"][number][] = [];
+      for (const place of runs.through ?? []) {
+        const placed = await placedAt(place);
+        if (placed !== undefined && inScope(place.file)) through.push({ node: indexedDeclaration(placed) ?? placed, ...(place.hands === undefined ? {} : { hands: place.hands }) });
+        else if (place.hands === true && !(place.file === body.file && body.startLine <= place.line && place.line <= body.endLine)) return undefined;
+      }
+      return { leaf: "module" in outside ? { kind: "import", module: outside.module, name } : { kind: "global", name }, through, ...(runs.ofReceiver === undefined ? {} : { ofReceiver: runs.ofReceiver }) };
     }
-    if (runs.declarations.length !== 1) return undefined;
-    const [place] = runs.declarations;
-    const placed = (await input.typed!.declarationsIn(place!.file)).filter((declaration) => declaration.name === place!.name && CALLABLE_KINDS.includes(declaration.kind) && declaration.startLine <= place!.line && place!.line <= declaration.endLine);
-    return placed.length === 1 && inScope(place!.file) ? { to: placed[0]! } : undefined;
+    const placed = runs.step === undefined || !inScope(runs.step.file) ? undefined : await placedAt(runs.step);
+    return placed === undefined ? undefined : { to: placed };
+  };
+  /** What the first declaration a value is read through owes, and that declaration; nothing when it is read through none. */
+  const firstOf = ({ leaf, ofReceiver, through: [first, ...rest] }: LibraryValue): { node: TraceNode; value: LibraryValue } | undefined =>
+    first === undefined ? undefined : { node: first.node, value: { leaf, through: rest, ...(first.hands === undefined ? {} : { hands: first.hands }), ...(ofReceiver === undefined ? {} : { ofReceiver }) } };
+  const valueStep = ({ node, value }: { node: TraceNode; value: LibraryValue }, place: { line: number | null; column: number | null; spelling: string }): Child => {
+    const symbol = indexedDeclaration(node);
+    return { ...(symbol === undefined ? { declaration: node as ModelDeclaration } : { symbol }), place: { ...place, target: node.id }, via: "call", value };
   };
 
   /**
    * A body with the calls its syntax and the index leave open settled by what the type checker proves they run, asked last
-   * so that it adds a proof and replaces none: a cut call, and a call of a property that holds a library's value.
+   * so that it adds a proof and replaces none: a cut call, and a call of a declaration that holds a library's value.
    */
-  async function settledByType(file: string, body: Body): Promise<Body> {
+  async function settledByType(node: TraceNode, body: Body): Promise<Body> {
     if (input.typed === undefined) return body;
     const settled: Body = { ...body, children: [], cuts: [], external: [...body.external] };
-    const settle = async (call: CutCall): Promise<boolean> => {
-      const run = await typedRunOf(call);
+    const settle = async (call: BodyCall): Promise<boolean> => {
+      const run = await typedRunOf(call, node);
       if (run === undefined) return false;
       const deferred = call.deferred === undefined ? {} : { deferred: call.deferred };
+      const place = { line: call.line, column: call.column, spelling: call.name };
       if ("leaf" in run) {
-        if (run.property !== undefined) settled.children.push({ ...childAt(run.property, call.line, call.column, call.name, "call"), runsLibrary: run.leaf, ...deferred });
-        else if (call.unlisted !== true) settled.external.push(run.leaf);
+        const first = firstOf(run);
+        if (first !== undefined) settled.children.push({ ...valueStep(first, place), ...deferred });
+        if ((first === undefined || run.ofReceiver === true) && call.unlisted !== true) settled.external.push(run.leaf);
         return true;
       }
       const symbol = indexedDeclaration(run.to);
       settled.children.push(symbol === undefined
-        ? { declaration: run.to, place: { line: call.line, column: call.column, spelling: call.name, target: run.to.id }, via: "call", ...deferred }
+        ? { declaration: run.to, place: { ...place, target: run.to.id }, via: "call", ...deferred }
         : { ...childAt(symbol, call.line, call.column, call.name, "call"), exact: true, ...deferred });
       return true;
     };
     for (const child of body.children) {
       const { line, column, spelling } = child.place;
-      const callsValue = (child.via === "call" || child.via === "own-member") && child.symbol !== undefined && (FIELD_KINDS as readonly string[]).includes(child.symbol.kind) && line !== null && column !== null;
-      const run = callsValue ? await typedRunOf({ file, line, column, name: spelling }) : undefined;
-      settled.children.push(run !== undefined && "leaf" in run ? { ...child, runsLibrary: run.leaf } : child);
+      const run = (child.via === "call" || child.via === "own-member") && line !== null && column !== null && (await holdsValue(child.symbol ?? child.declaration!)) ? await typedRunOf({ file: node.file, line, column, name: spelling }, node) : undefined;
+      const value = run === undefined || !("leaf" in run) ? undefined : run.through[0]?.node.id === (child.symbol ?? child.declaration!).id ? firstOf(run)!.value : run;
+      if (value?.ofReceiver === true) settled.external.push(value.leaf);
+      settled.children.push(value === undefined ? child : { ...child, value });
     }
     for (const cut of body.cuts) {
       const call = cutCalls.get(cut);
       if (call === undefined || !(await settle(call))) settled.cuts.push(cut);
+    }
+    /** A call that leaves the repository on a value a library made of one of its functions reaches that function too. */
+    for (const call of body.written) {
+      const run = settled.children.some(({ place }) => place.line === call.line && place.column === call.column && place.spelling === call.name) ? undefined : await typedRunOf(call, node);
+      const first = run !== undefined && "leaf" in run && run.ofReceiver === true ? firstOf(run) : undefined;
+      if (first !== undefined) settled.children.push({ ...valueStep(first, { line: call.line, column: call.column, spelling: call.name }), ...(call.deferred === undefined ? {} : { deferred: call.deferred }) });
     }
     settled.children.sort((a, b) => compareOccurrence(a.place, b.place));
     return settled;
@@ -1033,7 +1085,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
    * runs, what the type checker proves it runs, or a cut at the binding. A field is called for the value it holds, which
    * its own step does not state.
    */
-  async function settledPlan(plan: PagePlan, body: Body): Promise<PagePlan> {
+  async function settledPlan(plan: PagePlan, body: Body, component: GraphSymbol): Promise<PagePlan> {
     const members = new Set(body.children.flatMap((child) => {
       const { name, kind } = child.symbol ?? child.declaration;
       return child.via === "member" && !(FIELD_KINDS as readonly string[]).includes(kind) ? [name] : [];
@@ -1048,9 +1100,16 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
         }
         const { file, line, column } = call;
         const name = "member" in call ? call.member : call.calls;
-        const run = await typedRunOf({ file, line, column: column - 1, name });
+        const run = await typedRunOf({ file, line, column: column - 1, name }, component);
         if (run === undefined) body.cuts.push(callCut(placeAt(file, line, name), [], "page-unplanned", "member" in call ? undefined : call.cause));
-        else if ("leaf" in run) external.set(JSON.stringify(run.leaf), run.leaf);
+        else if ("leaf" in run) {
+          const first = run.through.some(({ hands }) => hands === true) ? firstOf(run) : undefined;
+          const isMember = first !== undefined && body.children.some((child) => child.via === "member" && (child.symbol ?? child.declaration).id === first.node.id);
+          if (first === undefined || isMember || run.ofReceiver === true) external.set(JSON.stringify(run.leaf), run.leaf);
+          if (isMember && run.ofReceiver === true) continue;
+          if (isMember) kept.push({ file, line, column, member: first.node.name });
+          else if (first !== undefined && !kept.some((other) => "runs" in other && other.runs.id === first.node.id)) kept.push({ file, line, column, runs: first.node, value: first.value });
+        }
         else kept.push({ file, line, column, runs: run.to, exact: true });
       }
       return kept;
@@ -1061,6 +1120,36 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     body.cuts.push(...plan.cuts);
     return { ...plan, render, handlers };
   }
+
+  /** What the syntax states a declaration holds, for a call that runs it. */
+  async function heldBy(node: TraceNode): Promise<HeldValue | undefined> {
+    const named = ((await syntaxOf(node.file)).heldValues ?? []).filter(({ name, span }) => name === node.name && (containsPosition(span, { line: node.startLine, column: node.startColumn }) || containsPosition(declarationSpan(node), span.start)));
+    return owningBody(named.map(({ span, ...held }) => ({ ...span, held: { ...held, span } })), { line: node.startLine, column: node.startColumn })?.held ?? named[0];
+  }
+  /** The classes a write on an object may change an instance of: the one around `this`, or the ones of the type the object's name states. */
+  const writtenClasses = memoizedBy((write: PlacedWrite) => JSON.stringify([write.file, write.on]), ({ file, on }): readonly GraphSymbol[] =>
+    on.kind === "class" ? store.symbolsInFiles([file]).filter((symbol) => isClassKind(symbol.kind) && symbol.startLine <= on.line && on.line <= symbol.endLine).toSorted((a, b) => b.startLine - a.startLine).slice(0, 1)
+      : on.kind === "type" ? store.declarationsNamed([on.name]).filter((symbol) => isClassKind(symbol.kind)) : []);
+  /**
+   * Where the sources may give a declaration another value than the one it states: a write of its name on an instance of
+   * its class or of one above or below it, on an object written out for a member of one, or on an object nothing types; a
+   * write of members it does not name on such an instance; and a write of the variable itself.
+   */
+  const rewrittenAt = memoizedBy((node: TraceNode) => node.id, async (node): Promise<readonly string[]> => {
+    const symbol = indexedDeclaration(node);
+    const { memberWrites, declarations } = await syntaxOf(node.file);
+    if (input.memberWrites === undefined || memberWrites === undefined || (symbol !== undefined && (await declaredOf(symbol))?.body === false)) return [];
+    const owner = symbol === undefined ? undefined : typeOf(symbol);
+    const isMember = owner !== undefined || symbol === undefined || declarations.some(({ name, kind, span }) => kind === "method" && name === node.name && span.start.line === node.startLine);
+    const reaches = (write: PlacedWrite): boolean => {
+      if (write.on.kind === "top-level") return !isMember && write.file === node.file;
+      if (write.on.kind === "any") return isMember;
+      if (write.on.kind === "literal") return isMember && owner === undefined;
+      return owner !== undefined && writtenClasses(write).some((written) => inLineage(written, owner) || inLineage(owner, written));
+    };
+    return sortedUnique((await input.memberWrites()).filter((write) => (write.member === undefined || write.member === node.name) && reaches(write)).map(({ file, line }) => placeAt(file, line, "reassignment")));
+  });
+  const holdsValue = async (node: TraceNode): Promise<boolean> => (FIELD_KINDS as readonly string[]).includes(node.kind) || (await heldBy(node)) !== undefined;
 
   const expandedAt = new Map<string, WalkedStep>();
   const evidence: Evidence[] = [];
@@ -1102,21 +1191,28 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     await visit(walked, dispatch.to, owed.depth + 1, undefined, undefined, receiverIn(receiver, typeOf(dispatch.to)), "unproven");
   }
 
-  async function visit(step: WalkedStep, node: TraceNode, depth: number, construction?: true, exact?: true, receiver?: GraphSymbol, joinPoint: JoinPoint = "none", runsLibrary?: ExternalCall): Promise<void> {
+  async function visit(step: WalkedStep, node: TraceNode, depth: number, construction?: true, exact?: true, receiver?: GraphSymbol, joinPoint: JoinPoint = "none", value?: LibraryValue, called?: true): Promise<void> {
     if (signal?.aborted) return;
     const symbol = indexedDeclaration(node);
     const declaration = symbol ?? node;
     if ("bindingEvidence" in node) evidence.push(...node.bindingEvidence ?? []);
-    if (symbol !== undefined && runsValue(step, symbol)) {
-      if (runsLibrary !== undefined) {
-        step.external = [runsLibrary];
-        return;
-      }
-      step.unsettled = true;
-      cuts.push(callCut(placeAt(symbol.file, symbol.startLine, symbol.name), [], "function-value"));
+    /** Building a class makes the value a member holds, and a call of a member of the value runs nothing of what made it; every other way to reach a declaration runs it. */
+    const held = (step.via === "member" && called === undefined) || value?.ofReceiver === true ? undefined : await heldBy(node);
+    const runs = held?.runs ?? [];
+    const run = runs.length === 0 ? declaration.id : `${declaration.id}()`;
+    const callsValue = step.via === "call" || step.via === "own-member" || step.via === "template";
+    /** A value made of nothing but data runs the library's code alone, and what it is read through. */
+    if (value !== undefined && value.hands === undefined) {
+      if (value.ofReceiver === undefined) step.external = [value.leaf];
+      await visitNext(step, value, depth, joinPoint);
       return;
     }
-    const first = expandedAt.get(declaration.id);
+    if (callsValue && value === undefined && held?.holds !== "function" && held?.holds !== "returned" && (FIELD_KINDS as readonly string[]).includes(declaration.kind)) {
+      step.unsettled = true;
+      cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
+      return;
+    }
+    const first = expandedAt.get(run);
     const ownsMembers = symbol !== undefined && (depth === 0 || step.via === "template");
     const page = ownsMembers && pages !== undefined && isClassKind(symbol.kind) && (step.via === "template" || pages.roots.has(symbol.id));
     const owesMembers = ownsMembers && isClassKind(symbol.kind) && (first === undefined || !rootExpansions.has(first));
@@ -1126,24 +1222,32 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     const owesAdvice = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) && construction === undefined && joinPoint !== "none" && origins.advice !== undefined && !adviceRead.has(declaration.id) && profileOf(symbol.file) !== undefined && (await declaredOf(symbol))?.construction !== true;
     if (first !== undefined && !owesMembers && !entersUncovered && !owesAdvice) {
       step.seen = first;
+      if (value !== undefined && value.ofReceiver === undefined) step.external = [value.leaf];
       if (owed) await readOwedDispatch(declaration.id, symbol!, receiver);
       return;
     }
     if (budget.depth !== undefined && depth >= budget.depth) { stopped.depth.add(anchorOf(declaration)); return; }
     if (budget.expansions !== undefined && expansions >= budget.expansions) { stopped.expansions.add(anchorOf(declaration)); return; }
     expansions += 1;
-    if (first === undefined) expandedAt.set(declaration.id, step);
+    if (first === undefined) expandedAt.set(run, step);
+    if (runs.length > 0) step.runs = runs;
     if (ownsMembers) rootExpansions.add(step);
     step.expanded = true;
     const entered = symbol !== undefined && CALLABLE_KINDS.includes(symbol.kind) ? receiver ?? typeOf(symbol) : undefined;
-    const body = await settledByType(declaration.file, symbol === undefined ? await syntaxBody(node as ModelDeclaration) : await bodyOf(symbol, ownsMembers, construction && !ownsMembers ? { implicitSuper: true } : undefined, entered));
+    const body = await settledByType(node, symbol === undefined ? await syntaxBody(node as ModelDeclaration) : await bodyOf(symbol, ownsMembers, runs, construction && !ownsMembers ? { implicitSuper: true } : undefined, entered));
     if (body.runs !== undefined) constructions.set(step, body.runs);
     if ("bindingConflict" in node && node.bindingConflict) body.cuts.push(callCut(placeAt(node.file, node.startLine, node.name), (node.bindingEvidence ?? []).map(({ path, line, via }) => placeAt(path, line, via ?? node.name)), undefined, "binding-conflict"));
+    if (value !== undefined && value.ofReceiver === undefined) body.external.push(value.leaf);
+    else if (value === undefined && callsValue && held !== undefined && returnsUnread(held, body)) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value"));
+    if (step.via !== undefined && (step.via !== "member" || called !== undefined) && !isClassKind(declaration.kind)) {
+      const rewritten = await rewrittenAt(node);
+      if (rewritten.length > 0) body.cuts.push(callCut(placeAt(declaration.file, declaration.startLine, declaration.name), [], "function-value", undefined, rewritten));
+    }
     if (page) {
       const plan = await pages!.of(symbol);
       if (plan === undefined) {
         if (depth === 0) body.cuts.push(callCut(placeAt(symbol.file, symbol.startLine, symbol.name), [], "page-unplanned"));
-      } else body.children = pageOrder(body.children, await settledPlan(plan, body));
+      } else body.children = pageOrder(body.children, await settledPlan(plan, body, symbol));
     }
     if (exact !== undefined && symbol !== undefined && first === undefined) dispatchOwed.set(declaration.id, { step, depth });
     const dispatch = symbol === undefined || exact !== undefined ? undefined : await unboundDispatch(symbol, receiver);
@@ -1175,8 +1279,18 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       });
       step.children.push(walked);
       const childReceiver = child.symbol === undefined ? undefined : child.via === "dispatch" ? receiverIn(receiver, typeOf(child.symbol)) : child.thisCall === true ? receiverIn(entered, typeOf(child.symbol)) : undefined;
-      await visit(walked, next, depth + 1, child.construction, child.exact, childReceiver, joinPointOf(child, joinPoint), child.runsLibrary);
+      await visit(walked, next, depth + 1, child.construction, child.exact, childReceiver, joinPointOf(child, joinPoint), child.value, child.called);
     }
+    if (value !== undefined) await visitNext(step, value, depth, joinPoint);
+  }
+
+  /** The step below a declaration a library's value is read through: the next one, which has what makes the value. */
+  async function visitNext(step: WalkedStep, value: LibraryValue, depth: number, joinPoint: JoinPoint): Promise<void> {
+    const next = firstOf(value);
+    if (next === undefined) return;
+    const walked = stepOf(next.node, { via: "call" });
+    step.children.push(walked);
+    await visit(walked, next.node, depth + 1, undefined, undefined, undefined, joinPoint, next.value);
   }
 
   const walked: WalkedStep[] = [];
@@ -1214,10 +1328,10 @@ function pageOrder(children: readonly Child[], plan: PagePlan): Child[] {
   const runs: { child: Child; rank: readonly [number, number] }[] = [];
   for (const [phase, calls] of [[2, plan.render ?? []], [3, plan.handlers]] as const) for (const [index, call] of calls.entries()) {
     if ("runs" in call) {
-      const { runs: node, exact } = call;
+      const { runs: node, exact, value } = call;
       const symbol = indexedDeclaration(node);
       const place = { line: null, column: null, spelling: node.name, target: node.id };
-      runs.push({ child: { ...(symbol === undefined ? { declaration: node as ModelDeclaration } : { symbol }), place, via: "template", ...(exact === undefined ? {} : { exact }) }, rank: [phase, index] });
+      runs.push({ child: { ...(symbol === undefined ? { declaration: node as ModelDeclaration } : { symbol }), place, via: "template", ...(exact === undefined ? {} : { exact }), ...(value === undefined ? {} : { value }) }, rank: [phase, index] });
     } else if ("member" in call && !handlerRank.has(call.member)) handlerRank.set(call.member, [phase, index]);
   }
   const rankOf = (child: Child): readonly [number, number] => {
@@ -1230,7 +1344,8 @@ function pageOrder(children: readonly Child[], plan: PagePlan): Child[] {
     const handler = handlerRank.get(symbol.name);
     return handler ?? [5, line];
   };
-  const ranked = children.map((child) => ({ child, rank: rankOf(child) }));
+  const isCalled = ({ via, symbol, declaration }: Child): boolean => via === "member" && (handlerRank.has((symbol ?? declaration).name) || plan.lifecycle.includes((symbol ?? declaration).name));
+  const ranked = children.map((child) => ({ child: isCalled(child) ? { ...child, called: true as const } : child, rank: rankOf(child) }));
   const used = plan.children.map((symbol, index) => ({ child: { symbol, place: { line: null, column: null, spelling: symbol.name, target: symbol.id }, via: "template" as const }, rank: [4, index] as const }));
   return [...ranked, ...runs, ...used].sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]).map(({ child }) => child);
 }
@@ -1287,9 +1402,13 @@ function rawTypeName(name: string): string {
   return name.slice(0, name.indexOf("<")).split(".").at(-1)!;
 }
 
-/** A call that reaches a property or field runs the value it holds, which its initializer built at construction. */
-function runsValue(step: WalkedStep, symbol: GraphSymbol): boolean {
-  return (step.via === "call" || step.via === "own-member") && (FIELD_KINDS as readonly string[]).includes(symbol.kind);
+/**
+ * Whether a call of a declaration runs a function its body does not show: what a getter returns, or an expression or a
+ * function of the repository that is no function written there. What a library's call returns runs what it was handed.
+ */
+function returnsUnread({ holds, maker }: HeldValue, body: Body): boolean {
+  if (holds !== "made") return holds !== "function";
+  return maker !== undefined && body.children.some(({ place, via, deferred }) => via === "call" && deferred === undefined && place.line === maker.line && place.column === maker.column);
 }
 
 function declarationOf(symbol: TraceNode): TraceDeclaration {

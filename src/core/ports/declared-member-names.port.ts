@@ -26,6 +26,36 @@ export interface DeclaredMemberNames {
    * runs only when something runs the value. Direct synchronous non-generator IIFEs execute in their enclosing body.
    */
   functionValues: readonly SourceSpan[];
+  /** What the declarations that hold a value hold, in source order; absent for a language whose calls run no value a member holds. */
+  heldValues?: readonly HeldValue[];
+  /** The writes that may replace what a member or a variable holds, by line; absent as `heldValues`. */
+  memberWrites?: readonly MemberWrite[];
+}
+
+/**
+ * What a call of a property, a variable or an accessor runs beside the declaration itself. `function`: the function it is
+ * written as. `made`: whatever a call or a construction, at `maker`, returned. `returned`: whatever its getter returns.
+ * `other`: the value of any other expression. Plain data is not listed.
+ */
+export interface HeldValue {
+  name: string;
+  /** The whole declaration. */
+  span: SourceSpan;
+  holds: "function" | "made" | "returned" | "other";
+  /** The function values a call of it runs: the ones it is, or the ones its maker is handed directly. */
+  runs: readonly SourceSpan[];
+  maker?: SourcePosition;
+}
+
+/**
+ * A write of `member`, or of members no name states, on an instance of the class whose name stands at a line of the
+ * source, of the type a name states, on an object the source writes out, on a variable of the source's top level, or on
+ * an object the syntax does not type.
+ */
+export interface MemberWrite {
+  member?: string;
+  line: number;
+  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" } | { kind: "any" };
 }
 
 /** A type a source declares, by the index's kinds: a Java record is a class (JLS 8.10) and an annotation type an interface (JLS 9.6). */

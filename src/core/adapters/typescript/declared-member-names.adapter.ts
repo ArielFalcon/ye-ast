@@ -8,6 +8,7 @@ import type { SourcePosition, SourceSpan } from "../../domain/shared/owning-body
 import { hasModifier, isStatic, lineOf, unwrapped, propertyNameText } from "./syntax.ts";
 import { sourceTree } from "./source-tree.ts";
 import { defaultExportOf } from "./import-bindings.ts";
+import { heldValuesOf, memberWritesOf } from "./member-values.ts";
 
 
 /**
@@ -185,11 +186,12 @@ function derive(file: SourceFile): DeclaredMemberNames {
     if (owns) owners.pop();
   };
   visit(tree);
-  return { names: [...names].sort(compareText), ...localReceivers(tree), callables, declarations, calls, functionValues, initializedFields };
+  return { names: [...names].sort(compareText), ...localReceivers(tree), callables, declarations, calls, functionValues, initializedFields, heldValues: heldValuesOf(tree), memberWrites: memberWritesOf(tree) };
 }
 
+/** An async function called where it is written runs as the body of any async function does; a generator runs when something reads it. */
 function runsImmediately(node: ts.ArrowFunction | ts.FunctionExpression): boolean {
-  if (hasModifier(node, ts.SyntaxKind.AsyncKeyword) || (ts.isFunctionExpression(node) && node.asteriskToken !== undefined)) return false;
+  if (ts.isFunctionExpression(node) && node.asteriskToken !== undefined) return false;
   let expression: ts.Expression = node;
   while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent;
   return ts.isCallExpression(expression.parent) && expression.parent.expression === expression && expression.parent.questionDotToken === undefined;

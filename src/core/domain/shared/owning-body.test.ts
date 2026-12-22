@@ -18,4 +18,7 @@ test("a place runs unless a function value stands between it and the body, and a
   const values = [span("outer", 4, 10, 8, 3), span("around", 1, 0, 13, 1)];
   assert.equal(executesInBody(body, values, { line: 3, column: 2 }), true);
   assert.equal(executesInBody(body, values, { line: 6, column: 8 }), false);
+  const nested = span("nested", 5, 0, 5, 40);
+  assert.equal(executesInBody(body, [...values, nested], { line: 6, column: 8 }, [values[0]!]), true, "a value the run runs itself");
+  assert.equal(executesInBody(body, [...values, nested], { line: 5, column: 8 }, [values[0]!]), false, "a value inside the one it runs");
 });
