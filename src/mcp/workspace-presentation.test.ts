@@ -13,24 +13,24 @@ const original = workspaceFixture.status === "unknown" ? undefined! : workspaceF
 function fact(value: Partial<Value> = {}): Fact<Value> { return { ...workspaceFixture, status: "complete", value: { ...original, ...value } }; }
 const rows = (value: Partial<Value>, section: string) => present(fact(value)).sections.find(item => item.id === section)!.rows;
 
-test("unserved references preserve order and multiplicity only for exact qualified names with valid snapshot owners", () => {
+test("unserved is a qualifier of the outward name it is exactly, with a valid snapshot owner, and a row apart otherwise", () => {
   const section = original.sections["web"]!;
   if (section.status === "unknown") throw Error("fixture section is unknown");
   const qualified = section.value.names.map(name => ({ ...name, evidence: name.evidence.map(place => ({ ...place, repo: "web" })) }));
-  const unserved = [qualified[1]!, qualified[0]!, qualified[1]!, { ...qualified[0]!, evidence: [{ repo: "web", path: "different.ts", line: 88 }] }, { ...qualified[0]!, evidence: [] }];
-  const mapped = rows({ unserved }, "value.unserved");
-  assert.deepEqual(mapped.slice(0, 3).map(row => row.label), ["outward web[1]", "outward web[0]", "outward web[1]"]);
-  assert.equal(mapped[3]!.evidence![0]!.path, "different.ts");
-  assert.equal(mapped[4]!.label, "http-host orders.example");
+  const unserved = [qualified[1]!, { ...qualified[0]!, evidence: [{ repo: "web", path: "different.ts", line: 88 }] }, { ...qualified[0]!, evidence: [] }];
+  const stated = (value: Partial<Value>) => rows(value, "value.sections.web.value.names").map(row => row.qualifiers?.some(({ name }) => name === "unserved") === true);
+  assert.deepEqual(stated({ unserved }), [false, true]);
+  assert.deepEqual(rows({ unserved }, "value.unserved").map(row => row.evidence!.map(place => place.path)), [["different.ts"], []]);
   for (const repositorySnapshots of [original.repositorySnapshots.map(item => ({ ...item, snapshot: { ...item.snapshot, repo: "wrong" } })), []]) {
-    assert.ok(rows({ unserved, repositorySnapshots }, "value.unserved").every(row => !plainText(row.label).startsWith("outward ")));
+    assert.deepEqual(stated({ unserved, repositorySnapshots }), [false, false]);
+    assert.equal(rows({ unserved, repositorySnapshots }, "value.unserved").length, 3);
   }
   const before = JSON.stringify(original);
   renderWorkspace(fact({ unserved }), "details");
   assert.equal(JSON.stringify(original), before);
 });
 
-test("outward evidence preserves repository ownership and relationship metadata and shares equal places", () => {
+test("outward evidence keeps the repository that owns it and how it was found, and a reply counts it", () => {
   const section = original.sections["web"]!;
   if (section.status === "unknown") throw Error("fixture section is unknown");
   const evidence = [{ path: "src/shared.ts", line: 9, via: "fetch", confidence: 0.6 }];
@@ -38,8 +38,7 @@ test("outward evidence preserves repository ownership and relationship metadata 
   const mapped = rows({ sections }, "value.sections.web.value.names");
   assert.deepEqual(mapped[0]!.evidence, [{ ...evidence[0], repo: "web" }]);
   const text = renderWorkspace(fact({ sections }), "details");
-  assert.equal(text.split("shared.ts:9").length - 1, 1);
-  assert.match(text, /via fetch confidence 0\.6/);
+  assert.match(text, /^outward names in web:\n {2}0\. http-host host \(1 place\)\n {2}1\. path-prefix prefix \(1 place\)$/m);
 });
 
 test("summary lists every cross-repository tier-0 link beyond LISTED_ITEMS and keeps internal links separate", () => {
@@ -82,7 +81,7 @@ test("unresolved and inherited gaps retain cause, libraries, requests, causal ev
   const value = { sections: { web: { ...section, value: { ...section.value, inherited: [{ causePlace: { path: "src/cause.ts", line: 10 }, reason: "unresolved" as const, transport: "http" as const, diagnostic: { cause: "source-not-read" as const }, via: "Client", callers }] } } } };
   const details = renderWorkspace(fact(value), "details");
   assert.match(details, /status: complete \(3 undecided\)/);
-  for (const token of ["source-not-read", "destination-undecidable", "Client", "GET /users", "through.ts:2", "https://api.example"]) assert.ok(details.includes(token), token);
+  for (const token of ["source-not-read", "destination-undecidable", "Client", "GET /users", "1 place", "https://api.example"]) assert.ok(details.includes(token), token);
   assert.equal(details.split("cause.ts").length - 1, 1);
   assert.match(renderWorkspace(fact(value), "summary"), /GET \/users/);
 });

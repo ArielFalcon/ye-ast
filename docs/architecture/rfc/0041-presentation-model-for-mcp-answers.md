@@ -106,6 +106,8 @@ export interface Row {
   children?: readonly Row[];
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
   entry?: true;
+  /** The row states a fact beside the question: its section counts it under `as`, in both modes or in the one named. */
+  counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }
@@ -241,7 +243,8 @@ One presentation, two readings of it:
 |---|---|---|
 | `answer` rows, tier 0 | all | all |
 | `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | all |
-| Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4) |
+| Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4); of a `context` row, counted as in `summary` |
+| Rows beside the question (`counted`, §3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same |
 | `completeness` | one line per cut kind and cause, with counts | each cut with its places |
 | `context` | rows up to `LISTED_ITEMS` per section, then W6 | all |
 | Children | printed where the family marks them as the answer (trace steps, outline members) | all |
@@ -536,6 +539,15 @@ found, on the real answers of one repository and on the fixtures:
 | The column of an issuing call, the sum of the reading plan | The line and the ranges are printed |
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
+
+A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
+W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
+
+| Counted, in both modes | Why |
+|---|---|
+| An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
+| The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
+| The evidence of a `context` row | Background: its number is enough to weigh it |
 
 Why this balance and not a smaller reply: the anatomy shows the waste is in bytes that state no fact (48 % of a
 `summary` reply at the median), while the facts themselves are under-printed (49 % of identities recognisable). So the

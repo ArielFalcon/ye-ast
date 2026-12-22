@@ -125,7 +125,7 @@ test("every place, every file named and every evidence a reply prints is the row
         const own = row.place === undefined ? undefined : written(row.place);
         if (place !== undefined) assert.equal(place, own, `seed ${seed} ${mode} ${label}\n${text}`);
         if (from !== undefined) assert.equal(from, written(row.qualifiers![0]!.value![0] as Place), `seed ${seed} ${mode} ${label}\n${text}`);
-        if (mode === "details") assert.deepEqual(new Set(evidence), new Set((row.evidence ?? []).map(written).filter((item) => item !== own)), `seed ${seed} ${label}\n${text}`);
+        if (mode === "details" && !label.startsWith("row-s2-")) assert.deepEqual(new Set(evidence), new Set((row.evidence ?? []).map(written).filter((item) => item !== own)), `seed ${seed} ${label}\n${text}`);
       }
     }
   }
@@ -221,6 +221,27 @@ test("a counted line is never longer than the rows it replaces, over generated p
     assert.ok(Buffer.byteLength(summary.text) < Buffer.byteLength(everything.text), `seed ${seed}`);
   }
   assert.ok(counted > 20);
+});
+
+test("a row beside the question is counted by what it is in the modes it names, under the rows a reply prints or in the title's line when it prints none", () => {
+  const beside = (key: string, as: string, extra: { in?: "summary" } = {}) => row(key, undefined, { counted: { as, ...extra } });
+  const rows = [row("a"), beside("b", "dependency"), beside("c", "gap", { in: "summary" }), beside("d", "dependency")];
+  const parts = row("e", undefined, { childrenAreAnswer: true, children: [beside("f", "unnamed call"), row("g")] });
+  const text = (section: Section, mode: "summary" | "details", options = {}) => { const { text: whole, elided } = write(base([section]), mode, options); return { text: whole.split("\n").slice(2), elided }; };
+  const list = answer(rows, "list");
+  assert.deepEqual(text(list, "summary"), { text: ["symbols:", "  label-a", "  +2 dependency, +1 gap: answer.json symbols"], elided: [{ section: "symbols", rows: 3 }] });
+  assert.deepEqual(text(list, "details"), { text: ["symbols:", "  label-a", "  label-c", "  +2 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 2 }] });
+  assert.deepEqual(text(answer(rows.slice(1, 2), "list"), "details"), { text: ["symbols: +1 dependency: answer.json symbols"], elided: [{ section: "symbols", rows: 1 }] });
+  assert.deepEqual(text(answer([parts], "tree"), "summary"), { text: ["symbols:", "  label-e", "    label-g", "  +1 unnamed call: answer.json symbols"], elided: [] });
+  const paged = { ...answer([row("x"), ...rows, parts], "list"), primary: true as const };
+  assert.equal(primaryCount(base([paged])), 4 - 1);
+  assert.deepEqual(text(paged, "details", { page: { offset: 0, limit: 1 } }).text.at(-1), "  +3 more, +2 dependency: answer.json symbols");
+  assert.deepEqual(text(paged, "details", { page: { offset: 3, limit: 1 } }).text.slice(-2), ["    label-g", "  +1 unnamed call: answer.json symbols"]);
+});
+
+test("the places that prove a context row are counted in both modes", () => {
+  const section: Section = { ...answer([row("a", undefined, { evidence: [{ path: "src/a.ts", line: 1 }, { path: "src/a.ts", line: 2 }] })], "list"), role: "context" };
+  for (const mode of ["summary", "details"] as const) assert.match(write(base([section]), mode).text, /\n {2}label-a \(2 places\)$/);
 });
 
 test("tier 0 answer rows are never counted away", () => {

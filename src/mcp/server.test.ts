@@ -2628,7 +2628,7 @@ test("a workspace answer lists the links across repositories with their basis, t
   assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}shop:src\/OrderController\.java:17 -> OrderController\.one/);
   assert.match(text, /shop-web unmatched:\n {2}order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
   assert.match(text, /shop-web external:\n {2}order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
-  assert.match(text, /no local repository serves:\n {2}geo-api/);
+  assert.match(text, /no local repository serves: \+1 outward name: answer\.json/);
   assert.match(text, /declared gateways that matched nothing:\n {2}legacy -> shop/);
   assert.equal(text.match(/reached entrypoints \(/g)?.length, 1, "the bound repository's walk is printed once");
   await session.close();
@@ -2810,28 +2810,14 @@ test("an answer with names no local repository serves points to ye_ast_decisions
   await session.close();
 });
 
-test("a workspace summary identifies outward names and references every unserved dependency", async () => {
+test("a workspace lists the hosts and prefixes a repository names, with the unserved ones marked, and counts its library dependencies", async () => {
   const { session } = await setup({ outwardNames: async () => ({ ok: true, value: { fact: workspaceFact() } }) });
 
-  const text = textOf(await session.callTool("ye_ast_workspace", {}));
-
-  assert.match(text, /^outward names in shop \(each repository shop\):$/m);
-  for (const name of ["orders-api", "@angular/core", "@capacitor/core", "rxjs"]) assert.ok(text.includes(name));
-  for (let index = 0; index < 4; index++) assert.ok(text.includes(`outward shop[${index}]`));
-  assert.doesNotMatch(text, /mode "details"/);
-  await session.close();
-});
-
-test("workspace details retain the evidence of every dependency coordinate", async () => {
-  const { session } = await setup({ outwardNames: async () => ({ ok: true, value: { fact: workspaceFact() } }) });
-
-  const text = fullTextOf(await session.callTool("ye_ast_workspace", { mode: "details" }));
-
-  for (const [name, line] of [["@angular/core", 36], ["@capacitor/core", 49], ["rxjs", 74]] as const) {
-    assert.ok(text.includes(`dependency ${name}`));
-    assert.ok(text.includes(`shop:package.json:${line}`));
+  for (const mode of ["summary", "details"]) {
+    const text = textOf(await session.callTool("ye_ast_workspace", { mode }));
+    assert.match(text, /^outward names in shop:\n {2}0\. path-prefix orders-api \(unserved, 1 place\)\n {2}\+3 dependency: answer\.json value\.sections\.shop\.value\.names$/m);
+    assert.doesNotMatch(text, /@angular\/core|no local repository serves|mode "details"/);
   }
-  for (let index = 0; index < 4; index++) assert.ok(text.includes(`outward shop[${index}]`));
   await session.close();
 });
 
@@ -2847,24 +2833,16 @@ test("a workspace answer names each unresolved call site with its declaration, i
   await session.close();
 });
 
-test("a decisions summary names dependency gaps and their free-text policy", async () => {
+test("decisions count the names of library dependencies and list every other gap with its free-text policy", async () => {
   const { session } = await setup({ decisions: async () => ({ ok: true, value: { fact: decisionFact(DEPENDENCY_GAP) } }) });
 
-  const text = textOf(await session.callTool("ye_ast_decisions", {}));
-
-  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
-  assert.match(text, /repository geo\.example\.com/);
-  assert.match(text, /repository @angular\/core \(named as dependency, 1 place\)/);
-  await session.close();
-});
-
-test("decisions details retain dependency evidence beside its free-text policy", async () => {
-  const { session } = await setup({ decisions: async () => ({ ok: true, value: { fact: decisionFact(DEPENDENCY_GAP) } }) });
-
-  const text = textOf(await session.callTool("ye_ast_decisions", { mode: "details" }));
-
-  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
-  assert.match(text, /repository @angular\/core \(named as dependency\)\n +evidence: shop:package\.json:36/);
+  for (const mode of ["summary", "details"]) {
+    const text = textOf(await session.callTool("ye_ast_decisions", { mode }));
+    assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
+    assert.match(text, /repository geo\.example\.com/);
+    assert.match(text, /^ {2}\+1 repository named as dependency: answer\.json value\.decisions$/m);
+    assert.doesNotMatch(text, /@angular\/core/);
+  }
   await session.close();
 });
 
@@ -2983,11 +2961,7 @@ test("the counted elision of a summary never renders longer than listing what it
   await session.close();
 });
 
-test("workspace summary names dependencies and decisions summary remains shorter", async () => {
-  const workspace = await setup({ outwardNames: async () => ({ ok: true, value: { fact: workspaceFact() } }) });
-  assert.match(textOf(await workspace.session.callTool("ye_ast_workspace", {})), /dependency @angular\/core/);
-  await workspace.session.close();
-
+test("a decisions summary is shorter than its details", async () => {
   const decisions = await setup({ decisions: async () => ({ ok: true, value: { fact: decisionFact(DEPENDENCY_GAP) } }) });
   assertCountedSummaryShorter(textOf(await decisions.session.callTool("ye_ast_decisions", {})), textOf(await decisions.session.callTool("ye_ast_decisions", { mode: "details" })));
   await decisions.session.close();

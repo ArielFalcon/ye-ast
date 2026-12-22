@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import type { ResponseMode } from "../presentation.ts";
-import type { Presentation } from "./model.ts";
+import { plainText } from "./file-names.ts";
+import type { Place, Presentation, Row } from "./model.ts";
 import { write, type PrintedRow } from "./writer.ts";
 
 /**
@@ -125,15 +126,30 @@ export interface Frozen { summary: readonly string[]; details: readonly string[]
 export interface NoFactLost {
   /** Tokens the family documents as moving from `summary` to `details` (evidence, cut places): found in `details` instead. */
   movedToDetails?: ReadonlySet<string>;
-  /** Tokens a W6 `+N more` line counts instead of printing. */
+  /** Tokens a count line or a row's number of places stands for, as `countedTokens` gives them. */
   counted?: ReadonlySet<string>;
+}
+
+const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).flatMap(withParts)];
+const placeToken = ({ path, line, endLine }: Place) => `place ${path}${line === undefined ? "" : `:${line}`}${endLine === undefined ? "" : `-${endLine}`}`;
+
+const evidenceTokens = (place: Place) => [placeToken(place), ...(place.via === undefined ? [] : [`via ${/^[\w.-]+/.exec(place.via)?.[0]}`])];
+
+/** The identities a presentation only counts: its rows beside the question, and the places that prove a `context` row. */
+export function countedTokens({ sections }: Presentation): ReadonlySet<string> {
+  const rows = sections.flatMap((section) => section.rows.flatMap(withParts).map((row) => ({ row, role: section.role })));
+  const counted = sections.flatMap((section) => section.rows.flatMap(withParts)).filter((row) => row.counted !== undefined).flatMap(withParts);
+  return new Set([
+    ...counted.flatMap((row) => [...tokensOf(plainText(row.label)), ...(row.place === undefined ? [] : [placeToken(row.place)]), ...(row.evidence ?? []).flatMap(evidenceTokens)]),
+    ...rows.filter(({ role }) => role === "context").flatMap(({ row }) => [...(row.evidence ?? []), ...(row.place?.via === undefined ? [] : [row.place])].flatMap(evidenceTokens)),
+  ]);
 }
 
 /** I1: every identity the legacy text of `mode` stated is stated by the new text of that mode, or by a documented exception. */
 export function assertNoFactLost(mode: ResponseMode, legacy: readonly string[], texts: Record<ResponseMode, string>, { movedToDetails = new Set(), counted = new Set() }: NoFactLost = {}): void {
   const now = tokensOf(texts[mode]);
   const later = tokensOf(texts.details);
-  const hasCount = /\+\d+ more/.test(texts[mode]);
+  const hasCount = /\+\d+ |\b\d+ places?\)/.test(texts[mode]);
   const lost = legacy.filter((token) => !now.has(token) && !(mode === "summary" && movedToDetails.has(token) && later.has(token)) && !(counted.has(token) && hasCount));
   assert.deepEqual(lost, [], `${mode}: the legacy text states identities the new text does not`);
 }

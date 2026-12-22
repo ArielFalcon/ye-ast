@@ -41,16 +41,13 @@ test("workspace links locate handlers and preserve the recorded reach order", ()
   assert.match(output, /b:route\.ts:9 -> handler/);
 });
 
-test("summary counts overflowed unserved names while details lists all", () => {
-  const names = Array.from({ length: LISTED_ITEMS + 5 }, (_, i) => `unserved-service-${i}`);
-  const value: WorkspaceImpactValue = { workspace: { repos: [], gateways: [], unmatchedGateways: [], unserved: names, source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections: {}, links: [] };
-  const workspaceFact: Fact<WorkspaceImpactValue> = { ...base, status: "complete", value };
-  const summary = renderWorkspaceImpact(workspaceFact);
-  const full = renderWorkspaceImpact(workspaceFact, "details");
-  assert.match(summary, /\+5 more.*answer\.json/);
-  assert.ok(summary.includes("unserved-service-0"));
-  assert.ok(!summary.includes(`unserved-service-${LISTED_ITEMS}`));
-  assert.ok(names.every(name => full.includes(name)));
+test("the names no local repository serves are counted, since impact states them without the kind that tells a host from a library", () => {
+  const value: WorkspaceImpactValue = { workspace: { repos: [], gateways: [], unmatchedGateways: [], unserved: ["geo-api", "rxjs"], source: "request" }, repositorySnapshots: [], trigger: { repo: "a" }, sections: {}, links: [] };
+  for (const mode of ["summary", "details"] as const) {
+    const text = renderWorkspaceImpact({ ...base, status: "complete", value }, mode);
+    assert.match(text, /^no local repository serves: \+2 outward name: answer\.json value\.workspace\.unserved$/m);
+    assert.doesNotMatch(text, /geo-api|rxjs/);
+  }
 });
 
 test("workspace cut anchors and distinct limits stay with their owning repository", () => {

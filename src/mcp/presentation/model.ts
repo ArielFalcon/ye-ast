@@ -37,7 +37,7 @@ export interface Row {
    */
   signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
-  /** The places that prove the row beyond its own place. Printed in `details` only; `summary` counts them. */
+  /** The places that prove the row beyond its own place. Printed in `details` for a row that is no `context`, and counted elsewhere. */
   evidence?: readonly Place[];
   /** Rows the fact contains: the calls of a trace step, the members of a declaration. */
   children?: readonly Row[];
@@ -45,6 +45,11 @@ export interface Row {
   childrenAreAnswer?: true;
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration); a child without it is a part of its parent. */
   entry?: true;
+  /**
+   * The row states a fact beside the question, so its section counts it under `as` instead of printing it, in both modes
+   * or in the one named. A row of the section or a part of one, never an entry held under another.
+   */
+  counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }

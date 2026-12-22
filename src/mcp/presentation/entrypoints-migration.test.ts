@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
-import { assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
+import { assertNoFactLost, countedTokens, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { BASE_PATHS_SECTION, ENTRYPOINTS_SECTION, present } from "./families/entrypoints.ts";
 import { ENTRYPOINT_FIXTURES } from "./families/entrypoints.fixtures.testing.ts";
@@ -51,7 +51,7 @@ for (const { name, fact } of ENTRYPOINT_FIXTURES) {
   const movedToDetails = new Set([...extraEvidence, ...legacy.summary.filter((token) => token.startsWith("cut ") || token.startsWith("anchor "))]);
 
   test(`entrypoints migration (${name}): no fact the legacy text stated is lost, in either mode`, () => {
-    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails });
+    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails, counted: countedTokens(presentation) });
     for (const token of movedToDetails) assert.ok(legacy.summary.includes(token), `a documented move that the legacy summary never stated: ${token}`);
   });
 

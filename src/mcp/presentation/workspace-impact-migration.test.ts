@@ -10,7 +10,7 @@ test("workspace impact maps links, owners, gateways and incomplete repository fa
   const model = presentWorkspace(workspaceImpactFixture);
   for (const mode of ["summary", "details"] as const) {
     const text = write(model, mode).text;
-    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "missing-service", "index-unavailable", "unknown", "outside", "missing", "caller"]) assert.ok(text.includes(required), `${mode}: ${required}`);
+    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing", "caller"]) assert.ok(text.includes(required), `${mode}: ${required}`);
   }
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });

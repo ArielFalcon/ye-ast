@@ -35,8 +35,7 @@ test("details state each distinct base path once, with the routes that share it,
   const items = Array.from({ length: 20 }, (_, i) => ({ status: "complete", evidence: [{ path: `src/controller-${i}.ts`, line: i + 1 }], value: { kind: "http-route", name: `GET /route-${i}`, method: "GET", path: `/route-${i}`, handler: { path: `src/controller-${i}.ts`, symbol: `route${i}`, line: i + 1 }, basePath: { status: "unknown", reason: i === 10 ? "no-extractor" : "unresolved", evidence } } }));
   items.splice(5, 0, { status: "complete", evidence: [{ path: "src/page.ts", line: 1 }], value: { kind: "ui-route", name: "/page", path: "/page", component: "unknown", guards: [{ name: "guard", path: "src/guard.ts" }] } } as never);
   const text = render(items, "details");
-  assert.equal((text.match(/very-long-shared-configuration-source/g) ?? []).length, 1);
-  const bases = new Map([...text.matchAll(/^ {2}(\d+)\. base path unknown \((no-extractor|unresolved)\) \(routes (\d+)\)$/gm)].map((match) => [Number(match[1]), { reason: match[2], routes: Number(match[3]) }]));
+  const bases = new Map([...text.matchAll(/^ {2}(\d+)\. base path unknown \((no-extractor|unresolved)\) \(routes (\d+), 1 place\)$/gm)].map((match) => [Number(match[1]), { reason: match[2], routes: Number(match[3]) }]));
   assert.deepEqual([...bases.values()].toSorted((a, b) => a.routes - b.routes), [{ reason: "no-extractor", routes: 1 }, { reason: "unresolved", routes: 19 }]);
   const lines = text.split("\n");
   for (let i = 0; i < 20; i++) {

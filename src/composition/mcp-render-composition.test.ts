@@ -9,7 +9,8 @@ import { mergeEvidence, materializeEvidence } from "../core/application/composit
 import { compositionIdentity } from "../core/application/composition/composition-identity.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { renderEntrypointMap, renderImpact, renderOutline } from "../mcp/render.ts";
-import { readInFull } from "../mcp/presentation/migration.testing.ts";
+import { present as presentComposition } from "../mcp/presentation/families/compose.ts";
+import { countedTokens, readInFull } from "../mcp/presentation/migration.testing.ts";
 import { composeReceipt, renderComposition as renderCompositionText } from "../mcp/render-composition.ts";
 import { composeOutput } from "../mcp/composition-schema.ts";
 import { createEvidenceComposition } from "../core/application/composition/evidence-composition.ts";
@@ -132,7 +133,7 @@ test("imports, uses and unresolved names stay distinct from symbol dependences a
   assert.ok(lines(text).some(line => line.includes("unresolved-file-name") && line.includes("not a dependency")));
   assert.ok(lines(text).some(line => line.includes("file-use") && line.includes("not an import")));
   assert.match(text, /via fmt[^\n]*basis reference/);
-  assert.match(text, /unresolved-endpoint[^\n]*fmt[^\n]*src\/Util\.java[^\n]*no edge fabricated/);
+  assert.match(text, /^issues: .*\+2 unresolved-endpoint.*: answer\.json coverage\.issues$/m);
   assert.match(text, /not static\/runtime evidence nor a symbol use/);
 });
 
@@ -147,11 +148,11 @@ test("different snapshots and live states stay separate contexts and are declare
   const sha = renderComposition(resultOf([sourceFixture("impact-local"), uniqueOutline(shaRef("shop", SHA_B))]), "summary");
   assert.match(sha, new RegExp(`V\\d+ shop @ ${SHA_A}`));
   assert.match(sha, new RegExp(`V\\d+ shop @ ${SHA_B}`));
-  assert.match(sha, /snapshot-difference shop: V\d+, V\d+/);
+  assert.match(sha, /^issues: .*\+1 snapshot-difference.*: answer\.json coverage\.issues$/m);
   const live = renderComposition(resultOf([sourceFixture("outline", { fact: factOf(outlineValue(), { snapshot: liveRef("shop", "y") }) }), uniqueOutline(liveRef("shop", "x"))]), "summary");
   assert.match(live, new RegExp(`shop @ live head ${SHA_A} state x`));
   assert.match(live, new RegExp(`shop @ live head ${SHA_A} state y`));
-  assert.match(live, /snapshot-difference shop/);
+  assert.match(live, /^issues: .*\+1 snapshot-difference/m);
   assert.doesNotMatch(live, /handler-declaration/);
 });
 
@@ -165,7 +166,7 @@ test("partial, unknown, cuts and unknown findings are explicit in every compact 
     assert.match(text, /unknown \(revision-unavailable\)/);
     assert.match(text, /unknown entrypoint finding \(unresolved\)/);
     assert.match(text, /component unknown/);
-    assert.match(text, /missing-link-reference[^\n]*link-missing/);
+    assert.match(text, /^issues: .*\+1 missing-link-reference/m);
   }
   const details = renderComposition(all, "details");
   assert.ok(details.includes("src/Root.java") && details.includes("src/Report.java"));
@@ -201,7 +202,8 @@ test("summary counts omitted evidence and complete recovery controls stay in the
   assert.doesNotMatch(summary, /select\/page/);
   const details = renderComposition(result, "details");
   assert.ok(blockBytes(lines(details)) >= blockBytes(lines(summary)));
-  assert.ok(result.graph.evidence.every(record => details.includes(record.value.path) && details.includes(`${record.value.line}`)));
+  const counted = [...countedTokens(presentComposition(result))].join("\n");
+  assert.ok(result.graph.evidence.every(({ value }) => (details.includes(value.path) && details.includes(`${value.line}`)) || counted.includes(`${value.path}:${value.line}`)));
 });
 
 test("compose details is not larger than the separate replies on overlapping queries", () => {

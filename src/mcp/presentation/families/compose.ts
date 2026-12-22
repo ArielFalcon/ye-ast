@@ -421,7 +421,7 @@ class CompositionPresentation {
       }
       case "outward-name": {
         const evidence = part.evidence.map(id => this.evidencePlace(id));
-        return { key: this.key([part.kind, part.name, part.kindName, part.origin, part.disposition, provenance]), label: `${part.disposition} outward ${part.kindName} ${JSON.stringify(part.name)}`, evidence, qualifiers: [{ name: "origin", value: this.origin(part.origin) }, { name: support }] };
+        return { key: this.key([part.kind, part.name, part.kindName, part.origin, part.disposition, provenance]), label: `${part.disposition} outward ${part.kindName} ${JSON.stringify(part.name)}`, evidence, ...(part.kindName === "dependency" ? { counted: { as: "dependency" } } : {}), qualifiers: [{ name: "origin", value: this.origin(part.origin) }, { name: support }] };
       }
       case "name-candidate": return { key: this.key([part.kind, part.name, part.repo, part.basis, provenance]), label: `candidate ${JSON.stringify(part.name)} served by ${part.repo} basis ${part.basis} (candidate only: no membership, trust or call)`, evidence: part.evidence.map(id => this.evidencePlace(id)), qualifiers: [{ name: support }] };
       case "call-site": {
@@ -478,7 +478,7 @@ class CompositionPresentation {
       }
       case "decision": {
         const key = this.key([part.kind, part.decisionId, part.context, provenance]);
-        return { key, label: `${part.kindName} ${JSON.stringify(part.subject)} (${part.decisionId})${part.required ? " required" : ""}${part.allowsFreeText ? "; free text allowed" : ""}${part.outwardKinds === undefined ? "" : `; outward kinds ${part.outwardKinds.join(", ")}`}; context ${this.read(part.context)}`, evidence: part.evidence.map(id => this.evidencePlace(id)), qualifiers: [{ name: support }], childrenAreAnswer: true, children: part.options.map(option => ({ key: this.key([key, option]), label: `option ${JSON.stringify(option.value)}${option.basis === undefined ? "" : ` basis ${option.basis}`}${option.recommended ? " recommended" : ""}`, evidence: option.evidence.map(id => this.evidencePlace(id)) })) };
+        return { key, label: `${part.kindName} ${JSON.stringify(part.subject)} (${part.decisionId})${part.required ? " required" : ""}${part.allowsFreeText ? "; free text allowed" : ""}${part.outwardKinds === undefined ? "" : `; outward kinds ${part.outwardKinds.join(", ")}`}; context ${this.read(part.context)}`, ...(part.outwardKinds?.every(kind => kind === "dependency") === true ? { counted: { as: `${part.kindName} named as dependency` } } : {}), evidence: part.evidence.map(id => this.evidencePlace(id)), qualifiers: [{ name: support }], childrenAreAnswer: true, children: part.options.map(option => ({ key: this.key([key, option]), label: `option ${JSON.stringify(option.value)}${option.basis === undefined ? "" : ` basis ${option.basis}`}${option.recommended ? " recommended" : ""}`, evidence: option.evidence.map(id => this.evidencePlace(id)) })) };
       }
       case "impact-context": {
         const counted = (name: string, collection: typeof part.changedContracts) => collection.state === "absent" ? `; ${name} not provided` : collection.count === 0 ? `; no ${name}` : "";
@@ -795,7 +795,7 @@ class CompositionPresentation {
       case "missing-link-reference": label = `missing-link-reference ${this.partReference(issue.part)} reach position ${issue.position} ${issue.linkId}`; break;
       case "redacted-identity": label = `redacted-identity ${this.owner(issue.owner)}${issue.pointer === undefined ? "" : ` at ${issue.pointer}`} (joins blocked)`; break;
     }
-    return { key: this.key(issue), label, qualifiers: [{ name: "sources", value: support }] };
+    return { key: this.key(issue), label, qualifiers: [{ name: "sources", value: support }], counted: { as: issue.kind } };
   }
 
   present(): Presentation {
@@ -860,9 +860,9 @@ class CompositionPresentation {
     const observations = this.graph.parts.map((part, index) => {
       const { id: _id, ...payload } = part;
       const key = this.key(payload);
-      const row = this.partRow(part, !direct(part), direct(part) && this.subjectOf(part) !== undefined);
-      const reference = referenced.has(part.id) && this.partReference(part.id).startsWith("P") ? `P${index + 1} ` : "";
-      return { part, row: within(key, { ...row, label: words`${reference}${row.label}` }) };
+      const { counted, ...row } = this.partRow(part, !direct(part), direct(part) && this.subjectOf(part) !== undefined);
+      const isCited = referenced.has(part.id) && this.partReference(part.id).startsWith("P");
+      return { part, row: within(key, { ...row, label: isCited ? words`P${index + 1} ${row.label}` : row.label, ...(counted === undefined || isCited ? {} : { counted }) }) };
     });
     const directPartRelations = new Map<PartId, RelationRecord>();
     const directPartConnections = new Map<PartId, Connection>();

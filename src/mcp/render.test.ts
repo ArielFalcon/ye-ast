@@ -53,16 +53,17 @@ test("unknown findings share a file and reason without losing indices and ranges
   }
 });
 
-test("workspace references outward names only when qualified records match exactly", async () => {
+test("a name no local repository serves says so on its own row, and is a row apart only when no record of a section is exactly it", async () => {
   const { renderWorkspace } = await import("./render.ts");
   const names = Array.from({ length: 8 }, (_, i) => ({ kind: "http-host", name: `service-${i}.example`, evidence: [{ path: "src/long-service-file.ts", line: i + 1 }] }));
   const unserved = names.map(name => ({ ...name, evidence: name.evidence.map(evidence => ({ ...evidence, repo: "a" })) }));
   const snapshot = { ...base.snapshot, repo: "a" };
   const value = { workspace: { repos: ["a"], gateways: [], source: "request" }, repositorySnapshots: [{ repo: "a", snapshot }], candidates: [], links: [], internalLinks: [], unlinked: [], sections: { a: { ...base, snapshot, status: "complete", value: { names, unresolved: [] } } }, unserved };
   const render = (v: typeof value) => renderWorkspace({ ...base, status: "complete", value: v } as never, "details");
-  assert.match(render(value), /outward a\[0\]/);
-  assert.doesNotMatch(render({ ...value, unserved: unserved.slice(1) }), /outward a\[0\]/);
-  assert.match(render({ ...value, unserved: [{ ...unserved[0]!, evidence: [{ ...unserved[0]!.evidence[0]!, line: 100 }] }, ...unserved.slice(1)] }), /long-service-file.ts:100/);
+  assert.match(render(value), /^outward names in a \(each unserved\):$/m);
+  assert.doesNotMatch(render(value), /no local repository serves/);
+  assert.match(render({ ...value, unserved: unserved.slice(1) }), /0\. http-host service-0\.example \(1 place\)\n {2}1\. http-host service-1\.example \(unserved, 1 place\)/);
+  assert.match(render({ ...value, unserved: [{ ...unserved[0]!, evidence: [{ ...unserved[0]!.evidence[0]!, line: 100 }] }, ...unserved.slice(1)] }), /no local repository serves:\n {2}http-host service-0\.example \(1 place\)$/m);
 });
 
 test("decision evidence and free text sharing keeps each option and policy association", async () => {
@@ -89,7 +90,7 @@ test("a decisions answer prints the names whose base is undecided beside its dec
   assert.doesNotMatch(summary, /^decisions/m);
   assert.match(summary, /names whose base is undecided:/);
   assert.match(summary, /path-prefix auth \(2 places\)/);
-  assert.match(renderDecisions({ ...base, status: "complete", value } as never, "details"), /evidence: shop:src\/app\/auth\.api\.ts:3,4/);
+  assert.match(renderDecisions({ ...base, status: "complete", value } as never, "details"), /path-prefix auth \(2 places\)/);
   assert.doesNotMatch(renderDecisions({ ...base, status: "complete", value: { ...value, undecidedBase: undefined } } as never, "summary"), /undecided/);
 });
 
@@ -119,9 +120,7 @@ test("workspace exact matching preserves multiple owners in the shared listing",
   const name = (repo: string) => ({ name: `service-${repo}`, kind: "http-host" as const, evidence: [{ path: "src/shared.ts", line: 1 }] });
   const value = { workspace: { repos: ["a", "b"], gateways: [], source: "request" }, repositorySnapshots: ["a", "b"].map(repo => ({ repo, snapshot: snapshot(repo) })), sections: Object.fromEntries(["a", "b"].map(repo => [repo, { ...base, snapshot: snapshot(repo), status: "complete", value: { names: [name(repo)], unresolved: [] } }])), candidates: [], links: [], internalLinks: [], unlinked: [], unserved: ["a", "b"].map(repo => ({ ...name(repo), evidence: [{ ...name(repo).evidence[0]!, repo }] })) };
   const text = renderWorkspace({ ...base, status: "complete", value } as never, "details");
-  assert.match(text, /outward a\[0\]/);
-  assert.match(text, /outward b\[0\]/);
-  assert.match(text, /outward names in a:[\s\S]*service-a[\s\S]*outward names in b:[\s\S]*service-b/);
+  assert.match(text, /outward names in a:\n {2}0\. http-host service-a \(unserved, 1 place\)\noutward names in b:\n {2}0\. http-host service-b \(unserved, 1 place\)/);
 });
 
 test("workspace does not infer the owner of evidence-free names", async () => {

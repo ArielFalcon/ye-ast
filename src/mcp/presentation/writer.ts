@@ -31,7 +31,9 @@ export interface WriteOptions {
 interface Rendered { lines: Draft[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
 /** A section with its entries in reading order, and the run of that order a reply prints when no bound cuts it. */
 interface Run {
+  /** The section without the rows it only counts. */
   section: Section;
+  counted: readonly Row[];
   entries: readonly Row[];
   tiers: ReadonlyMap<Row, number>;
   start: number;
@@ -55,6 +57,8 @@ interface Context {
   /** What the section's text last named: the file a `:line` belongs to, and the evidence `as above` repeats. Its contexts share it. */
   last: { file?: string; evidence?: string };
   printed: PrintedRow[];
+  /** The parts of printed rows that are only counted. */
+  counted: Row[];
   /** The qualifiers a title or a file header already states for the entries under it. */
   shared: ReadonlySet<string>;
   nested?: true;
@@ -158,20 +162,24 @@ const namesOf = (presentation: Presentation): FileNames => new FileNames(
   homeOf(presentation),
 );
 
-/** How many entries the primary section holds; undefined when the presentation has none to page. */
+const isCounted = ({ counted }: Row, mode: ResponseMode): boolean => counted !== undefined && (counted.in === undefined || counted.in === mode);
+
+/** How many entries of the primary section a page can print; undefined when the presentation has none to page. */
 export function primaryCount(presentation: Presentation): number | undefined {
-  return presentation.sections.find((section) => section.primary === true)?.rows.flatMap(entriesOf).length;
+  return presentation.sections.find((section) => section.primary === true)?.rows.filter(({ counted }) => counted === undefined).flatMap(entriesOf).length;
 }
 
 function listingsOf(presentation: Presentation, mode: ResponseMode, options: WriteOptions): Listing[] {
   const { listedItems = LISTED_ITEMS, page } = options;
   const isPaged = (section: Section) => page !== undefined && section.primary === true;
-  const runs = ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((section): Run => {
+  const runs = ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((whole): Run => {
+    const section = { ...whole, rows: whole.rows.filter((row) => !isCounted(row, mode)) };
+    const counted = whole.rows.filter((row) => isCounted(row, mode));
     const tiers = new Map(readingOrder(section).flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
     const entries = [...tiers.keys()];
-    if (isPaged(section)) return { section, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), form: "paged" };
-    if (continues(options)) return { section, entries, tiers, start: 0, end: 0, form: "counted" };
-    return { section, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
+    if (isPaged(section)) return { section, counted, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), form: "paged" };
+    if (continues(options)) return { section, counted, entries, tiers, start: 0, end: 0, form: "counted" };
+    return { section, counted, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
   });
   const signed = signedRows(runs, mode);
   const names = namesOf(presentation);
@@ -223,12 +231,15 @@ const shorter = (literal: Rendered, counted: Rendered, names: FileNames): Render
 /** The entries of the reading order up to `end`, printed in the mapper's order, and the ones after them counted (W6). */
 function renderListing(listing: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
   const { section, entries, signed, names, start, form } = listing;
-  if (form === "counted") return { lines: [[countLine(listing, 0)]], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
+  const aside = start === 0 ? listing.counted : [];
+  const elided = entries.length - end + aside.length;
+  if (form === "counted") return { lines: [[countLine(listing, 0)]], end: 0, printed: [], elided: [{ section: section.id, rows: elided }] };
+  if (aside.length > 0 && entries.length === 0) return { lines: [[`${section.title}: ${countLine(listing, 0, aside)}`]], end, printed: [], elided: [{ section: section.id, rows: elided }] };
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
-  const bare: Context = { section, mode, names, shown, signed, last: {}, printed: [], shared: new Set() };
-  const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
+  const bare: Context = { section, mode, names, shown, signed, last: {}, printed: [], counted: [], shared: new Set() };
+  const onTitle = sharedQualifiers([...section.rows, ...aside], stated(section.rows), bare);
   const context: Context = { ...bare, shared: new Set(onTitle.map(qualifierText)) };
   const position = form !== "paged" ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
   const groups = section.layout === "by-file" ? [...Map.groupBy(section.rows, groupKey)] : [[undefined, section.rows] as const];
@@ -240,17 +251,23 @@ function renderListing(listing: Listing, mode: ResponseMode, end: number, contin
     context.last.file = group;
     return [[indent(1), ...fileDraft(members[0]!.place!), ...eachDraft(onHeader, context)], ...sequence(members, 2, { ...context, shared: new Set([...onTitle, ...onHeader].map(qualifierText)) }, group)];
   })];
-  if (end === entries.length) return { lines, end, printed: context.printed, elided: [] };
-  const next = section.primary === true && end > start ? continuation?.(end, end - start) : undefined;
-  lines.push([`${indent(1)}${countLine(listing, end)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`]);
-  return { lines, end, printed: context.printed, elided: [{ section: section.id, rows: entries.length - end }] };
+  const beside = [...aside, ...context.counted];
+  if (end === entries.length && beside.length === 0) return { lines, end, printed: context.printed, elided: [] };
+  const next = section.primary === true && end > start && end < entries.length ? continuation?.(end, end - start) : undefined;
+  lines.push([`${indent(1)}${countLine(listing, end, beside)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`]);
+  return { lines, end, printed: context.printed, elided: elided === 0 ? [] : [{ section: section.id, rows: elided }] };
 }
 
-/** The entries of a section after its first `end`, as one count: by cause for the cuts, by tier when any is above 0. */
-function countLine({ section, entries, tiers }: Listing, end: number): string {
-  const counted = entries.slice(end);
-  const breakdown = section.role === "completeness" ? causeCounts(counted) : tierCounts(counted.map((entry) => tiers.get(entry)!));
-  return `+${counted.length} more${breakdown.length === 0 ? "" : ` (${breakdown.join(", ")})`}: answer.json ${section.id}`;
+/** The entries of a section after its first `end`, as one count, by cause for the cuts and by tier when any is above 0, and the rows `beside` them by what they are counted as. */
+function countLine({ section, entries, tiers, counted }: Listing, end: number, beside?: readonly Row[]): string {
+  const left = entries.slice(end);
+  const breakdown = section.role === "completeness" ? causeCounts(left) : tierCounts(left.map((entry) => tiers.get(entry)!));
+  const more = left.length + (beside === undefined ? counted.length : 0);
+  const counts = [
+    ...(more === 0 ? [] : [`+${more} more${breakdown.length === 0 ? "" : ` (${breakdown.join(", ")})`}`]),
+    ...[...Map.groupBy(beside ?? [], (row) => row.counted!.as)].map(([as, rows]) => `+${rows.length} ${as}`),
+  ];
+  return `${counts.join(", ")}: answer.json ${section.id}`;
 }
 
 /**
@@ -262,7 +279,7 @@ function sharedQualifiers(members: readonly Row[], printed: readonly Row[], cont
   const stated = others.map((row) => new Set((row.qualifiers ?? []).map(qualifierText)));
   const common = first === undefined || others.length === 0 ? [] : [...new Map((first.qualifiers ?? []).map((qualifier) => [qualifierText(qualifier), qualifier]))].filter(([text]) => !context.shared.has(text) && stated.every((texts) => texts.has(text)));
   if (common.length === 0) return [];
-  const apart = { ...context, last: {} };
+  const apart = { ...context, last: {}, counted: [] };
   const facts = (shared: ReadonlySet<string>) => printed.map((row) => factsDraft(row, { ...apart, shared }));
   const qualifiers = common.map(([, qualifier]) => qualifier);
   const once = facts(new Set([...context.shared, ...common.map(([text]) => text)]));
@@ -297,6 +314,7 @@ const sequence = (rows: readonly Row[], level: number, context: Context, group?:
 
 /** A row's own line and evidence, absent when it is an entry left out, and the lines under it: the parts of a printed row and its shown entries. */
 function block(row: Row, level: number, context: Context, group?: string): readonly Draft[] {
+  if (isPart(row, context) && isCounted(row, context.mode)) { context.counted.push(row); return []; }
   const stated = isPart(row, context) || context.shown.has(row);
   const children = row.children === undefined || !(context.mode === "details" || row.childrenAreAnswer === true) ? [] : row.children.filter((child) => child.entry === true || stated);
   const own = stated ? [headLine(row, level, context, group), ...evidenceLines(row, level + 1, context)] : [];
@@ -312,10 +330,13 @@ function headLine(row: Row, level: number, context: Context, group: string | und
 
 const isPart = (row: Row, context: Context) => context.nested === true && row.entry !== true;
 
-/** What a row states about itself in parentheses: its qualifiers but the shared ones and, in `summary`, how many places prove it. */
+/** Whether the places that prove a row are listed under it: the ones of a `context` row are only counted. */
+const listsEvidence = ({ mode, section }: Context): boolean => mode === "details" && section.role !== "context";
+
+/** What a row states about itself in parentheses: its qualifiers but the shared ones and, where they are not listed, how many places prove it. */
 function factsDraft(row: Row, context: Context): Draft {
-  const { mode, shared } = context;
-  const own = mode === "details" ? [] : evidenceNews(row);
+  const { shared } = context;
+  const own = listsEvidence(context) ? [] : evidenceNews(row);
   const facts = [...(row.qualifiers ?? []).filter((qualifier) => isPart(row, context) || !shared.has(qualifierText(qualifier))).map((qualifier) => qualifierDraft(qualifier, context)), ...(own.length === 0 ? [] : [[plural(own.length, "place")]])];
   return facts.length === 0 ? [] : [" (", ...separated(facts, ", "), ")"];
 }
@@ -345,9 +366,10 @@ function evidenceNews(row: Row): readonly Place[] {
   return evidenceOf(row).filter((place) => placeKey(place) !== own);
 }
 
-/** The evidence of a row in `details`; the list the text printed last is not printed again (W4). */
-function evidenceLines(row: Row, level: number, { mode, names, last }: Context): readonly Draft[] {
-  const news = mode === "details" ? evidenceNews(row) : [];
+/** The listed evidence of a row; the list the text printed last is not printed again (W4). */
+function evidenceLines(row: Row, level: number, context: Context): readonly Draft[] {
+  const { names, last } = context;
+  const news = listsEvidence(context) ? evidenceNews(row) : [];
   if (news.length === 0) return [];
   const evidence = news.map(placeKey).join("\0");
   const after = { ...last };

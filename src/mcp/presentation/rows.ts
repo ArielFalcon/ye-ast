@@ -251,16 +251,18 @@ export function qualifiedEvidence(evidence: Evidence, repo?: string): Place {
   return { ...evidencePlace(evidence), ...(owner === undefined ? {} : { repo: owner }) };
 }
 
+/** The row of an outward name or of the decision about one; a library dependency is a fact beside the question, so it is counted. */
 export function nameRow(source: OutwardName | Decision, repo?: string): Row {
   const decision = "subject" in source ? source : undefined;
   const evidence = source.evidence.map(place => qualifiedEvidence(place, repo));
+  const kinds = decision === undefined ? [source.kind] : decision.outwardKinds ?? [];
   const key = decision === undefined ? [repo ?? canonicalJson(source.evidence), source.kind, (source as OutwardName).name].join("\0") : decision.id;
   return {
     key,
     label: `${source.kind} ${decision?.subject ?? (source as OutwardName).name}`,
     evidence,
+    ...(kinds.length > 0 && kinds.every((kind) => kind === "dependency") ? { counted: { as: decision === undefined ? "dependency" : `${decision.kind} named as dependency` } } : {}),
     qualifiers: [
-      ...(repo === undefined ? [] : [{ name: "repository", value: repo }]),
       ...(decision === undefined ? [] : [...(decision.outwardKinds === undefined ? [] : [{ name: "named as", value: decision.outwardKinds.join(", ") }]), ...(decision.required ? [{ name: "required" }] : []), ...(decision.allowsFreeText ? [{ name: "free text allowed" }] : [])]),
     ],
     ...(decision === undefined ? {} : { childrenAreAnswer: true, children: decision.options.map(option => ({

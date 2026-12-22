@@ -134,7 +134,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>): Presentation
     { id: "value.links", title: "links across and inside repositories", role: "answer", layout: "by-file", rows: value.links.map(item => workspaceLinkRow(item, sameSnapshot(item.link.to.repo))) },
     gatewaySection(value.workspace.gateways),
     { id: "value.workspace.unmatchedGateways", title: "declared gateways that matched nothing", role: "context", layout: "list", rows: value.workspace.unmatchedGateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo}` })) },
-    { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name })) },
+    { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name, counted: { as: "outward name" } })) },
     { id: "value.trigger", title: "bound repository", role: "context", layout: "list", rows: [{ key: canonicalJson(value.trigger), label: value.trigger.repo }] },
   ];
   const narrowing = [

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { canonicalJson } from "../core/domain/shared/canonical-json.ts";
 import { composeFull, renderComposition } from "../mcp/render-composition.ts";
 import { present } from "../mcp/presentation/families/compose.ts";
-import { assertDeterministic, assertRowsResolve, assertSummaryWithinDetails, tokensOf, withFullPlaces } from "../mcp/presentation/migration.testing.ts";
+import { assertDeterministic, assertRowsResolve, assertSummaryWithinDetails, countedTokens, tokensOf, withFullPlaces } from "../mcp/presentation/migration.testing.ts";
 import { write } from "../mcp/presentation/writer.ts";
 import type { Row } from "../mcp/presentation/model.ts";
 import { composeFixture, composeSharedFixture, composeLineOnlyFixture, composeSupportFixture, composeAttributionFixture, composeImporterCutFixture, composeEmptyUsesFixture, composeContextFixture, composeManyContextFixture, composeLegacyOverlapFixture, composeSpanFixture, composeWideFixture, LEGACY, LEGACY_OVERLAP, WIDE_LEGACY } from "./mcp-compose-migration.fixtures.testing.ts";
@@ -38,10 +38,11 @@ const identity = (token: string): string => {
 for (const [name, fact, legacy] of [["overlap", composeFixture, LEGACY], ["targeted-overlap", composeLegacyOverlapFixture, LEGACY_OVERLAP], ["cross-family", composeWideFixture, WIDE_LEGACY]] as const) {
   test(`${name}: compose preserves legacy identities and summary is a subset of details`, () => {
     const presentation = present(fact);
+    const counted = countedTokens(presentation);
     const details = new Set([...stated(withFullPlaces(write(presentation, "details").text))].map(identity));
     for (const mode of ["summary", "details"] as const) {
       const actual = new Set([...stated(withFullPlaces(write(presentation, mode).text))].map(identity));
-      const missing = legacy[mode].map(identity).filter(token => token !== "" && !actual.has(token) && !(mode === "summary" && token.startsWith("via ") && details.has(token)));
+      const missing = legacy[mode].map(identity).filter(token => token !== "" && !actual.has(token) && !counted.has(token) && !(mode === "summary" && token.startsWith("via ") && details.has(token)));
       assert.deepEqual(missing, [], `${mode}: legacy identities missing`);
     }
     assertSummaryWithinDetails(presentation);

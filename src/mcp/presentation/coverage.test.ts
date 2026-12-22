@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { Fact } from "../../core/domain/shared/fact.ts";
-import type { Presentation } from "./model.ts";
+import { plainText } from "./file-names.ts";
+import type { Presentation, Row } from "./model.ts";
 import { present as consequences } from "./families/consequences.ts";
 import { consequencesFixture } from "./families/consequences.fixtures.testing.ts";
 import { present as decisions } from "./families/decisions.ts";
@@ -43,6 +44,29 @@ const LEFT_OUT: Readonly<Record<string, RegExp>> = {
   consequences: /oldContract$|verdict\.capability$|differences\[\]\.delta$/,
 };
 
+/**
+ * What a row may be counted as instead of printed, and why its text is only in `answer.json` (RFC-0041 §3.11). A count
+ * line states each, so the reader knows how many there are.
+ */
+const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
+  [/^dependency$/, "a library is no repository to add, and the package manifest lists them"],
+  [/^\w+ named as dependency$/, "the decision would be whether a library is a local repository; the ones that are have a candidate"],
+  [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
+  [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
+];
+
+const wordsOf = (text: string) => text.split(/[^\p{L}\p{N}_$]+/u);
+const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).flatMap(withParts)];
+const evidenceText = ({ evidence }: Row) => (evidence ?? []).map((place) => plainText([place, ` ${place.column ?? ""} ${place.via ?? ""} ${place.confidence ?? ""}`])).join(" ");
+
+/** The words of the rows a reply counts, and of the places a `context` row counts: background, whose number is enough to weigh it. */
+function countedWords({ sections }: Presentation): ReadonlySet<string> {
+  const counted = sections.flatMap(({ rows }) => rows).flatMap(withParts).filter((row) => row.counted !== undefined);
+  for (const { counted: { as } = { as: "" } } of counted) assert.ok(COUNTED_AS.some(([stated]) => stated.test(as)), `${as} is counted without a reason`);
+  const context = sections.filter(({ role }) => role === "context").flatMap(({ rows }) => rows).flatMap(withParts);
+  return new Set([...counted.flatMap(withParts).flatMap((row) => [plainText(row.label), ...(row.qualifiers ?? []).map(({ name, value }) => `${name} ${plainText(value ?? "")}`), evidenceText(row)]), ...context.map(evidenceText)].flatMap(wordsOf));
+}
+
 function leaves(value: unknown, path = ""): [string, string | number | boolean][] {
   if (Array.isArray(value)) return value.flatMap((item) => leaves(item, `${path}[]`));
   if (value !== null && typeof value === "object") return Object.entries(value).flatMap(([key, child]) => leaves(child, path === "" ? key : `${path}.${key}`));
@@ -62,12 +86,12 @@ const FACTS: readonly (readonly [string, readonly Presented[]])[] = [
 interface Presented { fact: Fact<unknown>; presentation: Presentation }
 function presented<T>(fact: Fact<T>, present: (fact: Fact<T>) => Presentation): Presented { return { fact, presentation: present(fact) }; }
 
-test("details states every value of answer.json, or the value is on the list of what only answer.json holds", () => {
+test("details states every value of answer.json, counts the row that holds it, or has it on the list of what only answer.json holds", () => {
   for (const [family, facts] of FACTS) for (const { fact, presentation } of facts) {
-    const words = new Set(write(presentation, "details").text.split(/[^\p{L}\p{N}_$]+/u));
+    const words = new Set([...wordsOf(write(presentation, "details").text), ...countedWords(presentation)]);
     const silent = leaves(fact).filter(([path, value]) => {
       if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.test(path) === true) return false;
-      return typeof value === "boolean" || String(value).split(/[^\p{L}\p{N}_$]+/u).some((word) => word !== "" && !words.has(word));
+      return typeof value === "boolean" || wordsOf(String(value)).some((word) => word !== "" && !words.has(word));
     });
     assert.deepEqual([...new Set(silent.map(([path, value]) => `${path} = ${value}`))], [], family);
   }
