@@ -2,7 +2,7 @@ import { isJsonModuleResource } from "../../domain/languages/typescript.ts";
 import { profileOf } from "../../domain/languages/profiles.ts";
 import { NOT_DECLARED_KINDS, sortedUnique, stemOf, unresolvedNamersOf, unresolvedPlacesOf, type ImportedFile, type ImportPlace } from "../../domain/impact/importers-fact.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
-import { EDGE_POLICY, followedEdge, isClassKind, isIgnoredEdge, isOwnerKind } from "../../domain/impact/edge-policy.ts";
+import { EDGE_POLICY, followedEdge, isClassKind, isOwnerKind } from "../../domain/impact/edge-policy.ts";
 import type { UnreadRelation, UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import type { CodeGraphReader, GraphEdge, GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import type { ModuleDependencies } from "../../domain/impact/module-dependency.ts";
@@ -12,6 +12,7 @@ import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { RelationExtraction } from "../relations/relation-extractor.ts";
 import type { EdgeTargets, FollowedEdge } from "../navigation/edge-targets.ts";
 import type { AttributedCall } from "../navigation/reverse-calls.ts";
+import { edgesInto, guessedEdgesInto } from "../navigation/graph-edges.ts";
 
 export interface ImportersRead {
   /** One entry per requested file the index holds, in path order. */
@@ -43,7 +44,7 @@ export interface SourceReadings {
 }
 
 /**
- * The edges into a file are read by the policy every family follows (`isIgnoredEdge`, `followedEdge`): what the index
+ * The edges into a file are read by the policy every family follows (`edgesInto`, `followedEdge`): what the index
  * synthesizes for dispatch or a template makes no user, since the relations state the template uses, and a file whose
  * only edges into the file are name matches is one of its `unresolvedNamers`, as is one that writes a name the relations
  * leave open between declarations. With `targets`, an edge they judge to reach another declaration than the file's, or
@@ -63,11 +64,10 @@ export async function readImporters(store: CodeGraphReader, requested: readonly 
       unheld.push(file);
       continue;
     }
-    const incoming = store.incomingEdges(nodes.map((node) => node.id)).filter((edge) => !NO_USE.includes(edge.kind));
-    const sources = new Map(store.symbolsByIds([...new Set(incoming.map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
+    const [incoming, guesses] = [edgesInto, guessedEdgesInto].map((edgesOf) => edgesOf(store, nodes.map((node) => node.id)).filter((edge) => !NO_USE.includes(edge.kind))) as [GraphEdge[], GraphEdge[]];
+    const sources = new Map(store.symbolsByIds([...new Set([...incoming, ...guesses].map((edge) => edge.source))]).map((symbol) => [symbol.id, symbol]));
     /** A template guess stands, as a match, only for a component whose own template uses were left unread. */
-    const guessed = new Set(incoming.filter((edge) => { const source = sources.get(edge.source); return isIgnoredEdge(edge) && source !== undefined && isClassKind(source.kind) && unreadRelations.has(source.file); }));
-    const read = incoming.filter((edge) => !isIgnoredEdge(edge) || guessed.has(edge));
+    const read = [...incoming, ...guesses.filter((edge) => { const source = sources.get(edge.source); return source !== undefined && isClassKind(source.kind) && unreadRelations.has(source.file); })];
     const { edges, matched } = await reaching(targets, file, read, sources, new Map(nodes.map((node) => [node.id, node])), signal);
     const sourceFiles = new Map([...sources.values()].map((symbol) => [symbol.id, symbol.file]));
     const from = (accept: (edge: GraphEdge) => boolean): string[] =>

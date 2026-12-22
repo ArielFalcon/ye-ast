@@ -1,12 +1,12 @@
 import type { Node } from "web-tree-sitter";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { ImportOrigins, RootBinding, UseSite } from "../../ports/import-origins.port.ts";
-import { enclosingBody, fieldsOf, localBinding } from "../tree-sitter/java-function-value-calls.ts";
 import type { JavaParser } from "../tree-sitter/java-parser.adapter.ts";
 import { keptByFile, type KeptReads } from "./java-kept-reads.ts";
 import { enclosingType, thisType, withJavaSources } from "./java-project.ts";
-import { createJavaProject, qualifiedTypeName, type JavaFile, type JavaProject, type ProjectBuild } from "./java-symbols.ts";
+import { createJavaProject, qualifiedTypeName, type JavaFile, type JavaProject, type ProjectBuild, type TypeDecl } from "./java-symbols.ts";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
+import { variablesAround, type VariableAround } from "./java-variables-around.ts";
 
 const UNKNOWN: RootBinding = { kind: "unknown" };
 const ROOT_BINDINGS_SLOT = "java-root-bindings";
@@ -17,8 +17,8 @@ const CHAIN_LINKS: readonly string[] = ["field_access", "method_invocation", "sc
  * `ImportOrigins.rootBindings` for Java sources, from the types the snapshot's Java sources declare (`java-symbols`): a
  * local or parameter is declared in the file, a field or a method of the enclosing types is a member of `this`, a type
  * the sources declare is located by its fully qualified name, and a type a single import or `java.lang` names under a
- * platform package is external. A name only a wildcard import supplies is not proved, since `java.lang` may supply it
- * too: ambiguous when the sources declare it, unknown otherwise. With `reads`, the bindings of a file of sites are kept
+ * platform package is external. A type one on-demand import offers is the name's, since the repository compiles
+ * (ADR-0062); one that several offer, or that several files declare, is ambiguous among them. With `reads`, the bindings of a file of sites are kept
  * by the questions they asked of the declaration index (ADR-0120); without, every Java source is read when a site asks,
  * and released after.
  */
@@ -44,13 +44,14 @@ const placeOf = ({ line, column, spelled, owner }: UseSite): string => JSON.stri
 
 /** What binds each site's root over one project; a file whose declarations the project could not read answers nothing, which depends on its own content alone. */
 function bindingsAt(sites: readonly UseSite[], project: JavaProject, fileAt: (path: string) => JavaFile | undefined): RootBinding[] {
+  const variableOf = variablesAround(project);
   return sites.map((site) => {
     const file = fileAt(site.file);
-    return file === undefined || project.unreadable.includes(file) ? UNKNOWN : bindingAt(site, file, project);
+    return file === undefined || project.unreadable.includes(file) ? UNKNOWN : bindingAt(site, file, project, variableOf);
   });
 }
 
-function bindingAt(site: UseSite, file: JavaFile, project: JavaProject): RootBinding {
+function bindingAt(site: UseSite, file: JavaFile, project: JavaProject, variableOf: (name: Node, file: JavaFile) => VariableAround | undefined): RootBinding {
   const spelled = spelledAt(file.root, site);
   if (spelled === undefined) return UNKNOWN;
   const whole = chainFrom(spelled);
@@ -62,22 +63,32 @@ function bindingAt(site: UseSite, file: JavaFile, project: JavaProject): RootBin
     return base === undefined || base === null ? UNKNOWN : typeBinding(headOf(base), file, project, site.owner);
   }
   if (head.parent?.type === "method_invocation" && head.parent.childForFieldName("object") === null) return staticImport(head.text, file, project) ?? { kind: "this", member: head.text };
-  if (head.type === "identifier" && /^[a-z_$]/.test(head.text)) {
-    const local = localBinding(head);
-    if (local !== undefined) return declaredBinding(head, local, site.owner);
-    const field = fieldIn(head);
-    return field ? { kind: "this", member: head.text } : UNKNOWN;
-  }
-  return typeBinding(head, file, project, site.owner);
+  const variable = head.type === "identifier" ? variableOf(head, file) : undefined;
+  if (variable === undefined) return typeBinding(head, file, project, site.owner);
+  if ("local" in variable) return declaredBinding(head, variable.local, site.owner, variable.captured);
+  return "field" in variable ? { kind: "this", member: head.text } : { kind: "located", root: head.text, file: variable.constantOf.file.path, path: `${variable.constantOf.fqn}.${head.text}` };
+}
+
+/** A name no variable hides: a type variable around it, a type the sources declare, or a platform type a single import or `java.lang` names. */
+function typeBinding(name: Node, file: JavaFile, project: JavaProject, owner: UseSite["owner"]): RootBinding {
+  const type = enclosingType(name, file, project);
+  const variable = typeVariableAround(name);
+  if (variable !== undefined) return declaredBinding(name, variable, owner, false);
+  const declared = project.bindName(name.text, { file, type, at: name }, "lenient");
+  if (typeof declared === "object" && "local" in declared) return declaredBinding(name, declared.local, owner, false);
+  const among = declared === undefined ? [] : typesNamed(name.text, file, project);
+  if (declared === "ambiguous" || declared === "unsettled" || (declared !== undefined && among.length > 1 && among.includes(declared))) return { kind: "ambiguous", root: name.text, ...(among.length === 0 ? {} : { among: among.map(({ file: { path }, fqn }) => ({ file: path, path: fqn })) }) };
+  if (declared !== undefined) return { kind: "located", root: name.text, file: declared.file.path, path: declared.fqn };
+  const named = qualifiedTypeName(name.text, { file, type }, project);
+  return (named === undefined ? undefined : platformImport(name.text, named, project)) ?? UNKNOWN;
 }
 
 /** `local` when the declaration lies inside the syntax of the declaration whose body writes the use, otherwise declared by the line its name is written on. */
-function declaredBinding(root: Node, declaration: Node, owner: UseSite["owner"]): RootBinding {
+function declaredBinding(root: Node, declaration: Node, owner: UseSite["owner"], captured: boolean): RootBinding {
   const around = ownerAround(root, owner);
   const lines = [(nameOf(declaration) ?? declaration).startPosition.row + 1];
   if (around !== undefined && declaration.id !== around.id && around.startIndex <= declaration.startIndex && declaration.endIndex <= around.endIndex) return { kind: "local", root: root.text, lines };
-  /** `localBinding` stops at the type body, so a local it finds outside the owner is never one a function around the owner captures. */
-  return { kind: "declared", root: root.text, lines, captured: false };
+  return { kind: "declared", root: root.text, lines, captured };
 }
 
 /** The innermost declaration around `node` that is `owner`: its name is the owner's, written on a line the owner spans. */
@@ -94,18 +105,11 @@ function nameOf(declaration: Node): Node | undefined {
   return declaration.childForFieldName("name") ?? undefined;
 }
 
-/** A capitalised name: a type variable around it, a type the sources declare, or a platform type a single import or `java.lang` names. */
-function typeBinding(name: Node, file: JavaFile, project: JavaProject, owner: UseSite["owner"]): RootBinding {
-  const type = enclosingType(name, file, project);
-  const variable = typeVariableAround(name);
-  if (variable !== undefined) return declaredBinding(name, variable, owner);
-  const declared = project.bindName(name.text, { file, type, at: name }, "lenient");
-  if (typeof declared === "object" && "local" in declared) return declaredBinding(name, declared.local, owner);
-  if (declared === "ambiguous" || declared === "unsettled") return { kind: "ambiguous", root: name.text };
-  if (declared !== undefined && project.lookupType(name.text, { file: { ...file, onDemandImports: [] }, type }) === undefined) return { kind: "ambiguous", root: name.text };
-  if (declared !== undefined) return { kind: "located", root: name.text, file: declared.file.path, path: declared.fqn };
-  const named = qualifiedTypeName(name.text, { file, type }, project);
-  return (named === undefined ? undefined : platformImport(name.text, named, project)) ?? UNKNOWN;
+/** The types a name the scoping leaves open may be: those of the one qualified name several files declare, or those several on-demand imports offer. */
+function typesNamed(name: string, file: JavaFile, project: JavaProject): readonly TypeDecl[] {
+  const imported = file.singleImports.get(name);
+  const own = project.typesDeclaring(imported ?? (file.packageName === "" ? name : `${file.packageName}.${name}`));
+  return imported !== undefined || own.length > 0 ? own : file.onDemandImports.flatMap((container) => project.typesDeclaring(`${container}.${name}`));
 }
 
 function platformImport(root: string, qualifiedName: string, project: JavaProject): RootBinding | undefined {
@@ -152,11 +156,6 @@ function chainNames(node: Node): string[] {
   }
   if (node.type === "scoped_identifier" || node.type === "scoped_type_identifier") return node.namedChildren.flatMap((child) => (child === null ? [] : chainNames(child)));
   return [node.text];
-}
-
-function fieldIn(name: Node): boolean {
-  for (let body = enclosingBody(name); body !== undefined; body = enclosingBody(body)) if (fieldsOf(body).some((declarator) => declarator.childForFieldName("name")?.text === name.text)) return true;
-  return false;
 }
 
 /** A method a static import names: of a type the sources declare, or of one under a platform package. */

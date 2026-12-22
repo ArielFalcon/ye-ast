@@ -4,6 +4,7 @@ import { bindingDeclaration, type PlacedImport } from "../../domain/relations/im
 import type { CodeGraphReader, GraphSymbol } from "../../ports/code-graph.port.ts";
 import { branchesOf, declarationPath } from "../../domain/shared/declaration-tree.ts";
 import type { DeclarationModel } from "./declaration-model.ts";
+import { edgesOutOf } from "./graph-edges.ts";
 
 const IMPORT = "imports";
 const isDeclaration = (symbol: GraphSymbol): boolean => !NOT_DECLARED_KINDS.includes(symbol.kind);
@@ -14,7 +15,7 @@ const isDeclaration = (symbol: GraphSymbol): boolean => !NOT_DECLARED_KINDS.incl
  */
 export async function importBindings(store: CodeGraphReader, file: string, dependencies: readonly ModuleDependency[], declarations: DeclarationModel): Promise<ReadonlyMap<ModuleBinding, GraphSymbol>> {
   const nodes = store.symbolsInFiles([file]);
-  const edges = store.outgoingEdges(nodes.map((node) => node.id), [IMPORT]);
+  const edges = edgesOutOf(store, nodes.map((node) => node.id), [IMPORT]);
   const targets = new Map(store.symbolsByIds([...new Set(edges.map((edge) => edge.target))]).map((symbol) => [symbol.id, symbol]));
   const placed = edges.flatMap((edge): PlacedImport<GraphSymbol>[] => {
     const target = targets.get(edge.target);

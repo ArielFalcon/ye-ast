@@ -1,7 +1,7 @@
 import type { DependenceBasis, DependenceDerivation } from "../../domain/impact/impact-fact.ts";
 import { topLevelOf, isSeedable } from "../../domain/change/seeds.ts";
 import { declarationAnchor, declarationUseKey, referenceKey, uniqueReferenceKeys, type MemberReferenceProofs } from "../../domain/impact/impact-cuts.ts";
-import { CALL_EDGE_KINDS, EDGE_POLICY, edgeConfidence, FOLLOWED_EDGE_KINDS, followedEdge, followsEdge, followsRelation, isIgnoredEdge, ownerRows, referenceRow, type OwnerReach, type ReceiverSettlement } from "../../domain/impact/edge-policy.ts";
+import { CALL_EDGE_KINDS, EDGE_POLICY, edgeConfidence, FOLLOWED_EDGE_KINDS, followedEdge, followsEdge, followsRelation, ownerRows, referenceRow, type OwnerReach, type ReceiverSettlement } from "../../domain/impact/edge-policy.ts";
 import type { MemberSubstitute, MemberUseOrigin } from "../../domain/relations/member-use.ts";
 import type { Relation, SymbolRef } from "../../domain/relations/relation.ts";
 import { comparePosition, compareText, joinsFact } from "../../domain/shared/code-node.ts";
@@ -11,6 +11,7 @@ import { createGraphNavigation, isInside } from "../navigation/graph-navigation.
 import type { Construction } from "../navigation/constructions.ts";
 import { edgeKey, type FollowedEdge } from "../navigation/edge-targets.ts";
 import type { HeldMemberUse } from "../navigation/member-uses.ts";
+import { edgesInto } from "../navigation/graph-edges.ts";
 
 /**
  * A symbol that depends on another, and how sure the store is of the dependence: 0 to 1. `bridge` says the dependence
@@ -150,7 +151,7 @@ export function createInboundEdges(
   function followedEdgesInto(target: GraphSymbol): Into[] {
     let into = intoCache.get(target.id);
     if (into === undefined) {
-      const edges = reader.incomingEdges([target.id], FOLLOWED_EDGE_KINDS).filter((edge) => !isIgnoredEdge(edge));
+      const edges = edgesInto(reader, [target.id], FOLLOWED_EDGE_KINDS);
       load(edges.map((edge) => edge.source));
       const placed = edges.flatMap((edge) => {
         const source = symbolOf(edge.source);
@@ -207,7 +208,7 @@ export function createInboundEdges(
     const users = followedEdgesInto(node).filter((into) => into.source.kind === "file" && USAGE_EDGES.includes(into.edge.kind) && unread(into));
     const importing: { file: string; confidence: number }[] = users.map(({ edge, source }) => ({ file: source.file, confidence: edgeConfidence(edge) }));
     if (users.length === 0 && otherwiseUnused && (EDGE_POLICY.injectableKinds as readonly string[]).includes(node.kind)) {
-      const imports = reader.incomingEdges([node.id], ["imports"]);
+      const imports = edgesInto(reader, [node.id], ["imports"]);
       load(imports.map((edge) => edge.source));
       for (const edge of imports) {
         const source = symbolOf(edge.source);

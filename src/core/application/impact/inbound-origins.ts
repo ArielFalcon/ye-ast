@@ -12,6 +12,7 @@ import { edgeKey, type EdgeTargets, type FollowedEdge } from "../navigation/edge
 import type { CallBindings } from "../navigation/call-binding.ts";
 import { boundThroughOrigins, callsThroughOrigins } from "../navigation/origin-calls.ts";
 import type { ContradictedCall, ContradictedCalls } from "../snapshot/base-reading.ts";
+import { edgesOutOf } from "../navigation/graph-edges.ts";
 
 /** What the Angular relation extractor read from the sources of one snapshot. */
 export interface RelationOrigins {
@@ -46,7 +47,7 @@ export interface ReceiverCorrections extends EdgeCorrections {
  */
 export async function receiverCorrectionsOf(store: CodeGraphReader, targets: EdgeTargets, origins: Pick<RelationOrigins, "fields" | "locals">, files: readonly string[], signal?: AbortSignal, contradictions?: ContradictedCalls): Promise<ReceiverCorrections> {
   const readable = [...new Map(store.symbolsInFiles(files).map((symbol) => [symbol.id, symbol])).values()].filter((symbol) => kindOfChangedFile(symbol.file) !== "test");
-  const edges = store.outgoingEdges(readable.map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS);
+  const edges = edgesOutOf(store, readable.map((symbol) => symbol.id), FOLLOWED_EDGE_KINDS);
   const calling = new Set(edges.map((edge) => edge.source));
   const contradicted = contradictions === undefined || calling.size === 0 ? new Map<string, ContradictedCall>() : await contradictions(readable.filter((symbol) => calling.has(symbol.id)));
   const typed = new Map(readable.filter((symbol) => hasTyping(symbol.file, "structural")).map((symbol) => [symbol.id, symbol]));

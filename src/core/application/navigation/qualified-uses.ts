@@ -11,7 +11,8 @@ import { contains, innermost, type HeldUse } from "./written-uses.ts";
  * The places that name a type of a nominal language as the qualifier of what follows it: `X.m()`, `X.VALUE.name()`,
  * `X::m`. The index ends such a use at the member, or records nothing of it when it holds no such member
  * (`X.values()`), so the type itself is read from the sources. `held`: by the innermost declaration that may hold the
- * use. `unsettled`: the places where the file's scoping leaves several types the name could be.
+ * use. `unsettled`: the places the index holds no such declaration around, and those where the file's scoping leaves
+ * several types the name could be, at each of them.
  */
 export interface QualifiedUses {
   into(types: readonly GraphSymbol[], signal?: AbortSignal): Promise<{ held: readonly HeldUse[]; unsettled: readonly Omit<HeldUse, "from">[] }>;
@@ -56,12 +57,13 @@ export function createQualifiedUses({ store, declarations, sources, origins }: Q
       for (const [index, { file, line, column, name, from }] of sites.entries()) {
         const binding = bindings[index];
         if (binding?.kind !== "located" && binding?.kind !== "ambiguous") continue;
-        const located = binding.kind === "located" ? await declarationAt(declarations, binding.file, binding.path) : undefined;
+        const named = binding.kind === "located" ? [binding] : binding.among;
+        const placed = named === undefined ? undefined : new Set((await Promise.all(named.map((type) => declarationAt(declarations, type.file, type.path)))).map((type) => type?.id));
         for (const node of byName.get(name)!) {
           const own = node.file === file && contains(node, { line, column });
-          if (own || (located !== undefined && located.id !== node.id)) continue;
-          if (located !== undefined && from !== undefined) held.push({ node, file, line, name, from });
-          else if (binding.kind === "ambiguous") unsettled.push({ node, file, line, name });
+          if (own || placed?.has(node.id) === false) continue;
+          if (binding.kind === "located" && from !== undefined) held.push({ node, file, line, name, from });
+          else unsettled.push({ node, file, line, name });
         }
       }
       return { held, unsettled };

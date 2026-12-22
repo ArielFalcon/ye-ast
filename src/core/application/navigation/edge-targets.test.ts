@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { MemberUseOrigin } from "../../domain/relations/member-use.ts";
 import type { GraphNodeId } from "../../ports/code-graph.port.ts";
 import type { ReceiverBinding } from "../../ports/declared-member-names.port.ts";
-import type { ImportOrigins, OutsideSupertypes, ReceiverMethod } from "../../ports/import-origins.port.ts";
+import type { ImportOrigins, OutsideSupertypes, ReceiverHolder, ReceiverMethod } from "../../ports/import-origins.port.ts";
 import { createDeclarationModel } from "./declaration-model.ts";
 import { createEdgeTargets, followsUnproven, NOTHING_DECLARED, settlementOf, type FollowedEdge } from "./edge-targets.ts";
 import { fakeCodeGraph, type FakeEdge, type FakeNode } from "./fake-code-graph.testing.ts";
@@ -15,12 +15,8 @@ interface World {
   receivers?: Readonly<Record<string, ReceiverMethod>>;
   receiverBindings?: readonly ReceiverBinding[];
   memberUses?: readonly MemberUseOrigin[];
-  /** The declaration a written type name binds, and whether the file's scoping proves it is no other; nothing by default. */
-  written?: Readonly<Record<string, { file: string; path: string; strict: boolean }>>;
-  /** Whether the sources place every supertype; they do by default. */
-  unplaced?: true;
-  /** The files whose methods the syntax states a body for. */
-  bodies?: readonly string[];
+  /** How the receiver of the call stands to the type each file holds, as the language pack answers; unknown by default. */
+  holders?: Readonly<Record<string, ReceiverHolder["kind"]>>;
 }
 
 /** What the language pack answers of argument counts and outside supertypes; nothing by default. */
@@ -35,18 +31,18 @@ function edgeTargetsOf(world: World & Signatures) {
   const store = fakeCodeGraph(world.nodes, world.edges);
   const { counts, outside } = world;
   const origins = {
-    rootOrigins: async (sites) => sites.map(({ name }) => { const type = world.written?.[name]; return type?.strict === true ? { status: "complete", value: { kind: "repository", file: type.file, declared: type.path }, evidence: [] } : { status: "unknown", reason: "unresolved", evidence: [] }; }),
-    rootBindings: async (sites) => sites.map(({ spelled }) => { const type = world.written?.[spelled]; return type === undefined ? { kind: "unknown" } : { kind: "located", root: spelled, file: type.file, path: type.path }; }),
-    declaredSupertypes: async (sites) => sites.map(() => (world.unplaced ? { kind: "unknown" } : { kind: "supertypes", supertypes: [] })),
+    rootOrigins: async (sites) => sites.map(() => ({ status: "unknown", reason: "unresolved", evidence: [] })),
+    rootBindings: async (sites) => sites.map(() => ({ kind: "unknown" })),
+    receiverHolders: async (sites) => sites.map(({ holder }) => ({ kind: world.holders?.[holder.file] ?? "unknown" })),
     receiverMethods: async (sites) => sites.map((site) => world.receivers?.[site.member] ?? { kind: "unknown" }),
     ...(counts === undefined ? {} : { argumentCounts: async (sites) => sites.map(() => ({ kind: "count", count: counts.written })), acceptedCounts: async (sites) => sites.map(({ file }) => ({ kind: "counts", count: counts.accepted[file]! })) }),
     ...(outside === undefined ? {} : { outsideSupertypes: async (sites) => sites.map(({ file }) => outside[file] ?? { kind: "unknown" }) }),
-  } as Pick<ImportOrigins, "rootOrigins" | "rootBindings" | "receiverMethods" | "argumentCounts" | "acceptedCounts" | "outsideSupertypes" | "declaredSupertypes"> as ImportOrigins;
+  } as Pick<ImportOrigins, "rootOrigins" | "rootBindings" | "receiverMethods" | "argumentCounts" | "acceptedCounts" | "outsideSupertypes" | "receiverHolders"> as ImportOrigins;
   return { store, targets: createEdgeTargets({
     origins,
     store,
     declarations: createDeclarationModel({ store, declarationsIn: async () => [] }),
-    syntaxOf: async (file) => ({ ...NOTHING_DECLARED, callables: world.bodies?.includes(file) ? world.nodes.filter((node) => node.file === file && node.kind === "method").map((node) => ({ name: node.name ?? node.id, start: node.start, nameLine: node.start, body: true, overridable: true })) : [], receiverBindings: world.receiverBindings ?? [], calls: (world.receiverBindings ?? []).map(({ line, column, receiver, member }) => ({ kind: "calls" as const, line, column, name: `${receiver}.${member}`, owners: [] })) }),
+    syntaxOf: async () => ({ ...NOTHING_DECLARED, receiverBindings: world.receiverBindings ?? [], calls: (world.receiverBindings ?? []).map(({ line, column, receiver, member }) => ({ kind: "calls" as const, line, column, name: `${receiver}.${member}`, owners: [] })) }),
     proofs: async () => ({ fields: [], locals: [], memberUses: world.memberUses ?? [] }),
   }) };
 }
@@ -76,36 +72,21 @@ test("a Java call edge is redirected to the method the receiver reading names, a
   assert.deepEqual(await verdictOf({ ...JAVA, receivers: { go: { kind: "unproven", repositoryWide: true } } }, "run"), ["keep", undefined]);
 });
 
-/** The verdict on `held.go()`, whose receiver's declaration writes the type `Held`, by what the reading answers of it. */
-const heldBy = (answer: ReceiverMethod, held: { file: string; path: string; strict: boolean }, more: Partial<World> = {}): World => ({
-  ...JAVA, receivers: { go: answer }, written: { Held: held },
-  receiverBindings: [{ line: 6, column: 9, receiver: "held", member: "go", holds: { kind: "annotated", type: "Held", line: 5, column: 3 } }], ...more,
+test("an unproven Java call is resolved where its receiver is stated to hold the target's type, no call of it where the receiver excludes that type, and a name match otherwise", async () => {
+  const unproven = (holder: ReceiverHolder["kind"]): World => ({ ...JAVA, receivers: { go: { kind: "unproven" } }, holders: { [D]: holder } });
+
+  assert.deepEqual(await verdictOf(unproven("stated"), "run"), ["keep", undefined]);
+  assert.deepEqual(await unprovenOf(unproven("excluded"), []), { follows: false, into: [] });
+  assert.deepEqual(await verdictOf(unproven("unknown"), "run"), ["keep", "name-match"]);
 });
 
-test("an unproven Java call is known by the type its receiver's declaration writes: kept as resolved where that type declares the target, and no call of it where it declares none", async () => {
-  const unproven = { kind: "unproven" } as const;
-  const none = { follows: false, into: [] };
+test("a call generated code supplies is settled at the declaration the index holds in its receiver's type, and left as any other call toward a declaration elsewhere", async () => {
+  const generated = (holder: ReceiverHolder["kind"]): World => ({ ...HOMONYMS, receivers: { go: { kind: "generated" } }, holders: { [D]: holder } });
 
-  assert.deepEqual(await verdictOf(heldBy(unproven, { file: D, path: "D", strict: true }), "run"), ["keep", undefined]);
-  assert.deepEqual(await verdictOf(heldBy(unproven, { file: D, path: "D", strict: false }), "run"), ["keep", undefined]);
-  assert.deepEqual(await unprovenOf(heldBy(unproven, { file: A, path: "A", strict: true }), []), none);
-});
-
-test("a type another could shadow, a supertype the sources do not place, or a target declared below the type rules nothing out: the call is a name match", async () => {
-  const unproven = { kind: "unproven" } as const;
-  const below = { edges: [...JAVA.edges, { from: "D", to: "A", kind: "extends" }] };
-
-  assert.deepEqual(await verdictOf(heldBy(unproven, { file: A, path: "A", strict: false }), "run"), ["keep", "name-match"]);
-  assert.deepEqual(await verdictOf(heldBy(unproven, { file: A, path: "A", strict: true }, { unplaced: true }), "run"), ["keep", "name-match"]);
-  assert.deepEqual(await verdictOf(heldBy(unproven, { file: A, path: "A", strict: true }, below), "run"), ["keep", "name-match"]);
-});
-
-test("a call generated code supplies runs no method the sources write a body for, and is a name match to one without a body where the receiver's type is not told", async () => {
-  const generated = { ...JAVA, receivers: { go: { kind: "generated" } } } as const;
-
-  assert.deepEqual(await unprovenOf({ ...generated, bodies: [D] }, []), { follows: false, into: [] });
-  assert.deepEqual(await verdictOf(generated, "run"), ["keep", "name-match"]);
-  assert.deepEqual(await verdictOf(heldBy({ kind: "generated" }, { file: D, path: "D", strict: false }), "run"), ["keep", undefined]);
+  assert.deepEqual(await verdictOf(generated("stated"), "run"), ["keep", undefined]);
+  assert.deepEqual(await unprovenOf(generated("stated"), ["A.go"]), { follows: true, into: [] });
+  assert.deepEqual(await unprovenOf(generated("excluded"), ["A.go"]), { follows: false, into: [] });
+  assert.deepEqual(await verdictOf(generated("unknown"), "run"), ["keep", "name-match"]);
 });
 
 const API = "src/api.ts";
