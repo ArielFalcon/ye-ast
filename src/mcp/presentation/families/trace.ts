@@ -7,7 +7,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { effectText } from "../../presentation.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, linkRow, namedLabel } from "../rows.ts";
+import { callSiteRow, cutSection, linkRow, listed, namedLabel } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const STEPS_SECTION = "value.steps";
@@ -101,18 +101,21 @@ function requestRows(steps: readonly TraceStep[]): Row[] {
   return steps.flatMap((step) => (step.unresolvedEffects ?? []).map((site) => requestRow(keys.get(step.id)!, site, step)));
 }
 
+/** The calls that issue a request, in the repository that makes it. */
+const issuers = (sites: NonNullable<TraceLinked<Link>["issuedAt"]>, repo: string) => listed(sites.map(({ file, line }) => ({ repo, path: file, line })));
+
 function traceLinkRow(link: TraceLinked<Link>): Row {
   const row = linkRow(link);
   const extra: Qualifier[] = [
     ...(link.deferred === true ? [{ name: "runs later, if at all" }] : []),
-    ...(link.issuedAt === undefined ? [] : [{ name: "issued at", value: link.issuedAt.map(({ file, line }) => `${file}:${line}`).join(", ") }]),
+    ...(link.issuedAt === undefined ? [] : [{ name: "issued at", value: issuers(link.issuedAt, link.from.repo) }]),
   ];
   return extra.length === 0 ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), ...extra] };
 }
 
 function traceUnlinkedRow(site: TraceLinked<UnlinkedCallSite>): Row {
   const row = callSiteRow(site);
-  return site.issuedAt === undefined ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "issued at", value: site.issuedAt.map(({ file, line }) => `${file}:${line}`).join(", ") }] };
+  return site.issuedAt === undefined ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "issued at", value: issuers(site.issuedAt, site.from.repo) }] };
 }
 
 function rootRows(roots: TraceValue["roots"]): Row[] {

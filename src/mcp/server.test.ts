@@ -56,6 +56,9 @@ import { openSession, textOf, type Session, type ToolResult } from "./test-sessi
 import { CONSUMER_ROUTES } from "./test-consumer-routes.testing.ts";
 import { createHash } from "node:crypto";
 import { encodeCursor, selectionDigest } from "./evidence-cursor.ts";
+import { withFullPlaces } from "./presentation/migration.testing.ts";
+
+const fullTextOf = (result: Parameters<typeof textOf>[0]) => withFullPlaces(textOf(result));
 
 const validators = new Map<string, ReturnType<AjvJsonSchemaValidator["getValidator"]>>();
 const ajv = new AjvJsonSchemaValidator();
@@ -880,7 +883,7 @@ test("the outline lists each declaration with its span and the files it imports,
   assert.match(text, /^ {2}src\/Order\.java$/m);
   assert.match(text, /^ {4}3-40 Order \[class\]$/m);
   assert.match(text, /^ {6}20-24 total \[method\]$/m);
-  assert.match(text, /1 import src\/Money\.java\n {6}src\/Money\.java:2 Money/);
+  assert.match(text, /1 import src\/Money\.java\n {6}:2 Money/);
   assert.match(text, /2 import java\.util \(package\)\n {6}List/);
   assert.match(text, /3 re-export src\/barrel\.ts\n {6}src\/Fee\.ts:4 type Charge as Fee/);
   assert.match(text, /^ {2}src\/Empty\.java\n {4}declares nothing$/m);
@@ -920,7 +923,7 @@ test("the outline focus forwards its selectors and answers each match under its 
   assert.equal(calls.outline[0]?.files, undefined);
   assert.match(text, /src\/Api\.ts:10-20 get \[method\] \(path app\.Api\.get, selector Api\.get, omitted 14\)/);
   assert.match(text, /:12-14 inner \[function\]/);
-  assert.match(text, /ancestors:\n {2}src\/Api\.ts:1-1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
+  assert.match(text, /ancestors:\n {2}Api\.ts:1-1 app \[namespace\]\n {2}:3-40 Api \[class\]/);
   await session.close();
 });
 
@@ -975,7 +978,7 @@ test("a trace forwards its targets, revision, scope and walk bounds, and answers
   assert.deepEqual(calls.trace[0]?.budget, { depth: 2, expansions: 7 });
   assert.match(text, /src\/Order\.java:total matches 1: #0/);
   assert.match(text, /src\/Order\.java:20-24 #0 total \(method\)/);
-  assert.match(text, /reading plan:\n {2}src\/Order\.java\n {4}20-24 steps 0/);
+  assert.match(text, /reading plan:\n {2}Order\.java\n {4}20-24 steps 0/);
   await session.close();
 });
 
@@ -1482,9 +1485,9 @@ test("impact reads a change of the bound repository, head defaulting to HEAD, an
   assert.deepEqual(withoutRecovery(resultFields(result)), envelopeOf(impactFact(), "details"));
   const text = textOf(result);
   assert.match(text, /status: complete/);
-  assert.match(text, /^seeds \(1\):\n {2}src\/OrderService\.java\n {4}0\. 31 OrderService\.find \(lines\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}OrderService\.java\n {4}0\. 31 OrderService\.find \(lines\)$/m);
   assert.match(text, /src\/OrderController\.java\n {4}17 OrderController\.one \[method\] \(depth 2, confidence 0\.75, fan-in 3, via src\/OrderService\.java:OrderService\.find at 44 \(call\)\)/);
-  assert.match(text, /changed entrypoints \(1\):\n {2}src\/OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
+  assert.match(text, /changed entrypoints \(1\):\n {2}OrderController\.java\n {4}40 http-route POST \/orders -> OrderController\.create \(added\)/);
   assert.match(text, /GET \/orders\/\{id\} -> OrderController\.one \(depth 2, origins 0/);
   await session.close();
 });
@@ -1709,9 +1712,9 @@ test("impact detail localizes every cut anchor while full JSON retains every ref
   const result = await session.callFull("ye_ast_impact", { base: "main" });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
   assert.deepEqual(withoutRecovery(resultFields(result)), { ...deep, mode: "full", repositoryRoots: [{ repo: "shop", path: REPOSITORY.path }] });
-  assert.match(text, /unresolved-link hidden-caller\n {4}src\/b\.ts::B\.user\n {4}src\/y\.ts:7\n {4}src\/y\.ts:9/);
-  assert.equal((text.match(/src\/y\.ts:/g) ?? []).length, 2);
-  assert.match(text, /depth \(limit 5\)\n {4}src\/c\.ts::C\.top/);
+  assert.match(text, /unresolved-link hidden-caller\n {4}b\.ts::B\.user\n {4}src\/y\.ts:7\n {4}:9/);
+  assert.equal((text.match(/\by\.ts:/g) ?? []).length, 1);
+  assert.match(text, /depth \(limit 5\)\n {4}c\.ts::C\.top/);
   assert.doesNotMatch(text, /summarized/);
   await session.close();
 });
@@ -1753,7 +1756,7 @@ test("details preserve each unresolved-link cut place", async () => {
     cuts: [{ kind: "unresolved-link", at: ["src/a.ts::A.f", "src/a.ts:18", "src/a.ts:123 no-extractor", "src/b.ts:7"], reason: "hidden-caller", reach: { kind: "anything" } }],
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ importers: async () => ({ ok: true, value: { ...partial, value: IMPORTERS } }) });
-  const text = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
+  const text = fullTextOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
   for (const place of partial.status === "partial" ? partial.cuts[0]!.at : []) assert.ok(text.includes(place), place);
   await session.close();
 });
@@ -1762,7 +1765,7 @@ test("details keep every place of a cut", async () => {
   const places = ["src/a.ts::A.f", ...["10", "11", "12", "40"].map((line) => `src/x.ts:${line}`), ...["7", "9"].map((line) => `src/y.ts:${line}`), "src/z.ts:3 no-extractor"];
   const partial = impactFact({ status: "partial", cuts: [{ kind: "unresolved-link", at: places, reason: "callee-unknown", reach: { kind: "anything" } }] } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ importers: async () => ({ ok: true, value: { ...partial, value: IMPORTERS } }) });
-  const text = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
+  const text = fullTextOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
   for (const place of places) assert.ok(text.includes(place), place);
   await session.close();
 });
@@ -1793,7 +1796,7 @@ test("cut reference spellings remain available in details", async () => {
   const text = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"] }));
   assert.match(text, /unresolved-link callee-unknown/);
   assert.doesNotMatch(text, /the file itself/);
-  const full = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
+  const full = fullTextOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
   assert.ok(full.includes("src/z.ts:4 Promise.resolve") && full.includes("src/z.ts:9 req.context.get"));
   await session.close();
 });
@@ -1824,7 +1827,7 @@ test("cuts with shared references preserve every declaration anchor", async () =
   const { session } = await setup({ importers: async () => ({ ok: true, value: { ...partial, value: IMPORTERS } }) });
   const text = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"] }));
   assert.match(text, /3 unresolved-link hidden-caller/);
-  const details = textOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
+  const details = fullTextOf(await session.callTool("ye_ast_importers", { files: ["src/OrderService.java"], mode: "details" }));
   for (const anchor of ["src/a.ts::A.h", "src/b.ts::B.g", "src/a.ts::A.f"]) assert.ok(details.includes(anchor), anchor);
   await session.close();
 });
@@ -1924,10 +1927,10 @@ test("a symbol prints the span it covers and the place inside itself where it de
   const fact = impactFact({ value } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /^seeds \(1\):\n {2}src\/a\.ts\n {4}0\. 3-9 A\.seed \(requested\)$/m);
+  assert.match(text, /^seeds \(1\):\n {2}a\.ts\n {4}0\. 3-9 A\.seed \(requested\)$/m);
   assert.match(text, /^ {2}src\/b\.ts\n {4}40-58 B\.user \[function\] \(depth 1, via src\/a\.ts:A\.seed at 44, 51, 63 \(call\)\)$/m);
-  assert.match(text, /^ {4}7 C\.one \[constant\] \(depth 2, via src\/b\.ts:B\.user \(dispatch\)\)$/m);
-  assert.match(text, /^ {4}9 D\.type \[class\] \(depth 2, via src\/b\.ts:B\.user at 12 \(reference\)\)$/m);
+  assert.match(text, /^ {4}7 C\.one \[constant\] \(depth 2, via b\.ts:B\.user \(dispatch\)\)$/m);
+  assert.match(text, /^ {4}9 D\.type \[class\] \(depth 2, via b\.ts:B\.user at 12 \(reference\)\)$/m);
   await session.close();
 });
 
@@ -1963,7 +1966,7 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: grouped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
+  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
   assert.equal((text.match(/0\. 1 A\.seed \(requested\)/g) ?? []).length, 1);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
@@ -2610,7 +2613,7 @@ test("a workspace impact section names each unresolved call site with its declar
 
   const text = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "a", symbol: "f" }], workspace: WORKSPACE }));
 
-  assert.match(text, /shop-web unresolved call sites:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}13 OrderApi\.load \(http\) GET \/orders/);
+  assert.match(text, /shop-web unresolved call sites:\n {2}order\.api\.ts\n {4}13 OrderApi\.load \(http\) GET \/orders/);
   await session.close();
 });
 
@@ -2623,8 +2626,8 @@ test("a workspace answer lists the links across repositories with their basis, t
   assert.match(text, /^repositories declared by: the request$/m);
   assert.match(text, /orders-api -> shop \(route-overlap\)/);
   assert.match(text, /shop-web:src\/app\/order\.api\.ts\n {4}7 OrderApi\.create -> shop GET \/orders\/\{id\} \(http, route-overlap, upstream, linkId "1", reach 1\)\n {6}shop:src\/OrderController\.java:17 -> OrderController\.one/);
-  assert.match(text, /shop-web unmatched:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
-  assert.match(text, /shop-web external:\n {2}shop-web:src\/app\/order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
+  assert.match(text, /shop-web unmatched:\n {2}order\.api\.ts\n {4}9 .* GET orders-api\/missing/);
+  assert.match(text, /shop-web external:\n {2}order\.api\.ts\n {4}11 .* GET geo-api\/provinces/);
   assert.match(text, /no local repository serves:\n {2}geo-api/);
   assert.match(text, /declared gateways that matched nothing:\n {2}legacy -> shop/);
   assert.equal(text.match(/reached entrypoints \(/g)?.length, 1, "the bound repository's walk is printed once");
@@ -2822,7 +2825,7 @@ test("a workspace summary identifies outward names and references every unserved
 test("workspace details retain the evidence of every dependency coordinate", async () => {
   const { session } = await setup({ outwardNames: async () => ({ ok: true, value: { fact: workspaceFact() } }) });
 
-  const text = textOf(await session.callTool("ye_ast_workspace", { mode: "details" }));
+  const text = fullTextOf(await session.callTool("ye_ast_workspace", { mode: "details" }));
 
   for (const [name, line] of [["@angular/core", 36], ["@capacitor/core", 49], ["rxjs", 74]] as const) {
     assert.ok(text.includes(`dependency ${name}`));
@@ -4499,7 +4502,7 @@ test("recovery recipes are in the result fields only, never in the reply text, a
 
 /** The selections the rows of a details reply address: each handler and module under its owner, each numbered cut under its list. */
 function printedSelections(text: string, tool: string): Record<string, unknown>[] {
-  return text.split(/^(?=\S.*:$)/m).flatMap((list): Record<string, unknown>[] => {
+  return withFullPlaces(text).split(/^(?=\S.*:$)/m).flatMap((list): Record<string, unknown>[] => {
     const title = list.split("\n")[0]!;
     const cuts = /^(entrypoint )?cuts(?: for repository (\S+))?:$/.exec(title);
     if (cuts !== null) {

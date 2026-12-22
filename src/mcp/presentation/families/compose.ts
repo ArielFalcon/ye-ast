@@ -7,8 +7,9 @@ import type { AnchorId, ComparisonRef, CompositionIssue, CompositionGraph, Entit
 import type { CompositionResult } from "../../composition-contract.ts";
 import { dependencyDiagnosticText, driftText, effectText, statedRequestText, unresolvedLabel } from "../../presentation.ts";
 import { SESSION_SCOPE } from "../../presentation-context.ts";
-import type { Place, Presentation, Row, Section } from "../model.ts";
-import { confidenceQualifiers, cutSection, qualifiedEvidence } from "../rows.ts";
+import { plainText } from "../file-names.ts";
+import type { Place, Presentation, Row, Section, Words } from "../model.ts";
+import { confidenceQualifiers, cutSection, listed, qualifiedEvidence, words } from "../rows.ts";
 
 function append<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
   const values = groups.get(key);
@@ -39,11 +40,15 @@ function endsOf({ value }: RelationRecord): readonly PartId[] {
   }
 }
 
+const distinct = (items: readonly Words[]): readonly Words[] => [...new Map(items.map(item => [plainText(item), item])).values()];
+
 /** A row whose places leave out the repository, for a composition of one repository: the snapshots name it. */
 function withoutRepository(row: Row): Row {
   const local = ({ repo: _repo, ...place }: Place): Place => place;
+  const text = (value: Words): Words => typeof value === "string" ? value : value.map(part => typeof part === "string" ? part : local(part));
   return {
-    ...row,
+    ...row, label: text(row.label),
+    ...(row.qualifiers === undefined ? {} : { qualifiers: row.qualifiers.map(({ name, value }) => ({ name, ...(value === undefined ? {} : { value: text(value) }) })) }),
     ...(row.place === undefined ? {} : { place: local(row.place) }),
     ...(row.evidence === undefined ? {} : { evidence: row.evidence.map(local) }),
     ...(row.children === undefined ? {} : { children: row.children.map(withoutRepository) }),
@@ -206,9 +211,9 @@ class CompositionPresentation {
   }
 
   /** A declaration by its label and its name; with its place where no subject row gives it. */
-  private named(id: AnchorId, context: boolean): string {
-    const { symbol, path, line, endLine } = this.anchor(id);
-    return context ? `${symbol} ${path}:${line}${endLine === undefined ? "" : `-${endLine}`}` : `${this.anchorReference(id)} ${symbol}`;
+  private named(id: AnchorId, context: boolean): Words {
+    const { symbol, ...place } = this.anchor(id);
+    return context ? words`${symbol} ${place}` : `${this.anchorReference(id)} ${symbol}`;
   }
 
   private entity(id: EntityId): string { return `N${this.entityNumbers.get(id)!}`; }
@@ -301,14 +306,14 @@ class CompositionPresentation {
   }
 
   /** What a reach starts from: the changed or asked declarations and the changed files, each named once. */
-  private originText(origins: readonly OriginReference[], context: boolean): string {
-    const named = origins.map(origin => {
+  private originText(origins: readonly OriginReference[], context: boolean): Words {
+    const named = origins.map((origin): Words => {
       if (origin.status === "missing") return `#${origin.index} missing`;
       const part = this.parts.get(origin.part)!;
       if (!context) return this.partReference(origin.part);
-      return part.kind === "seed" ? this.anchor(part.anchor).symbol : part.kind === "module-origin" ? part.file : this.partReference(origin.part, true);
+      return part.kind === "seed" ? this.anchor(part.anchor).symbol : part.kind === "module-origin" ? [this.comparisonPlace(part.file, undefined, part.change === "deleted", part.comparison, part.supports[0]!.read)] : this.partText(origin.part);
     });
-    return [...new Set(named)].join(", ") || "none";
+    return named.length === 0 ? "none" : listed(distinct(named));
   }
 
   /** The subject whose rows hold an observation, so a reference to the observation names the subject. */
@@ -351,7 +356,7 @@ class CompositionPresentation {
           const [place, ...evidence] = first === undefined ? places : places.slice(0, 1).map(({ via: _via, ...own }) => own);
           return { key: this.key([key, observation.reason, observation.evidence]), ...(place === undefined ? {} : { place }), label: `unknown (${observation.reason})${first === undefined ? "" : `; evidence as under ${first}`}`, evidence };
         }) : [];
-        return { key, label: `reached ${part.kindName}${part.name === undefined ? "" : ` ${part.name}`}${handledBy(part.handler)}; seeds ${this.originText(part.seeds, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), { name: support }], children, childrenAreAnswer: true };
+        return { key, label: words`reached ${part.kindName}${part.name === undefined ? "" : ` ${part.name}`}${handledBy(part.handler)}; seeds ${this.originText(part.seeds, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), { name: support }], children, childrenAreAnswer: true };
       }
       case "entrypoint-change": {
         const anchor = this.anchor(part.handler);
@@ -366,7 +371,7 @@ class CompositionPresentation {
         const file = this.file(part.file);
         const key = this.key([part.kind, file, part.side, part.depth, provenance]);
         const via = part.via;
-        return { key, place: file, label: `module ${part.side}; origins ${this.originText(part.origins, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: support }], ...(via === undefined ? {} : { childrenAreAnswer: true, children: [{ key: this.key([key, "via", via]), place: { ...file, path: via.file, line: via.line }, label: `via ${via.kind} ${JSON.stringify(via.specifier)}${via.typeOnly ? " type-only" : ""}${via.form === undefined ? "" : ` ${via.form}`}` }] }) };
+        return { key, place: file, label: words`module ${part.side}; origins ${this.originText(part.origins, context)}`, qualifiers: [{ name: "depth", value: String(part.depth) }, { name: support }], ...(via === undefined ? {} : { childrenAreAnswer: true, children: [{ key: this.key([key, "via", via]), place: { ...file, path: via.file, line: via.line }, label: `via ${via.kind} ${JSON.stringify(via.specifier)}${via.typeOnly ? " type-only" : ""}${via.form === undefined ? "" : ` ${via.form}`}` }] }) };
       }
       case "file-dependency": {
         const from = this.file(part.from); const to = this.file(part.to); const key = this.key([part.kind, from, to, part.category, provenance]);
@@ -393,10 +398,10 @@ class CompositionPresentation {
       case "trace-step": {
         const anchor = this.anchor(part.anchor);
         const key = this.key([part.kind, anchor, part.step, part.parent, provenance]);
-        const listed = (name: string, fact: unknown, items: readonly string[]): Row[] => items.length === 0 ? [] : [{ key: this.key([key, name, fact]), label: `${name} ${items.join(", ")}` }];
+        const folded = (name: string, fact: unknown, items: readonly Words[]): Row[] => items.length === 0 ? [] : [{ key: this.key([key, name, fact]), label: words`${name} ${listed(items)}` }];
         const children: Row[] = [
-          ...listed("leaves", part.leaves, (part.leaves ?? []).map(leaf => `${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
-          ...listed("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
+          ...folded("leaves", part.leaves, (part.leaves ?? []).map(leaf => words`${this.named(leaf.anchor, context)}${leaf.deferred === true ? " deferred" : ""}`)),
+          ...folded("dispatch", part.alternatives, (part.alternatives ?? []).map(id => this.named(id, context))),
           ...(part.external ?? []).map(group => ({ key: this.key([key, "external", group]), label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` })),
           ...(part.effects ?? []).map(effect => {
             const shared = context ? undefined : this.sharedPlace(effect.place, part.id);
@@ -520,7 +525,7 @@ class CompositionPresentation {
         if (relation !== undefined && this.shownRelations.has(relation.id)) return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...fanIn, { name: "via", value: this.relation(relation.id) }, { name: support }] };
         const target = relation?.value.kind === "symbol-dependence" ? this.entities.get(relation.value.to) : undefined;
         const named = via !== undefined && target?.kind === "declaration" && target.anchors.some(id => { const anchor = this.anchors.get(id)!; return anchor.file === via.target.file && anchor.symbol === via.target.symbol; }) ? this.entity(target.id) : undefined;
-        const reachedBy = via === undefined ? [] : [{ name: "via", value: `${named ?? `${via.target.symbol} in ${this.file(via.target.file).path}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }];
+        const reachedBy = via === undefined ? [] : [{ name: "via", value: words`${named ?? words`${via.target.symbol} in ${this.file(via.target.file)}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }];
         return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, { name: support }] };
       }
     }
@@ -601,41 +606,44 @@ class CompositionPresentation {
     });
   }
 
-  private partReference(id: PartId, context = false): string {
-    if (context) {
-      const part = this.parts.get(id)!;
-      switch (part.kind) {
-        case "entrypoint": return `${part.entry.kind} ${part.entry.name}`;
-        case "unknown-finding": return `unknown (${part.reason})`;
-        case "seed": return `${part.basis === "requested" ? "requested" : `seed ${part.basis}`} ${this.anchor(part.anchor).symbol}`;
-        case "symbol-reach": return `reached ${this.anchor(part.anchor).symbol}`;
-        case "entrypoint-reach": return `reach of ${part.kindName} ${part.name ?? "(unnamed)"} handler ${this.anchor(part.handler).symbol}`;
-        case "entrypoint-change": return `${part.change} ${part.kindName} ${part.name} handler ${this.anchor(part.handler).symbol}`;
-        case "contract-change": return `contract ${part.contract.change} ${part.contract.method} ${part.contract.path}`;
-        case "module-origin": return `diff ${part.change} ${part.file}`;
-        case "module-reach": return `module ${this.file(part.file).path} (${part.side})`;
-        case "file-dependency": return `${this.file(part.from).path} → ${this.file(part.to).path} ${part.category}`;
-        case "file-query": case "outline-file": case "unheld-file": return `${part.kind} ${this.file(part.file).path}`;
-        case "outline-declaration": case "trace-step": return `${part.kind} ${this.anchor(part.anchor).symbol}`;
-        case "trace-root": return `trace root ${part.target}`;
-        case "reading-range": return `reading range ${this.file(part.file).path}:${part.start}-${part.end}`;
-        case "outward-name": return `${part.kindName} ${part.name}`;
-        case "name-candidate": return `candidate ${part.name} ${part.repo}`;
-        case "call-site": return `${part.disposition} ${part.site.symbol}`;
-        case "unresolved-call-site": return `unresolved ${part.site.symbol}`;
-        case "inherited-gap": return `inherited ${part.gap.causePlace.path}:${part.gap.causePlace.line}`;
-        case "unrelated-call-sites": return `unrelated ${this.read(part.owner)}`;
-        case "workspace-link": return `link ${part.link.from.symbol} → ${part.link.to.name}`;
-        case "unlinked-call-site": return `${part.site.outcome} ${part.site.from.symbol} ${part.site.name}`;
-        case "workspace-context": return `workspace ${part.context.family}`;
-        case "decision": return `decision ${part.kindName} ${part.subject}`;
-        case "impact-context": return `impact ${this.read(part.owner)}`;
-        case "walk-cost": return `${part.walk} walk ${this.read(part.owner)}`;
-        case "trace-totals": return `trace ${this.read(part.owner)}`;
-        case "consequence-use": case "consequence-producer": return `${part.kind} ${part.hypothesis.method} ${part.hypothesis.path} ${part.path}`;
-        case "derived-contract-change": return `derived ${part.operation} ${part.property}`;
-      }
+  /** An observation in words, where no row carries its number. */
+  private partText(id: PartId): Words {
+    const part = this.parts.get(id)!;
+    switch (part.kind) {
+      case "entrypoint": return `${part.entry.kind} ${part.entry.name}`;
+      case "unknown-finding": return `unknown (${part.reason})`;
+      case "seed": return `${part.basis === "requested" ? "requested" : `seed ${part.basis}`} ${this.anchor(part.anchor).symbol}`;
+      case "symbol-reach": return `reached ${this.anchor(part.anchor).symbol}`;
+      case "entrypoint-reach": return `reach of ${part.kindName} ${part.name ?? "(unnamed)"} handler ${this.anchor(part.handler).symbol}`;
+      case "entrypoint-change": return `${part.change} ${part.kindName} ${part.name} handler ${this.anchor(part.handler).symbol}`;
+      case "contract-change": return `contract ${part.contract.change} ${part.contract.method} ${part.contract.path}`;
+      case "module-origin": return words`diff ${part.change} ${this.comparisonPlace(part.file, undefined, part.change === "deleted", part.comparison, part.supports[0]!.read)}`;
+      case "module-reach": return words`module ${this.file(part.file)} (${part.side})`;
+      case "file-dependency": return words`${this.file(part.from)} → ${this.file(part.to)} ${part.category}`;
+      case "file-query": case "outline-file": case "unheld-file": return words`${part.kind} ${this.file(part.file)}`;
+      case "outline-declaration": case "trace-step": return `${part.kind} ${this.anchor(part.anchor).symbol}`;
+      case "trace-root": return `trace root ${part.target}`;
+      case "reading-range": return words`reading range ${{ ...this.file(part.file), line: part.start, endLine: part.end }}`;
+      case "outward-name": return `${part.kindName} ${part.name}`;
+      case "name-candidate": return `candidate ${part.name} ${part.repo}`;
+      case "call-site": return `${part.disposition} ${part.site.symbol}`;
+      case "unresolved-call-site": return `unresolved ${part.site.symbol}`;
+      case "inherited-gap": return words`inherited ${{ path: part.gap.causePlace.path, line: part.gap.causePlace.line, repo: this.snapshotsById.get(this.reads.get(part.supports[0]!.read)!.snapshot)!.value.repo }}`;
+      case "unrelated-call-sites": return `unrelated ${this.read(part.owner)}`;
+      case "workspace-link": return `link ${part.link.from.symbol} → ${part.link.to.name}`;
+      case "unlinked-call-site": return `${part.site.outcome} ${part.site.from.symbol} ${part.site.name}`;
+      case "workspace-context": return `workspace ${part.context.family}`;
+      case "decision": return `decision ${part.kindName} ${part.subject}`;
+      case "impact-context": return `impact ${this.read(part.owner)}`;
+      case "walk-cost": return `${part.walk} walk ${this.read(part.owner)}`;
+      case "trace-totals": return `trace ${this.read(part.owner)}`;
+      case "consequence-use": case "consequence-producer": return `${part.kind} ${part.hypothesis.method} ${part.hypothesis.path} ${part.path}`;
+      case "derived-contract-change": return `derived ${part.operation} ${part.property}`;
     }
+  }
+
+  /** An observation by the number of the row that holds it. */
+  private partReference(id: PartId): string {
     const part = this.parts.get(id)!;
     if (part.kind === "outline-declaration") return this.anchorReference(part.anchor);
     const entity = this.entityOf(id);
@@ -662,7 +670,7 @@ class CompositionPresentation {
     return this.graph.relations.map((relation, index) => {
       const value = relation.value;
       const entity = (id: EntityId) => this.entity(id);
-      const part = (id: PartId) => {
+      const part = (id: PartId): Words => {
         if (direct.has(relation.id)) return this.partReference(id);
         const record = this.parts.get(id)!;
         const binding = record.kind === "outline-declaration" ? this.bindings.get(record.anchor) : undefined;
@@ -671,9 +679,9 @@ class CompositionPresentation {
         const { id: _id, ...identity } = record;
         const owned = groupedKeys.get(relation.id)?.has(this.key(identity)) === true;
         const reference = this.partReference(id);
-        return owned && reference.startsWith("P") ? reference : this.partReference(id, true);
+        return owned && reference.startsWith("P") ? reference : this.partText(id);
       };
-      let label: string;
+      let label: Words;
       let place: Place | undefined;
       let target: Place | undefined;
       switch (value.kind) {
@@ -681,8 +689,8 @@ class CompositionPresentation {
         case "symbol-dependence": label = `${entity(value.from)} → ${entity(value.to)} symbol-dependence basis ${value.basis} (no breakage claim)`; break;
         case "file-import": case "file-use": case "unresolved-file-name": label = value.kind; place = this.file(value.from); target = this.file(value.to); break;
         case "module-dependence": label = `module-dependence ${value.qualifier.kind} ${JSON.stringify(value.qualifier.specifier)}${value.qualifier.typeOnly ? " type-only" : ""}${value.qualifier.form === undefined ? "" : ` ${value.qualifier.form}`}`; place = this.file(value.from); target = this.file(value.to); break;
-        case "entrypoint-origin": label = `${part(value.entrypoint)} entrypoint-origin ${part(value.seed)}`; break;
-        case "module-origin": label = `${part(value.module)} module-origin ${part(value.origin)}`; break;
+        case "entrypoint-origin": label = words`${part(value.entrypoint)} entrypoint-origin ${part(value.seed)}`; break;
+        case "module-origin": label = words`${part(value.module)} module-origin ${part(value.origin)}`; break;
         case "workspace-match": {
           const links = relation.attestations.flatMap(attestation => attestation.parts.map(id => this.parts.get(id)!)).filter((part): part is Extract<Part, { kind: "workspace-link" }> => part.kind === "workspace-link");
           const owners = links.map(part => this.sharedPlace(part.link.from.place, part.id));
@@ -691,8 +699,8 @@ class CompositionPresentation {
           if (shared === undefined) place = this.location(value.from);
           break;
         }
-        case "candidate-for-name": label = `${part(value.name)} candidate-for-name ${value.repo} basis ${value.basis}`; break;
-        case "shares-evidence": label = `${[...new Set(value.parts.map(id => part(id)))].join(", ")} shares-evidence`; place = this.evidencePlace(value.evidence); break;
+        case "candidate-for-name": label = words`${part(value.name)} candidate-for-name ${value.repo} basis ${value.basis}`; break;
+        case "shares-evidence": label = words`${listed(distinct(value.parts.map(id => part(id))))} shares-evidence`; place = this.evidencePlace(value.evidence); break;
       }
       const { id: _relationId, ...relationIdentity } = relation;
       const key = this.key(relationIdentity);
@@ -708,7 +716,7 @@ class CompositionPresentation {
         return { key: this.key([key, "attested", alike]), label: `${alike.map(({ reads }) => reads).join(" and ")}${said}`, qualifiers };
       });
       const single = attestations.length === 1 ? attestations[0] : undefined;
-      const children: Row[] = single === undefined ? attestations.map(attestation => ({ ...attestation, label: `attested by ${attestation.label}` })) : [];
+      const children: Row[] = single === undefined ? attestations.map(attestation => ({ ...attestation, label: words`attested by ${attestation.label}` })) : [];
       const locations = relation.attestations.flatMap(attestation => (attestation.locations ?? []).map(location => ({ place: this.location(location), reads: attestation.reads })));
       for (const group of Map.groupBy(locations, item => this.key(item.place)).values()) {
         const place = group[0]!.place;
@@ -716,12 +724,12 @@ class CompositionPresentation {
         children.push({ key: this.key([key, "site", place]), place, label: `site ${reads.join(", ")}` });
       }
       const observations = grouped.get(relation.id) ?? [];
-      const targetStated = value.kind === "module-dependence" && target !== undefined && observations.some(row => row.children?.some(child => child.label.startsWith("via ") && child.place !== undefined && child.place.repo === target!.repo && child.place.path === target!.path && child.place.origin === target!.origin));
+      const targetStated = value.kind === "module-dependence" && target !== undefined && observations.some(row => row.children?.some(child => plainText(child.label).startsWith("via ") && child.place !== undefined && child.place.repo === target!.repo && child.place.path === target!.path && child.place.origin === target!.origin));
       if (target !== undefined && !targetStated) children.unshift({ key: this.key([key, "target", target]), place: target, label: "target" });
       const notes: Partial<Record<typeof value.kind, string>> = { "file-import": `${attestations.length > 1 ? "categories per attestation; " : ""}not static/runtime evidence nor a symbol use`, "file-use": "not an import", "unresolved-file-name": "not a dependency", "module-dependence": "not proof of execution", "entrypoint-origin": "association, not a call chain", "workspace-match": "admitted link, not a consequence", "candidate-for-name": "candidate only", "shares-evidence": "same location, not causality" };
       const note = noted.has(value.kind) ? undefined : notes[value.kind];
       noted.add(value.kind);
-      return { key, ...(place === undefined ? {} : { place }), label: `L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...single.qualifiers] }), children: [...children, ...observations], childrenAreAnswer: true };
+      return { key, ...(place === undefined ? {} : { place }), label: words`L${index + 1} ${label}${note === undefined ? "" : ` (${note})`}`, ...(single === undefined ? {} : { qualifiers: [{ name: "attested", value: single.label }, ...single.qualifiers] }), children: [...children, ...observations], childrenAreAnswer: true };
     });
   }
 
@@ -742,11 +750,11 @@ class CompositionPresentation {
         return value.kind === "workspace-match" ? [value.to.handler] : [];
       }));
       const context = !direct.has(connection.id);
-      const references = [...new Set([...relations.map(relation => this.isRestated(relation) ? this.relationText(relation, context) : context && !directRelations.has(relation.id) ? relation.value.kind : this.relation(relation.id)), ...[...new Set(connection.entities ?? [])].filter(id => !represented.has(id)).map(id => context ? this.entityName(id) : this.entity(id)), ...this.unrelatedParts(connection).filter(id => !represented.has(this.entityOf(id)!)).map(id => this.partReference(id, context))])];
+      const references = distinct([...relations.map(relation => this.isRestated(relation) ? this.relationText(relation, context) : context && !directRelations.has(relation.id) ? relation.value.kind : this.relation(relation.id)), ...[...new Set(connection.entities ?? [])].filter(id => !represented.has(id)).map(id => context ? this.entityName(id) : this.entity(id)), ...this.unrelatedParts(connection).filter(id => !represented.has(this.entityOf(id)!)).map(id => context ? this.partText(id) : this.partReference(id))]);
       const { id: _connectionId, ...identity } = connection;
       const note = inGroup || noted.has(connection.rule) ? undefined : notes[connection.rule];
       if (!inGroup) noted.add(connection.rule);
-      return { key: this.key(identity), label: `C${index + 1} ${connection.rule}: ${references.join(", ")} [${support}]${note === undefined ? "" : ` (${note})`}`, children: grouped.get(connection.id) ?? [], childrenAreAnswer: true };
+      return { key: this.key(identity), label: words`C${index + 1} ${connection.rule}: ${listed(references)} [${support}]${note === undefined ? "" : ` (${note})`}`, children: grouped.get(connection.id) ?? [], childrenAreAnswer: true };
     };
     const rows = candidates.flatMap(({ connection, index }) => {
       const relation = connection.relations[0];
@@ -761,7 +769,7 @@ class CompositionPresentation {
       noted.add("shared-support");
       const original = relations[this.relationNumbers.get(relation!)! - 1]!;
       if (!direct.has(connection.id)) contextKeys.add(original.key);
-      return [{ ...original, label: `${original.label}; shared support ${group.map(item => `C${item.index + 1}`).join(", ")} (compatibility is not transitive)`, children: [...(original.children ?? []), ...group.map(item => rowOf(item.connection, item.index, true))], childrenAreAnswer: true as const }];
+      return [{ ...original, label: words`${original.label}; shared support ${group.map(item => `C${item.index + 1}`).join(", ")} (compatibility is not transitive)`, children: [...(original.children ?? []), ...group.map(item => rowOf(item.connection, item.index, true))], childrenAreAnswer: true as const }];
     });
     return { rows, mergedRelations, contextKeys };
   }
@@ -775,13 +783,13 @@ class CompositionPresentation {
 
   private issueRow(issue: CompositionIssue): Row {
     const support = issue.sources.map(id => this.source(id)).join(", ");
-    let label: string;
+    let label: Words;
     switch (issue.kind) {
       case "snapshot-difference": label = `snapshot-difference ${issue.repo}: ${issue.snapshots.map(id => `V${this.snapshotNumbers.get(id)!}`).join(", ")} (separate partitions)`; break;
       case "context-mismatch": label = `context-mismatch ${issue.field} ${issue.reason} (no connection combines them)`; break;
       case "ambiguous-declaration": label = `ambiguous-declaration ${this.anchorReference(issue.anchor)}: ${issue.candidates.map(id => this.partReference(id)).join(", ")} (left unresolved)`; break;
       case "conflicting-coordinate": label = `conflicting-coordinate ${issue.anchors.map(id => this.anchorReference(id)).join(", ")} (left unresolved)`; break;
-      case "unresolved-endpoint": label = `unresolved-endpoint ${this.partReference(issue.part)} → ${issue.target.symbol} in ${this.file(issue.target.file).path} (no edge fabricated)`; break;
+      case "unresolved-endpoint": label = words`unresolved-endpoint ${this.partReference(issue.part)} → ${issue.target.symbol} in ${this.file(issue.target.file)} (no edge fabricated)`; break;
       case "missing-provenance": label = `missing-provenance ${issue.repo}${issue.side === undefined ? "" : ` ${issue.side}`}${issue.part === undefined ? "" : ` for ${this.partReference(issue.part)}`} (snapshot unproven; kept local)`; break;
       case "missing-origin-reference": label = `missing-origin-reference ${this.partReference(issue.part)} ${issue.table} index ${issue.index}`; break;
       case "missing-link-reference": label = `missing-link-reference ${this.partReference(issue.part)} reach position ${issue.position} ${issue.linkId}`; break;
@@ -854,7 +862,7 @@ class CompositionPresentation {
       const key = this.key(payload);
       const row = this.partRow(part, !direct(part), direct(part) && this.subjectOf(part) !== undefined);
       const reference = referenced.has(part.id) && this.partReference(part.id).startsWith("P") ? `P${index + 1} ` : "";
-      return { part, row: within(key, { ...row, label: `${reference}${row.label}` }) };
+      return { part, row: within(key, { ...row, label: words`${reference}${row.label}` }) };
     });
     const directPartRelations = new Map<PartId, RelationRecord>();
     const directPartConnections = new Map<PartId, Connection>();
@@ -979,7 +987,7 @@ class CompositionPresentation {
         const rows = section.rows.map(row => {
           const { children: _children, ...withoutPlaces } = row;
           const selected = importer ? withoutPlaces : row;
-          return namespace(diagnostics.has(row.key) ? { ...selected, label: `${selected.label}: ${diagnostics.get(row.key)}` } : selected);
+          return namespace(diagnostics.has(row.key) ? { ...selected, label: words`${selected.label}: ${diagnostics.get(row.key)!}` } : selected);
         });
         return [{ ...section, rows }, ...(places.length === 0 ? [] : [{ id: "graph.reads", title: `importer cut places ${this.read(read.id)}`, role: "context" as const, layout: "list" as const, rows: places }])];
       }),

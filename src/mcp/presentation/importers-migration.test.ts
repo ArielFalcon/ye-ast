@@ -4,7 +4,7 @@ import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
 import type { ImportedFile } from "../../core/domain/impact/importers-fact.ts";
 import type { Fact } from "../../core/domain/shared/fact.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf , withFullPlaces } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { IMPORTED_FILES_SECTION, present } from "./families/importers.ts";
 import { IMPORTERS_FIXTURES } from "./families/importers.fixtures.testing.ts";
@@ -103,13 +103,13 @@ test("importers states a user that imports nothing as an additional user and a n
 test("importers states each recorded relationship line once, in ascending order", () => {
   const { fact } = IMPORTERS_FIXTURES.find(({ name }) => name.startsWith("memberships"))!;
   const details = write(present(fact), "details").text;
-  assert.ok(details.includes("evidence: src/OrderController.java:12,30"), details);
-  assert.equal(details.split("src/OrderController.java:12").length - 1, 1);
+  assert.match(details, /^ {4}src\/OrderController\.java \(.*\n {6}evidence: :12,30$/m);
+  assert.equal(withFullPlaces(details).split("src/OrderController.java:12").length - 1, 1);
 });
 
 test("importers states a file two targets share under each target", () => {
   const { fact } = IMPORTERS_FIXTURES.find(({ name }) => name.startsWith("two targets"))!;
-  const text = write(present(fact), "summary").text;
+  const text = withFullPlaces(write(present(fact), "summary").text);
   for (const path of entriesOf(fact)[0]!.importers) assert.equal(text.split(path).length - 1, 2, path);
 });
 

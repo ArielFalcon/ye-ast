@@ -42,7 +42,7 @@ function relatedRow(entry: ImportedFile, { path, labels }: Membership): Row {
   return {
     key: [entry.file, path].join("\0"),
     place: { path: entry.file },
-    label: path,
+    label: [{ path }],
     qualifiers: labels.map((name) => ({ name })),
     ...(evidence.length === 0 ? {} : { evidence }),
   };

@@ -11,6 +11,7 @@ import { composeCli } from "./compose.ts";
 import { RESULT_META, ENTRYPOINTS_OUTPUT, IMPACT_OUTPUT, CALLERS_OUTPUT } from "../mcp/server.ts";
 import { expandFull } from "../mcp/full-projection.testing.ts";
 import { asFull, fullReplyFromDisk } from "../mcp/answer-files.testing.ts";
+import { withFullPlaces } from "../mcp/presentation/migration.testing.ts";
 import type { ToolResult } from "../mcp/test-session.testing.ts";
 
 function resultFields(result: any): any {
@@ -430,7 +431,7 @@ test("selected callers pages replay real pinned origins and reject a changed liv
   const { path, symbol, line } = reached.handler;
   const details = await call({ ...recovery.query.arguments, mode: "details" });
   assert.notEqual(details.isError, true, JSON.stringify(details));
-  const detailText = details.content?.find((part) => part.type === "text")?.text ?? "";
+  const detailText = withFullPlaces(details.content?.find((part) => part.type === "text")?.text ?? "");
   const entrypointBlock = detailText.split("reached entrypoints (")[1]?.split("seeds (")[0] ?? "";
   let rowPath: string | undefined;
   const handlers = entrypointBlock.split("\n").flatMap((row) => {

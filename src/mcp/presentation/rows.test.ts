@@ -35,7 +35,18 @@ test("cuts are one row each, the cause that cut most first, with the places as c
   assert.equal(section.role, "completeness");
   assert.deepEqual(section.rows.map((row) => row.label), ["unresolved-link x", "unresolved-link x", "hub"]);
   assert.equal(new Set(section.rows.map((row) => row.key)).size, 3);
-  assert.deepEqual(section.rows[0]!.children?.map((child) => child.label), ["a:1"]);
+  assert.deepEqual(section.rows[0]!.children?.map(({ place, label }) => ({ place, label })), [{ place: { path: "a", line: 1 }, label: "" }]);
+});
+
+test("a cut place names its file once: a symbol of the type a file is named after loses the package its folders spell, and no other text does", () => {
+  const at = ["src/main/java/org/shop/orders/Orders.java::org.shop.orders.Orders.find", "src/app/api.ts::app.handle", "module:head:src/app/main.ts", "not a place"];
+  const [row] = cutSection([{ kind: "unresolved-link", at, reason: "dispatch", reach: { kind: "anything" } } as Cut], "cuts", "cuts", [], "shop").rows;
+  assert.deepEqual(row!.children?.map(({ label }) => label), [
+    [{ repo: "shop", path: "src/main/java/org/shop/orders/Orders.java" }, "::Orders.find"],
+    [{ repo: "shop", path: "src/app/api.ts" }, "::app.handle"],
+    ["module:head:", { repo: "shop", path: "src/app/main.ts" }],
+    "not a place",
+  ]);
 });
 
 test("a finding and the same entrypoint reached from a change share one key, and the key never holds a position", () => {
@@ -58,7 +69,7 @@ test("a reached unknown entrypoint keeps each distinct observation as a child, a
   const unknown = entrypointRow({ kind: "unknown", handler: { path: "src/W.java", symbol: "W.run", line: 3 }, depth: 1, confidence: 1, seeds: [], observations: [observation, observation] });
   assert.deepEqual(unknown.children?.map((child) => child.label), ["unknown (no-extractor)"]);
   const ui = entrypointRow({ kind: "ui-route", name: "/x", handler: { path: "src/X.ts", symbol: "X", line: 1 }, depth: 0, confidence: 1, seeds: [], declaredAt: { path: "src/r.ts", line: 9 } });
-  assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: "src/r.ts:9" });
+  assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: [{ path: "src/r.ts", line: 9 }] });
 });
 
 test("route rows retain resolvers, leave guards and declared access rules", () => {

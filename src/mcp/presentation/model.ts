@@ -15,8 +15,11 @@ export interface Place {
   confidence?: number;
 }
 
+/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place)[];
+
 /** One stated fact about a row, printed in parentheses: depth, confidence, fan-in, via. */
-export interface Qualifier { name: string; value?: string }
+export interface Qualifier { name: string; value?: Words }
 
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
@@ -25,8 +28,8 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
-  label: string;
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
+  label: Words;
   /**
    * The header of the declaration the row names, as its source writes it: `names` is what the label calls the
    * declaration, `label` the same label with the header in its place. No part of the key; the writer decides where it

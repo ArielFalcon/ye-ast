@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { plainText } from "./file-names.ts";
 import { FAMILY_PRESENTATIONS } from "./families.testing.ts";
 import { assertSummaryWithinDetails } from "./migration.testing.ts";
 import { OUTLINE_FIXTURES } from "./families/outline.fixtures.testing.ts";
@@ -48,7 +49,7 @@ const HEADER_LINE = /^(?:(?: *)(?:status|evidence): |scope: |change: |declared s
 test("no family writes a line of advice: its header holds verdicts and read context, and every step waits in next", () => {
   for (const [family, fixtures] of Object.entries(FAMILY_PRESENTATIONS)) for (const { name, presentation } of fixtures) {
     for (const line of [...presentation.status, ...(presentation.narrowing ?? [])]) assert.match(line, HEADER_LINE, `${family} ${name}`);
-    for (const section of presentation.sections) for (const { label } of section.rows) assert.doesNotMatch(label, /ye_ast_|answer\.json|\bselect\b/, `${family} ${name}`);
+    for (const section of presentation.sections) for (const { label } of section.rows) assert.doesNotMatch(plainText(label), /ye_ast_|answer\.json|\bselect\b/, `${family} ${name}`);
     const causes = (presentation.next ?? []).map(({ cause }) => cause);
     assert.equal(new Set(causes).size, causes.length, `${family} ${name}`);
   }

@@ -6,7 +6,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { dependencyDiagnosticText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, gatewaySection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
+import { callSiteRow, cutSection, gatewaySection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine, words } from "../rows.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 function candidateRow(candidate: Value["candidates"][number], value: Value): Row {
@@ -44,9 +44,9 @@ export function present(fact: Fact<Value>): Presentation {
       const inherited = (section.value.inherited ?? []).map(gap => inheritedGapRow(gap, repo));
       sections.push({ id: `value.sections.${repo}.value.inherited`, title: `inherited gaps in ${repo}`, role: "context", layout: "by-file", rows: inherited });
       if (section.status === "partial") {
-        const cuts = cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`);
+        const cuts = cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`, [], repo);
         const dependencies = new Map(section.cuts.flatMap(cut => cut.dependency === undefined ? [] : [[cutSection([cut]).rows[0]!.key, dependencyDiagnosticText(cut.dependency)] as const]));
-        sections.push({ ...cuts, rows: cuts.rows.map(row => dependencies.has(row.key) ? { ...row, label: `${row.label}: ${dependencies.get(row.key)}` } : row) });
+        sections.push({ ...cuts, rows: cuts.rows.map(row => dependencies.has(row.key) ? { ...row, label: words`${row.label}: ${dependencies.get(row.key)!}` } : row) });
       }
     }
     sections.push(gatewaySection(value.workspace.gateways), { id: "value.candidates", title: "served by a local repository", role: "context", layout: "list", rows: value.candidates.map(candidate => candidateRow(candidate, value)) },

@@ -22,13 +22,14 @@ const HEADER = /^ {2}(?![ \d])(?=.+[./])([^()]+?\.[A-Za-z0-9]+)(?: \(each .*\))?
 const ROW_SPAN = /^ *(?:\d+\. )?(\d+(?:-\d+)?) (?!other\b|containment\b|declarations?\b)\S/;
 const LEGACY_RUN = /^ *- unknown \(.*\) (\S+):$/;
 const LEGACY_RUN_ROW = /^ *findingIndex \d+: (\d+(?:-\d+)?)$/;
-const ANNOTATION = /\b(via|confidence) ([\w.-]+)/g;
+const ANNOTATION = /\b(via|confidence) (?:[\w.-]+:(?=[^\s:]+\/))?([\w.-]+)/g;
 const SYMBOL = /-> (?:\S+:\d+(?:-\d+)? )?(\S+)/g;
 const IDENTITY = /(?<!for )\b(http-route|ui-route|listener|job|callback) (.+?)(?: ->| \(depth\b| \[findingIndex \d+\]|$)/;
 const UNKNOWN = /\bunknown \((?!depth\b)[^)]+\)(?: for [^(\n]*?(?= \(raised by| \S+:\d|\s*\[findingIndex|$))?(?: \(raised by [^)]+\))?/;
 
 /** The identities a text states; see the file comment for the forms. */
-export function tokensOf(text: string): Set<string> {
+export function tokensOf(reply: string): Set<string> {
+  const text = withFullPlaces(reply);
   const tokens = new Set<string>();
   let file: string | undefined;
   let inCuts = false;
@@ -67,6 +68,54 @@ export function tokensOf(text: string): Set<string> {
   }
   return tokens;
 }
+
+interface ReadFile { repo: string; path: string; /** The name the reply first gave it. */ full: string }
+/**
+ * What a file name a reply prints stands for, read as its reader must: against the names in full above it, where a name
+ * is one of them or the end of exactly one of them. `home` is the repository of a name that states none.
+ */
+export function nameReader(home = ""): (name: string) => ReadFile {
+  const above = new Map<string, ReadFile>();
+  return (name) => {
+    const known = above.get(name);
+    if (known !== undefined) return known;
+    const [, repo, root, path] = /^(?:([^/:]+):)?(\.\/)?(.+)$/s.exec(name) as unknown as [string, string?, string?, string?];
+    const ending = root !== undefined ? [] : [...above.values()].filter((file) => (repo === undefined || file.repo === repo) && (file.path === path || file.path.endsWith(`/${path}`)));
+    const meant = ending.filter((file) => file.repo !== "" || !ending.some((other) => other !== file && other.path === file.path));
+    assert.ok(meant.length <= 1, `${name} may be ${meant.map((file) => file.path).join(" or ")}`);
+    const file = meant[0] ?? { repo: repo ?? home, path: path!, full: `${repo === undefined ? "" : `${repo}:`}${path}` };
+    if (meant.length === 0) above.set(name, file);
+    return file;
+  };
+}
+
+const NAME = "(?:[\\w-]+:)?(?:\\./)?[\\w@.\\-/\\[\\]{}$+]+\\.[A-Za-z]\\w*";
+const NAMED_OR_CONTINUED = new RegExp(`(?<![\\w@.\\-/[\\]{}$:])(?<name>${NAME})(?=:|[\\s,;)]|$)|(?<![^\\s(,]):(?=\\d)`, "g");
+const GROUP = new RegExp(`^ {2}(?:@\\S+ )?(${NAME})(?: \\(each .*\\))?$`);
+
+/** A reply with every place in full, as its reader resolves it: what a name stands for, and the file a `:line` belongs to. */
+export function withFullPlaces(text: string): string {
+  const repositories = [...text.matchAll(/^snapshot: (\S+)/gm)];
+  const read = nameReader(repositories.length === 1 ? repositories[0]![1] : "");
+  let group = "", last = "";
+  return text.split("\n").map((line) => {
+    if (!line.startsWith(" ")) group = last = "";
+    const isGroup = GROUP.test(line);
+    if (!isGroup && /^ {4,}(?:\d+\. )?\d+(?:[-:]\d+)* /.test(line)) last = group;
+    const full = line.replace(NAMED_OR_CONTINUED, (match, name: string | undefined, offset: number) => {
+      if (name === undefined) return last === "" ? match : `${last}:`;
+      const isFile = name.includes("/") || text.includes(`/${name}`) || /^:\d/.test(line.slice(offset + name.length));
+      if (!isFile) return match;
+      last = read(name).full;
+      return last;
+    });
+    if (isGroup) group = GROUP.exec(full)![1]!;
+    return full;
+  }).join("\n");
+}
+
+/** A renderer whose replies are read with every place in full. */
+export const readInFull = <A extends readonly unknown[]>(render: (...args: A) => string) => (...args: A): string => withFullPlaces(render(...args));
 
 /** The sorted tokens of a legacy text, to freeze as a fixture. */
 export const freezeTokens = (legacyText: string): string[] => [...tokensOf(legacyText)].toSorted();

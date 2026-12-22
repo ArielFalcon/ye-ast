@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { Cut } from "../../core/domain/shared/fact.ts";
 import type { Place, Presentation, Row, Section } from "./model.ts";
+import { nameReader } from "./migration.testing.ts";
 import { cutSection } from "./rows.ts";
 import { primaryCount, write, writeWithin, type Written } from "./writer.ts";
 
@@ -40,73 +41,104 @@ function generated(seed: number): Presentation {
   return base(sections);
 }
 
-/** The same rows with a label of their own, some of them in another repository, some without a line, and some evidence with how it was found. */
+const DIRECTORIES = ["src", "lib/src", "lib/deep"];
+
+/**
+ * The same rows with a label of their own, their files in folders where one path ends another, some of them in another
+ * repository, some without a line, some naming a second file, and some evidence with how it was found.
+ */
 function identified(seed: number): { presentation: Presentation; rows: ReadonlyMap<string, Row> } {
   const pick = generator(seed);
   const rows = new Map<string, Row>();
-  const vary = ({ endLine, line, ...place }: Place): Place => ({ ...place, ...(pick(4) === 0 ? { repo: "other" } : {}), ...(pick(5) === 0 ? {} : { line: line!, ...(endLine === undefined ? {} : { endLine }) }) });
+  const moved = (path: string) => path.replace("src", DIRECTORIES[pick(DIRECTORIES.length)]!);
+  const vary = ({ endLine, line, path }: Place): Place => ({ path: moved(path), ...(pick(4) === 0 ? { repo: "other" } : {}), ...(pick(5) === 0 ? {} : { line: line!, ...(endLine === undefined ? {} : { endLine }) }) });
   const evidence = Array.from({ length: 3 }, (_, index): Place[] => [{ path: `src/f${index}.ts`, line: 3, via: "found" }, { path: `src/f${index}.ts`, line: 7, via: "found" }, { path: "src/f0.ts" }]);
   const identify = (section: string) => (item: Row): Row => {
+    const label = `row-${section}-${item.key}`;
     const identifiedRow: Row = {
-      ...item, label: `row-${section}-${item.key}`,
+      ...item, label,
       ...(item.place === undefined ? {} : { place: vary(item.place) }),
+      ...(pick(4) !== 0 ? {} : { qualifiers: [{ name: "from", value: [vary({ path: `src/f${pick(4)}.ts`, line: 1 + pick(9) })] }] }),
       ...(item.evidence === undefined ? {} : { evidence: pick(2) === 0 ? evidence[pick(3)]! : item.evidence.map(vary) }),
       ...(item.children === undefined ? {} : { children: item.children.map(identify(section)) }),
     };
-    rows.set(identifiedRow.label, identifiedRow);
+    rows.set(label, identifiedRow);
     return identifiedRow;
   };
   const presentation = generated(seed);
-  return { presentation: { ...presentation, sections: presentation.sections.map((section) => ({ ...section, rows: section.rows.map(identify(section.id)) })) }, rows };
+  return { presentation: { ...presentation, sections: presentation.sections.map((section, index) => ({ ...section, ...(index === 0 ? { primary: true as const } : {}), rows: section.rows.map(identify(section.id)) })) }, rows };
 }
 
-const written = ({ repo, path, line, endLine, via }: Place) => `${repo === undefined ? "" : `${repo}:`}${path}${line === undefined ? "" : `:${line}${endLine === undefined ? "" : `-${endLine}`}`}${via === undefined ? "" : ` via ${via}`}`;
+const written = ({ repo = "app", path, line, endLine, via }: Place) => `${repo}:${path}${line === undefined ? "" : `:${line}${endLine === undefined ? "" : `-${endLine}`}`}${via === undefined ? "" : ` via ${via}`}`;
 
+interface ReadRow { label: string; place?: string; from?: string; evidence: string[] }
 /**
- * The places a reply gives, as its reader resolves them: a bare span is in the file of the header above it, `:line` in
- * the last file the text named, and evidence `as above` is the last list above it. A row that prints no place gives none.
+ * The places a reply gives, as its reader resolves them: a file by the names in full above it, a bare span in the file of
+ * the header above it, `:line` in the last file the text named, and evidence `as above` as the last list above it. A row
+ * that prints no place gives none.
  */
-function read(text: string): { label: string; place?: string; evidence: string[] }[] {
-  const rows: { label: string; place?: string; evidence: string[] }[] = [];
-  let header = "", named = "", evidence: string[] = [];
-  const file = (text: string) => (named = text === "" ? named : text);
+function read(text: string): ReadRow[] {
+  const rows: ReadRow[] = [];
+  const fileOf = nameReader("app");
+  let header = "", last = "", evidence: string[] = [];
+  const file = (name: string) => {
+    if (name !== "") { const { repo, path } = fileOf(name); last = `${repo}:${path}`; }
+    return last;
+  };
+  const placeOf = (printed: string) => { const [, name, span] = /^(.*?)(?::?(\d+(?:-\d+)?))?$/.exec(printed)!; return `${file(name!)}${span === undefined ? "" : `:${span}`}`; };
   for (const line of text.split("\n")) {
-    const row = /^ *(\S*?) ?(row-\S+)/.exec(line);
+    const row = /^ *(\S*?) ?(row-\S+)(?:.*\(from ([^,)]+))?/.exec(line);
     const list = /^ *evidence: (.*)$/.exec(line)?.[1];
     if (list !== undefined) {
       if (list !== "as above") evidence = list.split(", ").flatMap((item) => {
-        const [, path, spans, via = ""] = /^([^ ]*?)(?::([\d,-]+))?( via .*)?$/.exec(item)!;
-        const at = file(path!);
+        const [, name, spans, via = ""] = /^([^ ]*?)(?::([\d,-]+))?( via .*)?$/.exec(item)!;
+        const at = file(name!);
         return spans === undefined ? [`${at}${via}`] : spans.split(",").map((span) => `${at}:${span}${via}`);
       });
       rows.at(-1)!.evidence = evidence;
     } else if (row !== null) {
-      const [, prefix, label] = row as unknown as [string, string, string];
-      const [, path, span] = /^(.*?)(?::?(\d+(?:-\d+)?))?$/.exec(prefix)!;
-      if (/^\d/.test(prefix)) named = header;
-      rows.push({ label, evidence: [], ...(prefix === "" ? {} : { place: `${file(path!)}${span === undefined ? "" : `:${span}`}` }) });
-    } else if (/^ {2}\S+\.ts$/.test(line)) header = named = line.trim();
-    else if (!line.startsWith(" ")) header = named = "";
+      const [, prefix, label, from] = row as unknown as [string, string, string, string?];
+      if (/^\d/.test(prefix)) last = header;
+      const place = prefix === "" ? {} : { place: placeOf(prefix) };
+      rows.push({ label, evidence: [], ...place, ...(from === undefined ? {} : { from: placeOf(from) }) });
+    } else {
+      const [, name, shared] = /^ {2}(\S+\.ts)(?: \(each from (\S+)\))?$/.exec(line) ?? /^\S+()(?: \(each from (\S+)\))?:$/.exec(line) ?? [];
+      if (!line.startsWith(" ")) header = last = "";
+      if (name !== undefined && name !== "") header = file(name);
+      if (shared !== undefined) placeOf(shared);
+    }
   }
   return rows;
 }
 
-test("every place and every evidence a reply prints is the row's own when it is read against the text above it", () => {
+test("every place, every file named and every evidence a reply prints is the row's own when it is read against the text above it", () => {
   let shortened = 0;
+  const continuation = () => ({ limit: 3, cursor: "c" });
   for (let seed = 1; seed <= 200; seed++) for (const mode of ["summary", "details"] as const) {
     const { presentation, rows } = identified(seed);
     const whole = write(presentation, mode).text;
-    for (const text of [whole, writeWithin(presentation, mode, Math.floor(Buffer.byteLength(whole) / 2))?.text ?? ""]) {
-      shortened += text.match(/^ +:\d/gm)?.length ?? 0;
-      for (const { label, place, evidence } of read(text)) {
+    const pages = [0, 3].map((offset) => write(presentation, mode, { page: { offset, limit: 3 }, continuation }).text);
+    for (const text of [whole, writeWithin(presentation, mode, Math.floor(Buffer.byteLength(whole) / 2))?.text ?? "", ...pages]) {
+      shortened += text.match(/[ :](?:deep\/)?f\d\.ts\b/g)?.length ?? 0;
+      for (const { label, place, from, evidence } of read(text)) {
         const row = rows.get(label)!;
         const own = row.place === undefined ? undefined : written(row.place);
         if (place !== undefined) assert.equal(place, own, `seed ${seed} ${mode} ${label}\n${text}`);
+        if (from !== undefined) assert.equal(from, written(row.qualifiers![0]!.value![0] as Place), `seed ${seed} ${mode} ${label}\n${text}`);
         if (mode === "details") assert.deepEqual(new Set(evidence), new Set((row.evidence ?? []).map(written).filter((item) => item !== own)), `seed ${seed} ${label}\n${text}`);
       }
     }
   }
   assert.ok(shortened > 100);
+});
+
+test("a file is named by the shortest end no other file of the reply has, with its repository where that tells two apart, and from its root where it ends another path", () => {
+  const files: Place[] = [{ path: "api/src/orders/Owner.java", line: 1 }, { path: "api/src/pets/Owner.java", line: 2 }, { path: "api/src/pets/Pet.java", line: 3 }, { repo: "web", path: "api/src/pets/Pet.java", line: 4 }, { path: "api/pom.xml", line: 5 }, { path: "pom.xml", line: 6 }];
+  const rows = [...files, ...files].map((place, index) => row(`${index}`, place));
+  assert.deepEqual(write(base([answer(rows, "list")]), "summary").text.split("\n").slice(3).map((line) => line.trim().split(" ")[0]), [
+    "api/src/orders/Owner.java:1", "api/src/pets/Owner.java:2", "app:api/src/pets/Pet.java:3", "web:api/src/pets/Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
+    "orders/Owner.java:1", "pets/Owner.java:2", "app:Pet.java:3", "web:Pet.java:4", "api/pom.xml:5", "./pom.xml:6",
+  ]);
 });
 
 test("the same presentation written twice gives the same bytes and is not mutated", () => {
@@ -134,12 +166,12 @@ test("sections are written answer, completeness, context in mapper order within 
 test("a path is stated once per group however its rows interleave, and repeated when list files interleave", () => {
   const rows = [row("1", { path: "src/a.ts", line: 3 }), row("2", { path: "src/b.ts", line: 4 }), row("3", { path: "src/a.ts", line: 9, endLine: 12 }), row("4", { repo: "other", path: "src/a.ts", line: 1 })];
   const grouped = write(base([answer(rows)]), "summary");
-  assert.equal(occurrences(grouped.text, "src/a.ts"), 2);
+  assert.equal(occurrences(grouped.text, "a.ts"), 2);
   assert.equal(occurrences(grouped.text, "other:src/a.ts"), 1);
   assert.deepEqual(grouped.printed.map((printed) => printed.key), ["1", "3", "2", "4"]);
   const list = write(base([answer(rows, "list")]), "summary").text;
-  assert.equal(occurrences(list, "src/a.ts"), 3);
-  assert.match(list, /\n {2}src\/a\.ts:9-12 label-3/);
+  assert.equal(occurrences(list, "a.ts"), 3);
+  assert.match(list, /\n {2}app:a\.ts:9-12 label-3/);
 });
 
 test("evidence that repeats the row's place is not printed and its own file prints as lines", () => {
@@ -160,7 +192,7 @@ test("a row with the evidence last printed says so instead of repeating it, and 
   const near = [1, 2].map((line) => row(`${line}`, { path: "a.ts", line }, { evidence: [{ path: "a.ts", line: 9 }] }));
   assert.equal(occurrences(write(base([answer(near)]), "details").text, "evidence: :9"), 2);
   const other = row("other", undefined, { evidence: [{ path: "src/other.ts", line: 1 }] });
-  assert.equal(occurrences(write(base([answer([shared[0]!, other, shared[1]!], "list")]), "details").text, "src/proof.ts:5,6"), 2);
+  assert.equal(occurrences(write(base([answer([shared[0]!, other, shared[1]!], "list")]), "details").text, "proof.ts:5,6"), 2);
   const owned = [row("1", { path: "src/proof.ts", line: 5 }, { evidence }), row("2", { path: "src/a.ts", line: 2 }, { evidence })];
   const text = write(base([answer(owned)]), "details").text;
   assert.equal(occurrences(text, "evidence:"), 2);
@@ -291,9 +323,8 @@ test("place identity keeps equal coordinates from different revisions and query 
   const rows = [row("change", headPlace, { evidence: [basePlace, headPlace, contextPlace, livePlace] }), row("other", basePlace)];
   const details = write(base([answer(rows)]), "details").text;
   assert.match(details, /@head api:openapi\.yaml/);
-  assert.match(details, /@base api:openapi\.yaml/);
-  assert.match(details, /@context-S1 api:openapi\.yaml/);
-  assert.match(details, /@live-V2 api:openapi\.yaml/);
+  assert.match(details, /@base openapi\.yaml:12, @context-S1 openapi\.yaml:12, @live-V2 openapi\.yaml:12$/m);
+  assert.match(details, /^ {2}@base openapi\.yaml$/m);
   assert.equal(occurrences(details, "evidence:"), 1);
   const summary = write(base([answer(rows)]), "summary").text;
   assert.match(summary, /3 places/);

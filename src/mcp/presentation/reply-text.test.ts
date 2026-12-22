@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { controlFault, renderFault } from "../fault-presentation.ts";
 import { envelopeText } from "./envelope.ts";
 import { FAMILY_PRESENTATIONS } from "./families.testing.ts";
-import type { Place, Presentation, Row } from "./model.ts";
+import type { Place, Presentation, Row, Words } from "./model.ts";
 import { lineOf } from "./reply-text.ts";
 import { write, writeWithin, type WriteOptions } from "./writer.ts";
 
@@ -17,11 +17,12 @@ const HARMLESS = "~".repeat(PRINTED.length);
 const ends = (tail: string) => {
   const text = (value: string) => `${value}${tail}`;
   const place = (value: Place): Place => ({ ...value, path: text(value.path), ...(value.repo === undefined ? {} : { repo: text(value.repo) }), ...(value.via === undefined ? {} : { via: text(value.via) }), ...(value.origin === undefined ? {} : { origin: text(value.origin) }) });
+  const words = (value: Words): Words => typeof value === "string" ? text(value) : [...value.map((part) => typeof part === "string" ? part : place(part)), tail];
   const row = (value: Row): Row => ({
-    ...value, label: text(value.label),
+    ...value, label: words(value.label),
     ...(value.place === undefined ? {} : { place: place(value.place) }),
     ...(value.signature === undefined ? {} : { signature: { text: text(value.signature.text), names: text(value.signature.names), label: text(value.signature.label) } }),
-    ...(value.qualifiers === undefined ? {} : { qualifiers: value.qualifiers.map(({ name, value: stated }) => ({ name: text(name), ...(stated === undefined ? {} : { value: text(stated) }) })) }),
+    ...(value.qualifiers === undefined ? {} : { qualifiers: value.qualifiers.map(({ name, value: stated }) => ({ name: text(name), ...(stated === undefined ? {} : { value: words(stated) }) })) }),
     ...(value.evidence === undefined ? {} : { evidence: value.evidence.map(place) }),
     ...(value.children === undefined ? {} : { children: value.children.map(row) }),
   });

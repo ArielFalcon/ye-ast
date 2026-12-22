@@ -18,9 +18,23 @@ import { WORKSPACE_MANIFEST_FILE } from "../../core/ports/workspace-defaults.por
 import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
 import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
-import type { Place, Qualifier, Row, Section } from "./model.ts";
+import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
+
+const isWords = (value: Exclude<Words, string> | Place): value is Exclude<Words, string> => Array.isArray(value);
+
+/** A template whose values may name files; each stays a place for the writer to name. */
+export function words(literals: TemplateStringsArray, ...values: readonly (Words | Place | number)[]): Words {
+  const parts = literals.flatMap((literal, index): readonly (string | Place)[] => {
+    const value = index === 0 ? "" : values[index - 1]!;
+    return typeof value === "string" || typeof value === "number" ? [String(value), literal] : [...(isWords(value) ? value : [value]), literal];
+  }).filter((part) => part !== "");
+  return parts.every((part) => typeof part === "string") ? parts.join("") : parts;
+}
+
+/** Several texts as one, a comma between them. */
+export const listed = (items: readonly (Words | Place)[]): Words => items.slice(1).reduce<Words>((text, item) => words`${text}, ${item}`, items.length === 0 ? "" : words`${items[0]!}`);
 
 /** A confidence is stated only when it is not whole. */
 export const confidenceQualifiers = (confidence: number): Qualifier[] => (confidence < 1 ? [{ name: "confidence", value: String(confidence) }] : []);
@@ -66,15 +80,36 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
   };
 }
 
-function cutRow(cut: Cut): Row {
+const CUT_PLACE = /^(module:\w+:)?(?:([^:]+):(\d+)(?:-(\d+))?(?=\s|$)|([^:]*\/[^:]*|[^:]+(?=::)))(?:::(\S+))?(.*)$/s;
+
+/** Where a cut stopped: a line is a place, and a qualified symbol does not repeat the folders of its file. */
+function cutPlace(at: string, repo?: string): Pick<Row, "place" | "label"> {
+  const match = CUT_PLACE.exec(at);
+  if (match === null) return { label: at };
+  const [, side = "", placed, line, endLine, whole, symbol, rest] = match;
+  const path = (placed ?? whole)!;
+  const place: Place = { ...(repo === undefined ? {} : { repo }), path, ...(line === undefined ? {} : { line: Number(line) }), ...(endLine === undefined ? {} : { endLine: Number(endLine) }) };
+  if (side === "" && line !== undefined) return { place, label: rest!.trimStart() };
+  return { label: words`${side}${place}${symbol === undefined ? "" : `::${unqualified(symbol, path)}`}${rest!}` };
+}
+
+/** The symbol of a type named as its file, without the package the folders of that file already spell. */
+function unqualified(symbol: string, path: string): string {
+  const folders = path.split("/");
+  const type = folders.pop()!.split(".")[0]!;
+  const start = folders.findIndex((_, index) => symbol.startsWith(`${folders.slice(index).join(".")}.${type}`));
+  return start < 0 ? symbol : symbol.slice(folders.slice(start).join(".").length + 1);
+}
+
+function cutRow(cut: Cut, repo?: string): Row {
   const key = ["cut", cut.kind, cut.reason, cut.subReason ?? "", String(cut.limit ?? ""), cut.at.join("\u0001")].join("\0");
-  const cause = cutCausePlaces(cut.cause ?? []);
+  const cause = cutCausePlaces(cut.cause ?? [], repo);
   const places = cut.kind === "section" ? [] : [...cut.at, ...cause.unplaced];
   return {
     key,
     label: `${cut.kind === "section" ? `${cutRowLabel(cut)}: ${cut.at.join(", ")}` : cutRowLabel(cut)}${cut.limit === undefined ? "" : ` (limit ${cut.limit})`}${cause.summary}`,
     ...(cause.evidence.length === 0 ? {} : { evidence: cause.evidence }),
-    ...(places.length === 0 ? {} : { children: places.map((at) => ({ key: `${key}\0${at}`, label: at })) }),
+    ...(places.length === 0 ? {} : { children: places.map((at) => ({ key: `${key}\0${at}`, ...cutPlace(at, repo) })) }),
   };
 }
 
@@ -82,20 +117,19 @@ export const numberedRows = (rows: readonly Row[]): Row[] => rows.map((row, numb
 
 /**
  * The cuts as the completeness section of an answer, the cause that cut most first (ADR-0042 decision 8). Where a
- * selection addresses a cut, `addressedIn` is the list its index refers to.
+ * selection addresses a cut, `addressedIn` is the list its index refers to; `repo` is the repository of its places.
  */
-export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts", addressedIn: readonly Cut[] = []): Section {
+export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts", addressedIn: readonly Cut[] = [], repo?: string): Section {
   const numbers = new Map(addressedIn.map((cut, number) => [cut, number] as const));
   const groups = [...Map.groupBy(cuts, cutRowLabel)].toSorted(([a, ofA], [b, ofB]) => ofB.length - ofA.length || compareText(a, b));
-  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map((cut) => ({ ...cutRow(cut), ...(numbers.has(cut) ? { number: numbers.get(cut)! } : {}) }))) };
+  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map((cut) => ({ ...cutRow(cut, repo), ...(numbers.has(cut) ? { number: numbers.get(cut)! } : {}) }))) };
 }
 
 const placeOfEvidence = ({ path, line, column, endLine }: Evidence): Place => ({ path, line, ...(column === undefined ? {} : { column }), ...(endLine === undefined ? {} : { endLine }) });
 
 /** An evidence place with how it was found, when the extractor recorded that. */
 export const evidencePlace = (evidence: Evidence): Place => ({ ...placeOfEvidence(evidence), ...(evidence.via === undefined ? {} : { via: evidence.via }), ...(evidence.confidence === undefined ? {} : { confidence: evidence.confidence }) });
-const placeOfHandler = ({ path, line, endLine }: Handler): Place => ({ path, line, ...(endLine === undefined ? {} : { endLine }) });
-const spanOf = ({ path, line, endLine }: Evidence): string => `${path}:${line}${endLine === undefined ? "" : `-${endLine}`}`;
+const placeOfHandler = ({ path, line, endLine }: Pick<Handler, "path" | "line" | "endLine">): Place => ({ path, line, ...(endLine === undefined ? {} : { endLine }) });
 
 function entrypointKey(repo: string | undefined, kind: string, name: string, place: Place | undefined): string {
   return [repo ?? "", kind, name, place?.path ?? "", String(place?.line ?? "")].join("\0");
@@ -151,7 +185,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   const access = accessRows(key, entrypoint);
   const children = [...guards, ...access];
   const qualifiers: Qualifier[] = [
-    ...(declared === undefined ? [] : [{ name: "at", value: spanOf(declared) }]),
+    ...(declared === undefined ? [] : [{ name: "at", value: [placeOfHandler(declared)] }]),
     ...(entrypoint.kind !== "ui-route" || entrypoint.guards.length === 0 ? [] : [{ name: "guards", value: String(entrypoint.guards.length) }]),
     ...(entrypoint.kind !== "ui-route" || !entrypoint.resolvers?.length ? [] : [{ name: "resolvers", value: String(entrypoint.resolvers.length) }]),
     ...(entrypoint.kind !== "ui-route" || !entrypoint.exitGuards?.length ? [] : [{ name: "leave guards", value: String(entrypoint.exitGuards.length) }]),
@@ -176,7 +210,7 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
     { name: "depth", value: String(reached.depth) },
     ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
     ...confidenceQualifiers(reached.confidence),
-    ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: spanOf(reached.declaredAt) }]),
+    ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: [placeOfHandler(reached.declaredAt)] }]),
   ];
   const observations = reached.kind === "unknown" ? [...new Map(reached.observations.map((observation) => [unknownRow(observation, repo).key, unknownRow(observation, repo)])).values()] : [];
   return {
@@ -199,10 +233,14 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
   return repo === undefined ? row : repositoryRow(row, repo);
 }
 
+const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
+
 function repositoryRow(row: Row, repo: string): Row {
   return {
     ...row,
     ...(row.place === undefined ? {} : { place: { ...row.place, repo } }),
+    label: inRepository(row.label, repo),
+    ...(row.qualifiers === undefined ? {} : { qualifiers: row.qualifiers.map(({ name, value }) => ({ name, ...(value === undefined ? {} : { value: inRepository(value, repo) }) })) }),
     ...(row.evidence === undefined ? {} : { evidence: row.evidence.map((place) => ({ ...place, repo })) }),
     ...(row.children === undefined ? {} : { children: row.children.map((child) => repositoryRow(child, repo)) }),
   };
@@ -298,13 +336,13 @@ export function repositorySourceLine(source: WorkspaceSource): string {
   return `repositories declared by: ${label}`;
 }
 
-function cutCausePlaces(causes: readonly string[]): { evidence: Place[]; unplaced: string[]; summary: string } {
+function cutCausePlaces(causes: readonly string[], repo?: string): { evidence: Place[]; unplaced: string[]; summary: string } {
   const evidence: Place[] = [];
   const unplaced: string[] = [];
   for (const cause of causes) {
     const match = /^(.*):(\d+)(?:-(\d+))? (.+)$/.exec(cause);
     if (match === null) unplaced.push(cause);
-    else evidence.push({ path: match[1]!, line: Number(match[2]), ...(match[3] === undefined ? {} : { endLine: Number(match[3]) }), via: match[4]! });
+    else evidence.push({ ...(repo === undefined ? {} : { repo }), path: match[1]!, line: Number(match[2]), ...(match[3] === undefined ? {} : { endLine: Number(match[3]) }), via: match[4]! });
   }
   const counts = [...Map.groupBy(evidence, (place) => place.via!)].map(([kind, places]) => {
     const files = new Set(places.map((place) => place.path)).size;

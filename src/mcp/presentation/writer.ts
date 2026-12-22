@@ -1,8 +1,9 @@
 import { snapshotLine } from "../presentation-context.ts";
-import { blockBytes, preferShorterText } from "../presentation-sharing.ts";
+import { blockBytes } from "../presentation-sharing.ts";
 import type { ResponseMode } from "../presentation.ts";
 import { LISTED_ITEMS } from "../render-budget.ts";
-import type { Place, Presentation, Qualifier, Row, Section, SectionRole } from "./model.ts";
+import { FileNames, named, plainText, spanText, type Draft } from "./file-names.ts";
+import type { Place, Presentation, Qualifier, Row, Section, SectionRole, Words } from "./model.ts";
 import { joinLines, lineOf, type ReplyText } from "./reply-text.ts";
 
 export interface PrintedRow { section: string; key: string }
@@ -27,7 +28,7 @@ export interface WriteOptions {
   continuation?: (next: number, shown: number) => Continuation | undefined;
 }
 
-interface Rendered { lines: ReplyText[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
+interface Rendered { lines: Draft[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
 /** A section with its entries in reading order, and the run of that order a reply prints when no bound cuts it. */
 interface Run {
   section: Section;
@@ -39,12 +40,15 @@ interface Run {
   form: "listed" | "paged" | "counted";
 }
 interface Listing extends Run {
+  /** The names every file of the presentation would have in one reply: what sizes are compared with. */
+  names: FileNames;
   /** The rows of the reply whose label states a signature. */
   signed: ReadonlySet<Row>;
 }
 interface Context {
   section: Section;
   mode: ResponseMode;
+  names: FileNames;
   /** The entries to print; the others only hold the place of the ones under them. */
   shown: ReadonlySet<Row>;
   signed: ReadonlySet<Row>;
@@ -68,21 +72,21 @@ const evidenceOf = (row: Row): readonly Place[] => {
   return [place, ...evidence];
 };
 const annotationText = (place: Place) => `${place.via === undefined ? "" : ` via ${place.via}`}${place.confidence === undefined ? "" : ` confidence ${place.confidence}`}`;
-const spanText = (place: Place) => place.line === undefined ? "" : `${place.line}${place.column === undefined ? "" : `:${place.column}`}${place.endLine === undefined ? "" : `-${place.endLine}`}`;
-const fileText = (place: Place) => `${place.origin === undefined ? "" : `@${place.origin} `}${place.repo === undefined ? "" : `${place.repo}:`}${place.path}`;
+const fileDraft = (place: Place): Draft => place.origin === undefined ? [place] : [`@${place.origin} `, place];
 const groupKey = (row: Row) => row.place === undefined ? undefined : fileKey(row.place);
 const tierOf = (row: Row) => row.tier ?? 0;
 /** A row with the entries of the section's list held under it, in print order. */
 const entriesOf = (row: Row): readonly Row[] => [row, ...(row.children ?? []).filter((child) => child.entry === true).flatMap(entriesOf)];
 const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).flatMap(withParts)];
-const qualifierText = ({ name, value }: Qualifier) => value === undefined ? name : `${name} ${value}`;
-const eachText = (shared: readonly string[]) => shared.length === 0 ? "" : ` (each ${shared.join(", ")})`;
+const qualifierText = ({ name, value }: Qualifier) => value === undefined ? name : `${name} ${plainText(value)}`;
+/** Drafts in one line, `separator` between them. */
+const separated = (drafts: readonly Draft[], separator: string): Draft => drafts.flatMap((draft, index) => index === 0 ? draft : [separator, ...draft]);
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** The reply text of a presentation in one mode: a pure function of its arguments (RFC-0041 §3.4, §3.5). */
 export function write(presentation: Presentation, mode: ResponseMode, options: WriteOptions = {}): Written {
   const sections = listingsOf(presentation, mode, options).map((listing) => listed(listing, mode, options));
-  return joined([headerLines(presentation), ...sections.map(({ lines }) => lines), continues(options) ? [] : nextLines(presentation)], sections);
+  return joined(presentation, sections, continues(options) ? [] : nextLines(presentation));
 }
 
 /**
@@ -103,49 +107,56 @@ const continues = ({ page }: WriteOptions): boolean => page !== undefined && pag
 
 function fill(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions): Written | undefined {
   const listings = listingsOf(presentation, mode, options);
-  const sections = listings.map((listing) => shorter(renderListing(listing, mode, listing.end), renderListing(listing, mode, listing.start)));
-  const header = headerLines(presentation);
-  let room = bound + 1 - blockBytes(header) - sections.reduce((total, { lines }) => total + blockBytes(lines), 0);
-  if (room < 0) return undefined;
-  const grow = (part: SectionRole | "page", endOf: (listing: Listing) => number) => listings.forEach((listing, index) => {
+  const names = namesOf(presentation);
+  const sections = listings.map((listing) => shorter(renderListing(listing, mode, listing.end), renderListing(listing, mode, listing.start), names));
+  const room = (rendered: readonly Rendered[], next: readonly ReplyText[] = []) => {
+    const blocks = rendered.map(({ lines }) => lines);
+    return bound + 1 - blockBytes(headerLines(presentation)) - blockBytes(next) - names.size(blocks.flat()) - names.firstMentions(blocks);
+  };
+  if (room(sections) < 0) return undefined;
+  const grow = (part: SectionRole | "page", endOf: (listing: Listing) => number, next: readonly ReplyText[] = []) => listings.forEach((listing, index) => {
     if (part === "page" ? listing.form !== "paged" : listing.section.role !== part) return;
-    const held = blockBytes(sections[index]!.lines);
-    const grown = longestWithin((end) => renderListing(listing, mode, end, options.continuation), sections[index]!.end, endOf(listing), room + held);
-    if (grown === undefined) return;
-    room += held - blockBytes(grown.lines);
-    sections[index] = grown;
+    const grown = longestWithin((end) => renderListing(listing, mode, end, options.continuation), sections[index]!.end, endOf(listing), (tried) => room(sections.with(index, tried), next) >= 0);
+    if (grown !== undefined) sections[index] = grown;
   });
   grow("page", ({ end }) => end);
   grow("answer", ({ entries, tiers, end }) => Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
   grow("answer", ({ end }) => end);
   grow("completeness", ({ end }) => end);
-  const next = !continues(options) && blockBytes(nextLines(presentation)) <= room ? nextLines(presentation) : [];
-  room -= blockBytes(next);
-  grow("context", ({ end }) => end);
-  return joined([header, ...sections.map(({ lines }) => lines), next], sections);
+  const next = !continues(options) && room(sections, nextLines(presentation)) >= 0 ? nextLines(presentation) : [];
+  grow("context", ({ end }) => end, next);
+  return joined(presentation, sections, next);
 }
 
 /** The longest start of a list, past `from` and up to `to` entries, that fits; a list that ends needs no count line, so `to` is tried first. */
-function longestWithin(render: (end: number) => Rendered, from: number, to: number, bytes: number): Rendered | undefined {
+function longestWithin(render: (end: number) => Rendered, from: number, to: number, fits: (rendered: Rendered) => boolean): Rendered | undefined {
   if (to <= from) return undefined;
   const all = render(to);
-  if (blockBytes(all.lines) <= bytes) return all;
+  if (fits(all)) return all;
   let best: Rendered | undefined;
   for (let low = from, high = to, step = 1; high - low > 1;) {
     const end = Math.min(low + step, Math.floor((low + high) / 2));
     const tried = render(end);
-    if (blockBytes(tried.lines) <= bytes) { best = tried; low = end; step *= 2; } else high = end;
+    if (fits(tried)) { best = tried; low = end; step *= 2; } else high = end;
   }
   return best;
 }
 
 const headerLines = (presentation: Presentation): readonly ReplyText[] => [...presentation.status, ...presentation.snapshots.map(snapshotLine), ...(presentation.narrowing ?? [])].map(lineOf);
 const nextLines = (presentation: Presentation): readonly ReplyText[] => (presentation.next ?? []).map(({ cause, step }) => lineOf(`next: ${step} (${cause})`));
-const joined = (blocks: readonly (readonly ReplyText[])[], sections: readonly Rendered[]): Written => ({
-  text: joinLines(blocks.flat()),
+const joined = (presentation: Presentation, sections: readonly Rendered[], next: readonly ReplyText[]): Written => ({
+  text: joinLines([...headerLines(presentation), ...named(sections.flatMap(({ lines }) => lines), homeOf(presentation)), ...next]),
   printed: sections.flatMap((section) => section.printed),
   elided: sections.flatMap((section) => section.elided),
 });
+
+/** The repository of a place that names none: the one the reply reads. */
+const homeOf = ({ snapshots }: Presentation): string | undefined => snapshots.length === 1 ? snapshots[0]!.repo : undefined;
+const filesIn = (words: Words | undefined): readonly Place[] => words === undefined || typeof words === "string" ? [] : words.filter((part): part is Place => typeof part !== "string");
+const namesOf = (presentation: Presentation): FileNames => new FileNames(
+  presentation.sections.flatMap(({ rows }) => rows.flatMap(withParts)).flatMap((row) => [...(row.place === undefined ? [] : [row.place]), ...filesIn(row.label), ...(row.qualifiers ?? []).flatMap(({ value }) => filesIn(value)), ...(row.evidence ?? [])]),
+  homeOf(presentation),
+);
 
 /** How many entries the primary section holds; undefined when the presentation has none to page. */
 export function primaryCount(presentation: Presentation): number | undefined {
@@ -163,7 +174,8 @@ function listingsOf(presentation: Presentation, mode: ResponseMode, options: Wri
     return { section, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
   });
   const signed = signedRows(runs, mode);
-  return runs.map((run) => ({ ...run, signed }));
+  const names = namesOf(presentation);
+  return runs.map((run) => ({ ...run, signed, names }));
 }
 
 /**
@@ -203,34 +215,34 @@ function summaryEnd({ role }: Section, tiers: ReadonlyMap<Row, number>, listedIt
 function listed(listing: Listing, mode: ResponseMode, { continuation }: WriteOptions): Rendered {
   if (listing.form !== "listed") return renderListing(listing, mode, listing.end, continuation);
   const all = renderListing(listing, mode, listing.entries.length);
-  return listing.end === listing.entries.length ? all : shorter(all, renderListing(listing, mode, listing.end));
+  return listing.end === listing.entries.length ? all : shorter(all, renderListing(listing, mode, listing.end), listing.names);
 }
 
-const shorter = (literal: Rendered, counted: Rendered): Rendered => preferShorterText(literal.lines.join("\n"), counted.lines.join("\n")) === literal.lines.join("\n") ? literal : counted;
+const shorter = (literal: Rendered, counted: Rendered, names: FileNames): Rendered => names.size(counted.lines) < names.size(literal.lines) ? counted : literal;
 
 /** The entries of the reading order up to `end`, printed in the mapper's order, and the ones after them counted (W6). */
 function renderListing(listing: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
-  const { section, entries, signed, start, form } = listing;
-  if (form === "counted") return { lines: [lineOf(countLine(listing, 0))], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
+  const { section, entries, signed, names, start, form } = listing;
+  if (form === "counted") return { lines: [[countLine(listing, 0)]], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
-  const bare: Context = { section, mode, shown, signed, last: {}, printed: [], shared: new Set() };
+  const bare: Context = { section, mode, names, shown, signed, last: {}, printed: [], shared: new Set() };
   const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
-  const context: Context = { ...bare, shared: new Set(onTitle) };
+  const context: Context = { ...bare, shared: new Set(onTitle.map(qualifierText)) };
   const position = form !== "paged" ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
   const groups = section.layout === "by-file" ? [...Map.groupBy(section.rows, groupKey)] : [[undefined, section.rows] as const];
-  const lines = [lineOf(`${section.title}${position}${eachText(onTitle)}:`), ...groups.flatMap(([group, members]) => {
+  const lines: Draft[] = [[`${section.title}${position}`, ...eachDraft(onTitle, context), ":"], ...groups.flatMap(([group, members]) => {
     if (group === undefined) return sequence(members, 1, context);
     const inGroup = stated(members);
     if (inGroup.length === 0) return [];
     const onHeader = sharedQualifiers(members, inGroup, context);
     context.last.file = group;
-    return [lineOf(`${indent(1)}${fileText(members[0]!.place!)}${eachText(onHeader)}`), ...sequence(members, 2, { ...context, shared: new Set([...onTitle, ...onHeader]) }, group)];
+    return [[indent(1), ...fileDraft(members[0]!.place!), ...eachDraft(onHeader, context)], ...sequence(members, 2, { ...context, shared: new Set([...onTitle, ...onHeader].map(qualifierText)) }, group)];
   })];
   if (end === entries.length) return { lines, end, printed: context.printed, elided: [] };
   const next = section.primary === true && end > start ? continuation?.(end, end - start) : undefined;
-  lines.push(lineOf(`${indent(1)}${countLine(listing, end)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`));
+  lines.push([`${indent(1)}${countLine(listing, end)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`]);
   return { lines, end, printed: context.printed, elided: [{ section: section.id, rows: entries.length - end }] };
 }
 
@@ -245,14 +257,23 @@ function countLine({ section, entries, tiers }: Listing, end: number): string {
  * The qualifiers to state once for the `printed` entries (W5): the ones every entry of `members` states, counted ones
  * included, so the shared statement is true wherever it is read; none when that is not shorter.
  */
-function sharedQualifiers(members: readonly Row[], printed: readonly Row[], context: Context): readonly string[] {
-  const [first, ...others] = members.flatMap(entriesOf).map((row) => new Set((row.qualifiers ?? []).map(qualifierText)));
-  const common = first === undefined || others.length === 0 ? [] : [...first].filter((text) => !context.shared.has(text) && others.every((stated) => stated.has(text)));
+function sharedQualifiers(members: readonly Row[], printed: readonly Row[], context: Context): readonly Qualifier[] {
+  const [first, ...others] = members.flatMap(entriesOf);
+  const stated = others.map((row) => new Set((row.qualifiers ?? []).map(qualifierText)));
+  const common = first === undefined || others.length === 0 ? [] : [...new Map((first.qualifiers ?? []).map((qualifier) => [qualifierText(qualifier), qualifier]))].filter(([text]) => !context.shared.has(text) && stated.every((texts) => texts.has(text)));
   if (common.length === 0) return [];
-  const facts = (shared: ReadonlySet<string>) => printed.map((row) => factsText(row, { ...context, shared })).join("");
-  const once = `${eachText(common)}${facts(new Set([...context.shared, ...common]))}`;
-  return preferShorterText(facts(context.shared), once) === once ? common : [];
+  const apart = { ...context, last: {} };
+  const facts = (shared: ReadonlySet<string>) => printed.map((row) => factsDraft(row, { ...apart, shared }));
+  const qualifiers = common.map(([, qualifier]) => qualifier);
+  const once = facts(new Set([...context.shared, ...common.map(([text]) => text)]));
+  return context.names.size([[...eachDraft(qualifiers, apart), ...once.flat()]]) < context.names.size([facts(context.shared).flat()]) ? qualifiers : [];
 }
+
+const eachDraft = (shared: readonly Qualifier[], context: Context): Draft => shared.length === 0 ? [] : [" (each ", ...separated(shared.map((qualifier) => qualifierDraft(qualifier, context)), ", "), ")"];
+const qualifierDraft = ({ name, value }: Qualifier, { last }: Context): Draft => value === undefined ? [name] : [`${name} `, ...wordsDraft(value, last)];
+
+/** A text with its files as the writer names them, each one then the file the text named last. */
+const wordsDraft = (words: Words, last: Context["last"]): Draft => typeof words === "string" ? [words] : words.flatMap((part) => typeof part === "string" ? part : locatedDraft([part], last));
 
 function tierCounts(tiers: readonly number[]): readonly string[] {
   if (tiers.every((tier) => tier === 0)) return [];
@@ -260,11 +281,11 @@ function tierCounts(tiers: readonly number[]): readonly string[] {
 }
 
 const causeCounts = (rows: readonly Row[]): readonly string[] =>
-  [...Map.groupBy(rows, (row) => row.label)].map(([label, ofLabel]) => `${ofLabel.length === 1 ? "" : `${ofLabel.length} `}${label}`);
+  [...Map.groupBy(rows, (row) => plainText(row.label))].map(([label, ofLabel]) => `${ofLabel.length === 1 ? "" : `${ofLabel.length} `}${label}`);
 
 function countedCauses(section: Section): Rendered {
   return {
-    lines: [`${section.title}:`, ...causeCounts(section.rows).map((cause) => `${indent(1)}${cause}`)].map(lineOf),
+    lines: [`${section.title}:`, ...causeCounts(section.rows).map((cause) => `${indent(1)}${cause}`)].map((line) => [line]),
     end: section.rows.length,
     printed: section.rows.map((row) => ({ section: section.id, key: row.key })),
     elided: [],
@@ -272,48 +293,50 @@ function countedCauses(section: Section): Rendered {
 }
 
 /** Rows of one level in order, written as they are read, so each place can lean on what the text above it named. */
-const sequence = (rows: readonly Row[], level: number, context: Context, group?: string): readonly ReplyText[] => rows.flatMap((row) => block(row, level, context, group));
+const sequence = (rows: readonly Row[], level: number, context: Context, group?: string): readonly Draft[] => rows.flatMap((row) => block(row, level, context, group));
 
 /** A row's own line and evidence, absent when it is an entry left out, and the lines under it: the parts of a printed row and its shown entries. */
-function block(row: Row, level: number, context: Context, group?: string): readonly ReplyText[] {
+function block(row: Row, level: number, context: Context, group?: string): readonly Draft[] {
   const stated = isPart(row, context) || context.shown.has(row);
   const children = row.children === undefined || !(context.mode === "details" || row.childrenAreAnswer === true) ? [] : row.children.filter((child) => child.entry === true || stated);
   const own = stated ? [headLine(row, level, context, group), ...evidenceLines(row, level + 1, context)] : [];
   return children.length === 0 ? own : [...own, ...sequence(children, level + 1, { ...context, nested: true }, group)];
 }
 
-function headLine(row: Row, level: number, context: Context, group: string | undefined): ReplyText {
+function headLine(row: Row, level: number, context: Context, group: string | undefined): Draft {
   context.printed.push({ section: context.section.id, key: row.key });
-  const place = placeText(row.place, context, group);
-  return lineOf(`${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${context.signed.has(row) ? row.signature!.label : row.label}${factsText(row, context)}`);
+  const place = placeDraft(row.place, context, group);
+  const label = wordsDraft(context.signed.has(row) ? row.signature!.label : row.label, context.last);
+  return [`${indent(level)}${row.number === undefined ? "" : `${row.number}. `}`, ...place, ...(place.length === 0 || label[0] === "" ? [] : [" "]), ...label, ...factsDraft(row, context)];
 }
 
 const isPart = (row: Row, context: Context) => context.nested === true && row.entry !== true;
 
 /** What a row states about itself in parentheses: its qualifiers but the shared ones and, in `summary`, how many places prove it. */
-function factsText(row: Row, context: Context): string {
+function factsDraft(row: Row, context: Context): Draft {
   const { mode, shared } = context;
   const own = mode === "details" ? [] : evidenceNews(row);
-  const facts = [...(row.qualifiers ?? []).map(qualifierText).filter((text) => isPart(row, context) || !shared.has(text)), ...(own.length === 0 ? [] : [plural(own.length, "place")])];
-  return facts.length === 0 ? "" : ` (${facts.join(", ")})`;
+  const facts = [...(row.qualifiers ?? []).filter((qualifier) => isPart(row, context) || !shared.has(qualifierText(qualifier))).map((qualifier) => qualifierDraft(qualifier, context)), ...(own.length === 0 ? [] : [[plural(own.length, "place")]])];
+  return facts.length === 0 ? [] : [" (", ...separated(facts, ", "), ")"];
 }
 
-/** A place as its row prints it: its span alone under the header of its file, `:line` where the text last named its file, and in full elsewhere. */
-function placeText(place: Place | undefined, { last }: Context, group: string | undefined): string {
-  if (place === undefined) { delete last.file; return ""; }
+/** A place as its row prints it: its span alone under the header of its file, `:line` where the text last named its file, and with its file elsewhere. */
+function placeDraft(place: Place | undefined, { last }: Context, group: string | undefined): Draft {
+  if (place === undefined) { delete last.file; return []; }
   const file = fileKey(place);
-  if (file !== group) return locatedText([place], last);
-  if (place.line !== undefined) last.file = file;
-  return spanText(place);
+  if (file !== group) return locatedDraft([place], last);
+  if (place.line === undefined) return [];
+  last.file = file;
+  return [spanText(place)];
 }
 
 /** Places of one file, which is named unless the text named it last. */
-function locatedText(places: readonly Place[], last: Context["last"]): string {
+function locatedDraft(places: readonly Place[], last: Context["last"]): Draft {
   const [first] = places;
   const file = fileKey(first!);
   const isNamed = last.file === file && first!.line !== undefined;
   last.file = file;
-  return `${isNamed ? "" : fileText(first!)}${first!.line === undefined ? "" : `:${places.map(spanText).join(",")}`}`;
+  return [...(isNamed ? [] : fileDraft(first!)), ...(first!.line === undefined ? [] : [`:${places.map(spanText).join(",")}`])];
 }
 
 /** The evidence places that say something the row's own place does not. */
@@ -323,15 +346,15 @@ function evidenceNews(row: Row): readonly Place[] {
 }
 
 /** The evidence of a row in `details`; the list the text printed last is not printed again (W4). */
-function evidenceLines(row: Row, level: number, { mode, last }: Context): readonly ReplyText[] {
+function evidenceLines(row: Row, level: number, { mode, names, last }: Context): readonly Draft[] {
   const news = mode === "details" ? evidenceNews(row) : [];
   if (news.length === 0) return [];
-  const line = (text: string) => lineOf(`${indent(level)}evidence: ${text}`);
   const evidence = news.map(placeKey).join("\0");
-  const named = { ...last };
-  const listed = line([...Map.groupBy(news, (place) => `${fileKey(place)}\0${place.line === undefined}\0${annotationText(place)}`).values()].map((places) => `${locatedText(places, named)}${annotationText(places[0]!)}`).join(", "));
-  const again = line("as above");
-  if (last.evidence === evidence && preferShorterText(listed, again) === again) return [again];
-  Object.assign(last, named, { evidence });
+  const after = { ...last };
+  const groups = [...Map.groupBy(news, (place) => `${fileKey(place)}\0${place.line === undefined}\0${annotationText(place)}`).values()];
+  const listed: Draft = [`${indent(level)}evidence: `, ...separated(groups.map((places) => [...locatedDraft(places, after), annotationText(places[0]!)]), ", ")];
+  const again: Draft = [`${indent(level)}evidence: as above`];
+  if (last.evidence === evidence && names.size([again]) < names.size([listed])) return [again];
+  Object.assign(last, after, { evidence });
   return [listed];
 }

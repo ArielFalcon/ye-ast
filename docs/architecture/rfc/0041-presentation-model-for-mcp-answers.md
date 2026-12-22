@@ -82,8 +82,11 @@ export type SectionRole = "answer" | "completeness" | "context";
 
 export interface Place { repo?: string; path: string; line?: number; column?: number; endLine?: number; origin?: string }
 
+/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place)[];
+
 /** One stated fact about the row, printed in parentheses: depth, confidence, fan-in, via. */
-export interface Qualifier { name: string; value?: string }
+export interface Qualifier { name: string; value?: Words }
 
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
@@ -92,8 +95,8 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
-  label: string;
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
+  label: Words;
   /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
   signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
@@ -210,7 +213,7 @@ arguments.
 | Rule | Statement | Algorithm, cost |
 |---|---|---|
 | W1 Section order | Status and snapshot lines, then `answer` sections, then `completeness`, then `context`, each group in mapper order | Stable partition, O(sections) |
-| W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and in full otherwise; a place without a line always names its file. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
+| W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and with its file otherwise (W10); a place without a line always names its file. A file a label or a qualifier names counts as named. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
 | W3 Common prefix (not built: U11, only if §6 allows it) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
 | W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
@@ -218,6 +221,7 @@ arguments.
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
+| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by the shortest end of its path, at whole folders, that no other file of the reply has (`OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all. A path that is itself the end of another one of the reply starts with `./`, so it never reads as the short name of that one. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
 
 Total cost is linear in the rows plus the path bytes of the answer. Rendering is 3 to 58 ms per call today
 (RFC-0040 §2) and stays in that range.

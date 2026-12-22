@@ -4,6 +4,7 @@ import { presentWorkspace } from "./families/impact.ts";
 import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.testing.ts";
 import { assertDeterministic } from "./migration.testing.ts";
 import { write } from "./writer.ts";
+import { plainText } from "./file-names.ts";
 
 test("workspace impact maps links, owners, gateways and incomplete repository facts", () => {
   const model = presentWorkspace(workspaceImpactFixture);
@@ -95,7 +96,7 @@ test("identical unknown reads are counted once without losing multiplicity", () 
   const model = presentWorkspace(fact);
   const reads = model.sections.find(item => item.id === "value.sections.web.value.reads")!.rows;
   assert.equal(reads.length, 1);
-  assert.match(reads[0]!.label, /2 reads/);
+  assert.match(plainText(reads[0]!.label), /2 reads/);
 });
 
 test("annotated inherited-gap causes retain their provenance", () => {
@@ -127,11 +128,11 @@ test("a changed contract document says which side its line belongs to, and a mer
   fact.value.sections = { ...fact.value.sections, api: { ...api, status: "complete", value: { reads: [], callSites: [], unmatched: [], external: [], unresolved: [], impact } } };
   fact.value.links = fact.value.links.map(link => ({ ...link, operations: changes }));
   const text = renderWorkspaceImpact(fact, "details");
-  assert.match(text, /@base api:openapi\.yaml/);
-  assert.match(text, /@head api:openapi\.yaml/);
+  assert.match(text, /^ {2}@base openapi\.yaml$/m);
+  assert.match(text, /^ {2}@head openapi\.yaml$/m);
   assert.ok(text.includes(mergeBase));
   assert.match(text, /@base api:openapi\.yaml:10 calls operation removed/);
-  assert.match(text, /@head api:openapi\.yaml:20 calls operation altered/);
+  assert.match(text, /@head openapi\.yaml:20 calls operation altered/);
   assert.match(text, /api:src\/Controller\.java:12 -> show/);
   assert.doesNotMatch(text, /@base api:src\/Controller\.java/);
   const local = renderImpact({ ...fact, status: "complete", value: impact }, "details");

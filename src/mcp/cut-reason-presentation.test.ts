@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderContractConsequences, renderEntrypointMap, renderImpact, renderImporters, renderTrace, renderWorkspace, renderWorkspaceImpact } from "./render.ts";
+import { renderContractConsequences, renderEntrypointMap, renderImpact as renderImpactText, renderImporters as renderImportersText, renderTrace as renderTraceText, renderWorkspace, renderWorkspaceImpact } from "./render.ts";
+import { readInFull } from "./presentation/migration.testing.ts";
 import { renderFactStatus } from "./presentation-context.ts";
 import { ANYTHING, CAPABILITY_ABSENT, SCHEMA, type Cut, type Fact, type FactBase } from "../core/domain/shared/fact.ts";
 import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { ConsequencesValue, HypothesisAnswer } from "../core/domain/contracts/consequence-fact.ts";
+
+const renderImpact = readInFull(renderImpactText);
+const renderImporters = readInFull(renderImportersText);
+const renderTrace = readInFull(renderTraceText);
 
 const base: FactBase = { schema: SCHEMA, snapshot: { repo: "shop", kind: "sha", sha: "a".repeat(40) }, producer: { name: "ye-ast", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "k", declaredConfig: {}, engines: {} }, evidence: [] };
 const partial = <T>(value: T, cuts: readonly Cut[]): Fact<T> => ({ ...base, status: "partial", value, cuts: cuts as [Cut, ...Cut[]] });

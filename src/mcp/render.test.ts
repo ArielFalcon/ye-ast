@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LISTED_ITEMS } from "./render-budget.ts";
-import { BASE_UNDECIDED, renderContractConsequences, renderEntrypointMap, renderImpact, renderTrace, renderWorkspaceImpact, ROOT_PATH_TEXT } from "./render.ts";
+import { BASE_UNDECIDED, renderContractConsequences as renderContractConsequencesText, renderEntrypointMap, renderImpact, renderTrace as renderTraceText, renderWorkspaceImpact, ROOT_PATH_TEXT } from "./render.ts";
+import { readInFull, withFullPlaces } from "./presentation/migration.testing.ts";
 import type { Fact } from "../core/domain/shared/fact.ts";
 import type { EntrypointMap } from "../core/domain/map/entrypoint-map.ts";
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { ConsequencesValue } from "../core/domain/contracts/consequence-fact.ts";
+
+const renderTrace = readInFull(renderTraceText);
+const renderContractConsequences = readInFull(renderContractConsequencesText);
 
 const base = { schema: "0.12.0", snapshot: { repo: "shop", kind: "sha", sha: "a".repeat(40) }, producer: { name: "ye-ast", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "k", declaredConfig: {}, engines: {} }, evidence: [] };
 const cut = { kind: "depth", at: ["anchor", "place"], limit: 2 };
@@ -23,7 +27,7 @@ test("finding positions distinguish repeated object references in grouped text",
 });
 
 test("a workspace link prints the linkId a selection takes", () => {
-  const link = { id: "actual-id", from: { repo: "other", file: "f", line: 1, symbol: "s" }, to: { repo: "shop", kind: "job", name: "job", handler: impact.entrypoints[0]!.handler }, basis: "exact", confidence: 1 };
+  const link = { id: "actual-id", from: { repo: "other", file: "f", line: 1, symbol: "s" }, to: { repo: "shop", kind: "job", name: "job", handler: impact.entrypoints[0]!.handler }, transport: "nats", basis: "exact", confidence: 1 };
   const workspace = { ...base, status: "complete", value: { workspace: { repos: ["shop"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "shop" }, sections: {}, links: [{ link, direction: "upstream", reach: [] }] } } as unknown as Fact<WorkspaceImpactValue>;
   assert.match(renderWorkspaceImpact(workspace), /linkId "actual-id"/);
 });
@@ -97,7 +101,7 @@ test("an option resting on exactly the places its decision prints says so once, 
   const text = renderDecisions({ ...base, status: "complete", value: { repositories: [], source: "request", decisions } } as never, "details");
   assert.equal(text.split("evidence-location.ts:7").length - 1, 1);
   assert.match(text, /orders \(link\)/);
-  assert.match(text, /orders-core \(artifact\)\n +evidence: shop:src\/a-long-repeated-supporting-evidence-location\.ts:11/);
+  assert.match(text, /orders-core \(artifact\)\n +evidence: a-long-repeated-supporting-evidence-location\.ts:11/);
 });
 
 test("repeated free-text policy applies only to decisions that allow it", async () => {
@@ -141,7 +145,7 @@ test("importer summary lists every related file for every target", async () => {
   const { renderImporters } = await import("./render.ts");
   const paths = Array.from({length: 30}, (_, i) => `src/long/dependency/path/${i}.ts`);
   const fact = { ...base, status: "complete", value: { files: ["a.ts", "b.ts"].map(file => ({file, importers: paths, users: [], unresolvedNamers: []})) } };
-  const text = renderImporters(fact as never);
+  const text = withFullPlaces(renderImporters(fact as never));
   assert.equal(text.includes("File paths omitted;"), false);
   assert.ok(text.includes("a.ts") && text.includes("b.ts"));
   for (const path of paths) assert.equal(text.split(path).length - 1, 2);
@@ -187,7 +191,7 @@ test("a trace in details keeps every reading range and every place of a cut, wit
 
 test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, external calls and dispatch alternatives", () => {
   const text = renderTrace(traceFact(), "details");
-  assert.ok(text.includes("    :12-20 #1 total (at 5, own-member)"), text);
+  assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
   assert.ok(text.includes("      src/tax.ts:4-9 #2 tax (at 14, deferred)\n        src/flat-tax.ts:3-6 dispatch tax"), text);
   assert.ok(text.includes("    src/order.ts:12-20 #3 total (at 7, seen #1)"), text);
@@ -370,11 +374,11 @@ test("a difference retains equal base and head coordinates from distinct snapsho
   const difference = fact.value.change.derivation.value.differences[1]!;
   assert.deepEqual(difference.places.base, difference.places.head);
   const details = renderContractConsequences(fact, "details");
-  assert.match(details, /@base api:openapi\.yaml:12/);
-  assert.match(details, /@head api:openapi\.yaml/);
+  assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
+  assert.match(details, /evidence: @base openapi\.yaml:12$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
-  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+  assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
 });
 
 test("derivation frontier places retain the revision side", () => {
@@ -388,11 +392,11 @@ test("derivation frontier places retain the revision side", () => {
     { status: "unknown", reason: "unresolved", kind: "unknown-shape", side: "head", evidence },
   ];
   const details = renderContractConsequences(fact, "details");
-  assert.match(details, /@base api:openapi\.yaml/);
-  assert.match(details, /@head api:openapi\.yaml/);
+  assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
+  assert.match(details, /^ {2}@head openapi\.yaml$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
-  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+  assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
 });
 
 test("body root, empty answers and unavailable derivations remain explicit", () => {

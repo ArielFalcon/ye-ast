@@ -6,6 +6,7 @@ import { workspaceFixture } from "./presentation/families/workspace.fixtures.tes
 import { LISTED_ITEMS } from "./render-budget.ts";
 import type { WorkspaceValue } from "../core/ports/workspace-queries.port.ts";
 import type { Fact } from "../core/domain/shared/fact.ts";
+import { plainText } from "./presentation/file-names.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 const original = workspaceFixture.status === "unknown" ? undefined! : workspaceFixture.value;
@@ -22,7 +23,7 @@ test("unserved references preserve order and multiplicity only for exact qualifi
   assert.equal(mapped[3]!.evidence![0]!.path, "different.ts");
   assert.equal(mapped[4]!.label, "http-host orders.example");
   for (const repositorySnapshots of [original.repositorySnapshots.map(item => ({ ...item, snapshot: { ...item.snapshot, repo: "wrong" } })), []]) {
-    assert.ok(rows({ unserved, repositorySnapshots }, "value.unserved").every(row => !row.label.startsWith("outward ")));
+    assert.ok(rows({ unserved, repositorySnapshots }, "value.unserved").every(row => !plainText(row.label).startsWith("outward ")));
   }
   const before = JSON.stringify(original);
   renderWorkspace(fact({ unserved }), "details");
@@ -69,8 +70,8 @@ test("unlinked sites keep methods, outcomes, competing repositories and routes",
   const one = original.unlinked[0]!;
   const { method: _method, ...two } = one;
   const mapped = rows({ unlinked: [one, { ...two, name: "/other" }] }, "value.unlinked");
-  assert.match(mapped[0]!.label, /http DELETE \/gone: ambiguous/);
-  assert.match(mapped[1]!.label, /http \/other: ambiguous/);
+  assert.match(plainText(mapped[0]!.label), /http DELETE \/gone: ambiguous/);
+  assert.match(plainText(mapped[1]!.label), /http \/other: ambiguous/);
   assert.deepEqual(mapped[0]!.qualifiers, [{ name: "repositories", value: "api, other" }, { name: "routes", value: "DELETE /gone" }]);
 });
 

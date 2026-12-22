@@ -9,10 +9,12 @@ import { mergeEvidence, materializeEvidence } from "../core/application/composit
 import { compositionIdentity } from "../core/application/composition/composition-identity.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { renderEntrypointMap, renderImpact, renderOutline } from "../mcp/render.ts";
-import { composeReceipt, renderComposition } from "../mcp/render-composition.ts";
+import { readInFull } from "../mcp/presentation/migration.testing.ts";
+import { composeReceipt, renderComposition as renderCompositionText } from "../mcp/render-composition.ts";
 import { composeOutput } from "../mcp/composition-schema.ts";
 import { createEvidenceComposition } from "../core/application/composition/evidence-composition.ts";
 import type { ComposeQuery } from "../mcp/query-schema.ts";
+const renderComposition = readInFull(renderCompositionText);
 /** The label of the line that closed a reply in the recorded run, which is measured in the format it was recorded in. */
 const RESULT_JSON_LABEL = "result JSON: ";
 import { blockBytes } from "../mcp/presentation-sharing.ts";
@@ -203,7 +205,7 @@ test("summary counts omitted evidence and complete recovery controls stay in the
 });
 
 test("compose details is not larger than the separate replies on overlapping queries", () => {
-  const details = renderComposition(overlapResult, "details");
+  const details = renderCompositionText(overlapResult, "details");
   const [entrypoints, outline, impact, callers] = overlap.map(source => source.read.fact);
   const separate = [
     renderEntrypointMap(entrypoints as Parameters<typeof renderEntrypointMap>[0], "details"),
@@ -240,7 +242,7 @@ for (const id of ["handler-outline", "change-duplicate-dependence", "seven-famil
     const { result, baseline } = realCase(id);
     const receipt = composeReceipt(result, "details");
     const text = renderComposition(result, "details");
-    const composed = channelBytes({ text, structured: receipt });
+    const composed = channelBytes({ text: renderCompositionText(result, "details"), structured: receipt });
     assert.ok(composed < baseline, `${id}: composed ${composed} >= original ${baseline}`);
     assert.equal(COMPOSE_OUTPUT.safeParse(receipt).success, true);
     assert.deepEqual(receipt.requests, result.requests, "every repeat recipe stays complete in the receipt");
@@ -290,7 +292,7 @@ test("an unknown entrypoint reached from several declarations states its evidenc
   const evidence = [{ path: "src/Api.java", line: 1, endLine: 90, via: "GeneratedApi" }, { path: "src/Api.java", line: 40 }];
   const reached = (symbol: string, line: number, found = evidence): (typeof value.entrypoints)[number] => ({ kind: "unknown" as const, handler: handler(symbol, line), seeds: [0], depth: 1, confidence: 1, observations: [{ status: "unknown" as const, reason: "no-extractor" as const, evidence: found }] });
   const source = sourceFixture("callers-local", { value: { ...value, entrypoints: [reached("Api.a", 10), reached("Api.b", 20), reached("Api.c", 30, evidence.slice(1)), reached("Api.d", 50, evidence.slice(1))] } });
-  const text = renderComposition(resultOf([source]), "details");
+  const text = renderCompositionText(resultOf([source]), "details");
   assert.equal(text.split("via GeneratedApi").length - 1, 1, text);
   const citing = [...text.matchAll(/unknown \(no-extractor\); evidence as under (N\d+)\n/g)];
   assert.equal(citing.length, 1, text);
