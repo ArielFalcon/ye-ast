@@ -12,6 +12,7 @@ import {
   constantValue,
   declaredBinding,
   declaredScope,
+  declaredType,
   discardsValue,
   isUndeclaredName,
   isUndefined,
@@ -47,7 +48,7 @@ import { symbolOf, type RequestCallLookup, type WrapperCall } from "./http-call-
 import type { RequestSummary } from "../../domain/topology/request-summary.ts";
 import { FUNCTIONS, isModule, METHODS, type FunctionRow, type MethodResult, type MethodRow } from "./consumer-flow.callees.ts";
 import { isStream, resolveFunction, type Resolved } from "./consumer-flow.resolution.ts";
-import { baseOf, createdComponent, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
+import { baseOf, createdComponent, holdsSignal, implementationsOf, memberReceiver, lineage, memberDeclaration, type ClassRef } from "./consumer-flow.classes.ts";
 import { lineOf, thisClass, unwrapped } from "./syntax.ts";
 import { observedOf } from "./request-summaries.ts";
 import { isRewritten } from "./request-escapes.ts";
@@ -138,6 +139,8 @@ export class Walker {
   private readonly reportedFrontiers = new Set<string>();
   private readonly clauseTests = new WeakMap<ts.CaseOrDefaultClause, ClauseTest>();
   private readonly callbackResults = new Map<FunctionNode, MethodResult>();
+  /** The names that hold a whole response of the client, by the binding they declare. */
+  private readonly responses = new Set<number>();
   private readonly controlMembers = new WeakMap<ts.ClassLikeDeclaration, ReadonlySet<string>>();
 
   constructor(
@@ -531,7 +534,7 @@ export class Walker {
     if (name === "pipe") return this.applyPipe(call, 0, this.hopped(attached, "pipe", call));
     if (name === "subscribe") return this.subscribeTo(call, attached);
     const [updating] = call.arguments;
-    if (name === "update" && updating !== undefined && isFunctionNode(updating) && this.resolveFunction(access)?.kind !== "function") return this.bindLambda(updating, 0, this.hopped(attached, "argument", call));
+    if (name === "update" && updating !== undefined && isFunctionNode(updating) && holdsSignal(this.program, this.unit, access.expression)) return this.bindLambda(updating, 0, this.hopped(attached, "argument", call));
     if (name === "then") {
       const [callback] = call.arguments;
       if (callback !== undefined && isFunctionNode(callback)) this.bindLambda(callback, 0, this.hopped(attached, "await", call));
@@ -767,7 +770,7 @@ export class Walker {
           this.read(holder, this.hopped(t, "await", holder));
           return true;
         }
-        if (callee.name.text === "update" && holder.arguments[0] === fn && this.resolveFunction(callee)?.kind !== "function") {
+        if (callee.name.text === "update" && holder.arguments[0] === fn && holdsSignal(this.program, this.unit, callee.expression)) {
           this.holdIn(callee.expression, holder, this.hopped(t, "assign", holder));
           return true;
         }
@@ -805,13 +808,30 @@ export class Walker {
     return row?.callback !== undefined && call.arguments[row.callback.argument] === fn && this.resolveFunction(call.expression)?.kind !== "function" ? row.result : undefined;
   }
 
-  /** The object of replacements a library value's `clone` takes: the copy holds them instead of the properties of their names. */
+  /** The object of replacements the `clone` of an Angular request or response takes: the copy holds them instead of the properties of their names. */
   private replacementsOf(call: ts.CallExpression): ts.ObjectLiteralExpression | undefined {
     const callee = unwrapped(call.expression);
     const [first, ...others] = call.arguments;
     const replacements = first === undefined || others.length > 0 ? undefined : unwrapped(first);
     if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "clone" || replacements === undefined || !ts.isObjectLiteralExpression(replacements)) return undefined;
-    return this.resolveFunction(callee)?.kind === "function" ? undefined : replacements;
+    return this.isHttpMessage(unwrapped(callee.expression)) ? replacements : undefined;
+  }
+
+  /** Whether an expression is a request or a response of Angular's client: built or declared as one, or the name of a followed response. */
+  private isHttpMessage(value: ts.Expression): boolean {
+    if (ts.isNewExpression(value)) return this.namesHttpMessage(value.expression);
+    if (!ts.isIdentifier(value)) return false;
+    const binds = assignedBinding(value);
+    if (binds?.kind === "name" && binds.binds !== undefined && this.responses.has(binds.binds)) return true;
+    const held = constantValue(value);
+    if (held !== undefined) return ts.isNewExpression(held) && this.namesHttpMessage(held.expression);
+    const type = declaredType(value);
+    return type !== undefined && ts.isTypeReferenceNode(type) && this.namesHttpMessage(type.typeName);
+  }
+
+  private namesHttpMessage(name: ts.Node): boolean {
+    const imported = ts.isIdentifier(name) ? this.unit.imports.get(name.text) : undefined;
+    return imported !== undefined && isModule(imported.module, "@angular/common") && HTTP_MESSAGES.has(imported.imported);
   }
 
   /** The element of a list `element` is: the one at its place when the list is what a call combines and no spread moves it, any one otherwise. */
@@ -1010,6 +1030,7 @@ export class Walker {
   /** Follows the reads of `binding`; with `from`, only those the declaration or assignment at `from` can reach. */
   private track(binding: Binding, t: Trail, from?: ts.Node): void {
     const trail: Trail = { origin: t.origin, hops: t.hops, guards: t.guards, binding, ...(t.controls === undefined ? {} : { controls: t.controls }) };
+    if (binding.kind === "name" && binding.binds !== undefined && isWholeResponse(t)) this.responses.add(binding.binds);
     const { reads, dynamic } = referencesOf(binding);
     const { reachable, uncertain } = from === undefined ? { reachable: reads, uncertain: undefined } : this.reachedFrom(binding, from, reads, t);
     const moving = reachable.find(movesElements);
@@ -1322,6 +1343,15 @@ const FLOWING_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.Equ
 const MEMBERSHIP_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.InKeyword, ts.SyntaxKind.InstanceOfKeyword]);
 
 const WRITE_TO_MEMBER = "write to a member";
+
+/** What Angular's client sends and answers with, whose `clone` copies it with replacements. */
+const HTTP_MESSAGES: ReadonlySet<string> = new Set(["HttpRequest", "HttpResponse"]);
+
+/** Whether the value is a whole response, as the client answers it when asked for it: nothing was read off it since. */
+function isWholeResponse({ origin, hops, projected = [] }: Trail): boolean {
+  const last = hops.findLast(({ rewrite }) => rewrite !== undefined);
+  return projected.length === 0 && origin[0] === "body" && last?.step === "response-body" && last.rewrite?.[0]?.to[0] === "body";
+}
 
 /** The function an operator projects with, in a call that gives it nothing else. */
 function projectionOf(operator: ts.CallExpression): ts.Expression | undefined {

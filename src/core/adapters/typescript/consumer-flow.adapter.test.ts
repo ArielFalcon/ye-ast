@@ -306,7 +306,7 @@ test("an argument to a repository function reaches its parameter, same file or i
   assert.deepEqual(next(result), ["parameter render#0@7 owner", "parameter show#0@1 owner"].map((line) => line));
 });
 
-const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs';";
+const COMBINED = "import { forkJoin, combineLatest, exhaustMap } from 'rxjs'; import { HttpRequest } from '@angular/common/http'; import { inject } from '@angular/core'; import { Store } from 'store'";
 const inService = (...members: readonly string[]) => source("a.ts", [COMBINED, "class OrderService {", "  items = signal([])", "  constructor(private http: HttpClient) {}", ...members, "}"]);
 const found = async (path: string, ...members: readonly string[]) => {
   const result = await follow([inService(...members)], callSite("a.ts", 5, "OrderService.load"), path);
@@ -372,6 +372,21 @@ test("the current value of a signal reaches the callback that updates it, and wh
   assert.deepEqual((await found("id", "  load() { this.http.get('/o').subscribe((order) => this.items.update((items) => [...items, order])) }")).next, ["member OrderService.items@3 [].id"]);
   const held = await follow([inService("  grow() { this.items.update((items) => items.map((item) => show(item.id.value))) }")], { kind: "member", repo: "repo", file: "a.ts", owner: "OrderService", member: "items", line: at(3) }, "[].id");
   assert.deepEqual([uses(held), frontiers(held)], [["5 id.value|id []"], []]);
+});
+
+test("an update or a clone is the framework's only on an object proven to be its own", async () => {
+  const updated = async (receiver: string) => {
+    const result = await found("id", `  store = inject(Store); load() { this.http.get('/o').subscribe((order) => ${receiver}.update((held) => ({ ...held, order }))) }`);
+    return [result.next, result.frontiers];
+  };
+  assert.deepEqual(await updated("this.store"), [[], ["5 unmodelled-flow:anonymous function result"]]);
+  assert.deepEqual(await updated("this.items"), [["member OrderService.items@3 order.id"], []]);
+  const cloned = async (receiver: string) => {
+    const result = await found("id", `  load(req: HttpRequest<unknown>, lib: Lib) { this.http.get('/o').subscribe((order) => show(${receiver}.clone({ body: order }).body.id.value)) }`);
+    return [result.uses, result.frontiers];
+  };
+  assert.deepEqual(await cloned("lib"), [[], ["5 unmodelled-sink:holder:clone"]]);
+  assert.deepEqual(await cloned("req"), [["5 body.id.value|body.id []"], []]);
 });
 
 test("a copy with replacements keeps the properties it does not replace and takes the replacements", async () => {

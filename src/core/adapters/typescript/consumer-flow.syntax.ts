@@ -289,6 +289,13 @@ export function localVariable(identifier: ts.Identifier): ts.VariableDeclaration
   return undefined;
 }
 
+/** The type the parameter or the variable a name denotes is declared with. */
+export function declaredType(identifier: ts.Identifier): ts.TypeNode | undefined {
+  const scope = declaringScope(identifier);
+  const parameter = isFunctionNode(scope) ? scope.parameters.find(({ name }) => ts.isIdentifier(name) && name.text === identifier.text) : undefined;
+  return (parameter ?? localVariable(identifier))?.type;
+}
+
 /** What a `const` a name denotes was initialized to. */
 export function constantValue(identifier: ts.Identifier): ts.Expression | undefined {
   const variable = localVariable(identifier);

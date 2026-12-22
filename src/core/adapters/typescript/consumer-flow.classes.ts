@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { Program, Unit } from "./consumer-flow.index.ts";
 import { COMPONENTS, isModule, type ComponentRow } from "./consumer-flow.callees.ts";
-import { declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
+import { constantValue, declaringScope, localVariable, namedFunction, propertyNameText, type NamedFunction } from "./consumer-flow.syntax.ts";
 import { angularCoreExport, injectedClass, injectedToken } from "./angular-injection.ts";
 import { constructorParameters, hasModifier, isStatic, thisClass, typeName, unwrapped } from "./syntax.ts";
 
@@ -143,6 +143,27 @@ function injectedName(unit: Unit, receiver: ts.Expression): string | undefined {
   const bare = unwrapped(receiver);
   if (ts.isPropertyAccessExpression(bare) && bare.expression.kind === ts.SyntaxKind.ThisKeyword) return injectedField(unit, thisClass(bare), bare.name.text);
   return ts.isIdentifier(bare) ? injectedLocal(unit, bare) : undefined;
+}
+
+/** The factories of `@angular/core` that make a signal its holder can set and update. */
+const WRITABLE_SIGNALS: ReadonlySet<string> = new Set(["signal", "linkedSignal", "model"]);
+
+/** Whether `receiver` names the field or the constant that a signal made by Angular's own factory was written to; a name for another holder's signal is not its owner. */
+export function holdsSignal(program: Program, unit: Unit, receiver: ts.Expression): boolean {
+  const holder = unwrapped(receiver);
+  const made = (value: ts.Expression | undefined, where: Unit): boolean => {
+    const call = value === undefined ? undefined : unwrapped(value);
+    const factory = call !== undefined && ts.isCallExpression(call) ? angularCoreExport(call.expression, where) : undefined;
+    return factory !== undefined && WRITABLE_SIGNALS.has(factory);
+  };
+  if (ts.isIdentifier(holder)) return made(constantValue(holder), unit);
+  const instance = ts.isPropertyAccessExpression(holder) ? memberReceiver(program, unit, holder) : undefined;
+  if (instance === undefined || !ts.isPropertyAccessExpression(holder)) return false;
+  for (const { unit: where, cls } of lineage(program, instance)) {
+    const member = memberDeclaration(cls, holder.name.text, false);
+    if (member !== undefined) return ts.isPropertyDeclaration(member) && made(member.initializer, where);
+  }
+  return false;
 }
 
 /** The component of the snapshot that a call of an injected library service creates, and the row that says how the caller reaches its instance. */
