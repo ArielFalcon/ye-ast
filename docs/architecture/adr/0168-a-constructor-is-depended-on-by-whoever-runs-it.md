@@ -31,7 +31,8 @@ construction sites a compiler binds were listed, and 44 of 58 answers were `comp
    written constructor accepts runs one that no source writes, or does not compile: a cut too, never silence.
 3. A constructor of a subclass that writes no chaining call runs the constructor of no arguments of its superclass (JLS
    8.8.7), as the language pack places it (`implicitChains`); where the pack settles none, a constructor that may accept
-   no arguments has a cut there. A TypeScript constructor runs its superclass's where it writes `super(...)`.
+   no arguments has a cut there. A TypeScript constructor runs its superclass's where it, or a function it holds, writes
+   `super(...)`.
 4. A class that writes no constructor passes the construction on: to the constructor of no arguments in Java (JLS 8.8.9),
    with the same arguments in TypeScript (ECMA-262 15.7.14). Whoever constructs it is a caller of the constructor that
    runs, through any number of such classes.

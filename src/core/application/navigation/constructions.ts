@@ -6,7 +6,7 @@ import type { DeclaredMemberNames } from "../../ports/declared-member-names.port
 import type { ImplicitChain, ImportOrigins } from "../../ports/import-origins.port.ts";
 import { CALLABLE_KINDS, type CallBindings } from "./call-binding.ts";
 import type { EdgeTargets, FollowedEdge } from "./edge-targets.ts";
-import { placedBetween, type GraphNavigation } from "./graph-navigation.ts";
+import { isInside, placedBetween, type GraphNavigation } from "./graph-navigation.ts";
 import type { ReconciledCalls } from "./reconciled-calls.ts";
 import type { ReverseCalls } from "./reverse-calls.ts";
 import { edgesInto } from "./graph-edges.ts";
@@ -119,6 +119,13 @@ export function createConstructions({ store, navigation, targets, bindings, reve
     return constants.map((constant) => callFrom(constant, type, constant.startLine, constant.startColumn, "instantiates"));
   }
 
+  /** A constructor and the functions it holds, one of which may make its chaining call (ECMA-262 13.3.7.1); never those of a class it declares. */
+  function bodiesIn(constructor: GraphSymbol): readonly GraphSymbol[] {
+    const inside = navigation.symbolsInFile(constructor.file).filter((symbol) => symbol.id !== constructor.id && isInside(symbol, constructor));
+    const classes = inside.filter(({ kind }) => isClassKind(kind));
+    return [constructor, ...inside.filter((symbol) => !classes.some((type) => isInside(symbol, type)))];
+  }
+
   async function subclassesOf(type: GraphSymbol, signal?: AbortSignal): Promise<readonly GraphSymbol[]> {
     if (type.kind === "enum") return [];
     const edges = await kept(edgesInto(store, [type.id], ["extends"]), type, signal);
@@ -144,7 +151,7 @@ export function createConstructions({ store, navigation, targets, bindings, reve
         const calls = await ownedIn(subclass.file);
         const { keyword, supplied } = profile.inheritedConstruction;
         if (supplied === "forwards-arguments") {
-          for (const from of written) for (const call of calls.get(from.id) ?? []) if (call.name === keyword) found.chained.push(callFrom(from, constructor, call.line, call.column - 1));
+          for (const from of written.flatMap(bodiesIn)) for (const call of calls.get(from.id) ?? []) if (call.name === keyword) found.chained.push(callFrom(from, constructor, call.line, call.column - 1));
           if (written.length === 0) { found.supplied.push(subclass); pending.push(subclass); }
           continue;
         }

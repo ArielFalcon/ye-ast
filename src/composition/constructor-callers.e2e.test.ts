@@ -23,6 +23,7 @@ const FILES: Record<string, string> = Object.fromEntries([
   java("Color", ["public enum Color {", "  RED(1),", "  BLUE(2) { int more() { return 1; } };", "  Color(int code) { }", "}"]),
   ["src/log.ts", "export class Log {\n  constructor(public name: string) {}\n}\n"],
   ["src/sub.ts", "import { Log } from './log';\nexport class PlainLog extends Log {}\nexport class DeepLog extends PlainLog {}\nexport class FileLog extends Log {\n  constructor(path: string) {\n    super(path);\n  }\n}\n"],
+  ["src/late.ts", "import { Log } from './log';\nexport class LateLog extends Log {\n  constructor() {\n    const start = () => {\n      super('late');\n    };\n    start();\n  }\n}\n"],
   ["src/use.ts", "import { Log } from './log';\nimport { DeepLog } from './sub';\nexport function make() {\n  return new Log('a');\n}\nexport function deep() {\n  return new DeepLog('c');\n}\n"],
   ["src/top.ts", "import { Log } from './log';\nnew Log('top');\nexport function other() {\n  return 1;\n}\n"],
   java("Veh", ["public class Veh {", "  public static class Builder { public Builder() { } }", "}"]),
@@ -105,10 +106,10 @@ test("the constants of an enum are the callers of its constructor, one with a cl
   assert.deepEqual(runs(await ask({ file: path("Color"), symbol: "Color.Color" })), ["Color.java:RED L3", "Color.java:BLUE L4"]);
 });
 
-test("a TypeScript constructor is run by its constructions, by super(...) and by constructions of the subclasses that write none", async () => {
+test("a TypeScript constructor is run by its constructions, by super(...), in a function a constructor holds too, and by constructions of the subclasses that write none", async () => {
   const fact = await ask({ file: "src/log.ts", symbol: "Log.constructor" });
 
-  assert.deepEqual(runs(fact), ["sub.ts:constructor L6", "use.ts:make L4", "use.ts:deep L7"]);
+  assert.deepEqual(runs(fact), ["late.ts:start L5", "sub.ts:constructor L6", "use.ts:make L4", "use.ts:deep L7"]);
 });
 
 test("a constructor overrides none: whoever constructs the class above runs no constructor of the class below, in Java nor in TypeScript", async () => {
