@@ -383,8 +383,16 @@ test("a caller that is not a proven call, has no position, or sits in a template
   assert.deepEqual(followed.map((carrier) => carrier.site.kind), ["call-site", "return"]);
 });
 
-test("a function nothing calls, or one in a repository without a graph, is a frontier: an empty answer is never safe", async () => {
-  assert.deepEqual(verdictsOf(await setup({ flow: returning() }).ask()), ["no-caller"]);
+test("a response whose function nobody calls has no consumer when only written calls run the function, and is a frontier when a library may", async () => {
+  const written = await setup({ flow: { ...returning(), [carrierKey(returnOf())]: { ...NO_FLOW, calledOnlyWhereWritten: true } } }).ask();
+
+  assert.deepEqual([written.value.status, written.value.findings], ["complete", []]);
+  assert.deepEqual(written.value.uncalled, [{ repo: "web", path: "src/owner.service.ts", line: 8 }]);
+  const fact = await setup({ flow: returning() }).ask();
+  assert.deepEqual([verdictsOf(fact), fact.value.uncalled], [["no-caller"], undefined]);
+});
+
+test("an answer in a repository without a graph is a frontier: an empty answer is never safe", async () => {
   assert.deepEqual(verdictsOf(await setup({ flow: returning(), callers: { find: { kind: "unavailable" } } }).ask()), ["graph-unavailable"]);
 });
 
@@ -1043,6 +1051,14 @@ test("an argument a caller omits takes the parameter's default", async () => {
   assert.deepEqual(producers(fact), ["incompatible@10"]);
 });
 
+test("a request whose parameter nobody can pass, because only written calls run the function and there are none, has no producer behind it", async () => {
+  const flow = { [carrierKey({ kind: "return", repo: "web", file: SERVICE, symbol: "add", line: 9 })]: { ...NO_FLOW, calledOnlyWhereWritten: true as const } };
+  const fact = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader, flow }).ask();
+
+  assert.deepEqual(producers(fact), ["review@10"]);
+  assert.deepEqual(fact.value.uncalled, [{ repo: "web", path: SERVICE, line: 9 }]);
+});
+
 test("a function with no callers, unresolved callers or an unproven caller is a frontier, never an absent origin", async () => {
   const caller = { file: "src/page.ts", line: 5, at: 7, kind: "call" as const, provenance: "heuristic" as const, confidence: 0.5 };
   const none = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader }).ask();
@@ -1050,6 +1066,7 @@ test("a function with no callers, unresolved callers or an unproven caller is a 
   const unproven = await requestSetup({ reader: readerFor({ 10: [parameterOrigin("add", 9)] }).reader, callers: { add: { kind: "found", callers: [{ ...caller, proven: false }] } } }).ask();
 
   assert.deepEqual(producers(none), ["unknown unresolved-callers:no-caller@9", "review@10"]);
+  assert.equal(none.value.uncalled, undefined);
   assert.deepEqual(producers(unresolved), ["unknown unresolved-callers:unresolved@9", "review@10"]);
   assert.deepEqual(producers(unproven), ["unknown unresolved-callers:ambiguous-caller@7", "review@10"]);
 });

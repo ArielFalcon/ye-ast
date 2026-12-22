@@ -106,3 +106,54 @@ function injectedLocal(unit: Unit, identifier: ts.Identifier): string | undefine
   }
   return undefined;
 }
+
+/**
+ * Whether only a written call runs a method: the member carries no decorator, no type above its class is one of a
+ * library, whose code would call the members it declares, and the class itself is never handed to code that could build
+ * and drive an instance of it. A class is handed on by any value use but the ones that only obtain or register an
+ * instance: `inject(X)`, `X.member`, `instanceof X` and an element of a `providers` list.
+ */
+export function runsWhereWritten(program: Program, ref: ClassRef, name: string): boolean {
+  const member = memberDeclaration(ref.cls, name);
+  const decorated = member !== undefined && ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0;
+  const className = ref.cls.name?.text;
+  return !decorated && className !== undefined && !handedOn(program).has(className) && ownHierarchy(program, ref.unit, ref.cls, new Set());
+}
+
+/** Whether every type above a declaration is one the snapshot declares. */
+function ownHierarchy(program: Program, unit: Unit, declaration: ts.ClassDeclaration | ts.InterfaceDeclaration, seen: Set<ts.Node>): boolean {
+  if (seen.has(declaration)) return true;
+  seen.add(declaration);
+  return (declaration.heritageClauses ?? []).flatMap(({ types }) => [...types]).every(({ expression }) => {
+    if (!ts.isIdentifier(expression)) return false;
+    const origin = unit.imports.has(expression.text) ? program.index.origin(unit.file, expression.text) : { file: unit.file, name: expression.text };
+    const owner = origin === undefined || origin === "external" ? undefined : program.index.units.get(origin.file);
+    const above = owner?.tree.statements.find((statement): statement is ts.ClassDeclaration | ts.InterfaceDeclaration => (ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement)) && statement.name?.text === (origin as { name: string }).name);
+    return owner !== undefined && above !== undefined && ownHierarchy(program, owner, above, seen);
+  });
+}
+
+const HANDED_ON = new WeakMap<Program, ReadonlySet<string>>();
+
+/** The names the sources write in value position where the value goes on, whatever they name. */
+function handedOn(program: Program): ReadonlySet<string> {
+  const held = HANDED_ON.get(program);
+  if (held !== undefined) return held;
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isHeritageClause(node)) return;
+    if (ts.isIdentifier(node) && !obtains(node)) names.add(node.text);
+    node.forEachChild(visit);
+  };
+  for (const unit of program.index.units.values()) visit(unit.tree);
+  HANDED_ON.set(program, names);
+  return names;
+}
+
+function obtains(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (ts.isClassDeclaration(parent) || ts.isPropertyAccessExpression(parent)) return true;
+  if (ts.isBinaryExpression(parent)) return parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword;
+  if (ts.isCallExpression(parent)) return parent.expression === node || (ts.isIdentifier(parent.expression) && parent.expression.text === "inject");
+  return ts.isArrayLiteralExpression(parent) && ts.isPropertyAssignment(parent.parent) && propertyNameText(parent.parent.name) === "providers";
+}

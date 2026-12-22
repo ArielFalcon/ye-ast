@@ -1,11 +1,11 @@
 import ts from "typescript";
 import { lineOf, unwrapped } from "./syntax.ts";
 import { isModified } from "./consumer-flow.syntax.ts";
-import { siteFile, sourceUnreadable, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse } from "../../domain/contracts/consumer-flow.ts";
+import { NO_FLOW, siteFile, sourceUnreadable, type Carrier, type CarrierSite, type FlowFrontier, type FlowNext, type FlowResult, type FlowUse } from "../../domain/contracts/consumer-flow.ts";
 import { compareText } from "../../domain/shared/code-node.ts";
 import type { ConsumerFlowReader } from "../../ports/consumer-flow.port.ts";
 import type { Program, Unit } from "./consumer-flow.index.ts";
-import { lineage, memberDeclaration, memberReceiver, methodDeclared } from "./consumer-flow.classes.ts";
+import { lineage, memberDeclaration, memberReceiver, methodDeclared, runsWhereWritten } from "./consumer-flow.classes.ts";
 import { Walker, type Held } from "./consumer-flow.walker.ts";
 import type { RequestCallLookup } from "./http-call-sites.adapter.ts";
 
@@ -44,7 +44,8 @@ function follow(program: Program, repo: string, requests: RequestCallLookup, { s
   else if (site.kind === "member") walker.startMember(site, path);
   else if (site.kind === "member-read") walker.startMemberRead(site, path);
   else if (site.kind === "method-parameter") return followMethodParameter(repo, program, unit, site, path);
-  else if (site.kind === "input" || site.kind === "return") return { uses: [], next: [], frontiers: [] };
+  else if (site.kind === "return") return { ...NO_FLOW, ...(writtenCallsOnly(program, unit, site) ? { calledOnlyWhereWritten: true } : {}) };
+  else if (site.kind === "input") return NO_FLOW;
   else return sourceUnreadable(site);
   const readers = new Map<Unit, Walker>();
   if (site.kind === "member") {
@@ -63,6 +64,17 @@ function follow(program: Program, repo: string, requests: RequestCallLookup, { s
     next: ordered(held.flatMap((reader) => reader.next)),
     frontiers: ordered(held.flatMap((reader) => reader.frontiers)),
   };
+}
+
+/** Whether the function a value returns from runs only where the sources call it: a function of the module, or a method no library may call. */
+function writtenCallsOnly(program: Program, unit: Unit, { symbol, line }: Extract<CarrierSite, { kind: "return" }>): boolean {
+  const own = unit.functions.get(symbol);
+  if (own !== undefined && lineOf(unit.tree, own.declaration) === line) return true;
+  const cls = [...unit.classes.values()].find((candidate) => {
+    const method = methodDeclared(candidate, symbol);
+    return method !== undefined && lineOf(unit.tree, method.declaration) === line;
+  });
+  return cls !== undefined && runsWhereWritten(program, { unit, cls }, symbol);
 }
 
 /** A component method a template calls: the nearest declaration of its name along the class lineage, read when it is a method and a frontier when it is anything else. */

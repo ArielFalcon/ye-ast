@@ -60,6 +60,8 @@ export interface AnswerBody {
   derivedFrom?: { operation: string; property: string; rules: readonly string[]; places: { base: RepositoryEvidence; head: RepositoryEvidence } };
   /** Under a `values` change, how many uses only show the value or compare it with another literal and so give no finding. */
   silent?: number;
+  /** The functions the value ends at because no code of the given repositories calls them: one that returns the response, or one that takes the request; absent when there is none. */
+  uncalled?: readonly RepositoryEvidence[];
   /** A complete finding is a use (response) or a producer (request) with its verdict; an `unknown` one is a place the flow could not be followed. */
   findings: readonly ConsequenceFinding<UseConsequence | ProducerConsequence>[];
 }

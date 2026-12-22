@@ -45,7 +45,7 @@ function contributions(carrier: Carrier, base: FlowResult, stages: readonly Cons
     const left = evidence(a), right = evidence(b);
     return compareText(left?.path ?? "", right?.path ?? "") || (left?.line ?? 0) - (right?.line ?? 0) || (left?.column ?? 0) - (right?.column ?? 0) || compareText(canonicalJson(a), canonicalJson(b));
   });
-  return { uses: [...base.uses, ...byEvidence(results.flatMap((result) => result.flow.uses), (use) => use.site)], next: [...base.next, ...byEvidence(next, (item) => item.hops[0]?.evidence)], frontiers: [...base.frontiers, ...byEvidence(frontiers, (frontier) => frontier.at)] };
+  return { ...base, uses: [...base.uses, ...byEvidence(results.flatMap((result) => result.flow.uses), (use) => use.site)], next: [...base.next, ...byEvidence(next, (item) => item.hops[0]?.evidence)], frontiers: [...base.frontiers, ...byEvidence(frontiers, (frontier) => frontier.at)] };
 }
 
 export interface ConsumerReadersDeps {

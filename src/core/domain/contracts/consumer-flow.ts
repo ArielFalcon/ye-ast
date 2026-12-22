@@ -154,6 +154,8 @@ export interface FlowResult {
   uses: readonly FlowUse[];
   next: readonly FlowNext[];
   frontiers: readonly FlowFrontier[];
+  /** On a return carrier: only the calls the sources write run the function, so with none of them nobody receives the value. */
+  calledOnlyWhereWritten?: true;
 }
 
 export const NO_FLOW: FlowResult = { uses: [], next: [], frontiers: [] };
