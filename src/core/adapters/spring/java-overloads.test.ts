@@ -142,12 +142,13 @@ test("the only signature a call may name is selected without a proof of its argu
   assert.deepEqual(await selections([use], "method_invocation"), [["selected", [2], undefined], ["selected", [3], undefined], ["none"], ["candidates", [4, 5]]]);
 });
 
-test("an unproven constructor call selects the only written constructor only where nothing else may add one", async () => {
+test("an unproven constructor call selects the only written constructor only where neither a record nor a constructor-generating annotation may add one", async () => {
   const constructed = (header: string) => ({ path: "Use.java", content: `${header} {
  Use(String x) {}
  Use(String x, int y) { this(unread()); }
 }` });
   assert.deepEqual(await selections([constructed("class Use")], "explicit_constructor_invocation"), [["selected", [2], undefined]]);
+  assert.deepEqual(await selections([constructed("@Entity class Use")], "explicit_constructor_invocation"), [["selected", [2], undefined]]);
   assert.deepEqual(await selections([constructed("@AllArgsConstructor class Use")], "explicit_constructor_invocation"), [["candidates", [2]]]);
   assert.deepEqual(await selections([constructed("record Use(int size)")], "explicit_constructor_invocation"), [["candidates", [2]]]);
 });

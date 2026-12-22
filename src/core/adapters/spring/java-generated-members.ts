@@ -210,3 +210,11 @@ function accessLevelOf(argumentNodes: readonly Node[], type: TypeDecl, project: 
   const level = resolved.fqn.slice(ACCESS_LEVEL.length);
   return ACCESS_LEVELS.has(level) ? level : undefined;
 }
+
+/** Annotations by which a processor may add constructors to a class. */
+const CONSTRUCTOR_GENERATING_ANNOTATIONS: ReadonlySet<string> = new Set(["NoArgsConstructor", "AllArgsConstructor", "RequiredArgsConstructor", "Data", "Value", "Builder", "SuperBuilder"]);
+
+export function mayGenerateConstructors(declaration: Node): boolean {
+  const modifiers = declaration.namedChildren.find((child) => child?.type === "modifiers");
+  return (modifiers?.namedChildren ?? []).some((annotation) => (annotation?.type === "marker_annotation" || annotation?.type === "annotation") && CONSTRUCTOR_GENERATING_ANNOTATIONS.has(annotation.childForFieldName("name")?.text.split(".").at(-1) ?? ""));
+}

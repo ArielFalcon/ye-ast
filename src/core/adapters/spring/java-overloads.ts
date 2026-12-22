@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { typeVariableAround } from "../tree-sitter/java-declared-variables.ts";
+import { mayGenerateConstructors } from "./java-generated-members.ts";
 import type { InheritedMembers } from "./java-inherited-members.ts";
 import { dimensionsOf, namedChildren, sameSignature, type JavaFile, type MethodDecl, type Signature, type TypeDecl } from "./java-symbols.ts";
 import type { ExpressionTyping, JavaExpressionType, JavaPrimitive, JavaType, RepositoryJavaType, Subtyping } from "./java-expression-types.types.ts";
@@ -118,9 +119,8 @@ function applicable(group: Group, args: readonly JavaExpressionType[], phase: Ov
 }
 
 /** Whether a constructor the sources do not write may stand beside a written one: a record's canonical one (JLS 8.10.4), or one an annotation's processor adds. */
-export function mayHaveUnwrittenConstructor(type: TypeDecl): boolean {
-  const modifiers = type.node.namedChildren.find((child) => child?.type === "modifiers");
-  return type.node.type === "record_declaration" || (modifiers?.namedChildren ?? []).some((modifier) => modifier?.type === "annotation" || modifier?.type === "marker_annotation");
+export function mayHaveUnwrittenConstructor({ node }: TypeDecl): boolean {
+  return node.type === "record_declaration" || mayGenerateConstructors(node);
 }
 
 /**
