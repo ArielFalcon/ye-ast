@@ -425,8 +425,8 @@ function onePerPlace(found: readonly TypeBinding[]): TypeBinding[] {
 /** `runs` with its library code named by its package or its global type. */
 function placedRuns(runs: CallRuns | undefined, confined: ConfinedHost): TypedRuns | undefined {
   if (runs === undefined) return undefined;
-  const { candidates, step, through, ofReceiver } = runs;
-  if (runs.outside === undefined) return { candidates, ...(step === undefined ? {} : { step }) };
+  const { candidates, through, ofReceiver } = runs;
+  if (runs.outside === undefined) return { candidates };
   const place = confined.declaredPlace(runs.outside.getSourceFile().fileName);
   const module = place === undefined ? undefined : moduleOf(place.path);
   const holder = runs.outside.parent;

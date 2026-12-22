@@ -12,7 +12,7 @@ export interface Debounced { (): void; cancel(): void }
 export declare class Client { private token; get(key: string): string; reader: Reader }
 export declare class Bus { next(value: string): void }
 export declare function cell<T>(value: T): Cell<T>;
-export declare function derived<T>(read: () => T): Cell<T>;
+export declare function derived<T>(read: () => T, name?: string): Cell<T>;
 export declare function debounce(run: () => void): Debounced;
 export declare function reader(): Reader;
 export declare function same<T>(value: T): T;
@@ -28,44 +28,32 @@ const TREES: DeclaredTrees = { open: () => ({ identity: () => undefined, entry: 
 const config = (options: object = {}) => JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", lib: ["es2022"], module: "ESNext", moduleResolution: "bundler", types: [], experimentalDecorators: true, ...options }, include: ["."] });
 const IMPORTS = "import { BRAND, Bus, cell, Client, debounce, derived, each, Input, reader, same, assemble, tree, withReader, type Cell, type Debounced, type Plugin, type Reader, type Tree } from 'kit';\n";
 
-/** What each call of `name` in `src/use.ts` runs: `step <place>`, `code <package or global>` with the places the value is read through, or `open` with the places it may run. */
+/** What each call of `name` in `src/use.ts` runs: `code <package or global>` with the places the value is read through, or `open` with the places it may run. */
 async function runsOf(name: string, use: string, files: Readonly<Record<string, string>> = {}): Promise<string[]> {
   const sources: SourceFile[] = Object.entries({ "src/tsconfig.json": config(), "src/use.ts": IMPORTS + use, ...files }).map(([path, content]) => ({ path, content }));
   const answer = await createTypeBindings({ trees: TREES, digest: { of: (text) => text } }).of(sources, [{ kind: "node-modules", at: "", path: "/host/node_modules" }]);
   assert.equal(answer.status, "bound");
-  const place = ({ file, line, hands }: { file: string; line: number; hands?: true }): string => `${file === "src/use.ts" ? "" : file}:${line}${hands ? " hands" : ""}`;
+  const place = ({ file, line, hands }: { file: string; line: number; hands?: "shown" | "hidden" }): string => `${file === "src/use.ts" ? "" : file}:${line}${hands === undefined ? "" : ` ${hands}`}`;
   return answer.status !== "bound" ? [] : answer.bindings.filter((binding) => binding.file === "src/use.ts" && binding.name === name).map(({ target: { runs } }) => {
     if (runs === undefined) return "unbound";
-    if (runs.step !== undefined) return `step ${place(runs.step)}`;
     if (runs.outside !== undefined) return ["code", "module" in runs.outside ? runs.outside.module : runs.outside.global, ...(runs.through ?? []).map(place)].join(" ");
     return ["open", ...runs.candidates.map(place)].join(" ");
   });
 }
 
-test("a member call is a step at the declaration with a body that the receiver's own type states, and at no other declaration", async () => {
+test("a call of a member the repository declares states no code, and lists the declarations a value of the receiver's type can bring", async () => {
   const cases: Record<string, readonly [use: string, runs: string]> = {
-    "a method of a class with a private member": ["class One { private id = 1; load() {} }\nexport const use = (one: One) => one.load();\n", "step :2"],
-    "a method a superclass declares": ["class Base { #id = 1; load() {} }\nclass One extends Base {}\nexport const use = (one: One) => one.load();\n", "step :2"],
-    "a method of the class around the call": ["class One { load() {}\n  use() { this.load(); } }\n", "step :2"],
-    "a method of a value the sources construct": ["class One { load() {} }\nclass Page {\n  one = new One();\n  use() { this.one.load(); } }\n", "step :2"],
-    "a method of a class any value of its shape can stand for": ["class One { load() {} }\nexport const use = (one: One) => one.load();\n", "open :2"],
-    "a member of a literal": ["const api = { load: () => 1 };\nexport const use = () => api.load();\n", "step :2"],
-    "a member of a literal a library joins with its own type": ["const api = assemble({\n  load: () => 1 });\nexport const use = () => api.load();\n", "step :3"],
-    "an interface with one implementation": ["interface Port { load(): void }\nclass One implements Port { load() {} }\nexport const use = (port: Port) => port.load();\n", "open :3"],
-    "a shape a class happens to state": ["class One { load() {} }\nexport const use = (one: Pick<One, 'load'>) => one.load();\n", "open :2"],
-    "a union of a class and a library type": ["class One { get(key: string) { return key; } }\nexport const use = (one: One | Reader) => one.get('a');\n", "open :2"],
+    "a method of the class around the call": ["class One { private id = 1; load() {}\n  use() { this.load(); } }\n", "open :2"],
+    "a method of what the sources construct": ["class One { load() {} }\nexport const use = () => new One().load();\n", "open :2"],
     "an override": ["class One { private id = 1; load() {} }\nclass Two extends One { load() {} }\nexport const use = (one: One) => one.load();\n", "open :2 :3"],
-    "another class of the same shape": ["class One { load() {} }\nclass Two { load() {} }\nconst one: One = new Two();\nexport const use = () => one.load();\n", "open :2 :3"],
-    "a class of the same shape that inherits the member": ["class One { load() {} close() {} }\nclass Base { load() {} }\nclass Two extends Base { close() {} }\nconst one: One = new Two();\nexport const use = () => one.load();\n", "open :2 :3"],
-    "a class of the same shape under a computed name": ["const NAME = 'load';\nclass One { load() {} }\nclass Two { [NAME]() {} }\nconst one: One = new Two();\nexport const use = () => one.load();\n", "open :3 :4"],
-    "an override of a library's code": ["class Loud extends Bus { private id = 1; next() {} }\nexport const use = (loud: Loud) => loud.next();\n", "step :2"],
+    "a class of the same shape that inherits the member": ["class One { load() {} close() {} }\nclass Base { load() {} }\nclass Two extends Base { close() {} }\nexport const use = (one: One) => one.load();\n", "open :2 :3"],
+    "a class of the same shape under a computed name": ["const NAME = 'load';\nclass One { load() {} }\nclass Two { [NAME]() {} }\nexport const use = (one: One) => one.load();\n", "open :3 :4"],
   };
-  for (const [shape, [use, runs]] of Object.entries(cases)) assert.deepEqual(await runsOf(shape === "a union of a class and a library type" ? "get" : shape === "an override of a library's code" ? "next" : "load", use), [runs], shape);
-  assert.deepEqual(await runsOf("load", "import { One } from './one';\nexport const use = (one: One) => one.load();\n", { "src/one.d.ts": "export declare class One { load(): void }\n", "src/one.js": "export class One { load() {} }\n" }), ["open"]);
+  for (const [shape, [use, runs]] of Object.entries(cases)) assert.deepEqual(await runsOf("load", use), [runs], shape);
 });
 
-test("a member something writes is open for every value the write may reach, and for no other", async () => {
-  const task = (constructor: string, more = "") => `declare const more: { run: () => void };\nclass Task {\n  private id = 1;\n  run = () => {};\n  constructor(options: { id?: number; run?: () => void }, key: string) { ${constructor} }\n}\n${more}export const use = (task: Task) => task.run();\n`;
+test("a member something writes states no library code for every value the write may reach, and for no other", async () => {
+  const task = (constructor: string, more = "") => `declare const more: { run: () => void };\nclass Task {\n  private id = 1;\n  run = debounce(() => {});\n  constructor(options: { id?: number; run?: () => void }, key: string) { ${constructor} }\n}\n${more}export const use = (task: Task) => task.run();\n`;
   const writes: Record<string, string> = {
     "an assignment": "this.run = more.run;",
     "a destructuring": "({ run: this.run } = more);",
@@ -75,10 +63,10 @@ test("a member something writes is open for every value the write may reach, and
     "a descriptor": "Object.defineProperty(this, 'run', { value: more.run });",
   };
   for (const [form, constructor] of Object.entries(writes)) assert.match((await runsOf("run", task(constructor)))[0]!, /^open/, form);
-  assert.deepEqual(await runsOf("run", task("")), ["step :5"]);
-  assert.deepEqual(await runsOf("run", task("Object.assign(this, { id: 2 });")), ["step :5"]);
-  assert.deepEqual(await runsOf("run", task("", "class Other { title = ''; constructor(key: string) { (this as any)[key] = more.run; } }\n")), ["step :5"]);
-  assert.deepEqual(await runsOf("run", "class Task { private id = 1;\n  @Input() run = () => {};\n}\nexport const use = (task: Task) => task.run();\n"), ["open :3"]);
+  assert.deepEqual(await runsOf("run", task("")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("run", task("Object.assign(this, { id: 2 });")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("run", task("", "class Other { title = ''; constructor(key: string) { (this as any)[key] = more.run; } }\n")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("run", "class Task { private id = 1;\n  @Input() run = debounce(() => {});\n}\nexport const use = (task: Task) => task.run();\n"), ["open :3"]);
 });
 
 test("a member call runs a library's code where the library declares it as code, brands the type or makes the receiver, never for the shape alone", async () => {
@@ -106,6 +94,7 @@ test("a value of the repository that a library's type admits leaves the call ope
     "a class whose superclass is unread": [{ "src/store.ts": "import { Base } from 'missing';\nexport class Store extends Base {\n  get(key: string) { return key; }\n}\n" }, "open src/store.ts:3"],
     "a literal, and one another literal spreads": [{ "src/store.ts": "const part = {\n  'get': (key: string) => key };\nexport const whole = { ...part, close() {} };\n" }, "open src/store.ts:2"],
     "a class a provider supplies unchecked": [{ "src/store.ts": "export class Store {\n  get(key: string) { return key; }\n}\nexport const providers = [{ provide: 'reader', useClass: Store }];\n" }, "open src/store.ts:2"],
+    "a class built over the one a function is given": [{ "src/store.ts": "export function loud<B extends new (...args: any[]) => object>(Above: B) {\n  return class extends Above {\n    get(key: string) { return key; }\n  };\n}\n" }, "open src/store.ts:3"],
     "a class of another project": [{ "app/tsconfig.json": config({ noImplicitOverride: true }), "app/store.ts": "export class Store {\n  get(key: string) { return key; }\n  close() {}\n}\n" }, "open app/store.ts:2"],
     "a class of a file no project owns": [{ "loose/store.ts": "export class Store {\n  get(key: string) { return key; }\n}\n" }, "open loose/store.ts:2"],
   };
@@ -119,26 +108,31 @@ test("a call of a value only a library makes runs its code, read through the dec
   assert.deepEqual(await runsOf("value", panel("cell(1)")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("cell(Client)")), ["code kit :5"]);
   assert.deepEqual(await runsOf("value", panel("cell({ title: '', tags: [store.count()] })")), ["code kit :5"]);
-  assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 hands"]);
-  assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 hands"]);
-  assert.deepEqual(await runsOf("value", panel("derived(one)", "function one() { return 1; }\n")), ["code kit :6 hands"]);
+  assert.deepEqual(await runsOf("value", panel("derived(() => 1)")), ["code kit :5 shown"]);
+  assert.deepEqual(await runsOf("value", panel("store.total")), ["code kit :5 :2 shown"]);
+  assert.deepEqual(await runsOf("value", panel("derived(one)", "function one() { return 1; }\n")), ["code kit :6 shown"]);
   assert.deepEqual(await runsOf("value", panel("made()", "const made = () => cell(2);\n")), ["code kit :6"]);
+  assert.deepEqual(await runsOf("value", panel("derived(reader(), String(flag()))", "const reader = () => () => 1;\nconst flag = () => true;\n")), ["code kit :7 hidden"]);
+  assert.deepEqual(await runsOf("value", panel("derived(() => reader()(), String(flag()))", "const reader = () => () => 1;\nconst flag = () => true;\n")), ["code kit :7 shown"]);
   assert.deepEqual(await runsOf("value", "export const use = (value: Cell<number>) => value();\n"), ["unbound"]);
   assert.deepEqual(await runsOf("value", "class Panel {\n  constructor(private value: Cell<number>) {}\n  run() { this.value(); }\n}\n"), ["open :3"]);
   assert.deepEqual(await runsOf("value", panel("cell(1)", "export const write = (panel: Panel, value: Cell<number>) => { panel.value = value; };\n")), ["open :6 :4"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)", "class Fake { value = () => 1; }\nexport const providers = [{ provide: Panel, useClass: Fake }];\n")), ["open :4 :7"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)", "export const providers = [{ provide: Panel, useValue: { value: () => 1 } }];\n")), ["open :4 :6"]);
+  assert.deepEqual(await runsOf("value", panel("cell(1)"), { "loose/row.ts": "export const row = { value: Date.now() };\n" }), ["code kit :5"]);
 });
 
-test("a value under a type any function fits is the library's where it is read to the call that makes it, and a step at the member that holds a function", async () => {
+test("a value under a type any function fits is the library's where it is read to the call that makes it, and nobody's where a function of the repository is it", async () => {
   const use = (value: string) => `class Panel {\n  save = ${value};\n  run() { this.save(); }\n}\n`;
-  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["code kit :3 hands"]);
+  assert.deepEqual(await runsOf("save", use("debounce(() => {})")), ["code kit :3 shown"]);
   assert.deepEqual(await runsOf("run", "export const use = (run: Debounced) => run();\n"), ["unbound"]);
-  assert.deepEqual(await runsOf("save", use("() => {}")), ["step :3"]);
+  assert.deepEqual(await runsOf("save", use("() => {}")), ["open :3"]);
 });
 
 test("a member the repository states as data and a call finds callable is the library's that assembled the object, unless something of the repository supplies a function", async () => {
   const use = (model: string, held = "tree(model)", type = "") => `interface Pet { name: string; run?: () => void }\nconst model${type} = ${model};\nconst held = ${held};\nexport const use = () => held.name();\n`;
   assert.deepEqual(await runsOf("name", use("{ name: '' }")), ["code kit"]);
-  assert.deepEqual(await runsOf("name", use("{ name: '' }", "tree(model)", ": Pet")), ["code kit :4 hands"]);
+  assert.deepEqual(await runsOf("name", use("{ name: '' }", "tree(model)", ": Pet")), ["code kit :4 shown"]);
   assert.deepEqual(await runsOf("name", use("{ name: { first: '' } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: {} as { [key: string]: string } }")), ["code kit"]);
   assert.deepEqual(await runsOf("name", use("{ name: () => '' }")), ["open :3"]);

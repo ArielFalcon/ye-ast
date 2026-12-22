@@ -88,11 +88,11 @@ async function pageOf(route: string, typed = true): Promise<{ steps: string[]; e
   };
 }
 
-test("a template call is typed as the class would write it: what a member of the component, inherited or not, runs is stated", async () => {
+test("a template call is typed as the class would write it: the library's code a member of the component runs is stated, and an inherited method is a cut", async () => {
   assert.deepEqual(await pageOf("/panel"), {
-    steps: ["member form", "member loading", "template inherited", "call remove"],
+    steps: ["member form", "member loading"],
     external: ["@angular/core Component, loading", "@angular/forms form.get, form.get('name')?.hasError"],
-    cuts: [],
+    cuts: ["3 inherited"],
   });
 });
 
@@ -107,8 +107,8 @@ test("a call that needs a name only the template holds is a cut that says so, wh
   });
 });
 
-test("a call of a field that holds what a function of the repository returned is a step at the field with a cut, and one of a field that is the function runs it", async () => {
-  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "template hook", "member arrow"], external: ["@angular/core Component"], cuts: ["7 hook"] });
+test("a call of a field that holds what a function of the repository returned is a cut, and one of a field that is the function runs it", async () => {
+  assert.deepEqual(await pageOf("/fields"), { steps: ["member hook", "member arrow"], external: ["@angular/core Component"], cuts: ["1 hook"] });
 });
 
 test("a function a member holds runs with the template's call of the member, and one a library was handed runs later when only a member of its value is called", async () => {

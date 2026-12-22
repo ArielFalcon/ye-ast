@@ -10,13 +10,14 @@ const KIT = `export declare const BRAND: unique symbol;
 export interface Cell<T> { (): T; readonly [BRAND]: T }
 export declare function cell<T>(value: T): Cell<T>;
 export declare function derived<T>(read: () => T): Cell<T>;
+export declare class Token<T> { constructor(name: string); private held: T }
 export declare function debounce(run: () => void): () => void;
 export interface Request<T> { value(): T; reload(): void; readonly [BRAND]: T }
-export declare function request<T>(read: () => T): Request<T>;
+export declare function request<T>(read: () => T, options?: unknown): Request<T>;
 export declare class Control { constructor(value: string, rules?: ((value: string) => boolean)[]); reset(): void }
 export declare const required: (value: string) => boolean;
 export declare class Client { get(path: string): string }
-export declare function inject<T>(token: new () => T): T;
+export declare function inject<T>(token: (new () => T) | Token<T>): T;
 `;
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "fixture", dependencies: { kit: "1.0.0" } }),
@@ -85,6 +86,84 @@ const FILES: Record<string, string> = {
     "}",
     "",
   ].join("\n"),
+  "src/getters.ts": [
+    "import { one } from './lib';",
+    "export class Feed {",
+    "  private rows: string[] = []; constructor(from: object) { Object.assign(this, from); }",
+    "  get all(): Promise<Response> { return fetch('/api/feed'); }",
+    "  get names(): string[] { one(); return this.rows; }",
+    "  set names(rows: string[]) { this.rows = rows; }",
+    "  load(): void { void this.all.then(() => undefined); }",
+    "  get last(): string[] { one(); return this.rows; }",
+    "  join(): string { return this.last.join(','); }",
+    "  joinNames(): string { return this.names.join(','); }",
+    "}",
+    "export function count(): number { const count = one(); return count; }",
+    "export function recount(): number { return count(); }",
+    "",
+  ].join("\n"),
+  "src/stands.ts": [
+    "import { cell, derived, inject, Token, type Cell } from 'kit';",
+    "import { one, two } from './lib';",
+    "export class Quiet {",
+    "  warn(): void { one(); }",
+    "}",
+    "export const LOG = new Token<Quiet>('log');",
+    "export function logWarn(): void { inject(LOG).warn(); }",
+    "export class Task {",
+    "  private brand = 1;",
+    "  run(): void { one(); }",
+    "}",
+    "export function Loud<B extends new (...args: any[]) => object>(Above: B) {",
+    "  return class extends Above {",
+    "    run(): void { two(); }",
+    "  };",
+    "}",
+    "export const LoudTask = Loud(Task);",
+    "export function start(task: Task): void { task.run(); }",
+    ...(["List", "Given", "Fixed", "Made"] as const).flatMap((name) => [
+      `export class ${name} {`,
+      `  readonly total${name}: Cell<number> = ${name === "Made" ? "derived(() => one())" : "cell(1)"};`,
+      `  read${name}(): number { return this.total${name}(); }`,
+      "}",
+    ]),
+    "export class BelowList extends List {",
+    "  override readonly totalList = derived(() => two());",
+    "}",
+    "export class BelowGiven extends Given {",
+    "  constructor(override readonly totalGiven: Cell<number>) { super(); }",
+    "}",
+    "export class BelowFixed extends Fixed {",
+    "  override get totalFixed(): Cell<number> { return cell(two()); }",
+    "}",
+    "export class BelowMade extends Made {",
+    "  override readonly totalMade = derived(() => two());",
+    "}",
+    "",
+  ].join("\n"),
+  "src/built.ts": [
+    "import { derived, request } from 'kit';",
+    "import { one, two } from './lib';",
+    "function reader(): () => number { void fetch('/api/reader'); return () => one(); }",
+    "function flag(): boolean { void fetch('/api/flag'); return true; }",
+    "export class Built {",
+    "  readonly made = derived(reader());",
+    "  readonly rows = request(flag() ? () => one() : () => two());",
+    "  readonly live = request(() => one(), fetch('/api/live'));",
+    "  readonly pick = flag() ? () => { one(); } : () => { two(); };",
+    "  constructor() {}",
+    "  readMade(): number { return this.made(); }",
+    "  readRows(): number { return this.rows.value(); }",
+    "  readLive(): number { return this.live.value(); }",
+    "  choose(): void { this.pick(); }",
+    "}",
+    "export class Shelf {",
+    "  private readonly built = new Built();",
+    "  reload(): void { this.built.live.value(); new Built(); }",
+    "}",
+    "export function buildAndChoose(): void { const built = new Built(); built.choose(); }",
+    "",
+  ].join("\n"),
   "shelf/Shelf.java": [
     "package shelf;",
     "public class Shelf {",
@@ -134,6 +213,8 @@ const FILES: Record<string, string> = {
     "export function relay(load: () => void): void { table.load = load; }",
     "export function goTable(): void { table.load(); }",
     "export function goLocal(): void { let load = (): void => { one(); }; load(); }",
+    "export class Sorter { sort(): void { one(); } go(): void { this.sort(); } }",
+    "export function order(query: any): void { query.sort = 'name'; query.sort = one; }",
     "export class Names { names = { en: 1 }; constructor(key: 'en', value: number) { this.names[key] = value; } }",
     "",
   ].join("\n"),
@@ -210,8 +291,9 @@ test("a call of a member of a value a library made shows what the library was ha
   for (const symbol of ["Form.load", "Form.clear"]) assert.deepEqual(await traced("src/requests.ts", symbol), [], symbol);
 });
 
-test("a function of the repository a library was handed inside what a call or a getter returns is shown where the value is called", async () => {
-  for (const symbol of ["Reader.readCount", "Reader.readFresh"]) assert.ok(shows(await traced("src/requests.ts", symbol), "one"), symbol);
+test("a function of the repository a library was handed where a function returns the value is a cut at the declaration that holds the value, and one handed in a getter is the getter's", async () => {
+  assert.deepEqual(await traced("src/requests.ts", "Reader.readCount"), ["count", "CUT function-value src/requests.ts:10 count"]);
+  assert.deepEqual(await traced("src/requests.ts", "Reader.readFresh"), ["fresh", "fresh > one later"]);
 });
 
 test("a value read from another object is a step at each declaration it is read through, down to the one that has the library make it", async () => {
@@ -219,8 +301,48 @@ test("a value read from another object is a step at each declaration it is read 
   assert.deepEqual(await traced("src/store.ts", "View.readCount"), ["count"]);
 });
 
-test("a call of a member also runs what its getter, its factory or its expression returned, which the declaration does not show", async () => {
-  for (const [symbol, member, line] of [["Late.runGetter", "go", 7], ["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
+test("a read of an accessor runs its body, whatever its reader does with the value it returned, and is never settled as the library's code alone", async () => {
+  for (const queries of [ask, askPlain]) {
+    assert.deepEqual(await traced("src/getters.ts", "Feed.load", queries), ["all", "all > /api/feed"]);
+    assert.deepEqual(await traced("src/getters.ts", "Feed.join", queries), ["last", "last > one"]);
+    assert.deepEqual(await traced("src/returned.ts", "Late.runGetter", queries), ["go"]);
+    assert.deepEqual(await traced("src/getters.ts", "Feed.joinNames", queries), ["CUT receiver-unproven src/getters.ts:10 this.names.join"]);
+  }
+});
+
+test("a function is not the constant of its name that it holds", async () => {
+  assert.deepEqual(await traced("src/getters.ts", "recount", askPlain), ["count", "count > one"]);
+});
+
+test("the type checker states no step: a call whose receiver a token, a mixin or a parameter may give is a cut", async () => {
+  assert.deepEqual(await traced("src/stands.ts", "logWarn"), ["CUT receiver-unproven src/stands.ts:7 inject().warn"]);
+  assert.deepEqual((await traced("src/stands.ts", "start")).map((line) => line.split(" ").slice(0, 2).join(" ")), ["CUT receiver-unproven"]);
+});
+
+test("a value a class below declares again is a cut naming both, never the code of the library that made it", async () => {
+  for (const name of ["List", "Given", "Fixed", "Made"]) {
+    const result = await ask.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/stands.ts", symbol: `read${name}` }] });
+    assert.ok(result.ok && result.value.status === "partial", JSON.stringify(result));
+    assert.deepEqual(result.value.cuts.map(({ reason, at }) => [reason, at[0]!.replace(/^.* /, ""), at.slice(1)]), [["function-value", `total${name}`, [`src/stands.ts::Below${name}.total${name}`]]], name);
+    assert.deepEqual(result.value.value.steps.flatMap(({ external = [] }) => external.flatMap(({ names }) => names)).filter((called) => called.includes("total")), [], name);
+  }
+});
+
+test("a call of a value runs nothing of what built it: what the initializer calls outside the functions it hands over belongs to the construction", async () => {
+  assert.deepEqual(await traced("src/built.ts", "Built.readMade"), ["made", "CUT function-value src/built.ts:6 made"]);
+  assert.deepEqual(await traced("src/built.ts", "Built.readRows"), ["rows", "rows > one later", "rows > two later"]);
+  assert.deepEqual(await traced("src/built.ts", "Built.readLive"), ["live", "live > one later"]);
+  const read = await ask.trace.walk({ repo, repoId: "held-values", revision: "HEAD", targets: [{ file: "src/built.ts", symbol: "Built.readLive" }] });
+  assert.ok(read.ok && read.value.status === "complete", JSON.stringify(read));
+  assert.deepEqual(read.value.value.steps.filter(({ symbol, external }) => symbol === "live" && external !== undefined), []);
+  assert.deepEqual((await traced("src/built.ts", "Shelf.reload")).filter((line) => line.includes("/api/live")), ["constructor > live > /api/live"]);
+  for (const queries of [ask, askPlain]) assert.deepEqual(await traced("src/built.ts", "Built.choose", queries), ["pick", "pick > one", "pick > two"]);
+  const both = await traced("src/built.ts", "buildAndChoose", askPlain);
+  assert.deepEqual(both.filter((line) => line.includes("/api/") || line.startsWith("choose")), ["constructor > made > reader > /api/reader", "constructor > rows > flag > /api/flag", "constructor > live > /api/live", "choose", "choose > pick", "choose > pick > one", "choose > pick > two"]);
+});
+
+test("a call of a member also runs what its factory or its expression returned, which the declaration does not show", async () => {
+  for (const [symbol, member, line] of [["Late.runWrapped", "wrapped", 5], ["Late.runEither", "either", 6]] as const) {
     assert.deepEqual((await traced("src/returned.ts", symbol, askPlain)).filter((entry) => entry.startsWith("CUT function-value")), [`CUT function-value src/returned.ts:${line} ${member}`]);
   }
 });
@@ -259,6 +381,6 @@ test("a member or a variable something else writes is a step with a cut naming e
     assert.ok(result.ok && result.value.status !== "unknown", JSON.stringify(result));
     return result.value.status === "partial" ? result.value.cuts.flatMap(({ reason, cause = [] }) => cause.map((at) => `${reason} ${at.replace("src/writes.ts:", "")}`)) : [];
   };
-  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [], "Holder.go": [], "Swapped.go": [17], goTable: [19], goLocal: [] };
+  const written = { "Named.go": [3], "Taken.go": [4], "Joined.go": [5], "Keyed.go": [6], "Bound.go": [7], "Patched.go": [9], "Base.go": [11], goHeld: [13], "Kept.go": [], "Holder.go": [], "Swapped.go": [], "Sorter.go": [], goTable: [19], goLocal: [] };
   for (const [symbol, lines] of Object.entries(written)) assert.deepEqual(await cutsOf(symbol), lines.map((line) => `function-value ${line} reassignment`), symbol);
 });

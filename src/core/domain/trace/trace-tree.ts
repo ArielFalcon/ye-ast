@@ -26,6 +26,8 @@ export interface WalkedStep {
   seen?: WalkedStep;
   /** The function values a call of the declaration runs, for a declaration that holds one: what stands in them runs with the step. */
   runs?: readonly SourceSpan[];
+  /** The declaration of the value the step only calls, which was built before: what builds it (`buildsValue`) does not run with the step. */
+  calledValue?: SourceSpan;
   /** Its body holds a call no rule settled. */
   unsettled: boolean;
   children: WalkedStep[];

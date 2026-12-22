@@ -33,15 +33,15 @@ export interface DeclaredMemberNames {
 }
 
 /**
- * What a call of a property, a variable or an accessor runs beside the declaration itself. `function`: the function it is
- * written as. `made`: whatever a call or a construction, at `maker`, returned. `returned`: whatever its getter returns.
- * `other`: the value of any other expression. Plain data is not listed.
+ * What a call of a property or a variable runs beside the declaration itself. `function`: the function it is written as.
+ * `made`: whatever a call or a construction, at `maker`, returned. `other`: the value of any other expression. Plain data
+ * is not listed, nor an accessor: reading it runs its body, and what it returned is its reader's.
  */
 export interface HeldValue {
   name: string;
   /** The whole declaration. */
   span: SourceSpan;
-  holds: "function" | "made" | "returned" | "other";
+  holds: "function" | "made" | "other";
   /** The function values a call of it runs: the ones it is, or the ones its maker is handed directly. */
   runs: readonly SourceSpan[];
   maker?: SourcePosition;
@@ -49,13 +49,13 @@ export interface HeldValue {
 
 /**
  * A write of `member`, or of members no name states, on an instance of the class whose name stands at a line of the
- * source, of the type a name states, on an object the source writes out, on a variable of the source's top level, or on
- * an object the syntax does not type.
+ * source, of the type a name states, on an object the source writes out, or on a variable of the source's top level. A
+ * write on an object the syntax does not type states no member of a declaration and is not listed.
  */
 export interface MemberWrite {
   member?: string;
   line: number;
-  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" } | { kind: "any" };
+  on: { kind: "class"; line: number } | { kind: "type"; name: string } | { kind: "literal" } | { kind: "top-level" };
 }
 
 /** A type a source declares, by the index's kinds: a Java record is a class (JLS 8.10) and an annotation type an interface (JLS 9.6). */

@@ -5,7 +5,7 @@ import type { Cut } from "../../domain/shared/fact.ts";
 import type { PlacedDataEffect } from "../../domain/trace/data-effect-site.ts";
 import { gatherUnresolvedCallSites, type PlacedCallSite } from "../../domain/topology/call-site.ts";
 import { cutOfPlaced, effectOf, unplacedEffect } from "../../domain/trace/trace-effects.ts";
-import { declarationSpan, executesInBody, owningBody, type SourcePosition, type SourceSpan } from "../../domain/shared/owning-body.ts";
+import { buildsValue, declarationSpan, executesInBody, owningBody, type SourcePosition, type SourceSpan } from "../../domain/shared/owning-body.ts";
 import type { WalkedStep } from "../../domain/trace/trace-tree.ts";
 import type { CodeGraphReader, GraphSymbol } from "../../ports/code-graph.port.ts";
 import { indexedDeclaration, type DeclarationModel, type ModelDeclaration } from "../navigation/declaration-model.ts";
@@ -27,16 +27,18 @@ export interface TraceEffectsInput {
 
 type Body = SourceSpan & { symbol: GraphSymbol | ModelDeclaration };
 
-/** The body among `bodies` that holds a place and `isRun` says the walk ran, with whether a function value of that body stands around the place. */
+/** The body among `bodies` that holds a place and the step of `ran` that ran it, with whether a function value of that body stands around the place. */
 interface Holder {
   body: Body;
+  step: WalkedStep;
   deferred: boolean;
 }
 
-function holderOf(bodies: readonly Body[], values: readonly SourceSpan[], at: SourcePosition, ran: ReadonlyMap<string, WalkedStep>): Holder | undefined {
+function holderOf(bodies: readonly Body[], values: readonly SourceSpan[] | undefined, at: SourcePosition, ran: ReadonlyMap<string, readonly WalkedStep[]>): Holder | undefined {
   const holders = holdersAt(bodies, at, ({ symbol }) => indexedDeclaration(symbol) !== undefined);
   const body = holders.find(({ symbol }) => ran.has(symbol.id));
-  return body === undefined ? undefined : { body, deferred: body !== holders[0] || !executesInBody(body, values, at, ran.get(body.symbol.id)!.runs) };
+  const step = body && ran.get(body.symbol.id)!.find(({ calledValue }) => calledValue === undefined || values === undefined || !buildsValue(calledValue, values, at));
+  return body === undefined || step === undefined ? undefined : { body, step, deferred: body !== holders[0] || !executesInBody(body, values ?? [], at, step.runs) };
 }
 
 /**
@@ -53,7 +55,7 @@ function holderOf(bodies: readonly Body[], values: readonly SourceSpan[], at: So
 export async function placeEffects(roots: readonly WalkedStep[], { store, declarations, heldIn, callsOf, sites, lineOf, functionValuesOf }: TraceEffectsInput): Promise<Cut[]> {
   const expanded = expandedSteps(roots);
   if (expanded.size === 0) return [];
-  const files = new Set([...expanded.values()].map((step) => step.declaration.file));
+  const files = new Set([...expanded.values()].flat().map((step) => step.declaration.file));
   const cuts: Cut[] = [];
   const pending: { step: WalkedStep; owner: string; at: string; column: number; origins: PlacedCallSite["origins"]; bodies: ReadonlySet<string>; read: ReturnType<typeof effectOf>; deferred: boolean }[] = [];
   const knownBodies = new Map<string, Promise<Body[]>>();
@@ -75,8 +77,8 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
     const bodies = await bodiesOf(file);
     const values = await functionValuesOf(file);
     const lines = new Map<string, Promise<ReadonlySet<number>>>();
-    const callLinesOf = ({ body: { symbol: node }, deferred: isLater }: Holder): Promise<ReadonlySet<number>> => {
-      const deferred = isLater || expanded.get(node.id)?.runs !== undefined;
+    const callLinesOf = ({ body: { symbol: node }, step, deferred: isLater }: Holder): Promise<ReadonlySet<number>> => {
+      const deferred = isLater || step.runs !== undefined;
       const key = `${node.id}:${deferred}`;
       let read = lines.get(key);
       if (read === undefined) {
@@ -91,13 +93,13 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
       const told = placed.column !== undefined && countedAlike(placed.column, lineOf(file, site.line) ?? "");
       if (!told) {
         const around = owningBody(bodies.filter(({ symbol }) => expanded.has(symbol.id)).map((body) => ({ ...body, start: { line: body.start.line, column: 0 }, end: { line: body.end.line + 1, column: 0 } })), { line: site.line, column: 0 });
-        if (around !== undefined) markCut(expanded.get(around.symbol.id)!, cutOfPlaced(placed, site), cuts);
+        if (around !== undefined) markCut(expanded.get(around.symbol.id)![0]!, cutOfPlaced(placed, site), cuts);
         continue;
       }
       const at = { line: site.line, column: placed.column! };
-      const holder = holderOf(bodies, values ?? [], at, expanded);
+      const holder = holderOf(bodies, values, at, expanded);
       if (holder === undefined) continue;
-      const step = expanded.get(holder.body.symbol.id)!;
+      const { step } = holder;
       const declared = "declaration" in placed && placed.declaration === true;
       if (!declared && (values === undefined || !(await callLinesOf(holder)).has(site.line))) {
         markCut(step, cutOfPlaced(placed, site), cuts);
@@ -160,7 +162,7 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
       const values = await functionValuesOf(origin.file);
       const holder = values === undefined ? undefined : holderOf(await bodiesOf(origin.file), values, origin, expanded);
       if (holder === undefined || holder.deferred || !countedAlike(origin.column, lineOf(origin.file, origin.line) ?? "")) continue;
-      markCut(expanded.get(holder.body.symbol.id)!, unplacedEffect({ ...placed.site, file: origin.file, line: origin.line }), cuts);
+      markCut(holder.step, unplacedEffect({ ...placed.site, file: origin.file, line: origin.line }), cuts);
       coveredOrigins.add(originKey(origin));
     }
   }
@@ -176,16 +178,15 @@ function markCut(step: WalkedStep, cut: Cut, cuts: Cut[]): void {
   cuts.push(cut);
 }
 
-/** The occurrence that read each declaration's body, by its id: the one that ran the function the declaration holds, before one that only built it. */
-function expandedSteps(roots: readonly WalkedStep[]): Map<string, WalkedStep> {
-  const found = new Map<string, WalkedStep>();
+/** The occurrences that read each declaration's body, by its id: those that ran the function the declaration holds, before those that did not. */
+function expandedSteps(roots: readonly WalkedStep[]): Map<string, readonly WalkedStep[]> {
+  const found = new Map<string, readonly WalkedStep[]>();
   const pending = [...roots];
   const visited = new Set<WalkedStep>();
   for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
     if (visited.has(step)) continue;
     visited.add(step);
-    const known = found.get(step.declaration.key);
-    if (step.expanded && (known === undefined || (known.runs === undefined && step.runs !== undefined))) found.set(step.declaration.key, step);
+    if (step.expanded) found.set(step.declaration.key, [...found.get(step.declaration.key) ?? [], step].toSorted((a, b) => Number(b.runs !== undefined) - Number(a.runs !== undefined)));
     pending.push(...step.children);
     if (step.seen !== undefined) pending.push(step.seen);
   }

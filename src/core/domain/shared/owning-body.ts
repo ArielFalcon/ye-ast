@@ -38,6 +38,11 @@ export function declarationSpan(declaration: { startLine: number; startColumn: n
   return { start: { line: declaration.startLine, column: declaration.startColumn }, end: { line: declaration.endLine, column: declaration.endColumn } };
 }
 
+/** Whether a place inside the declaration of a value stands outside every function value written in it: it runs when the value is built, never when the value is called. */
+export function buildsValue(declaration: SourceSpan, values: readonly SourceSpan[], at: SourcePosition): boolean {
+  return containsPosition(declaration, at) && !values.some((value) => containsPosition(declaration, value.start) && containsPosition(value, at));
+}
+
 /**
  * Whether a place inside a body runs when the body does: no function value stands between them. A value containing the
  * whole body is that body or its ancestor, and `run` are the values a run of the body runs itself, as a call of a
