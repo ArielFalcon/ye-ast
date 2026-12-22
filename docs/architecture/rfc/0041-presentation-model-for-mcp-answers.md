@@ -552,7 +552,8 @@ found, on the real answers of one repository and on the fixtures:
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
 
 A module both sides of a change reach is one row of `impact`: what the two sides state alike is said once, and what only
-one states carries its side (`base depth 1, head depth 2`).
+one states carries its side (`base depth 1, head depth 2`). A cut names a qualified symbol without the package the
+folders of its file already spell (`PetDetails.java:43 PetDetailsBuilder.visits`).
 
 A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
 W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
@@ -603,9 +604,10 @@ are re-measured by the evaluation.
 | U15 | T6 | Facts already held printed as rows where a pointer stood: route guards, cut places in `details` | no | pointer lines gone; recall in the text up |
 | U16 | T6 | `signature` on `DeclaredDeclaration`: TypeScript and Java readers, conformance fixtures | **yes, gate (expect none: no fact carries it yet)** | none on replies |
 | U17 | T6 | `signature` on `ModelDeclaration` and the five value types, `signaturesOf`, printed per §3.10 | **yes, gate (expect outline, callers, impact, entrypoints, trace ±)** | overloads told apart; reads after a trace answer expected to fall |
+| U18 | T6 | W10, and the counted rows and the sections left to `answer.json` of §3.11 | no | simulated on 115 replies: bytes −36.5 %, useful share 35.0 to 51.4 %, recall 91.8 to 91.7 % |
 
 Order: U1, U2, then U3 to U7 in any order (disjoint families; U3 before U4 for the shared rows), then U8 to U10, U12
-to U14 in any order, and U15 to U17. T7 evaluates after U7, after U14 and at the end.
+to U14 in any order, and U15 to U18. T7 evaluates after U7, after U14 and at the end.
 
 During U3 to U7 a family is either wholly on the model or wholly legacy; the public renderer signature
 (`ResponseRenderer`, `presentation.ts:18`) does not change, so `server.ts` does not know which.
