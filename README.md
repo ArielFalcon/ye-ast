@@ -373,10 +373,9 @@ Selected source text retains root context, read owners and analysis (including u
 
 `importers` lists each related path once per target and includes recorded relationship lines when available. Detailed rows retain its static, reexport, dynamic and type
 import memberships, users and unresolved name matches; `answer.json` keeps the original lists and their order.
-Users without a module category are additional users. The distinct-file count counts each path once, while category
-counts retain overlapping memberships. An import does not prove declaration usage, and a name match does not prove a
-dependency. The default summary counts categories when that is shorter than listing them; use `mode: "details"`
-for paths and memberships.
+Users without a module category are additional users. Each related path is one row with every category it belongs to. An
+import does not prove declaration usage, and a name match does not prove a dependency. Both modes list every related
+path; `mode: "details"` adds the recorded lines.
 Recorded `places` are distinct `(file, line)` pairs ordered by file then line; the field is absent when no line was recorded.
 
 In `answer.json` (the full result the reply's answer files line names), the original overlapping `importers`, `users` and
@@ -562,6 +561,8 @@ Also:
   its name: always in `outline`, and wherever one file holds several declarations of that name; for the symbols of
   `callers` and `impact`, entrypoint handlers and trace steps, in `details`. A reply states it once per declaration. A
   bare name there means an earlier row stated it or no reader produced one, never that it takes no parameters.
+- A line of a reply or of a fault is always written by ye-ast: a line break or another control character inside a path,
+  a name or a literal of the repository prints as its escape (`\n`, `\u2028`). `answer.json` holds the value itself.
 - A symbol reached through another one prints `via <file>:<symbol> at <lines>`: the lines are **inside the symbol itself**,
   the places where it depends on what reached it; a recorded dependency does not by itself prove a change is needed. When the store places no line for that dependence, the same slot names what it is instead: `(call)`,
   `(reference)`, `(contains)`, `(dispatch)`, `(relation)`, `(import)`; none of them is a missing answer. An `at` list with
@@ -779,4 +780,4 @@ repositories; artifact-proven dependency closures determine which library source
 for the unchanged local-only answer. Undecidable runtime URL policies remain cuts. Compose relates trace effects to
 other observations through shared call-place evidence, without implying causality.
 
-MCP query tools accept optional `answerBytes`, a nonnegative UTF-8 text byte limit. It is an upper bound: a larger value adds nothing. A request overrides the host limit. Without either the text is unbounded. When needed the server uses a summary or returns an `answer-over-bound` error; its metadata includes status and narrowing inputs even when no text fits. Structured content remains complete. Set the host limit with `ye-ast mcp --answer-bytes <n>` or include it in the registration printed by `ye-ast init --answer-bytes <n>`.
+MCP query tools accept optional `answerBytes`, a nonnegative UTF-8 text byte limit. It is an upper bound: a larger value adds nothing. A request overrides the host limit. Without either the text is unbounded. A reply the limit does not hold keeps the requested mode and is filled in order: the status and one count per section, the page asked for, the rows of the answer, the places of the cuts, then the context; what is left out is counted. When the limit does not hold the status and the counts, the reply is an `answer-over-bound` error whose metadata includes the status and the narrowing inputs even when no text fits. A fault keeps its kind and its next step. `answer.json` remains complete. Set the host limit with `ye-ast mcp --answer-bytes <n>` or include it in the registration printed by `ye-ast init --answer-bytes <n>`.

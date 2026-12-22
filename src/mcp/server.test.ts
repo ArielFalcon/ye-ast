@@ -2131,6 +2131,50 @@ test("duplicate workspace source renders typed recovery", async () => {
   } finally { await session.close(); }
 });
 
+test("a bound that does not hold a fault keeps its kind and its next step, then its kind", async () => {
+  const fault = { kind: "unknown-revision" as const, detail: `no such commit ${"x".repeat(400)}` };
+  const { session } = await setup({ ofChange: async () => ({ ok: false, fault }) });
+  const refused = async (answerBytes?: number) => session.callTool("ye_ast_impact", { base: "nope", ...(answerBytes === undefined ? {} : { answerBytes }) });
+  try {
+    const [kind, detail, step] = textOf(await refused()).split("\n") as [string, string, string];
+    assert.match(step, /^Next step: /);
+    const whole = Buffer.byteLength([kind, detail, step].join("\n"));
+    assert.equal(textOf(await refused(whole)), [kind, detail, step].join("\n"));
+    assert.equal(textOf(await refused(whole - 1)), [kind, step].join("\n"));
+    assert.equal(textOf(await refused(Buffer.byteLength([kind, step].join("\n")) - 1)), kind);
+    const nothing = await refused(Buffer.byteLength(kind) - 1);
+    assert.deepEqual([nothing.isError, nothing.content], [true, []]);
+    assert.deepEqual(nothing._meta?.["ye-ast/fault"], fault);
+  } finally {
+    await session.close();
+  }
+});
+
+test("the bound of the host holds for the fault of a composition, which keeps its cause and the step that corrects it", async () => {
+  const { session } = await setup({ ofChange: async () => ({ ok: false, fault: { kind: "unknown-revision", detail: "x".repeat(400) } }) }, undefined, undefined, REPOSITORY, fakeRedaction, 400);
+  try {
+    const refused = await session.callTool("ye_ast_compose", { queries: [{ name: "ye_ast_impact", arguments: { base: "nope" } }] });
+    assert.equal(refused.isError, true);
+    assert.match(textOf(refused), /^fault: composition-source-fault\nfault: unknown-revision\nNext step: .*$/);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a secret that spans lines leaves a fault before its line breaks are escaped", async () => {
+  const [secret, detail] = ["BEGIN\nkey\nEND", "git failed: BEGIN\nkey\nEND here"];
+  const redact = (text: string) => text.replaceAll(secret, REDACTED);
+  const redaction: Redaction = { ...fakeRedaction, redact, redactValue: (value) => ("detail" in (value as object) ? { ...(value as object), detail: redact(detail) } : value) };
+  const { session } = await setup({ ofChange: async () => ({ ok: false, fault: { kind: "git-failed", detail } }) }, undefined, undefined, REPOSITORY, redaction);
+  try {
+    const text = textOf(await session.callTool("ye_ast_impact", { base: "nope" }));
+    assert.equal(text.split("\n")[0], "fault: git-failed");
+    assert.equal(text.split("\n")[1], `git failed: ${REDACTED} here`);
+  } finally {
+    await session.close();
+  }
+});
+
 test("workspace capture failure retains its redacted typed cause without absolute paths", async () => {
   for (const path of ["/private/live/repository", "C:\\private\\live\\repository", ""]) {
     const fault = { kind: "workspace-capture-unavailable" as const, detail: `capture failed at ${path}`, repo: "../lib", cause: { kind: "git-failed" as const, detail: `bad ${path} ${SECRET}` } };

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { answerPointer, delivered, envelopeText, RESULT_META, unnamedRootLines } from "./envelope.ts";
+import { lineOf } from "./reply-text.ts";
 import type { SemanticQuery } from "../query-schema.ts";
 
 const declared = [{ repoId: "shop", path: "/work/shop" }];
@@ -19,7 +20,7 @@ test("a root line is printed for a clone the instructions and the request both l
 });
 
 test("the text is lead, body, roots and closing line; the result fields ride in _meta beside the siblings", () => {
-  assert.equal(envelopeText({ lead: ["stale: x"], body: "status: complete", roots: ["repository root: a -> /a"], closing: "answer: answers/t/k/answer.json" }), "stale: x\nstatus: complete\nrepository root: a -> /a\nanswer: answers/t/k/answer.json");
-  const result = delivered("text", { mode: "summary" }, { sibling: 1 });
+  assert.equal(envelopeText({ lead: ["stale: x"], body: lineOf("status: complete"), roots: ["repository root: a -> /a"], closing: "answer: answers/t/k/answer.json" }), "stale: x\nstatus: complete\nrepository root: a -> /a\nanswer: answers/t/k/answer.json");
+  const result = delivered(lineOf("text"), { mode: "summary" }, { sibling: 1 });
   assert.deepEqual(result, { content: [{ type: "text", text: "text" }], _meta: { sibling: 1, [RESULT_META]: { mode: "summary" } } });
 });

@@ -1,10 +1,12 @@
 # ADR-0164: A declaration carries its signature as a fact
 
-- Status: Proposed, 2026-11-24
+- Status: Accepted, 2026-12-22 (proposed 2026-11-24)
 - Decision source: Owner, 2026-11-24, on signature lines superseding the clause of ADR-0078: "si entiendes que esto
   tiene alto ROI aplicalo" (if you judge this has a high return, apply it). Lead decision under it: applied, and kept
   only if the evaluation shows the reads after an answer fall. And the target: "agregando info util que se
   desaprovecha o no se tiene hoy" (adding useful information that is wasted or missing today).
+- Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of
+  2026-12-22 to leave everything implemented
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.10;
   supersedes the clause "No tool reads source text" of
   [ADR-0078](0078-locating-a-declaration-is-a-query-family.md) and of RFC-0038 for the signature only, and the refusals

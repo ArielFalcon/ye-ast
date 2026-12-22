@@ -25,7 +25,7 @@ function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
     children: (via.substitutes ?? []).map((substitute) => ({
       key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
       label: `may be replaced by ${substitute.file}:${substitute.line} ${substitute.symbol}`,
-      place: { path: substitute.at.file, line: substitute.at.line },
+      place: { ...(row.place?.repo === undefined ? {} : { repo: row.place.repo }), path: substitute.at.file, line: substitute.at.line },
     })),
   };
 }

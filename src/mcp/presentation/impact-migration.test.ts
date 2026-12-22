@@ -10,7 +10,9 @@ import type { Fact } from "../../core/domain/shared/fact.ts";
 import { present, presentWorkspace, sections } from "./families/impact.ts";
 import { IMPACT_FIXTURES } from "./families/impact.fixtures.testing.ts";
 import { IMPACT_LEGACY } from "./families/impact.legacy.testing.ts";
+import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.testing.ts";
 import { assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
+import type { Place, Row } from "./model.ts";
 import { write } from "./writer.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
@@ -26,6 +28,14 @@ for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
     assert.equal(write(structuredClone(presentation), "details").text, texts.details);
   });
 }
+
+test("every place of a walk names its repository when the reply holds several", () => {
+  const places = (rows: readonly Row[]): Place[] => rows.flatMap((row) => [...(row.place === undefined ? [] : [row.place]), ...(row.evidence ?? []), ...places(row.children ?? [])]);
+  const walks = IMPACT_FIXTURES.flatMap((fixture) => fixture.workspace || fixture.fact.status === "unknown" ? [] : [sections(fixture.fact.value, "value", "shop")]);
+  const found = [...walks.flat(), ...presentWorkspace(workspaceImpactFixture).sections].flatMap(({ rows }) => places(rows));
+  assert.ok(found.some(({ path }) => path === "providers.ts"));
+  assert.deepEqual(found.filter(({ repo }) => repo === undefined), []);
+});
 
 test("workspace impact sections use the same symbol, seed and reached-entrypoint mappings for each owner", () => {
   for (const fixture of IMPACT_FIXTURES) {

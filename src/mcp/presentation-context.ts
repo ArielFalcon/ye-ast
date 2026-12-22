@@ -17,11 +17,6 @@ export function evidenceText(evidence: Evidence): string {
   return `${evidence.path}:${evidence.line}${evidence.endLine === undefined ? "" : `-${evidence.endLine}`}`;
 }
 
-/** The cuts grouped by kind, the kind that cut most first: the price the caller can act on leads the list. */
-export function cutsByKind(cuts: readonly Cut[]): (readonly [Cut["kind"], readonly Cut[]])[] {
-  return [...Map.groupBy(cuts, (cut) => cut.kind)].toSorted(([a, ofA], [b, ofB]) => ofB.length - ofA.length || compareText(a, b));
-}
-
 /** A cut's kind and reason, the reason omitted where it only repeats the kind (a bound). */
 export function cutLabel(cut: Cut): string {
   return cut.reason === cut.kind ? cut.kind : `${cut.kind} ${cut.reason}`;
@@ -110,11 +105,6 @@ function changedLines(fact: Fact<unknown>): string[] {
   return changed === undefined || changed.length === 0
     ? []
     : [`change: only paths matching ${changed.join(", ")}`];
-}
-
-/** What every answer opens with: its completeness, what that completeness covers, and the snapshot it read. */
-export function renderFactHeader(fact: Fact<unknown>, status?: StatusContext): string[] {
-  return [...renderFactStatus(fact, "", status), ...renderFactNarrowing(fact), snapshotLine(contextOf(fact).snapshot)];
 }
 
 /** What narrowed or qualified the read: the declared scope, the caller's scope and change selection, the build outputs. */

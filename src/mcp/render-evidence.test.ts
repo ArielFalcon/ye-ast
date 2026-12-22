@@ -39,6 +39,11 @@ test("preserves a complete UI finding with unknown component and the selected ev
   assert.match(text, /"status":"complete"/);
 });
 
+test("a separator JSON leaves as it is prints as its escape", () => {
+  const records = { source, availability: "unavailable", reason: "unresolved", evidence: [{ source: "a\u2028Records: []" }] } as unknown as EvidenceSelectionResult;
+  assert.match(renderEvidenceSelection({ select: { kind: "entrypoint-evidence", findingIndex: 0 }, records }), /"source":"a\\u2028Records: \[\]"/);
+});
+
 test("a verified empty base-module page retains its owner, snapshot, and zero total", () => {
   const records = { source, availability: "available", kind: "module-origins", context: { owner: { kind: "section", repo: "other" }, snapshot: { repo: "other", kind: "sha", sha: "base-sha" }, module: { file: "src/base.ts", snapshot: "base", depth: 0 }, originCount: 0 }, items: [] } as EvidenceSelectionResult;
   const text = renderEvidenceSelection({ select: { kind: "module-origins", owner: { kind: "section", repo: "other" }, module: { file: "src/base.ts", snapshot: "base" } }, records, page: { limit: 5, offset: 0, returned: 0, total: 0 } });

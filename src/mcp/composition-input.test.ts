@@ -93,3 +93,11 @@ test("the original semantic refinements apply inside compose", () => {
   rejects({ queries: [{ name: "ye_ast_contract_consequences", arguments: { hypotheses: [] } }] });
   rejects({ queries: [{ name: "ye_ast_contract_consequences", arguments: { base: "main", live: true } }] });
 });
+
+test("a refused expect is described by the shape of the tool that refuses it", () => {
+  const messageOf = (query: object) => COMPOSE_INPUT.safeParse({ queries: [query] }).error!.issues.map(({ message }) => message).join("\n");
+  const refused = messageOf({ name: "ye_ast_outline", arguments: { files: ["a.ts"] }, expect: "x" });
+  assert.match(refused, /unknown expect/);
+  assert.doesNotMatch(refused, /expect\?/);
+  assert.match(messageOf({ name: "ye_ast_callers", arguments: { targets: [{ file: "a.ts", symbol: "a" }] }, other: "x" }), /unknown other: .*expect\?/);
+});

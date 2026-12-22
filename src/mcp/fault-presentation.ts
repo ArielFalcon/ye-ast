@@ -68,15 +68,24 @@ export function controlFault(fault: CodedFault): ControlFault {
   }
 }
 
-/** The text of a fault: its kind first, its detail and entries, and a next step only where an argument can correct it. */
-export function renderFault(fault: RenderedFault, query?: FaultQueryContext): string {
-  const entries = fault.kind !== "duplicate-repository" && "entries" in fault ? fault.entries.map((entry) => `\n  - ${"kind" in entry ? entrypointText(entry) : `${"line" in entry ? `${entry.file}:${entry.line}` : unknownTargetKey(entry)}: ${unknownEntryText(entry)}`}`).join("") : "";
-  const head = `fault: ${fault.kind}\n${displayDetail(fault).trim()}${entries}`;
+/** The lines of a fault: its kind first, its detail and entries, and a next step only where an argument can correct it. */
+export interface FaultLines {
+  whole: readonly string[];
+  /** What a bound keeps before anything else: the kind and the next step. */
+  brief: readonly string[];
+}
+
+export function renderFault(fault: RenderedFault, query?: FaultQueryContext): FaultLines {
+  const kind = `fault: ${fault.kind}`;
+  const entries = fault.kind !== "duplicate-repository" && "entries" in fault ? fault.entries.map((entry) => `  - ${"kind" in entry ? entrypointText(entry) : `${"line" in entry ? `${entry.file}:${entry.line}` : unknownTargetKey(entry)}: ${unknownEntryText(entry)}`}`) : [];
+  const head = [kind, displayDetail(fault).trim(), ...entries];
   if (fault.kind === "composition-source-fault") {
-    return `${head}\nThe composition returned nothing: queries[${fault.requestIndices.join(", ")}] (${fault.family}) failed. Correct them as below and resend the whole composition.\n${renderFault(fault.cause, query)}`;
+    const cause = renderFault(fault.cause, query);
+    return { whole: [...head, `The composition returned nothing: queries[${fault.requestIndices.join(", ")}] (${fault.family}) failed. Correct them as below and resend the whole composition.`, ...cause.whole], brief: [kind, ...cause.brief] };
   }
   const step = nextStep(fault, query);
-  return step === undefined ? head : `${head}\nNext step: ${step}`;
+  const steps = step === undefined ? [] : [`Next step: ${step}`];
+  return { whole: [...head, ...steps], brief: [kind, ...steps] };
 }
 
 function entrypointText(entry: { kind: string; name: string; candidates: readonly string[] }): string {
