@@ -7,6 +7,7 @@ import type { ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/
 import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.ts";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
+import { nameTail } from "../../core/domain/shared/call-place.ts";
 import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
 import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
 import type { Gateway } from "../../core/domain/topology/link-match.ts";
@@ -38,7 +39,7 @@ function qualifiersOf(declaration: DeclarationSource): Qualifier[] {
 
 /** A signature that says whose declaration it is: the symbol stands where the signature has its last name, or beside it where that name is not one word. */
 function ownedSignature(symbol: string, signature: string): string {
-  const name = symbol.slice(symbol.lastIndexOf(".") + 1);
+  const name = nameTail(symbol);
   const word = /^[\p{ID_Continue}$#]+$/u.test(name) ? `(?<![\\p{ID_Continue}$#])${name.replaceAll("$", "\\$")}` : undefined;
   const at = word === undefined ? -1 : [`${word}(?=[<(])`, `${word}(?![\\p{ID_Continue}$])`].map((pattern) => signature.search(new RegExp(pattern, "u"))).find((index) => index >= 0) ?? -1;
   return at < 0 ? `${symbol}: ${signature}` : `${signature.slice(0, at)}${symbol}${signature.slice(at + name.length)}`;
