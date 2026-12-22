@@ -49,6 +49,20 @@ test("a declared JDK is advised only for a port whose one implementation waits f
   assert.deepEqual(stepsOf([port(["src/P.java:1 save", "src/A.java:9"], "src/A.java:3 lambda")]), []);
 });
 
+test("a declared install is advised once, where a call of a TypeScript source or a template is open for want of a type and none is declared", () => {
+  const call = (place: string, extra: Partial<Cut> = {}): Cut => cut("unresolved-link", undefined, { at: [place], reason: "callee-unknown", subReason: "receiver-outside", reach: { kind: "call-at", place }, ...extra });
+  const plan = (place: string, extra: Partial<Cut> = {}): Cut => { const { subReason: _none, ...open } = call(place, { reason: "page-unplanned" }); return { ...open, ...extra }; };
+  const advice = stepsOf([partial([call("src/a.ts:3 form.get"), plan("src/a.html:4 rows")])]);
+  assert.equal(advice.length, 1);
+  assert.match(advice[0]!, /--node-modules/);
+  assert.equal(stepsOf([partial([plan("src/a.html:4 rows")])]).length, 1);
+  const settledOtherwise = [plan("src/a.html:4"), call("src/A.java:3 list.get"), plan("src/a.html:4 row.get", { subReason: "template-local" }), call("src/a.ts:3 (f)", { subReason: "callee-computed" }), plan("src/a.ts:3 run", { reason: "function-value", cause: ["src/b.ts:4 reassignment"] })];
+  for (const each of settledOtherwise) assert.deepEqual(stepsOf([partial([each])]), [], each.at[0]);
+  assert.deepEqual(stepsOf([partial([call("src/a.ts:3 form.get"), cut("build-output", undefined, { at: ["node_modules"], reason: "version-mismatch" })])]), []);
+  const declared = partial([call("src/a.ts:3 form.get")]);
+  assert.deepEqual(stepsOf([{ ...declared, inputs: { ...declared.inputs, buildOutputs: [{ kind: "node-modules", at: "", verified: true, digest: "d" }] } }]), []);
+});
+
 test("unserved names point to the decisions tool, and an undeclared workspace to the argument that declares it", () => {
   const complete: Fact<unknown> = { ...base, inputs: inputs(), status: "complete", value: null };
   assert.match(stepsOf([complete], { unserved: true })[0]!, /ye_ast_decisions/);
