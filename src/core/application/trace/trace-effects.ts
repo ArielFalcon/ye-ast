@@ -39,8 +39,7 @@ type Body = SourceSpan & { symbol: GraphSymbol | ModelDeclaration };
  * the same line) is not this step's, and one inside a function value the index declares no body for is a cut, since
  * the walk proves no run of such a value, unless a registered combinator takes it: then the site is an effect of the
  * declaration around it, marked `deferred`. Where the place cannot be told (no column, or a line on which parsers may count
- * columns apart), a site that some expanded body may own is a cut, never an effect. A declaration a framework statement
- * supplies is a cut unless the data effect of every call that reaches it is placed. Sets `effects` and `unsettled` on the
+ * columns apart), a site that some expanded body may own is a cut, never an effect. Sets `effects` and `unsettled` on the
  * steps and returns the cuts.
  */
 export async function placeEffects(roots: readonly WalkedStep[], { store, declarations, ownedIn, callsOf, sites, lineOf, functionValuesOf, deferredValuesOf }: TraceEffectsInput): Promise<Cut[]> {
@@ -160,23 +159,7 @@ export async function placeEffects(roots: readonly WalkedStep[], { store, declar
       coveredOrigins.add(originKey(origin));
     }
   }
-  for (const step of suppliedWithoutEffect(roots, expanded)) markCut(step, step.supplied!, cuts);
   return cuts;
-}
-
-/** The expanded steps of the declarations a framework statement supplies that some occurrence reaches through no call whose data effect is placed. */
-function suppliedWithoutEffect(roots: readonly WalkedStep[], expanded: ReadonlyMap<string, WalkedStep>): ReadonlySet<WalkedStep> {
-  const found = new Set<WalkedStep>();
-  const shows = (caller: WalkedStep | undefined, { at, declaration }: WalkedStep): boolean =>
-    caller !== undefined && at !== undefined && (expanded.get(caller.declaration.key)?.effects ?? []).some((effect) => effect.kind === "data" && effect.line === at.line && effect.column === at.column && declaration.symbol.split(".").at(-1) === effect.operation);
-  const pending: { step: WalkedStep; caller?: WalkedStep }[] = roots.map((step) => ({ step }));
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const { step, caller } = next;
-    const read = step.seen ?? step;
-    if (read.supplied !== undefined && !shows(caller, step)) found.add(read);
-    pending.push(...step.children.map((child) => ({ step: child, caller: step })));
-  }
-  return found;
 }
 
 function originKey(at: { file: string; line: number; column: number }): string {

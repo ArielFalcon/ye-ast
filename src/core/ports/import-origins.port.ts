@@ -220,8 +220,6 @@ export interface DispatchSite {
  */
 export type DispatchTargets =
   | { kind: "bodies"; bodies: readonly { file: string; start: number; nameLine: number }[] }
-  /** A framework runs a statement the snapshot holds, and nothing the repository writes: the call has no body, and its data effect is all it does (ADR-0168). */
-  | { kind: "supplied" }
   /** `cause`: the places that blocked the proof, each `path:line` and the `CutCause` standing there. */
   | { kind: "unknown"; reason?: DispatchUnknownReason | typeof CAPABILITY_ABSENT; cause?: readonly string[] };
 

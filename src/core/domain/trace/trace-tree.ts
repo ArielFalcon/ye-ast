@@ -1,5 +1,4 @@
 import { compareText } from "../shared/code-node.ts";
-import type { Cut } from "../shared/fact.ts";
 import type { UnresolvedCallSite } from "../topology/call-site.ts";
 import type { ExternalCalls, TraceEffect, TraceLeaf, TraceStep, TraceVia } from "./trace-fact.ts";
 
@@ -31,8 +30,6 @@ export interface WalkedStep {
   /** The effects its body makes, set on the occurrence that expanded it. */
   effects?: TraceEffect[];
   unresolvedEffects?: UnresolvedCallSite[];
-  /** A framework runs a statement for this body-less method: the cut its declaration carries when a call of it shows no data effect (ADR-0168). */
-  supplied?: Cut;
   /** Every body the declared hierarchy proves a call to this body-less method may run. */
   alternatives?: readonly TraceDeclaration[];
 }

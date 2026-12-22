@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { FunctionTargets } from "./java-function-values.ts";
 import type { InheritedMembers } from "./java-inherited-members.ts";
-import type { JavaFile, MethodDecl, TypeDecl } from "./java-symbols.ts";
+import type { JavaFile, TypeDecl } from "./java-symbols.ts";
 
 /** A class's superclass as the strict reading settles it: a repository type, none written, or one outside the repository or unsettled. */
 export type Superclass = TypeDecl | "none" | "outside";
@@ -30,13 +30,8 @@ export interface Hierarchy {
   unplaced: readonly { file: JavaFile; node: Node; types: readonly TypeDecl[]; names: readonly string[]; fqns: readonly string[] }[];
   /** What each lambda and method reference of the sources may implement: a functional interface no declaration names (ADR-0044 decision 5). */
   functionValues(): readonly ReadFunctionValue[];
-  /**
-   * Whether an annotation of a method or of its owner stands for no implementation the reading misses: a stereotype on an
-   * interface no scan of the sources may implement (ADR-0167), or one that declares the statement supplying the method.
-   */
-  generatesNothing(annotation: Node, method: MethodDecl, owner: TypeDecl): boolean;
-  /** Whether a statement of the snapshot is all a call of the mapper method runs (ADR-0168). */
-  supplied(method: MethodDecl): boolean;
+  /** Whether an annotation of a type only registers beans of the classes below it: a stereotype on an interface no scan of the sources may implement (ADR-0167). */
+  registersOnly(annotation: Node, type: TypeDecl): boolean;
   /** What a type's supertypes give it, with their type variables replaced by the arguments the clauses state. */
   members: InheritedMembers;
 }

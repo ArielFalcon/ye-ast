@@ -2003,38 +2003,6 @@ test("a trace over a real index places a MyBatis mapper call as a data effect fr
   assert.deepEqual(answer.value.cuts.filter((entry) => entry.reason === "effect-unplaced").map((entry) => entry.at), [["src/main/java/shop/Use.java:6 data effect (mapper-statement-absent)"]]);
 });
 
-test("a mapper call its statement supplies carries no dispatch cut where its data effect is shown, and keeps it where no step shows the effect", async () => {
-  mkdirSync(join(repo, "src", "main", "java", "shop"), { recursive: true });
-  mkdirSync(join(repo, "src", "main", "resources", "mapper"), { recursive: true });
-  writeFileSync(join(repo, "src", "main", "java", "shop", "UserMapper.java"), ["package shop;", "import org.apache.ibatis.annotations.Mapper;", "@Mapper", "public interface UserMapper {", "  void insert(String user);", "  void ghost(String user);", "}", ""].join("\n"));
-  writeFileSync(join(repo, "src", "main", "resources", "mapper", "UserMapper.xml"), ["<mapper namespace=\"shop.UserMapper\">", "  <insert id=\"insert\">insert into users (id) values (#{user})</insert>", "</mapper>", ""].join("\n"));
-  writeFileSync(join(repo, "src", "main", "java", "shop", "Use.java"), [
-    "package shop;", "class Use {", "  private UserMapper users;",
-    "  void called(String user) { users.insert(user); }",
-    "  void undecided(String user) { users.ghost(user); }",
-    "  UserMapper held() { return users; }",
-    "  void chained(String user) { held().insert(user); }",
-    "  void beside(String user) { users.insert(user); held().insert(user); }",
-    "  void below(String user) {", "    users.insert(user);", "    held().insert(user);", "  }",
-    "}", "",
-  ].join("\n"));
-  git("add", "-A");
-  git("commit", "-q", "-m", "mapper");
-  const { trace } = composeQueries({ scratchRoot });
-  const dispatchCuts = async (...symbols: string[]) => {
-    const answer = await trace.walk({ repo, repoId: "shop-service", revision: "HEAD", targets: symbols.map((symbol) => ({ file: `src/main/java/shop/${symbol.split(".")[0]}.java`, symbol })) });
-    assert.ok(answer.ok);
-    return (answer.value.status === "partial" ? answer.value.cuts : []).filter(({ reason }) => reason === "dispatch").map(({ at, subReason }) => [at[0]!.split("/").at(-1), subReason]);
-  };
-  const INSERT = [["UserMapper.java:5 insert", "generated implementation"]];
-
-  assert.deepEqual(await dispatchCuts("Use.called"), []);
-  assert.deepEqual(await dispatchCuts("Use.undecided"), [["UserMapper.java:6 ghost", "generated implementation"]]);
-  assert.deepEqual(await dispatchCuts("UserMapper.insert"), INSERT, "a root at the mapper has no call that shows its effect");
-  assert.deepEqual(await dispatchCuts("Use.called", "Use.chained"), INSERT, "one call whose effect no reader places is enough");
-  for (const body of ["Use.beside", "Use.below"]) assert.deepEqual(await dispatchCuts(body), INSERT, "the effect shown is another call's");
-});
-
 test("trace accounts for every syntactic call even when the index omits its receiver shape", async () => {
   const shapes = ["(p ? p : p).save()", "[p][0].save()", "(0, p).save()", "p[key]()", "p.save()", "p?.save()", "p[key]`value`"];
   for (const [index, shape] of shapes.entries()) {
