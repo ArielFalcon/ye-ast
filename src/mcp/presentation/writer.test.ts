@@ -33,6 +33,7 @@ function generated(seed: number): Presentation {
       label: `l${pick(5)}`,
       ...(pick(4) === 0 ? {} : { place: place() }),
       tier: pick(3),
+      ...(depth > 0 || pick(6) !== 0 ? {} : { counted: { as: `kind-${pick(2)}`, ...(pick(2) === 0 ? {} : { in: "summary" as const }) } }),
       ...(pick(2) === 0 ? {} : { evidence: Array.from({ length: 1 + pick(3) }, place) }),
       ...(depth > 0 || pick(3) !== 0 ? {} : { children: rows(1), ...(pick(2) === 0 ? {} : { childrenAreAnswer: true as const }) }),
     }));
@@ -234,7 +235,7 @@ test("a counted line is never longer than the rows it replaces, over generated p
     const presentation = generated(seed);
     const summary = write(presentation, "summary", { listedItems: 6 });
     const everything = write(presentation, "summary", { listedItems: Number.MAX_SAFE_INTEGER });
-    if (summary.elided.length === 0) continue;
+    if (summary.text === everything.text) continue;
     counted++;
     assert.ok(Buffer.byteLength(summary.text) < Buffer.byteLength(everything.text), `seed ${seed}`);
   }
@@ -487,6 +488,9 @@ test("a bound cuts a tree between its entries, never between an entry and its pa
   assert.match(held.find(({ printed: rows }) => rows.length === 2)!.text, /\n {2}label-root\n {4}label-root-part\n {2}\+3 more: answer\.json symbols$/);
 });
 
+/** The sum of the counts a text states in a section. */
+const statedCount = (text: string, title: string): number => [...(text.split(new RegExp(`^${title}\\b`, "m"))[1] ?? "").split(/\n\S/)[0]!.matchAll(/\+(\d+) /g)].reduce((sum, [, count]) => sum + Number(count), 0);
+
 test("over generated presentations every bound holds the text, counts what it leaves out and gives the same bytes twice", () => {
   for (let seed = 1; seed <= 6; seed++) for (const mode of ["summary", "details"] as const) {
     const presentation = generated(seed);
@@ -499,6 +503,7 @@ test("over generated presentations every bound holds the text, counts what it le
       for (const section of presentation.sections) {
         const printed: ReadonlySet<string> = new Set(written.printed.filter((item) => item.section === section.id).map(({ key }) => key));
         assert.equal(section.rows.filter(({ key }) => printed.has(key)).length + (written.elided.find((item) => item.section === section.id)?.rows ?? 0), section.rows.length, `seed ${seed} ${mode} ${bound} ${section.id}`);
+        assert.equal(statedCount(written.text, section.title), written.elided.find((item) => item.section === section.id)?.rows ?? 0, `seed ${seed} ${mode} ${bound} ${section.id}\n${written.text}`);
       }
     }
   }

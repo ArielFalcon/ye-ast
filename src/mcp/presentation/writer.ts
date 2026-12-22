@@ -176,7 +176,7 @@ function listingsOf(presentation: Presentation, mode: ResponseMode, options: Wri
     const tiers = new Map(readingOrder(section).flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
     const entries = [...tiers.keys()];
     const firstOf = new Map(whole.layout === "by-file" ? entries.map((entry, index) => [groupKey(entry), index] as const).reverse() : []);
-    const counted = new Map(whole.rows.filter((row) => isCounted(row, mode)).map((row) => [row, firstOf.get(groupKey(row))]));
+    const counted = new Map(whole.rows.filter((row) => isCounted(row, mode)).map((row) => [row, row.place === undefined ? undefined : firstOf.get(groupKey(row))]));
     if (isPaged(section)) return { section, counted, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), form: "paged" };
     if (continues(options)) return { section, counted, entries, tiers, start: 0, end: 0, form: "counted" };
     return { section, counted, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
@@ -237,7 +237,7 @@ function renderListing(listing: Listing, mode: ResponseMode, end: number, contin
   const aside = [...listing.counted].flatMap(([row, first]) => (first === undefined ? start === 0 : first >= end) ? [row] : []);
   const elided = entries.length - end + inFiles.length + aside.length;
   if (aside.length > 0 && entries.length === 0) return { lines: [[`${section.title}: ${countLine(listing, 0, aside, last)}`]], end, printed: [], elided: [{ section: section.id, rows: elided }] };
-  if (section.role === "completeness" && mode === "summary") return countedCauses(section);
+  if (section.role === "completeness" && mode === "summary") return countedCauses(section, [...inFiles, ...aside], last);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
   const bare: Context = { section, mode, names, shown, signed, last, printed: [], shared: new Set() };
@@ -317,12 +317,13 @@ function tierCounts(tiers: readonly number[]): readonly string[] {
 const causeCounts = (rows: readonly Row[]): readonly string[] =>
   [...Map.groupBy(rows, (row) => plainText(row.label))].map(([label, ofLabel]) => `${ofLabel.length === 1 ? "" : `${ofLabel.length} `}${label}`);
 
-function countedCauses(section: Section): Rendered {
+function countedCauses(section: Section, beside: readonly Row[], last: Context["last"]): Rendered {
+  const counts = beside.length === 0 ? [] : [`${countsOf(beside).join(", ")}${listName(section, last)}`];
   return {
-    lines: [`${section.title}:`, ...causeCounts(section.rows).map((cause) => `${indent(1)}${cause}`)].map((line) => [line]),
+    lines: [`${section.title}:`, ...[...causeCounts(section.rows), ...counts].map((line) => `${indent(1)}${line}`)].map((line) => [line]),
     end: section.rows.length,
     printed: section.rows.map((row) => ({ section: section.id, key: row.key })),
-    elided: [],
+    elided: beside.length === 0 ? [] : [{ section: section.id, rows: beside.length }],
   };
 }
 

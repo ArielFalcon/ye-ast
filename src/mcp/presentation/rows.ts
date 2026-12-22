@@ -27,7 +27,7 @@ import type { Place, QualifiedName, Qualifier, Row, Section, Words } from "./mod
 const HOLDER_KINDS: ReadonlySet<string> = new Set(TYPE_KINDS);
 
 /** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
-export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} holding these` } } : {};
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} holding a dependent` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
@@ -281,7 +281,7 @@ export const externalRows = (groups: readonly ExternalCalls[], keyOf: (group: Ex
 
 /** What an unknown entrypoint is counted as where another row of its file states what it says. */
 export const STATED_BY_KNOWN = "unknown of a known handler and kind";
-export const STATED_BY_HOLDER = "unknown for the cause of its type";
+export const STATED_BY_HOLDER = "unknown as its type is";
 
 /** An entrypoint of a list as far as another one may state it. */
 export interface StatedEntrypoint {
