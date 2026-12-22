@@ -53,13 +53,9 @@ const NOT_ARGUMENTS: ReadonlySet<string> = new Set(["line_comment", "block_comme
 const ROOT_CLASS = "java.lang.Object";
 const PUBLIC_OBJECT_SIGNATURES: ReadonlySet<string> = new Set(["equals(java.lang.Object):boolean", "hashCode():int", "toString():java.lang.String"]);
 
-/** One Java source as the resolver reads it: its description, and its receiver bindings by the call's place, member and receiver. */
-export interface ReceiverSource {
+/** One Java source with the calls sites ask about. */
+interface ReadFile {
   file: JavaFile;
-  bindings: ReadonlyMap<string, ReceiverBinding>;
-}
-
-interface ReadFile extends ReceiverSource {
   /** Method invocations by the place they start and the member they call: one place may start several (`a.f().f()`). */
   invocations: ReadonlyMap<string, readonly Node[]>;
 }
@@ -70,7 +66,6 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
   const unreadJvm = unreadJvmPaths.length > 0;
   const keeping = reads ?? (facts === undefined || hold === undefined ? undefined : keptReads(facts, hold, parser, sources, { generatesInterfaces: build.generatesInterfaces === true, unreadJvm }));
   const generated = !paths.some((path) => LOMBOK_CONFIG.test(path));
-  const sourcesByPath = new Map(sources.map((source) => [source.path, source]));
   const signatures = libraries === undefined ? [] : sources.flatMap(({ path }) => {
     const basis = libraries.of(path)?.basis;
     return basis === undefined ? [] : [[path, basis.feature, basis.digest]];
@@ -88,17 +83,17 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
         if (file === undefined) return undefined;
         let known = readFiles.get(path);
         if (known === undefined) {
-          known = readFileOf(file, sourcesByPath.get(path), facts);
+          known = readFileOf(file);
           readFiles.set(path, known);
         }
         return known;
       };
-      const resolver = createResolver(project, generated, undefined, (file) => readFile(file.path) ?? { file, bindings: receiverBindingsOf(file, undefined) }, libraries);
+      const resolver = createResolver(project, generated, undefined, libraries);
       for (const [index, site] of sites.entries()) {
         if (signal?.aborted) break;
         const source = readFile(site.file);
         if (source === undefined) continue;
-        results[index] = receiverMethodAt(source.invocations.get(callKey(site.line, site.column, site.member)), source, resolver, causes) ?? UNKNOWN;
+        results[index] = receiverMethodAt(source.invocations.get(callKey(site.line, site.column, site.member)), source.file, resolver, causes) ?? UNKNOWN;
       }
       return results;
     };
@@ -141,11 +136,11 @@ export function createJavaReceiverMethods(parser: () => Promise<JavaParser>, sou
           const causes = bindingReach(markedFiles, project, unparsed, paths);
           const file = files.get(path);
           if (file === undefined) return places.map(() => UNKNOWN);
-          const source = readFileOf(file, sourcesByPath.get(path), kept);
-          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), (at) => (at === file ? source : { file: at, bindings: receiverBindingsOf(at, sourcesByPath.get(at.path), kept) }), libraries);
+          const source = readFileOf(file);
+          const resolver = createResolver(project, generated, indexWrites(project, asked, (at) => files.get(at)), libraries);
           return places.map(([line, column, member]) => {
             if (signal?.aborted) throw new DeadlineCut(results);
-            return receiverMethodAt(source.invocations.get(callKey(line, column, member)), source, resolver, causes) ?? UNKNOWN;
+            return receiverMethodAt(source.invocations.get(callKey(line, column, member)), file, resolver, causes) ?? UNKNOWN;
           });
         });
       }, "request");
@@ -177,8 +172,8 @@ const IMPLICIT_CHAINS_SLOT = "java-implicit-chains";
 const ARGUMENT_COUNTS_SLOT = "java-argument-counts";
 const ACCEPTED_COUNTS_SLOT = "java-accepted-counts";
 
-function readFileOf(file: JavaFile, source: SourceFile | undefined, facts?: DerivedFacts): ReadFile {
-  return { file, bindings: receiverBindingsOf(file, source, facts), invocations: invocationsOf(file.root) };
+function readFileOf(file: JavaFile): ReadFile {
+  return { file, invocations: invocationsOf(file.root) };
 }
 
 /** The distinct places of the sites of one file, by line, column and member. */
@@ -190,9 +185,9 @@ function sortedPlaces(sites: readonly ReceiverCallSite[]): [line: number, column
 type Resolver = ReturnType<typeof createResolver>;
 
 /** What the invocations that start at a place read: their one reading, or unproven where they differ; none where no invocation starts there. */
-function receiverMethodAt(invocations: readonly Node[] | undefined, source: ReadFile, resolver: Resolver, causes: readonly UnprovenCause[]): ReceiverMethod | undefined {
+function receiverMethodAt(invocations: readonly Node[] | undefined, file: JavaFile, resolver: Resolver, causes: readonly UnprovenCause[]): ReceiverMethod | undefined {
   const proves = causes.length === 0;
-  const readings = (invocations ?? []).map((invocation) => receiverMethodOf(invocation, source, resolver, proves));
+  const readings = (invocations ?? []).map((invocation) => receiverMethodOf(invocation, file, resolver, proves));
   const [first] = readings;
   if (first === undefined) return undefined;
   const reading = readings.every((each) => sameReading(each, first)) ? first : UNPROVEN;
@@ -216,28 +211,28 @@ function bindingReach(files: readonly JavaFile[], project: JavaProject, unparsed
   return [...new Map(causes.map((cause) => [JSON.stringify([cause.path, cause.line, cause.kind]), cause])).values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
 }
 
-function receiverMethodOf(invocation: Node, source: ReadFile, resolver: Resolver, proves: boolean): ReceiverMethod {
-  if (invocation.type === "object_creation_expression") return (proves ? resolver.creationOf(invocation, source.file) : undefined) ?? UNKNOWN;
-  const supplied = proves && invocation.type === "method_reference" ? resolver.suppliedReference(invocation, source.file) : undefined;
+function receiverMethodOf(invocation: Node, file: JavaFile, resolver: Resolver, proves: boolean): ReceiverMethod {
+  if (invocation.type === "object_creation_expression") return (proves ? resolver.creationOf(invocation, file) : undefined) ?? UNKNOWN;
+  const supplied = proves && invocation.type === "method_reference" ? resolver.suppliedReference(invocation, file) : undefined;
   if (supplied !== undefined) return supplied;
   if (invocation.type === "method_reference") {
-    const outside = proves ? resolver.outsideReferenceOf(invocation, source.file) : undefined;
+    const outside = proves ? resolver.outsideReferenceOf(invocation, file) : undefined;
     if (outside !== undefined) return outside;
-    const named = proves ? resolver.referenceOf(invocation, source.file) : undefined;
+    const named = proves ? resolver.referenceOf(invocation, file) : undefined;
     return named === undefined ? UNPROVEN : "method" in named ? placedAt(named.method) : "generated" in named ? GENERATED : { kind: "unproven", candidates: named.candidates.map(placeOf).sort(byPlace) };
   }
   if (invocation.type === "explicit_constructor_invocation") {
-    const chained = resolver.constructorOf(invocation, source.file);
+    const chained = resolver.constructorOf(invocation, file);
     return chained === undefined ? UNKNOWN : chained === "unproven" || !proves ? UNPROVEN : placedAt(chained);
   }
-  if (invocation.childForFieldName("object")?.type === "super") return proves ? resolver.superMethodOf(invocation, source.file) : UNPROVEN;
-  const named = proves ? resolver.methodOf(invocation, source) : undefined;
+  if (invocation.childForFieldName("object")?.type === "super") return proves ? resolver.superMethodOf(invocation, file) : UNPROVEN;
+  const named = proves ? resolver.methodOf(invocation, file) : undefined;
   if (named !== undefined && "method" in named) return { ...placedAt(named.method), ...(named.bound ? { bound: true as const } : {}), ...(named.exact === true ? { exact: true as const } : {}) };
   if (named !== undefined && "generated" in named) return GENERATED;
   if (named !== undefined) return { kind: "unproven", candidates: named.candidates, ...(named.open === true ? { open: true as const } : {}) };
-  const outside = proves ? resolver.outsideReceiverOf(invocation, source) : undefined;
+  const outside = proves ? resolver.outsideReceiverOf(invocation, file) : undefined;
   if (outside !== undefined) return { kind: "outside", ...outside };
-  if (resolver.hasDeclaredReceiver(invocation, source) || resolver.holdsValue(invocation, source.file)) return UNPROVEN;
+  if (resolver.hasDeclaredReceiver(invocation, file) || resolver.holdsValue(invocation, file)) return UNPROVEN;
   const object = invocation.childForFieldName("object");
   if (object === null || NAMES.has(object.type)) return UNKNOWN;
   return object.type === "class_literal" && proves ? CLASS_LITERAL : UNPROVEN;
@@ -617,16 +612,7 @@ function readsEverySource(project: JavaProject, unparsed: readonly UnparsedSourc
  * `generated`: whether the members that a record or a Lombok annotation adds are settled (no `lombok.config` may rename
  * them). `writes`: the files whose declarations write a name, which a read of one derivation answers by recorded questions.
  */
-export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), sourceOf: (file: JavaFile) => ReceiverSource = (file) => ({ file, bindings: receiverBindingsOf(file, undefined) }), libraries?: LibraryReading) {
-  const receiverSources = new Map<JavaFile, ReceiverSource>();
-  const receiverSourceOf = (file: JavaFile): ReceiverSource => {
-    let source = receiverSources.get(file);
-    if (source === undefined) {
-      source = sourceOf(file);
-      receiverSources.set(file, source);
-    }
-    return source;
-  };
+export function createResolver(project: JavaProject, generated = false, writes: FilesWriting = projectWrites(project), libraries?: LibraryReading) {
   const hierarchies = new Map<TypeDecl, ReturnType<JavaProject["hierarchy"]>>();
   /** The supertype clauses, by file and offset, that name a platform interface declaring no members. */
   const memberless = new Set<string>();
@@ -901,42 +887,42 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     above: (type) => declaredHierarchy(type).types,
     ancestors: (type) => { const hierarchy = declaredHierarchy(type); return unsettledGaps(hierarchy).length === 0 ? hierarchy.types : undefined; },
     selected: (invocation, file) => {
-      const selected = methodNamed(invocation, receiverSourceOf(file));
+      const selected = methodNamed(invocation, file);
       return selected !== undefined && ("method" in selected || "generated" in selected) ? selected : undefined;
     },
   });
-  const receiverOf = (invocation: Node, source: ReceiverSource): { type: TypeDecl; args?: readonly TypeArgument[]; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
+  const receiverOf = (invocation: Node, file: JavaFile): { type: TypeDecl; args?: readonly TypeArgument[]; bound: boolean; typeName: boolean; builder?: true; exact?: true } | "unproven" | undefined => {
     const object = invocation.childForFieldName("object");
     if (object === null || object.type === "this") {
-      const searched = searchedType(invocation, source.file, object === null);
+      const searched = searchedType(invocation, file, object === null);
       return searched === "unproven" || searched === undefined ? searched : "outside" in searched ? undefined : { type: searched.type, bound: false, typeName: searched.typeName };
     }
     if (object.type === "method_invocation") {
-      const called = methodNamed(object, source);
+      const called = methodNamed(object, file);
       if (called !== undefined && "generated" in called && called.generated.kind === "builder") return generatedResult(called.generated);
     }
-    const answer = typing.typeOf(object, source.file);
+    const answer = typing.typeOf(object, file);
     const type = answer.kind === "type-name" ? answer.names : answer;
     if (type.kind !== "repository" || (type.type.kind !== "class" && type.type.kind !== "interface" && !isPlainEnum(type.type))) return undefined;
     return { type: type.type, ...(type.args === undefined ? {} : { args: type.args }), bound: type.bound === true, typeName: answer.kind === "type-name", ...(type.exact === true ? { exact: true } : {}) };
   };
 
   /** The outside identity of a value receiver or an exact call through a library type name. */
-  const outsideReceiverOf = (invocation: Node, source: ReceiverSource): { type: string; module: string; exact?: true; noFunctionValue?: true } | undefined => {
+  const outsideReceiverOf = (invocation: Node, file: JavaFile): { type: string; module: string; exact?: true; noFunctionValue?: true } | undefined => {
     const object = invocation.childForFieldName("object");
     if (object === null) {
-      const searched = searchedType(invocation, source.file, true);
+      const searched = searchedType(invocation, file, true);
       return typeof searched === "object" && searched !== undefined && "outside" in searched ? { type: searched.outside, module: packageOf(searched.outside), exact: true } : undefined;
     }
     if (object.type === "this" || object.type === "super") return undefined;
-    const held = receiverOf(invocation, source);
+    const held = receiverOf(invocation, file);
     if (held !== undefined) {
       const type = held === "unproven" || held.bound || held.typeName || held.builder === true ? undefined : outsideMemberOf(held.type, invocation);
       return type === undefined ? undefined : { type, module: packageOf(type) };
     }
-    const answer = typing.typeOf(object, source.file);
+    const answer = typing.typeOf(object, file);
     if (answer.kind === "type-name" && answer.names.kind === "library") return { type: answer.names.fqn, module: packageOf(answer.names.fqn), exact: true };
-    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? outsideValue(answer.fqn, source.file, invocation.childForFieldName("name")?.text, argumentCount(invocation)) : undefined;
+    return answer.kind === "library" && !MEMBERLESS_PLATFORM_INTERFACES.has(answer.fqn) ? outsideValue(answer.fqn, file, invocation.childForFieldName("name")?.text, argumentCount(invocation)) : undefined;
   };
 
   /**
@@ -970,18 +956,18 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * The one method of the name that the receiver's declared type offers for the call's arguments, or the declarations of
    * the call's arity it cannot single one out of.
    */
-  const methodNamed = (invocation: Node, source: ReceiverSource): { method: MethodDecl; bound: boolean; exact?: true } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
-    const held = receiverOf(invocation, source);
+  const methodNamed = (invocation: Node, file: JavaFile): { method: MethodDecl; bound: boolean; exact?: true } | { candidates: readonly MethodPlace[]; open?: true } | { generated: GeneratedMember } | undefined => {
+    const held = receiverOf(invocation, file);
     const name = invocation.childForFieldName("name")?.text;
     if (held === undefined || held === "unproven" || name === undefined) return undefined;
     if (held.builder === true) {
       const made = generated ? builderMember(held.type, project, name, argumentCount(invocation)) : undefined;
       return made === undefined ? undefined : { generated: made };
     }
-    const caller = enclosingType(invocation, source.file, project);
-    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held, name, invocation, source.file);
+    const caller = enclosingType(invocation, file, project);
+    const supplied = held.bound || held.typeName ? undefined : repositoryMemberOf(held, name, invocation, file);
     if (supplied !== undefined) return "method" in supplied ? { method: supplied.method, bound: false } : { generated: PROXIED };
-    const offered = memberOf(held, name, invocation, source.file, caller, held.typeName, held.exact !== true);
+    const offered = memberOf(held, name, invocation, file, caller, held.typeName, held.exact !== true);
     if (offered === undefined) {
       const made = generated && !held.bound ? generatedOf(held, name, argumentCount(invocation)) : undefined;
       return made === undefined ? undefined : { generated: made };
@@ -1268,7 +1254,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     referenceOf,
     /** Whether every supertype of the interface outside the sources is a Spring Data repository interface of the closed vocabulary. */
     isDataRepository: (type: TypeDecl): boolean => dataRepositoryHierarchy(type) !== undefined,
-    hasDeclaredReceiver: (invocation: Node, source: ReceiverSource): boolean => receiverOf(invocation, source) !== undefined,
+    hasDeclaredReceiver: (invocation: Node, file: JavaFile): boolean => receiverOf(invocation, file) !== undefined,
     outsideReceiverOf,
     /** The method the call names through its declared receiver and one settled signature; dispatch decides its body separately. */
     methodOf: methodNamed,

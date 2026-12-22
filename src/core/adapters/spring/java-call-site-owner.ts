@@ -14,7 +14,7 @@ import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import type { FieldLookup, Invocation } from "./java-invocations.ts";
 import { receiverOf } from "./java-invocations.ts";
 import { argumentsOf, descendants, typeNameOf } from "./java-members.ts";
-import { createResolver, provesBinding, receiverBindingsOf, type ReceiverSource } from "./java-receiver-methods.ts";
+import { createResolver, provesBinding } from "./java-receiver-methods.ts";
 import { inheritedMembers, type InheritedMembers } from "./java-inherited-members.ts";
 import { selectOverload } from "./java-overloads.ts";
 import { dispatchReadingOf, type DispatchReading } from "./java-dispatch-targets.ts";
@@ -56,29 +56,19 @@ export function callSiteProofOf(files: readonly SourceFile[], libraries: readonl
 interface ProjectReading {
   resolver: ReturnType<typeof createResolver>;
   files: readonly JavaFile[];
-  sources: Map<string, ReceiverSource>;
   members: InheritedMembers;
 }
 
 const readings = new WeakMap<JavaProject, ProjectReading>();
 
-/** The owner's one resolver, its files, its receiver bindings and the members its types inherit, read once per project. */
+/** The owner's one resolver, its files and the members its types inherit, read once per project. */
 function readingOf(project: JavaProject): ProjectReading {
   let reading = readings.get(project);
   if (reading === undefined) {
-    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))], sources: new Map(), members: inheritedMembers(project) };
+    reading = { resolver: createResolver(project), files: [...new Set(project.types.map((type) => type.file))], members: inheritedMembers(project) };
     readings.set(project, reading);
   }
   return reading;
-}
-
-function sourceOf(file: JavaFile, reading: ProjectReading): ReceiverSource {
-  let source = reading.sources.get(file.path);
-  if (source === undefined) {
-    source = { file, bindings: receiverBindingsOf(file, undefined) };
-    reading.sources.set(file.path, source);
-  }
-  return source;
 }
 
 export function stagedSelections(call: Invocation, project: JavaProject, text: FieldLookup, concrete: TypeDecl = call.type, proof: CallSiteProof = NO_PROOF): StagedSelection[] {
@@ -103,7 +93,7 @@ function provenBodies(call: Invocation, project: JavaProject, proof: CallSitePro
   const held = ownerProofOf(project, proof);
   if (!held.proves) return new Set();
   const reading = readingOf(project);
-  const named = reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading));
+  const named = reading.resolver.methodOf(call.node, call.type.file);
   if (named === undefined || !("method" in named) || named.bound) return new Set();
   let answer = held.answers.get(named.method.node.id);
   if (answer === undefined) {
@@ -230,7 +220,7 @@ function lenientSelections(call: Invocation, project: JavaProject, text: FieldLo
   const name = call.node.childForFieldName("name")?.text;
   const arity = argumentsOf(call.node).length;
   const reading = readingOf(project);
-  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, sourceOf(call.type.file, reading)) : undefined;
+  const binding = name !== undefined && candidates.some((receiver) => bindingDecides(receiver, name, project)) ? reading.resolver.methodOf(call.node, call.type.file) : undefined;
   const bound = binding !== undefined && "method" in binding ? binding.method : undefined;
   return candidates.flatMap((receiver) => {
     const possible: MethodDecl[] = [];

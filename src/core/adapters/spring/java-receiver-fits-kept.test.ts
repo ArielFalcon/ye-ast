@@ -100,3 +100,13 @@ test("a hold released while a query derives file after file is refused at the ne
   }) as typeof facts.ofReads };
   await assert.rejects(createJavaNameBindings(() => createJavaParser(holds), SOURCES, SOURCES.map(({ path }) => path), releasing, hold).receiverFits!(SITES), { name: "ReleasedParseHoldError" });
 });
+
+test("the receiver bindings of a file of calls are derived for its own content only, whatever other file is edited", async () => {
+  const facts = rememberingFacts();
+  const bindings = () => facts.derived.filter((entry) => entry.startsWith("java-receiver-bindings ")).map((entry) => entry.split(" ")[1]).toSorted();
+  await readKept(facts, SOURCES);
+  await readKept(facts, replacing(TAX_MAPPER, edited(TAX_MAPPER, ["Mapper<Tax, Rate>", "Mapper<Cat, Entry>"])));
+  assert.deepEqual(bindings(), [OTHER.path, SAME.path]);
+  await readKept(facts, replacing(OTHER, edited(OTHER, ["convert(null)", "convert( null)"])));
+  assert.deepEqual(bindings(), [OTHER.path, OTHER.path, SAME.path]);
+});

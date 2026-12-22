@@ -5,7 +5,8 @@ import { javaDeclarationIndex } from "../core/adapters/spring/java-declaration-i
 import { createJavaDataEffects } from "../core/adapters/spring/data-effects.adapter.ts";
 import { createJavaImportsReader } from "../core/adapters/spring/java-imports.adapter.ts";
 import { createJavaNameBindings } from "../core/adapters/spring/java-name-bindings.adapter.ts";
-import { createJavaReceiverMethods } from "../core/adapters/spring/java-receiver-methods.ts";
+import { withJavaSources } from "../core/adapters/spring/java-project.ts";
+import { createJavaReceiverMethods, receiverBindingsOf } from "../core/adapters/spring/java-receiver-methods.ts";
 import { createJavaRelations } from "../core/adapters/spring/java-relations.adapter.ts";
 import { createSpringRoutesExtractor } from "../core/adapters/spring/spring-routes.adapter.ts";
 import { createJavaMemberNames } from "../core/adapters/tree-sitter/java-member-names.adapter.ts";
@@ -144,7 +145,7 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   await origins.rootOrigins([{ file: PARAMETER.path, line: 2, column: 3, kind: "calls", name: "redact" }, { file: DYNAMIC.path, line: 3, column: 3, kind: "calls", name: "helper" }]);
   await origins.replacedRoots();
   await createModuleDependenciesReader().extract([IMPORTER, LATER], { facts });
-  await createJavaReceiverMethods(createJavaParser, [JAVA_FILE], [JAVA_FILE.path], facts)([{ file: JAVA_FILE.path, line: 2, column: 36, member: "go" }]);
+  withJavaSources(await createJavaParser(), (parse) => receiverBindingsOf(parse([JAVA_FILE]).files[0]!, JAVA_FILE, facts));
   javaDeclarationIndex(facts, await createJavaParser(), [JAVA_FILE, JAVA_SPACED], { generatesInterfaces: false, unreadJvm: false });
   await createJavaDataEffects(await createJavaParser()).placed([JAVA_FIELDS], { facts });
   const holds = createJavaTreeHolds();
