@@ -21,10 +21,13 @@ import type { Place, Qualifier, Row, Section } from "./model.ts";
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
 
+/** A confidence is stated only when it is not whole. */
+export const confidenceQualifiers = (confidence: number): Qualifier[] => (confidence < 1 ? [{ name: "confidence", value: String(confidence) }] : []);
+
 function qualifiersOf(declaration: DeclarationSource): Qualifier[] {
   if ("fanIn" in declaration) {
     const qualifiers: Qualifier[] = [{ name: "depth", value: String(declaration.depth) }];
-    if (declaration.confidence < 1) qualifiers.push({ name: "confidence", value: String(declaration.confidence) });
+    qualifiers.push(...confidenceQualifiers(declaration.confidence));
     if (declaration.via?.derivation === "name-match") qualifiers.push({ name: "name match" });
     if (declaration.via?.derivation === "typed") qualifiers.push({ name: "typed" });
     if (declaration.fanIn > 0) qualifiers.push({ name: "fan-in", value: String(declaration.fanIn) });
@@ -171,7 +174,7 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
     ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
-    ...(reached.confidence < 1 ? [{ name: "confidence", value: String(reached.confidence) }] : []),
+    ...confidenceQualifiers(reached.confidence),
     ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: spanOf(reached.declaredAt) }]),
   ];
   const observations = reached.kind === "unknown" ? [...new Map(reached.observations.map((observation) => [unknownRow(observation, repo).key, unknownRow(observation, repo)])).values()] : [];
@@ -256,7 +259,7 @@ export function linkRow(link: Link): Row {
     key, tier: 0,
     place: { repo: link.from.repo, path: link.from.file, line: link.from.line, ...(link.from.column === undefined ? {} : { column: link.from.column }) },
     label: `${link.from.symbol} -> ${link.to.repo} ${link.to.name}`,
-    qualifiers: [{ name: link.transport }, { name: link.basis }, ...(link.confidence < 1 ? [{ name: "confidence", value: String(link.confidence) }] : []), ...(link.profiles === undefined ? [] : [{ name: "under", value: link.profiles.join(", ") }]), ...(link.authority === undefined ? [] : [{ name: BASE_UNDECIDED }]), ...(drift === "" ? [] : [{ name: drift }])],
+    qualifiers: [{ name: link.transport }, { name: link.basis }, ...confidenceQualifiers(link.confidence), ...(link.profiles === undefined ? [] : [{ name: "under", value: link.profiles.join(", ") }]), ...(link.authority === undefined ? [] : [{ name: BASE_UNDECIDED }]), ...(drift === "" ? [] : [{ name: drift }])],
     childrenAreAnswer: true,
     children: [{ key: `${key}\0handler`, place: { ...link.to.handler, repo: link.to.repo }, label: `-> ${link.to.handler.symbol}` }],
     evidence: propagatedEvidence(link.from.repo, link.propagatedThrough),

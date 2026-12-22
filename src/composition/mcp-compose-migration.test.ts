@@ -30,8 +30,8 @@ const stated = (text: string): Set<string> => {
   return found;
 };
 const identity = (token: string): string => {
-  if (token === "entry unknown (owners nest)") return "";
-  return token.replace(/^(entry (?:http-route|listener|job) .*?)(?:,? handler |;|$).*/, "$1").replace(/[,;:]$/, "");
+  if (["entry unknown (owners nest)", "entry unknown (unnamed)", "confidence 1"].includes(token)) return "";
+  return token.replace(/^(entry (?:http-route|listener|job) .*?)(?:,? handler |;| \((?:Q\d|depth )|$).*/, "$1").replace(/^(place .*:(\d+))-\2$/, "$1").replace(/[,;:]$/, "");
 };
 
 for (const [name, fact, legacy] of [["overlap", composeFixture, LEGACY], ["targeted-overlap", composeLegacyOverlapFixture, LEGACY_OVERLAP], ["cross-family", composeWideFixture, WIDE_LEGACY]] as const) {
@@ -105,16 +105,8 @@ for (const [name, fact] of [["stored", storedFull], ["overlap", composeFixture],
         if (value[1] === "external") return (parent.external ?? []).some(item => same(item, value[2]));
         if (value[1] === "effect") return (parent.effects ?? []).some(item => same(item, value[2]));
         if (value[1] === "unresolved") return (parent.unresolvedEffects ?? []).some(item => same(item, value[2]));
-        if (value[1] === "leaf" || value[1] === "alternative") {
-          const ids = value[1] === "leaf" ? (parent.leaves ?? []).filter(item => (item.deferred ?? null) === value[3]).map(item => item.anchor) : parent.alternatives ?? [];
-          return ids.some(id => {
-            const anchor = graph.anchors.find(item => item.id === id);
-            const file = graph.files.find(item => item.id === anchor?.file);
-            if (anchor === undefined || file === undefined) return false;
-            const origin = file.origin.kind === "snapshot" ? file.origin.snapshot : file.origin.read;
-            return same(value[2], { repo: file.repo, path: file.path, ...((value[2] as { origin?: string }).origin === undefined ? {} : { origin }), line: anchor.line, ...(anchor.endLine === undefined ? {} : { endLine: anchor.endLine }), symbol: anchor.symbol });
-          });
-        }
+        if (value[1] === "leaves") return same(parent.leaves, value[2]);
+        if (value[1] === "dispatch") return same(parent.alternatives, value[2]);
       }
       if (parent.kind === "workspace-link" && value[1] === "issued") return (parent.link.issuedAt ?? []).some(item => same(item, value[2]));
       if (parent.kind === "unlinked-call-site" && value[1] === "issued") return (parent.site.issuedAt ?? []).some(item => same(item, value[2]));
@@ -193,6 +185,11 @@ for (const [name, fact] of [["stored", storedFull], ["overlap", composeFixture],
     for (const child of row.children ?? []) {
       const part = partByKey.get(child.key);
       if (part === undefined && entity !== undefined && hasChild("graph.entities", child.key)) continue;
+      const own = partByKey.get(child.key.split("\0")[0]!);
+      if (part === undefined && own !== undefined && entity?.kind === "entrypoint" && entity.parts.includes(own.id) && hasChild("graph.parts", child.key)) {
+        grouped.add(child.key.split("\0")[0]!);
+        continue;
+      }
       assert.ok(part, "grouped observation exists in graph.parts");
       const place = "anchor" in part ? part.anchor : "handler" in part ? part.handler : undefined;
       const bound = place === undefined ? undefined : graph.bindings.find(item => item.anchor === place)?.binding;
@@ -236,6 +233,29 @@ for (const [name, fact] of [["stored", storedFull], ["overlap", composeFixture],
   }
   const resolves = (section: string, key: string) => (section === "graph.entities" && partByKey.get(key)?.kind === "outline-file") || tables.get(section)?.has(key) === true || hasChild(section, key) || (section === "graph.connections" && (groupedRelations.has(key) || [...groupedRelations].some(parent => key.startsWith(`[${JSON.stringify(parent)},`) && hasChild("graph.relations", key)))) || (["graph.entities", "graph.anchors", "graph.relations", "graph.connections"].includes(section) && (grouped.has(key) || (grouped.has(key.split("\0")[0]!) && hasChild("graph.parts", key)) || hasChild("graph.entities", key)));
   assertRowsResolve(presentation, resolves);
+});
+
+test("every observation, relation and connection has its row in details or is counted as the statement of one source", () => {
+  for (const [name, fact] of Object.entries({ composeFixture, composeWideFixture, composeLegacyOverlapFixture, composeSharedFixture, composeSupportFixture, composeSpanFixture, composeContextFixture, composeAttributionFixture, composeImporterCutFixture, composeEmptyUsesFixture })) {
+    const { text, printed } = write(present(fact), "details");
+    const keys = new Set(printed.map(({ key }) => key));
+    const { graph } = fact;
+    const spans = new Set(graph.parts.flatMap(part => { const anchor = part.kind === "trace-step" ? graph.anchors.find(({ id }) => id === part.anchor)! : undefined; return anchor === undefined ? [] : [`${anchor.file}:${anchor.line}-${anchor.endLine ?? anchor.line}`]; }));
+    for (const { id, ...part } of graph.parts) {
+      if (part.kind === "walk-cost" || part.kind === "file-dependency" || part.kind === "entrypoint" || (part.kind === "outline-declaration" && part.uses === undefined)) continue;
+      if (part.kind === "impact-context" && part.mergeBase === undefined) continue;
+      if (part.kind === "reading-range" && spans.has(`${part.file}:${part.start}-${part.end}`)) {
+        assert.ok(!keys.has(canonicalJson(part)) && /reading plan \d+ lines, (?:the|\d+ of \d+ ranges the) spans of its steps/.test(text), `${name}: the span of a step says its range`);
+        continue;
+      }
+      assert.ok(keys.has(canonicalJson(part)), `${name}: ${part.kind} ${id} has no row`);
+    }
+    const counted = (kind: string) => Number(new RegExp(`^of one source, stated in its rows: .*?(\\d+) ${kind}`, "m").exec(text)?.[1] ?? 0);
+    const rows = (letter: string) => new Set([...text.matchAll(new RegExp(`^ +(?:\\S+ )*?${letter}(\\d+) (?!missing)`, "gm"))].map(match => match[1]));
+    const defined = (letter: string, total: number) => Array.from({ length: total }, (_, index) => `${index + 1}`).filter(number => rows(letter).has(number)).length;
+    assert.equal(defined("L", graph.relations.length) + counted("relations"), graph.relations.length, `${name}: relations\n${text}`);
+    assert.equal(defined("C", graph.connections.length) + counted("connections"), graph.connections.length, `${name}: connections\n${text}`);
+  }
 });
 
 test("shared call-place evidence is stated once and both observations reference it", () => {
@@ -372,7 +392,7 @@ test("importer cut locations remain visible in both modes", () => {
   }
 });
 
-test("route and base-path evidence retain their claim and read, with shared coordinates stated once", () => {
+test("route and base-path evidence retain their claim and read", () => {
   const graph = composeAttributionFixture.graph;
   const model = present(composeAttributionFixture);
   const rows = model.sections.flatMap(section => {
@@ -386,25 +406,14 @@ test("route and base-path evidence retain their claim and read, with shared coor
     const key = canonicalJson(Object.fromEntries(Object.entries(part).filter(([field]) => field !== "id")));
     const observation = rows.find(row => row.key === key);
     assert.ok(observation);
-    const claims = observation.qualifiers ?? [];
     const reads = [...new Set(part.supports.map(support => `Q${graph.reads.findIndex(read => read.id === support.read) + 1}`))].join(", ");
-    assert.ok(claims.some(item => item.name === reads), `claim keeps its read ${reads}`);
-    const route = claims.find(item => item.name === "route");
-    const base = claims.find(item => item.name === "basePath");
-    assert.ok(route && base);
-    const names = (id: string) => {
-      const aliases = [`E${graph.evidence.findIndex(item => item.id === id) + 1}`];
-      graph.relations.forEach((relation, index) => {
-        if (relation.value.kind === "shares-evidence" && relation.value.evidence === id && relation.value.parts.includes(part.id)) aliases.push(`L${index + 1}`);
-      });
-      return aliases;
-    };
-    for (const id of part.evidence) assert.ok(names(id).some(alias => new RegExp(`\\b${alias}\\b`).test(route.value ?? "")));
-    for (const id of part.entry.basePath.evidence) assert.ok(names(id).some(alias => new RegExp(`\\b${alias}\\b`).test(base.value ?? "")));
+    assert.ok(observation.qualifiers?.some(item => item.name === reads), `claim keeps its read ${reads}`);
+    const placesOf = (ids: readonly string[]) => ids.map(id => { const { value } = graph.evidence.find(item => item.id === id)!; return `${value.path}:${value.line}`; });
+    const stated = (via: string | undefined) => (observation.evidence ?? []).filter(place => place.via === via).map(place => `${place.path}:${place.line}`);
+    assert.deepEqual(stated(undefined), placesOf(part.evidence));
+    assert.deepEqual(stated("base path"), placesOf(part.entry.basePath.evidence));
   }
-  const details = renderComposition(composeAttributionFixture, "details");
-  assert.equal(details.split("src/shared-proof.ts").length - 1, 1);
-  for (const path of ["src/route-one.ts", "src/base-one.ts", "src/route-two.ts", "src/base-two.ts"]) assert.equal(details.split(path).length - 1, 1, path);
+  assert.match(renderComposition(composeAttributionFixture, "details"), /L\d+ N2 shares-evidence/);
 });
 
 test("evaluated empty outline uses remain distinct from absent uses", () => {

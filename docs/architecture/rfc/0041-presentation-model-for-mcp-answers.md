@@ -184,6 +184,21 @@ arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `r
 connections and attestations become rows whose evidence is shared, which rule W4 below states once. Owner decision,
 2026-12-01: map the graph directly and keep the public full contract unchanged.
 
+A composition is worth its call when it says less than the separate replies, so the mapper prints what sources say
+together and leaves each fact one place (built after U15; a test holds that `details` of overlapping queries is not
+larger than the separate `details` replies):
+
+| Fact | Where it is printed |
+|---|---|
+| A seed, a reach, a trace step, a changed entrypoint | Under the declaration it is about, whose name it does not repeat; a reach names the declarations it starts from |
+| An entrypoint one source states | On the row of the entrypoint, with its base path, guards and evidence; several sources, one row each under it |
+| A relation or connection that rests on one source | In the rows of that source; the status counts them. An import, a use, an unresolved name and a workspace link have no other row, so they stay |
+| A dependence two sources attest | One relation with its reads, its confidence and its sites; the reach rows point at it (`via L14`) |
+| The range to read of a trace step | On the step's declaration when the range is its span; otherwise a row |
+| The repository of a place | In the snapshots when the composition holds one repository |
+| The cost of a walk, an impact with nothing to compare | In `answer.json` (§3.11) |
+| The signature of a declaration | In `outline` and in `answer.json`; a composition names a declaration by its symbol and span |
+
 ### 3.4 The writer and the rules it owns
 
 `write(presentation, mode, options?) -> { text, printed, elided }` in `src/mcp/presentation/writer.ts`, and
