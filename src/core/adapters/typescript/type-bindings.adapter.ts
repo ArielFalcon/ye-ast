@@ -240,7 +240,7 @@ function bindAll(sources: readonly SourceFile[], templates: readonly TemplateCal
   const bindings: TypeBinding[] = [];
   const inTemplates: TypeBinding[] = [];
   for (const { checker, owned } of programs) {
-    const runsOf = createCallRuns(checker, supplied, isOutside, fileOf);
+    const runsOf = createCallRuns({ checker, isOutside, isLanguage: (file) => confined.isLibrary(file.fileName), fileOf }, supplied);
     for (const tree of owned) {
       signal?.throwIfAborted();
       const { own, calls } = templateCallsIn(tree, typed.get(fileOf(tree)!)?.written ?? []);
@@ -340,13 +340,13 @@ function onePerPlace(found: readonly TypeBinding[]): TypeBinding[] {
 /** `runs` with its library code named by its package or its global type. */
 function placedRuns(runs: CallRuns | undefined, confined: ConfinedHost): TypedRuns | undefined {
   if (runs === undefined) return undefined;
-  const { declarations } = runs;
-  if (runs.outside === undefined) return { declarations };
+  const { candidates, step, through } = runs;
+  if (runs.outside === undefined) return { candidates, ...(step === undefined ? {} : { step }) };
   const place = confined.declaredPlace(runs.outside.getSourceFile().fileName);
   const module = place === undefined ? undefined : moduleOf(place.path);
   const holder = runs.outside.parent;
   const outside = module !== undefined ? { module } : confined.isLibrary(runs.outside.getSourceFile().fileName) && ts.isInterfaceDeclaration(holder) ? { global: holder.name.text } : undefined;
-  return outside === undefined ? undefined : { declarations, outside };
+  return outside === undefined ? { candidates } : { candidates, outside, ...(through === undefined ? {} : { through }) };
 }
 
 type CalleeName = ts.Identifier | ts.PrivateIdentifier | ts.StringLiteralLike;

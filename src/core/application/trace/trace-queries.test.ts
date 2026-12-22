@@ -1206,13 +1206,13 @@ test("a cut call runs what the type checker proves its receiver can bring: libra
   const save = { file: B, line: 3, name: "save" };
   const runs = async (target: TypeTarget) => factOf({ ...cut, typed: typedAt("save", target) });
 
-  const library = await runs({ kind: "external", module: "kit", name: "save", runs: { declarations: [], outside: { module: "kit" } } });
-  const implemented = await runs({ kind: "external", module: "kit", name: "save", runs: { declarations: [save], outside: { module: "kit" } } });
-  const one = await runs({ ...REPO_SAVE_TYPE, runs: { declarations: [save] } });
-  const several = await runs({ ...REPO_SAVE_TYPE, runs: { declarations: [save, { file: A, line: 24, name: "save" }] } });
+  const library = await runs({ kind: "external", module: "kit", name: "save", runs: { candidates: [], outside: { module: "kit" } } });
+  const implemented = await runs({ kind: "external", module: "kit", name: "save", runs: { candidates: [save] } });
+  const one = await runs({ ...REPO_SAVE_TYPE, runs: { candidates: [save], step: save } });
+  const several = await runs({ ...REPO_SAVE_TYPE, runs: { candidates: [save, { file: A, line: 24, name: "save" }] } });
   const unresolved: Options = { ...cut, edges: cut.edges!.slice(0, -1), unresolved: [...cut.unresolved!, { from: "run", name: "store.save", kind: "calls", file: A, line: 9, column: 4 }] };
-  const unresolvedImplemented = await factOf({ ...unresolved, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { declarations: [save], outside: { module: "kit" } } }) });
-  const replaced = await factOf({ ...unresolved, replaced: { ...written(), packages: new Set(["kit"]) }, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { declarations: [], outside: { module: "kit" } } }) });
+  const unresolvedImplemented = await factOf({ ...unresolved, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { candidates: [save] } }) });
+  const replaced = await factOf({ ...unresolved, replaced: { ...written(), packages: new Set(["kit"]) }, typed: typedAt("save", { kind: "external", module: "kit", name: "save", runs: { candidates: [], outside: { module: "kit" } } }) });
 
   assert.deepEqual([cutsOf(library), valueOf(library).steps.map(({ symbol, external }) => [symbol, external])], [[], [["run", [{ kind: "import", module: "kit", names: ["save"] }]]]]);
   assert.deepEqual([cutsOf(one), valueOf(one).steps.map(({ symbol, file, at }) => [symbol, file, at])], [[], [["run", A, undefined], ["save", B, { line: 9, column: 5 }]]]);
@@ -1224,7 +1224,7 @@ test("the one body the type checker proves a call runs owes no dispatch, though 
   const cut = resolvedOnParameter({ kind: "annotated", type: "Repo", line: 8, column: 20 });
   const edges: FakeEdge[] = [...cut.edges!, { from: "Twin", to: "Repo", kind: "extends" }];
   const callables = { [B]: [{ name: "save", start: 3, nameLine: 3, body: true, overridable: true }] };
-  const fact = await factOf({ ...cut, edges, callables, sources: [{ path: A, content: "" }, { path: B, content: "" }], typed: typedAt("save", { ...REPO_SAVE_TYPE, runs: { declarations: [{ file: B, line: 3, name: "save" }] } }) });
+  const fact = await factOf({ ...cut, edges, callables, sources: [{ path: A, content: "" }, { path: B, content: "" }], typed: typedAt("save", { ...REPO_SAVE_TYPE, runs: { candidates: [], step: { file: B, line: 3, name: "save" } } }) });
 
   assert.deepEqual(cutsOf(fact), []);
   assert.deepEqual(valueOf(fact).steps.map((step) => step.symbol), ["run", "save"]);
@@ -1235,9 +1235,9 @@ test("a call of a property that holds a library's value is a step at the propert
   const options: Options = { nodes: [SVC, RUN, count], edges: [...CONTAINS, { from: "Svc", to: "count", kind: "contains" }, call("run", "count", 9, 4)] };
   const target: TypeTarget = { kind: "repository", file: A, line: 3, name: "count" };
 
-  const signal = await factOf({ ...options, typed: typedAt("count", { ...target, runs: { declarations: [], outside: { module: "kit" } } }) });
+  const signal = await factOf({ ...options, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" } } }) });
   const unknown = await factOf({ ...options, typed: typedAt("count", target) });
-  const inCallback = await factOf({ ...options, edges: options.edges!.slice(0, -1), memberNames: { [A]: ["count"] }, sources: [{ path: A, content: "" }], functionValues: { [A]: [{ start: { line: 9, column: 2 }, end: { line: 9, column: 30 } }] }, syntaxCalls: { [A]: [{ kind: "calls", line: 9, column: 5, name: "this.panel.count", callee: "count", owners: [{ name: "", start: 9, startColumn: 2, nameLine: 9, nameColumn: 2, endLine: 9, endColumn: 30 }] }] }, typed: typedAt("count", { ...target, runs: { declarations: [], outside: { module: "kit" } } }) });
+  const inCallback = await factOf({ ...options, edges: options.edges!.slice(0, -1), memberNames: { [A]: ["count"] }, sources: [{ path: A, content: "" }], functionValues: { [A]: [{ start: { line: 9, column: 2 }, end: { line: 9, column: 30 } }] }, syntaxCalls: { [A]: [{ kind: "calls", line: 9, column: 5, name: "this.panel.count", callee: "count", owners: [{ name: "", start: 9, startColumn: 2, nameLine: 9, nameColumn: 2, endLine: 9, endColumn: 30 }] }] }, typed: typedAt("count", { ...target, runs: { candidates: [], outside: { module: "kit" } } }) });
 
   assert.deepEqual([inCallback.status, valueOf(inCallback).steps.map(({ symbol, deferred, external }) => [symbol, deferred, external?.map(({ names }) => names)])], ["complete", [["run", undefined, undefined], ["count", true, [["this.panel.count"]]]]]);
   assert.deepEqual([signal.status, valueOf(signal).steps.map(({ symbol, external }) => [symbol, external])], ["complete", [["run", undefined], ["count", [{ kind: "import", module: "kit", names: ["count"] }]]]]);

@@ -875,7 +875,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       } else {
         const dropped = verdict.root;
         const place = callCut(placeAt(node.file, edge.line ?? node.startLine, target.name), sortedUnique(declarationsNamed(target.name, node.file).map(candidateOf)), undefined, "unproven");
-        const suppliers = edge.line === null || edge.column === null ? 0 : input.typed?.calls.get(provenKey(node.file, edge.line, edge.column + 1, target.name))?.runs?.declarations.length ?? 0;
+        const suppliers = edge.line === null || edge.column === null ? 0 : input.typed?.calls.get(provenKey(node.file, edge.line, edge.column + 1, target.name))?.runs?.candidates.length ?? 0;
         if (suppliers > 0) cuts.push(place);
         else await leafUnlessReplaced(dropped.kind === "external" ? { kind: "import", module: dropped.module, name: target.name } : { kind: "global", name: target.name }, dropped.kind === "external" ? { module: dropped.module } : { path: ["name" in dropped ? dropped.name : target.name], member: target.name, open: true }, () => cuts.push(place));
       }
@@ -981,15 +981,15 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
     if (target === undefined || runs === undefined || member === undefined) return undefined;
     if (runs.outside !== undefined) {
       const { outside } = runs;
-      if (runs.declarations.length > 0 || (await isReplaced("module" in outside ? { module: outside.module } : instanceOf(outside.global, member)))) return undefined;
+      if ((await isReplaced("module" in outside ? { module: outside.module } : instanceOf(outside.global, member)))) return undefined;
       const declared = target.kind === "repository" ? typedDeclaration(store, target) : undefined;
       const property = declared !== undefined && (FIELD_KINDS as readonly string[]).includes(declared.kind) && navigation.ownersOf(declared).some((owner) => isClassKind(owner.kind)) ? { property: declared } : {};
       return { leaf: "module" in outside ? { kind: "import", module: outside.module, name } : { kind: "global", name }, ...property };
     }
-    if (runs.declarations.length !== 1) return undefined;
-    const [place] = runs.declarations;
-    const placed = (await input.typed!.declarationsIn(place!.file)).filter((declaration) => declaration.name === place!.name && CALLABLE_KINDS.includes(declaration.kind) && declaration.startLine <= place!.line && place!.line <= declaration.endLine);
-    return placed.length === 1 && inScope(place!.file) ? { to: placed[0]! } : undefined;
+    const { step } = runs;
+    if (step === undefined) return undefined;
+    const placed = (await input.typed!.declarationsIn(step.file)).filter((declaration) => declaration.name === step.name && CALLABLE_KINDS.includes(declaration.kind) && declaration.startLine <= step.line && step.line <= declaration.endLine);
+    return placed.length === 1 && inScope(step.file) ? { to: placed[0]! } : undefined;
   };
 
   /**
