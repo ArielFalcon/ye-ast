@@ -1,3 +1,4 @@
+import { joinLines, lineOf, type ReplyText } from "./presentation/reply-text.ts";
 import { renderSourceContext } from "./presentation-context.ts";
 import type { EvidenceSelection, EvidenceSelectionResult } from "./select-evidence.ts";
 
@@ -7,7 +8,7 @@ export function renderEvidenceSelection(input: {
   select: EvidenceSelection;
   records: EvidenceSelectionResult;
   page?: EvidencePage;
-}): string {
+}): ReplyText {
   const { select, records, page } = input;
   const lines = [
     `Selection: ${JSON.stringify(select)}`,
@@ -21,5 +22,5 @@ export function renderEvidenceSelection(input: {
     if (page) lines.push(`Page: ${JSON.stringify(page)}`);
     lines.push(`Records: ${JSON.stringify(records.items)}`);
   }
-  return lines.join("\n");
+  return joinLines(lines.map(lineOf));
 }

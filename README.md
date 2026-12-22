@@ -562,6 +562,8 @@ Also:
   its name: always in `outline`, and wherever one file holds several declarations of that name; for the symbols of
   `callers` and `impact`, entrypoint handlers and trace steps, in `details`. A reply states it once per declaration. A
   bare name there means an earlier row stated it or no reader produced one, never that it takes no parameters.
+- A line of a reply or of a fault is always written by ye-ast: a line break or another control character inside a path,
+  a name or a literal of the repository prints as its escape (`\n`, `\u2028`). `answer.json` holds the value itself.
 - A symbol reached through another one prints `via <file>:<symbol> at <lines>`: the lines are **inside the symbol itself**,
   the places where it depends on what reached it; a recorded dependency does not by itself prove a change is needed. When the store places no line for that dependence, the same slot names what it is instead: `(call)`,
   `(reference)`, `(contains)`, `(dispatch)`, `(relation)`, `(import)`; none of them is a missing answer. An `at` list with

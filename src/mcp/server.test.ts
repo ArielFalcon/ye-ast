@@ -2131,6 +2131,20 @@ test("duplicate workspace source renders typed recovery", async () => {
   } finally { await session.close(); }
 });
 
+test("a secret that spans lines leaves a fault before its line breaks are escaped", async () => {
+  const [secret, detail] = ["BEGIN\nkey\nEND", "git failed: BEGIN\nkey\nEND here"];
+  const redact = (text: string) => text.replaceAll(secret, REDACTED);
+  const redaction: Redaction = { ...fakeRedaction, redact, redactValue: (value) => ("detail" in (value as object) ? { ...(value as object), detail: redact(detail) } : value) };
+  const { session } = await setup({ ofChange: async () => ({ ok: false, fault: { kind: "git-failed", detail } }) }, undefined, undefined, REPOSITORY, redaction);
+  try {
+    const text = textOf(await session.callTool("ye_ast_impact", { base: "nope" }));
+    assert.equal(text.split("\n")[0], "fault: git-failed");
+    assert.equal(text.split("\n")[1], `git failed: ${REDACTED} here`);
+  } finally {
+    await session.close();
+  }
+});
+
 test("workspace capture failure retains its redacted typed cause without absolute paths", async () => {
   for (const path of ["/private/live/repository", "C:\\private\\live\\repository", ""]) {
     const fault = { kind: "workspace-capture-unavailable" as const, detail: `capture failed at ${path}`, repo: "../lib", cause: { kind: "git-failed" as const, detail: `bad ${path} ${SECRET}` } };

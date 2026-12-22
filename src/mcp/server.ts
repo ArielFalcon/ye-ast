@@ -7,6 +7,7 @@ import { selectEvidence, type EvidenceSelection, type EvidenceSource, type Evide
 import { decodeCursor, validateCursorRequest, validateCursorPosition, assertSourceIdentity, encodeCursor, selectionDigest, PRIMARY_LIST, type CursorV1 } from "./evidence-cursor.ts";
 import { renderEvidenceSelection, type EvidencePage } from "./render-evidence.ts";
 import { primaryCount, write, writeWithin, type WriteOptions } from "./presentation/writer.ts";
+import { joinLines, lineOf, textContent, type ReplyText } from "./presentation/reply-text.ts";
 import { answerPointer, delivered, envelopeText, unnamedRootLines, RESULT_META, type EnvelopeParts } from "./presentation/envelope.ts";
 import { renderFactStatus, snapshotLine, SESSION_SCOPE } from "./presentation-context.ts";
 import { projectFull } from "./full-projection.ts";
@@ -47,15 +48,15 @@ const FAULT_FIELDS_LABEL = "fault fields: ";
 /** A bound that does not hold the status and the counts of an answer: the arguments that make it smaller, and nothing else. */
 interface BoundRefusal { bound: number; mode: ResponseMode; status: string; narrow: readonly string[] }
 function boundRefusal({ bound, mode, status, narrow }: BoundRefusal, meta: Record<string, unknown> = {}): CallToolResult {
-  const explanation = `answer-over-bound: ${bound} bytes; requested ${mode}; status ${status}; narrow: ${narrow.join(", ")}`;
-  return { isError: true, content: Buffer.byteLength(explanation) <= bound ? [{ type: "text", text: explanation }] : [], _meta: { ...meta, kind: "answer-over-bound", bound, mode, status, narrow } };
+  const explanation = lineOf(`answer-over-bound: ${bound} bytes; requested ${mode}; status ${status}; narrow: ${narrow.join(", ")}`);
+  return { isError: true, content: Buffer.byteLength(explanation) <= bound ? textContent(explanation) : [], _meta: { ...meta, kind: "answer-over-bound", bound, mode, status, narrow } };
 }
 
 /** The text of a reply between the lines that frame it, within `bound` bytes when one is set; undefined when the bound holds no answer. */
-function replyText(presentation: Presentation, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined, options: Pick<WriteOptions, "page" | "continuation"> = {}): string | undefined {
+function replyText(presentation: Presentation, mode: ResponseMode, frame: Omit<EnvelopeParts, "body">, bound: number | undefined, options: Pick<WriteOptions, "page" | "continuation"> = {}): ReplyText | undefined {
   const body = bound === undefined
     ? write(presentation, mode, options)
-    : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: "" })), options);
+    : writeWithin(presentation, mode, bound - Buffer.byteLength(envelopeText({ ...frame, body: lineOf("") })), options);
   return body === undefined ? undefined : envelopeText({ ...frame, body: body.text });
 }
 
@@ -487,7 +488,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       ...(refresh === undefined ? [] : renderRefresh(refresh)),
     ];
     const roots = unnamedRootLines(repositoryRoots, declared, source.query);
-    const emit = (text: string | undefined, fields: Record<string, unknown>, siblings: Record<string, unknown> = meta): CallToolResult => {
+    const emit = (text: ReplyText | undefined, fields: Record<string, unknown>, siblings: Record<string, unknown> = meta): CallToolResult => {
       if (text === undefined || (answerBytes !== undefined && Buffer.byteLength(text) > answerBytes)) return boundRefusal({ bound: answerBytes!, mode, status: fact.status, narrow: NARROWING[tool] }, siblings);
       OUTPUTS[tool].parse({ text, ...fields });
       return delivered(text, fields, siblings);
@@ -562,7 +563,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
         text: [`status: ${fact.status}\n${location}`, render(fact, "full", renderContext), ...guidance].filter((part) => part !== "").join("\n"),
       };
     };
-    const plainText = (detail: "summary" | "details"): string => [...sidecar, render(fact, detail, renderContext), ...roots].join("\n");
+    const presentation = render.present(fact);
+    const plainText = (detail: "summary" | "details"): string => joinLines([...sidecar.map(lineOf), write(presentation, detail).text, ...roots.map(lineOf)]);
     const keepFiles = async (): Promise<Delivery> => {
       if (deps.answerFiles === undefined) return withheld(WITHHELD.noCacheDirectory);
       const unwritten = unwrittenReason(fact);
@@ -572,7 +574,6 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const folder = await keepAnswer(deps.answerFiles, tool, answerInputs(source.query, fact), { guide: text, fields, summary: plainText("summary"), details: plainText("details") });
       return folder === null ? withheld(WITHHELD.notWritten) : { folder, line: redaction.redact(answerPointer(folder)) };
     };
-    const presentation = render.present(fact);
     const paging: Pick<WriteOptions, "page" | "continuation"> = {};
     if (controls.page !== undefined) {
       const position = cursor === undefined ? { ok: true as const, value: 0 } : validateCursorPosition(cursor, primaryCount(presentation) ?? 0);
@@ -621,10 +622,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
       : fault;
     const published = redaction.redactValue(publicFault) as Record<string, unknown>;
     const { kind: _kind, detail: _detail, entries: _entries, ...fields } = published;
-    const fieldLine = Object.keys(fields).length === 0 ? "" : `\n${FAULT_FIELDS_LABEL}${JSON.stringify(fields)}`;
+    const fieldLine = Object.keys(fields).length === 0 ? [] : [`${FAULT_FIELDS_LABEL}${JSON.stringify(fields)}`];
     return {
       isError: true,
-      content: [{ type: "text", text: `${redaction.redact(renderFault(publicFault, context))}${fieldLine}` }],
+      content: textContent(joinLines([...renderFault(publicFault, context).map((line) => redaction.redact(line)), ...fieldLine].map(lineOf))),
       _meta: { [FAULT_META]: published },
     };
   }

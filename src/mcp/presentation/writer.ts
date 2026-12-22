@@ -3,11 +3,12 @@ import { blockBytes, preferShorterText, shareExactContext } from "../presentatio
 import type { ResponseMode } from "../presentation.ts";
 import { LISTED_ITEMS } from "../render-budget.ts";
 import type { Place, Presentation, Qualifier, Row, Section, SectionRole } from "./model.ts";
+import { joinLines, lineOf, type ReplyText } from "./reply-text.ts";
 
 export interface PrintedRow { section: string; key: string }
 export interface ElidedRows { section: string; rows: number }
 export interface Written {
-  text: string;
+  text: ReplyText;
   /** The rows the text states, in print order; a counted completeness line states every row it groups. */
   printed: readonly PrintedRow[];
   elided: readonly ElidedRows[];
@@ -26,7 +27,7 @@ export interface WriteOptions {
   continuation?: (next: number, shown: number) => Continuation | undefined;
 }
 
-interface Rendered { lines: string[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
+interface Rendered { lines: ReplyText[]; end: number; printed: PrintedRow[]; elided: ElidedRows[] }
 /** A section with its entries in reading order, and the run of that order a reply prints when no bound cuts it. */
 interface Run {
   section: Section;
@@ -137,10 +138,10 @@ function longestWithin(render: (end: number) => Rendered, from: number, to: numb
   return best;
 }
 
-const headerLines = (presentation: Presentation): readonly string[] => [...presentation.status, ...presentation.snapshots.map(snapshotLine), ...(presentation.narrowing ?? [])];
-const nextLines = (presentation: Presentation): readonly string[] => (presentation.next ?? []).map(({ cause, step }) => `next: ${step} (${cause})`);
-const joined = (blocks: readonly (readonly string[])[], sections: readonly Rendered[]): Written => ({
-  text: blocks.flat().join("\n"),
+const headerLines = (presentation: Presentation): readonly ReplyText[] => [...presentation.status, ...presentation.snapshots.map(snapshotLine), ...(presentation.narrowing ?? [])].map(lineOf);
+const nextLines = (presentation: Presentation): readonly ReplyText[] => (presentation.next ?? []).map(({ cause, step }) => lineOf(`next: ${step} (${cause})`));
+const joined = (blocks: readonly (readonly ReplyText[])[], sections: readonly Rendered[]): Written => ({
+  text: joinLines(blocks.flat()),
   printed: sections.flatMap((section) => section.printed),
   elided: sections.flatMap((section) => section.elided),
 });
@@ -209,7 +210,7 @@ const shorter = (literal: Rendered, counted: Rendered): Rendered => preferShorte
 /** The entries of the reading order up to `end`, printed in the mapper's order, and the ones after them counted (W6). */
 function renderListing(listing: Listing, mode: ResponseMode, end: number, continuation?: WriteOptions["continuation"]): Rendered {
   const { section, entries, signed, start, form } = listing;
-  if (form === "counted") return { lines: [countLine(listing, 0)], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
+  if (form === "counted") return { lines: [lineOf(countLine(listing, 0))], end: 0, printed: [], elided: [{ section: section.id, rows: entries.length }] };
   if (section.role === "completeness" && mode === "summary") return countedCauses(section);
   const shown = new Set(entries.slice(start, end));
   const stated = (rows: readonly Row[]) => rows.flatMap(entriesOf).filter((entry) => shown.has(entry));
@@ -217,19 +218,19 @@ function renderListing(listing: Listing, mode: ResponseMode, end: number, contin
   const onTitle = sharedQualifiers(section.rows, stated(section.rows), bare);
   const context: Context = { ...bare, shared: new Set(onTitle) };
   const position = form !== "paged" ? "" : `, rows ${end > start ? `${start + 1}-${end}` : "0"} of ${entries.length}`;
-  const lines = [`${section.title}${position}${eachText(onTitle)}:`];
+  const lines = [lineOf(`${section.title}${position}${eachText(onTitle)}:`)];
   if (section.layout === "by-file") {
     for (const [group, members] of Map.groupBy(section.rows, groupKey)) {
       const inGroup = stated(members);
       if (inGroup.length === 0) continue;
       const onHeader = group === undefined ? [] : sharedQualifiers(members, inGroup, context);
-      if (group !== undefined) lines.push(`${indent(1)}${fileText(members[0]!.place!)}${eachText(onHeader)}`);
+      if (group !== undefined) lines.push(lineOf(`${indent(1)}${fileText(members[0]!.place!)}${eachText(onHeader)}`));
       lines.push(...sequence(members, group === undefined ? 1 : 2, { ...context, shared: new Set([...onTitle, ...onHeader]) }, group));
     }
   } else lines.push(...sequence(section.rows, 1, context));
   if (end === entries.length) return { lines, end, printed: context.printed, elided: [] };
   const next = section.primary === true && end > start ? continuation?.(end, end - start) : undefined;
-  lines.push(`${indent(1)}${countLine(listing, end)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`);
+  lines.push(lineOf(`${indent(1)}${countLine(listing, end)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`));
   return { lines, end, printed: context.printed, elided: [{ section: section.id, rows: entries.length - end }] };
 }
 
@@ -263,7 +264,7 @@ const causeCounts = (rows: readonly Row[]): readonly string[] =>
 
 function countedCauses(section: Section): Rendered {
   return {
-    lines: [`${section.title}:`, ...causeCounts(section.rows).map((cause) => `${indent(1)}${cause}`)],
+    lines: [`${section.title}:`, ...causeCounts(section.rows).map((cause) => `${indent(1)}${cause}`)].map(lineOf),
     end: section.rows.length,
     printed: section.rows.map((row) => ({ section: section.id, key: row.key })),
     elided: [],
@@ -271,12 +272,12 @@ function countedCauses(section: Section): Rendered {
 }
 
 /** Rows of one level in order; in `details`, consecutive rows with equal evidence state it once (W4). */
-function sequence(rows: readonly Row[], level: number, context: Context, group?: string): string[] {
+function sequence(rows: readonly Row[], level: number, context: Context, group?: string): ReplyText[] {
   const blocks = rows.map((row) => block(row, level, context, group));
   if (context.mode === "summary") return blocks.flatMap(({ head, rest }) => [...head, ...rest]);
   const evidence = rows.map((row, index) => blocks[index]!.head.length === 0 ? [] : evidenceOf(row));
   const sharing = shareExactContext(evidence, (places) => places);
-  const lines: string[] = [];
+  const lines: ReplyText[] = [];
   for (let start = 0; start < rows.length;) {
     let end = start + 1;
     while (end < rows.length && sharing.rows[end]!.contextIndex === sharing.rows[start]!.contextIndex) end++;
@@ -292,17 +293,17 @@ function sequence(rows: readonly Row[], level: number, context: Context, group?:
 }
 
 /** A row's own line, absent when it is an entry left out, and the lines under it: the parts of a printed row and its shown entries. */
-function block(row: Row, level: number, context: Context, group?: string): { head: readonly string[]; rest: readonly string[] } {
+function block(row: Row, level: number, context: Context, group?: string): { head: readonly ReplyText[]; rest: readonly ReplyText[] } {
   const stated = isPart(row, context) || context.shown.has(row);
   const children = row.children === undefined || !(context.mode === "details" || row.childrenAreAnswer === true) ? [] : row.children.filter((child) => child.entry === true || stated);
   const head = stated ? [headLine(row, level, context, group)] : [];
   return { head, rest: children.length === 0 ? [] : sequence(children, level + 1, { ...context, nested: true }, group) };
 }
 
-function headLine(row: Row, level: number, context: Context, group: string | undefined): string {
+function headLine(row: Row, level: number, context: Context, group: string | undefined): ReplyText {
   context.printed.push({ section: context.section.id, key: row.key });
   const place = placeText(row.place, context, group);
-  return `${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${context.signed.has(row) ? row.signature!.label : row.label}${factsText(row, context)}`;
+  return lineOf(`${indent(level)}${row.number === undefined ? "" : `${row.number}. `}${place === "" ? "" : `${place} `}${context.signed.has(row) ? row.signature!.label : row.label}${factsText(row, context)}`);
 }
 
 const isPart = (row: Row, context: Context) => context.nested === true && row.entry !== true;
@@ -326,7 +327,7 @@ function placeText(place: Place | undefined, context: Context, group: string | u
 }
 
 /** The evidence places that say something the row's own place does not; the row's own file is stated as lines. */
-function evidenceLines(evidence: readonly Place[] | undefined, owner: Place | undefined, level: number): string[] {
+function evidenceLines(evidence: readonly Place[] | undefined, owner: Place | undefined, level: number): ReplyText[] {
   const own = owner === undefined ? undefined : locationOf(owner);
   const news = (evidence ?? []).filter((place) => own === undefined || placeKey(place) !== placeKey(own));
   if (news.length === 0) return [];
@@ -337,5 +338,5 @@ function evidenceLines(evidence: readonly Place[] | undefined, owner: Place | un
       ? inFile.map((place) => `:${spanText(place)}${annotation}`)
       : [`${fileText(inFile[0]!)}${inFile.some((place) => place.line !== undefined) ? `:${inFile.map(spanText).join(",")}` : ""}${annotation}`];
   });
-  return [`${indent(level)}evidence: ${items.join(", ")}`];
+  return [lineOf(`${indent(level)}evidence: ${items.join(", ")}`)];
 }

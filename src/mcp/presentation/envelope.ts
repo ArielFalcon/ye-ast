@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { RepositoryBinding } from "../repository-targeting.ts";
 import type { SemanticQuery } from "../query-schema.ts";
+import { joinLines, lineOf, textContent, type ReplyText } from "./reply-text.ts";
 
 /** The key of the result's `_meta` that carries the result fields (mode, status, snapshot, recovery, an unknown reason). */
 export const RESULT_META = "ye-ast/result";
@@ -12,19 +13,19 @@ export interface RepositoryRoot { repo: string; path: string }
 /** What a reply is made of: lines that precede the family's text, that text, the roots the session did not name, and the closing line. */
 export interface EnvelopeParts {
   lead: readonly string[];
-  body: string;
+  body: ReplyText;
   roots: readonly string[];
   closing: string;
 }
 
 /** The text of every successful reply: the lead, the family's text (which opens with its status and snapshot), the roots and one closing line. */
-export function envelopeText({ lead, body, roots, closing }: EnvelopeParts): string {
-  return [...lead, body, ...roots, closing].join("\n");
+export function envelopeText({ lead, body, roots, closing }: EnvelopeParts): ReplyText {
+  return joinLines([...lead.map(lineOf), body, ...roots.map(lineOf), lineOf(closing)]);
 }
 
 /** A successful reply: the text, and the result fields beside the sibling signals in `_meta`. */
-export function delivered(text: string, fields: Record<string, unknown>, meta: Readonly<Record<string, unknown>> = {}): CallToolResult {
-  return { content: [{ type: "text", text }], _meta: { ...meta, [RESULT_META]: fields } };
+export function delivered(text: ReplyText, fields: Record<string, unknown>, meta: Readonly<Record<string, unknown>> = {}): CallToolResult {
+  return { content: textContent(text), _meta: { ...meta, [RESULT_META]: fields } };
 }
 
 /** The closing line of a reply that wrote a folder: `answer.json` relative to the cache directory the instructions name (`answers/<tool>/<key>`). */
