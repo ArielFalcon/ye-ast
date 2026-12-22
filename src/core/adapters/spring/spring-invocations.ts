@@ -42,6 +42,7 @@ export const SPRING_INVOCATIONS: FrameworkInvocations = {
     { by: "advice", type: "org.aspectj.lang.annotation.AfterReturning", runs: "after-returning" },
     { by: "advice", type: "org.aspectj.lang.annotation.AfterThrowing", runs: "after-throwing" },
     { by: "advice", type: "org.aspectj.lang.annotation.After", runs: "after" },
+    { by: "pointcut", type: "org.aspectj.lang.annotation.Pointcut" },
     { by: "introduction", type: "org.aspectj.lang.annotation.DeclareParents" },
     { by: "introduction", type: "org.aspectj.lang.annotation.DeclareMixin" },
     { by: "supertype", type: "org.springframework.security.core.userdetails.UserDetailsService", members: [{ name: "loadUserByUsername", parameters: ["*"], defaulted: false }], registration: "scanned-bean" },
@@ -312,10 +313,10 @@ export const SPRING_INVOCATIONS: FrameworkInvocations = {
   ],
 };
 
-/** Every annotation name the table reads: an annotation, aspect, advice or introduction row, and every registration annotation, sorted and unique. */
+/** Every annotation name the table reads: an annotation, aspect, advice, pointcut or introduction row, and every registration annotation, sorted and unique. */
 export function invocationAnnotationNames(invocations: FrameworkInvocations): readonly string[] {
   const names = invocations.rows.flatMap((row) => [
-    ...(row.by === "annotation" || row.by === "aspect" || row.by === "advice" || row.by === "introduction" ? [row.type] : []),
+    ...(row.by === "annotation" || row.by === "aspect" || row.by === "advice" || row.by === "pointcut" || row.by === "introduction" ? [row.type] : []),
     ...(row.by === "supertype" || row.by === "annotation" ? registrationNames(row.registration) : []),
   ]);
   return [...new Set(names)].sort();

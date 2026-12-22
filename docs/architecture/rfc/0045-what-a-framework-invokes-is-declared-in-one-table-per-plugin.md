@@ -148,6 +148,8 @@ export type InvocationRow =
   | { readonly by: "aspect"; readonly type: string }
   /** An annotation that makes a member of an aspect an advice, run at the join points its pointcut selects. */
   | { readonly by: "advice"; readonly type: string; readonly runs: AdviceRuns }
+  /** An annotation that makes a method declare a pointcut other pointcuts may name. */
+  | { readonly by: "pointcut"; readonly type: string }
   /** An annotation that makes a member of an aspect add supertypes to the types its pattern selects. */
   | { readonly by: "introduction"; readonly type: string }
   /** A function-valued argument of an export of a package that the export runs later, if at all. */
@@ -239,9 +241,12 @@ export interface AdvisedSite {
   name: string;
 }
 
-/** Advice whose selection is possible and advice whose pointcut cannot be read, by annotation place. */
+/**
+ * Advice whose selection is possible and advice whose pointcut is unread, by annotation place; both empty for a
+ * declaration that is no join point. `causes`: the sources not read that may hold an aspect or change a selection.
+ */
 export type AdviceAt =
-  | { kind: "read"; undecided: readonly string[]; unread: readonly string[] }
+  | { kind: "read"; undecided: readonly string[]; unread: readonly string[]; causes?: readonly UnprovenCause[] }
   | { kind: "unknown"; reason?: typeof CAPABILITY_ABSENT };
 ```
 
@@ -302,40 +307,77 @@ not read (unchanged). The rule never adds a `complete` finding and never removes
 #### R4 — Advice selection (ADR-0138 decisions 1–3)
 
 `java-advice.ts` reads every type declaration carrying an `aspect` row's annotation, matched by the simple name of the
-row's type exactly as `isAspect` does today (`java-declared-types.ts:127-129`), and every member annotation of it whose
-simple name is the simple name of an `advice` or `introduction` row. For an advice it reads the pointcut with
-`pointcutText` and `parsePointcut` (moved unchanged). Each designator answers a three-valued `Selection`:
+row's type, and every member annotation of it whose simple name is the simple name of an `advice` or `introduction` row.
+The pointcut of an advice is the constant string its `pointcut` or its `value` element evaluates to
+(`JavaProject.evaluate`: literals, text blocks, constants, `+`).
+
+**What a pointcut is asked.** Two questions, never answered by one widened reading:
+
+| Question | The types a designator reads | Asked by |
+|---|---|---|
+| Is the execution of this method advised? | the type that declares the body (`within`, `@within`), that type and its supertypes (`execution`), the classes an instance may have (`target`, `@target`), the body's own method (`@annotation`) | `trace`, `advised-by` relations |
+| May an advice replace the body of a call dispatch has not named? | every type below the method's owner and every type above those; an outside type among them leaves an `execution` or an annotation of a type possible | the dispatch veto (R5) |
+
+**Join points.** Spring AOP advises method executions. A method with a body is a join point. A body-less method that a
+class of the sources implements is none: the implementation dispatch reaches is. A body-less method no class of the
+sources implements is executed by a class made at run time, so the interface method is the join point. A constructor, a
+class body and a declaration no language pack reads (a mapper statement) are never one.
+
+Each designator answers a three-valued `Selection`:
 
 ```ts
 type Selection = "selects" | "may" | "no";
 ```
 
-| Designator (closed subset, unchanged) | `no` when | `selects` when (the proof), else `may` |
+| Designator (closed list) | `no` when | `selects` when (the proof), else `may` |
 |---|---|---|
-| `execution(<words> <declaring>.<name>(<params>))` | today's test (`executionOf`) is false | `words` is exactly `["*"]` (return `*`, no modifier), `<params>` is exactly `..`, and the test holds for the body (declaring pattern matches `body.owner.fqn` or is absent) |
-| `@annotation(<Q>)` | today's test is false | `<Q>` contains a `.` and one annotation of the body method resolves with `qualifiedTypeName(name, scopeOf(body.owner), project)` to `<Q>` |
-| `within(<pattern>)` | today's test is false | the pattern matches `body.owner.fqn` and `belowOf(body.owner, hierarchy)` is empty |
-| `@within(<Q>)`, `within(@<Q> *)` | today's test is false | `<Q>` contains a `.`, an annotation of `body.owner` resolves to `<Q>`, and `belowOf(body.owner, hierarchy)` is empty |
+| `execution([@<A>] [modifiers] <return> [<type>.]<name>(<params>) [throws …])` | the name, the declaring type pattern (over the owner and its supertypes), a parameter pattern or a leading annotation excludes the method; `new` | the return is `*` with no modifier and no `throws`, the declaring pattern matches the owner or is absent, and every parameter pattern is proven |
+| a parameter pattern in `execution` | the count differs, the simple names differ, or the settled type or its dimensions differ | `*`, `..`, or a type equal to the settled written type; a type variable, an unsettled type, `+`, type arguments and a simple name outside `java.lang` stay `may` |
+| `within(<type>)` | neither the declaring type nor a type written around it matches; for a public interface implemented at run time, always, since the generated class is in no package of the sources | the pattern matches one of them |
+| `within(@<A> <type>)` | no declaring or enclosing type both carries `<A>` and matches | one does, by the qualified name |
+| `@within(<A>)` | the declaring type does not carry `<A>` | it does, by the qualified name |
+| `@annotation(<A>)` | the body's own method does not carry `<A>` | it does, by the qualified name |
+| `target(<T>)` | no class an instance may have is a `<T>` | every one is |
+| `@target(<A>)` | no class an instance may have carries `<A>` | every one does |
+| `args(…)`, `@args(…)` | the count differs | only `*` and `..` |
+| a pointcut's name, simple or qualified by its class | as the pointcut it names, declared by that class or a supertype of it | the same |
+| `bean`, `this`, `@this`, `call`, `get`, `set`, `handler`, `initialization`, `preinitialization`, `staticinitialization`, `adviceexecution`, `withincode`, `@withincode`, `cflow`, `cflowbelow`, `if` | never: what they read is not in the sources, or a proxy never runs it (an introduction may make `this` a type its class does not declare) | never |
+
+An annotation argument that names a parameter of the advice or pointcut method stands for that parameter's type. A type
+carries an annotation of its own, or one of a superclass when the annotation's declaration says `@Inherited`; the
+Spring stereotypes are not inherited, and any other annotation the sources do not declare leaves an annotated or outside
+superclass possible. A type pattern is `*`, a simple name (never a proof), a qualified name with `*` and `..`, or one of
+those with `+`. A supertype outside the repository leaves a declaring type possible, unless the pattern names a type
+the repository declares and every supertype is settled.
 
 `&&`: `no` if any part is `no`, `selects` if every part `selects`, else `may`. `||`: `selects` if any part `selects`,
-`no` if every part is `no`, else `may`. A parenthesis passes its inner value. "Today's test" is the existing `JoinPoints`
-predicate applied to `advisedCallOf(body, hierarchy)` (today's `advisedBy` call construction: the owner, the types below
-it and every type above those).
+`no` if every part is `no`, else `may`. `!`: `no` and `selects` exchanged, `may` kept. A parenthesis passes its inner
+value. A part without a reading (a designator of the last row, a pattern outside the forms above, a name that is missing,
+overloaded or part of a cycle) is `may` beside other parts, so it never discards what they exclude.
 
-An advice whose pointcut `parsePointcut` rejects is *unread*. The proof is additionally refused (the selection becomes
-`may`) when the body method has a `private`, `static` or `final` modifier, or when the aspect class is not a scanned bean
-(`isScannedBean`): a proxy advises neither, and only a weaver the sources do not declare would.
+An advice is *unread* when its text is not constant or does not parse, or when no part of it can tell one method from
+another (`bean(orders)` alone, or on one side of `||`): it states something about no method in particular, so it is one
+cut and never a relation to every method (R7). The proof is additionally refused (the selection becomes `may`) when the
+method is implemented at run time, when it has a `private`, `static` or `final` modifier, or when the aspect class is not
+a scanned bean (`isScannedBean`): a proxy advises neither, and only a weaver the sources do not declare would.
+
+**Sources not read.** A source whose syntax errors lie inside member bodies has its declarations read, aspects included.
+Any other source not read (one that does not parse, a JVM language without a reader, an unreadable declaration) is a
+cause: always when an advice is read, since the source may declare what a pointcut names; otherwise only when it may hold
+an aspect, which a source whose text never writes the aspect annotation's name does not. A repository without an aspect
+and without such a source has no advice cut.
 
 #### R5 — Dispatch veto (ADR-0091 unchanged)
 
-`globalVeto` keeps its answer byte for byte: per aspect, in member order, the first member that is an introduction or an
+`globalVeto` keeps its rule: per aspect, in member order, the first member that is an introduction or an
 unread `around` advice is the aspect's escape; any escape gives the repository-wide veto; otherwise the scoped advice of
-the veto is every readable `around` advice, and `advisedBy` keeps today's boolean (`selection !== "no"`).
+the veto is every readable `around` advice, and `advisedBy` asks R4's second question (`selection !== "no"`).
 
 #### R6 — Advice at a join point (ADR-0138 decision 4, as narrowed by ADR-0165)
 
-A step is asked for advice when it is an indexed callable reached as an entrypoint handler or as a child other than a
-construction. A dispatch child inherits its parent's classification; a dispatch read late is unproven. A root that is
+A step is asked for advice when it is an indexed callable of a language a pack reads, other than a constructor, reached as
+an entrypoint handler or as a child other than a construction. The reader answers nothing for a declaration that is no
+join point (R4). A dispatch child inherits its parent's classification; a dispatch read late is unproven. A root that is
 not an entrypoint target and a construction are not asked. The current readers do not prove proxy entry: a handler,
 non-`this` call, receiver type or bean annotation alone is not that proof. Self-invocation is also unproven.
 
@@ -343,7 +385,9 @@ For every asked step, a readable advice whose pointcut selects or may select the
 unreadable advice is recorded as unread. An unknown answer without a reason is an `advice-undecided` call cut at the
 step; an absent capability is ignored. At the end, one cut per undecided advice has `at: [place, ...sorted step
 anchors]`, reason `advice-undecided`, and reach `{ kind: "anything", runtime: "java" }`. One cut per unread advice has
-`at: [place]` and the same reason and reach. Cuts are sorted by `at[0]`.
+`at: [place]` and the same reason and reach. The sources not read (R4) are one cut per query, built by
+`repositoryWideCut` (RFC-0047) with reason `advice-undecided` and sub-reason `repository-wide`, however many steps are
+asked. Cuts are sorted by `at[0]`.
 
 This delivery emits no definite advice steps. A future proof that an execution enters a proxy is required before a
 selected advice may become a step; no such proof is available from the current producers. The static trace continues to
@@ -400,8 +444,8 @@ For a route of a handler method `m` of controller class `c` (`readHandler` and `
 | R1 defaulted | No finding only when nothing but the contract itself or a memberless platform interface can hold a body: the body that runs is the library's, which is no repository code. | An unread superclass that overrides the member: excluded, because any outside supertype other than the row's type keeps the `no-extractor` item. |
 | R2 | Unchanged from RFC-0026: a callback needs the annotation resolved to the row's FQN and the registration proof. | — |
 | R3 | It only adds `unknown` items; it never asserts an entrypoint. | — (noise is bounded by U0's decision table, not by soundness) |
-| R4 `selects` | The selection proof establishes the pointcut match, not proxy entry; if a proxy entry is independently proven, weaving and the proxy agree that the advice runs: `execution` with return `*` and parameters `..` matches every method of a matching declaring type; `@annotation` with a qualified name present on the very body; `within`/`@within` on a type with no subtype, so the target class is the declaring class. A private, static or final method, or an aspect that is not a bean, would be advised only by a weaver, so the proof is refused. | An `execution` whose return or parameter pattern narrows (`void`, `(String)`): stays `may`. A `@within` on a base class with a subclass in another package (a proxy matches on the subclass): `belowOf` is not empty, so `may`. A self-invocation (`this.m()`), which a proxy does not advise, is undecided. |
-| R4 `no` | `no` is today's veto test answering false; that test is already the over-approximation ADR-0044 decision 5 relies on for soundness of the veto. | — |
+| R4 `selects` | The selection proof establishes the pointcut match, not proxy entry; if a proxy entry is independently proven, weaving and the proxy agree that the advice runs: `execution` with return `*` and parameters that equal the written types matches the method of a matching declaring type; `@annotation` with a qualified name present on the very body; `within`/`@within` read the type that declares the body, whatever class the instance has. A private, static or final method, or an aspect that is not a bean, would be advised only by a weaver, so the proof is refused. | An `execution` whose return pattern narrows (`void`): stays `may`. A `@target` on a base class with a subclass that lacks the annotation: `may`. A self-invocation (`this.m()`), which a proxy does not advise, is undecided. |
+| R4 `no` | AspectJ matches an execution by the type that declares the body and the supertypes that declare the method, and Spring asks it for the body's own method, or for the interface method when the class is a run-time proxy. The veto keeps the over-approximation ADR-0044 decision 5 relies on. | An interface annotated `<A>` whose class is made at run time: Spring falls back to the interface method, so `within(@<A> *)` and `@within(<A>)` read the interface and answer `may`. |
 | R6 | A pointcut selection is not evidence that a call enters a proxy. Current join points lack that proof, so each possible advice is a cut, never an asserted step. | A direct `new` call, an ordinary field and an entrypoint handler do not establish proxy entry. |
 | R7 | Dependence families are "may depend" answers; a relation for `may` adds a possible dependent and never removes one. An unread pointcut is a cut, not a relation to every method. | — |
 | R8 | An export listed as running its argument later runs it only when the observable is subscribed or the signal is read: "later, if at all" is the stated meaning of `deferred` (`trace-fact.ts:31-34`). | `map` imported from a package other than `rxjs`/`rxjs/operators`: `packageExportOf` names the real module, so the row does not match. `Array.prototype.map`: a member call, never a package export. |
@@ -653,7 +697,8 @@ rows stay unexplained and, when their package is owned, are reported by R3.
 
 **AOP rows** (U6): `{ by: "aspect", type: "org.aspectj.lang.annotation.Aspect" }`; `{ by: "advice", type:
 "org.aspectj.lang.annotation.Around", runs: "around" }`, `Before` → `before`, `AfterReturning` → `after-returning`,
-`AfterThrowing` → `after-throwing`, `After` → `after`; `{ by: "introduction", type:
+`AfterThrowing` → `after-throwing`, `After` → `after`; `{ by: "pointcut", type:
+"org.aspectj.lang.annotation.Pointcut" }`; `{ by: "introduction", type:
 "org.aspectj.lang.annotation.DeclareParents" }` and `DeclareMixin`.
 
 **`owns`** (U5): the prefixes U0 settles; default `["org.springframework.", "jakarta.servlet.", "javax.servlet."]`.
