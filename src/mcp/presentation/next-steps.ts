@@ -22,10 +22,10 @@ const UNTYPED: readonly (CutSubReason | undefined)[] = ["receiver-untyped", "rec
 
 /** Whether a named call of a TypeScript source or a template is open for want of a type; one a write or a name only the template holds leaves open is not. */
 function awaitsInstall({ reach, reason, subReason, cause }: Cut): boolean {
-  if (reach.kind !== "call-at" || cause !== undefined) return false;
+  const isUntyped = reason === "page-unplanned" || reason === "function-value" ? subReason === undefined : UNTYPED.includes(subReason);
+  if (!isUntyped || cause !== undefined || reach.kind !== "call-at") return false;
   const file = reach.place.slice(0, Math.max(0, reach.place.search(/:\d+ /)));
-  if (!isTypeScriptFile(file) && !file.endsWith(".html")) return false;
-  return reason === "page-unplanned" || reason === "function-value" ? subReason === undefined : UNTYPED.includes(subReason);
+  return isTypeScriptFile(file) || file.endsWith(".html");
 }
 
 /** An install the answer used, or one it names as left unused. */
