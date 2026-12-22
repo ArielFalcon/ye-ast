@@ -1,6 +1,6 @@
 import type { ImpactedSymbol, ImpactValue, SettledChange } from "../../../core/domain/impact/impact-fact.ts";
 import type { ChangedContract } from "../../../core/domain/impact/changed-contracts.ts";
-import type { ReachedModule } from "../../../core/domain/impact/module-dependency.ts";
+import type { ModuleOrigin, ReachedModule } from "../../../core/domain/impact/module-dependency.ts";
 import type { Fact, SnapshotRef } from "../../../core/domain/shared/fact.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import { httpTargetOf, statedRequestsOf, type CallSite } from "../../../core/domain/topology/call-site.ts";
@@ -8,37 +8,51 @@ import type { ImpactedLink } from "../../../core/domain/topology/link.ts";
 import type { WorkspaceImpactValue } from "../../../core/ports/workspace-impact-queries.port.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { messageText } from "../../presentation.ts";
-import type { Presentation, Row, Section } from "../model.ts";
+import { plainText } from "../file-names.ts";
+import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRow, gatewaySection, inheritedGapRow, linkRow, numberedRows, propagatedEvidence, qualifiedEvidence, repositorySourceLine } from "../rows.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, propagatedEvidence, qualifiedEvidence, repositorySourceLine, words } from "../rows.ts";
 
 function impactedRow(symbol: ImpactedSymbol, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo);
   const via = symbol.via;
   const tier = Math.max(0, symbol.depth - 1);
   if (via === undefined) return { ...row, tier };
-  const dependency = `${via.file === symbol.file ? "" : `${via.file}:`}${via.symbol}`;
-  const places = via.lines?.length ? ` at ${via.resource === undefined ? "" : `${via.resource} `}${via.lines.join(", ")}` : "";
+  const inRepo = (place: Place): Place => ({ ...(repo === undefined ? {} : { repo }), ...place });
+  const dependency = via.file === symbol.file ? via.symbol : words`${inRepo({ path: via.file })}:${via.symbol}`;
+  const places = !via.lines?.length ? "" : words` at ${via.resource === undefined ? "" : words`${inRepo({ path: via.resource })} `}${via.lines.join(", ")}`;
   return {
-    ...row, tier,
-    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: `${dependency}${places} (${via.basis})` }],
+    ...row, tier, ...holderCount(symbol.kind, via.basis),
+    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: words`${dependency}${places} (${via.basis})` }],
     children: (via.substitutes ?? []).map((substitute) => ({
       key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
-      label: `may be replaced by ${substitute.file}:${substitute.line} ${substitute.symbol}`,
-      place: { ...(row.place?.repo === undefined ? {} : { repo: row.place.repo }), path: substitute.at.file, line: substitute.at.line },
+      label: words`may be replaced by ${inRepo({ path: substitute.file, line: substitute.line })} ${substitute.symbol}`,
+      place: inRepo({ path: substitute.at.file, line: substitute.at.line }),
     })),
   };
 }
 
-function moduleRow(module: ReachedModule, repo?: string): Row {
+/** One row per module: what both sides of the change state alike once, and what they do not under the side that states it. */
+function moduleRows(modules: readonly ReachedModule[], origins: readonly ModuleOrigin[], repo?: string): Row[] {
+  const rows = modules.map((module) => moduleRow(module, origins, repo));
+  return [...Map.groupBy(rows, (_, index) => modules[index]!.file).values()].map((sides) => {
+    const [first] = sides;
+    const stated = sides.flatMap((side) => (side.qualifiers ?? []).map((qualifier) => ({ side: side.label, qualifier, text: `${qualifier.name} ${plainText(qualifier.value ?? "")}` })));
+    const qualifiers = [...Map.groupBy(stated, ({ text }) => text).values()].map((alike): Qualifier => alike.length === sides.length ? alike[0]!.qualifier : { ...alike[0]!.qualifier, name: `${alike[0]!.side} ${alike[0]!.qualifier.name}` });
+    return { ...first!, label: sides.map(({ label }) => label).join(" and "), qualifiers, tier: Math.min(...sides.map(({ tier }) => tier!)) };
+  });
+}
+
+function moduleRow(module: ReachedModule, origins: readonly ModuleOrigin[], repo?: string): Row {
+  const inRepo = (path: string): Place => ({ ...(repo === undefined ? {} : { repo }), path });
   return {
     key: [repo ?? "", module.snapshot, module.file].join("\0"),
-    place: { ...(repo === undefined ? {} : { repo }), path: module.file },
+    place: inRepo(module.file),
     label: module.snapshot,
     qualifiers: [
       { name: "depth", value: String(module.depth) },
-      ...(module.origins.length === 0 ? [] : [{ name: "origins", value: module.origins.join(", ") }]),
-      ...(module.via === undefined ? [] : [{ name: "via", value: `${module.via.kind} ${module.via.file} at line ${module.via.line} in this module${module.via.typeOnly ? " (type-only)" : ""}` }]),
+      ...(module.origins.length === 0 ? [] : [{ name: "origins", value: listed(module.origins.map((index) => origins[index] === undefined ? `#${index}` : inRepo(origins[index].file))) }]),
+      ...(module.via === undefined ? [] : [{ name: "via", value: words`${module.via.kind} ${inRepo(module.via.file)} at line ${module.via.line}${module.via.typeOnly ? " (type-only)" : ""}` }]),
     ],
     tier: Math.max(0, module.depth - 1),
   };
@@ -68,17 +82,27 @@ function servedContractRow(change: ChangedContract, repo: string | undefined, sa
   };
 }
 
+/**
+ * The parts of a walk. What another part states is not repeated: a seed that is a row of the symbols, and a changed file
+ * that heads rows, are left to `answer.json`; an origin names its seed or its file.
+ */
 export function sections(value: ImpactValue, prefix = "value", repo?: string, snapshot?: SnapshotRef, mergeBase = value.mergeBase): Section[] {
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const symbols = value.symbols.map((symbol) => impactedRow(symbol, repo));
+  const changed = value.changedEntrypoints ?? [];
+  const statedSymbols = symbols.filter(({ counted }) => counted === undefined);
+  const stated = new Set(statedSymbols.map(({ key }) => key));
+  const headed = new Set([...statedSymbols.map(({ place }) => place!.path), ...(value.modules?.modules ?? []).map(({ file }) => file), ...changed.map(({ handler }) => handler.path), ...(value.changedContracts ?? []).map(({ document }) => document)]);
+  const origins = (value.modules?.origins ?? []).filter(({ file, change }) => change !== "modified" || !headed.has(file));
+  const changedPaths = (value.changedPaths ?? []).filter(({ path, disposition, deleted, removed }) => disposition !== "walked" || deleted === true || removed !== undefined || !headed.has(path));
   return [
     { ...section("symbols", "impacted symbols", symbols), primary: true },
-    section("entrypoints", "reached entrypoints", value.entrypoints.map((entrypoint) => entrypointRow(entrypoint, repo, { seeds: value.seeds }))),
-    section("modules.modules", "module dependencies (not symbol or entrypoint impact)", (value.modules?.modules ?? []).map((module) => moduleRow(module, repo)), "answer", "list"),
-    section("modules.origins", "module origins", (value.modules?.origins ?? []).map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: origin.file }, label: origin.change })), "context", "list"),
-    section("seeds", "seeds", numberedRows(value.seeds.map((seed) => declarationRow(seed.file, seed, repo))), "context"),
-    section("changedPaths", "changed paths", (value.changedPaths ?? []).map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
-    section("changedEntrypoints", "changed entrypoints", (value.changedEntrypoints ?? []).map((change) => ({ ...entrypointRow({ ...change, seeds: [], depth: 0, confidence: 1 }, repo), qualifiers: [{ name: change.change }] }))),
+    section("entrypoints", "reached entrypoints", entrypointRows(value.entrypoints, repo, { seeds: value.seeds })),
+    section("modules.modules", "module dependencies (not symbol or entrypoint impact; a line is in the module of its row)", moduleRows(value.modules?.modules ?? [], value.modules?.origins ?? [], repo), "answer", "list"),
+    section("modules.origins", "module origins", origins.map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: origin.file }, label: origin.change })), "context", "list"),
+    section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)).filter(({ key }) => !stated.has(key)), "context"),
+    section("changedPaths", "changed paths", changedPaths.map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: { ...(repo === undefined ? {} : { repo }), path: path.path }, label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
+    section("changedEntrypoints", "changed entrypoints", entrypointRows(changed.map((change) => ({ ...change, seeds: [], depth: 0, confidence: 1 })), repo).map((row, index) => ({ ...row, qualifiers: [{ name: changed[index]!.change }] }))),
     section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => servedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
     section("settled", "settled changes", (value.settled ?? []).map(change => settledRow(change, repo)), "context", "list"),
   ];
@@ -100,7 +124,7 @@ function workspaceLinkRow(item: ImpactedLink, sameSnapshot: boolean): Row {
     qualifiers: [...(row.qualifiers ?? []), { name: item.direction }, { name: "linkId", value: JSON.stringify(item.link.id) }, ...(item.reach.length === 0 ? [] : [{ name: "reach", value: item.reach.join(", ") }])],
     children: [...(row.children ?? []), ...(item.operations ?? []).map(operation => {
       const changed = changedContractRow(operation, item.link.to.repo, sameSnapshot);
-      return { ...changed, key: `${row.key}\0operation\0${canonicalJson(operation)}`, label: `calls operation ${changed.label}` };
+      return { ...changed, key: `${row.key}\0operation\0${canonicalJson(operation)}`, label: words`calls operation ${changed.label}` };
     })],
   };
 }
@@ -133,8 +157,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>): Presentation
     { id: "value.links", title: "links across and inside repositories", role: "answer", layout: "by-file", rows: value.links.map(item => workspaceLinkRow(item, sameSnapshot(item.link.to.repo))) },
     gatewaySection(value.workspace.gateways),
     { id: "value.workspace.unmatchedGateways", title: "declared gateways that matched nothing", role: "context", layout: "list", rows: value.workspace.unmatchedGateways.map(gateway => ({ key: canonicalJson(gateway), label: `${gateway.prefix} -> ${gateway.repo}` })) },
-    { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name })) },
-    { id: "value.trigger", title: "bound repository", role: "context", layout: "list", rows: [{ key: canonicalJson(value.trigger), label: value.trigger.repo }] },
+    { id: "value.workspace.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.workspace.unserved.map(name => ({ key: name, label: name, counted: { as: "outward name" } })) },
   ];
   const narrowing = [
     ...renderFactNarrowing(fact), repositorySourceLine(value.workspace.source),
@@ -159,7 +182,7 @@ export function presentWorkspace(fact: Fact<WorkspaceImpactValue>): Presentation
       { id: `value.sections.${repo}.value.inherited`, title: `${repo} inherited gaps`, role: "answer", layout: "by-file", rows: (owned.inherited ?? []).map(gap => inheritedGapRow(gap, repo)) },
       { id: `value.sections.${repo}.value.reads`, title: `${repo} reads`, role: "completeness", layout: "list", rows: [...groupedReads].flatMap(([key, reads]) => { const read = reads[0]!; return read.fact.status === "unknown" ? [{ key, label: `${read.kind}: unknown (${read.fact.reason})${reads.length === 1 ? "" : ` (${reads.length} reads)`}` }] : []; }) },
       { id: `value.sections.${repo}.value.unrelated`, title: `${repo} not in this question`, role: "context", layout: "list", rows: owned.unrelated === undefined ? [] : [{ key: canonicalJson(owned.unrelated), label: `${owned.unrelated.unmatched} unmatched, ${owned.unrelated.external} external, ${owned.unrelated.unresolved} unresolved` }] });
-    if (section.status === "partial") mapped.push(cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`, section.cuts));
+    if (section.status === "partial") mapped.push(cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`, section.cuts, repo));
   }
   if (fact.status === "partial") mapped.push(cutSection(fact.cuts, "cuts", "cuts", fact.cuts));
   return {

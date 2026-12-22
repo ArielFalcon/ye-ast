@@ -9,10 +9,13 @@ import { mergeEvidence, materializeEvidence } from "../core/application/composit
 import { compositionIdentity } from "../core/application/composition/composition-identity.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { renderEntrypointMap, renderImpact, renderOutline } from "../mcp/render.ts";
-import { composeReceipt, renderComposition } from "../mcp/render-composition.ts";
+import { present as presentComposition } from "../mcp/presentation/families/compose.ts";
+import { countedTokens, readInFull } from "../mcp/presentation/migration.testing.ts";
+import { composeReceipt, renderComposition as renderCompositionText } from "../mcp/render-composition.ts";
 import { composeOutput } from "../mcp/composition-schema.ts";
 import { createEvidenceComposition } from "../core/application/composition/evidence-composition.ts";
 import type { ComposeQuery } from "../mcp/query-schema.ts";
+const renderComposition = readInFull(renderCompositionText);
 /** The label of the line that closed a reply in the recorded run, which is measured in the format it was recorded in. */
 const RESULT_JSON_LABEL = "result JSON: ";
 import { blockBytes } from "../mcp/presentation-sharing.ts";
@@ -130,7 +133,7 @@ test("imports, uses and unresolved names stay distinct from symbol dependences a
   assert.ok(lines(text).some(line => line.includes("unresolved-file-name") && line.includes("not a dependency")));
   assert.ok(lines(text).some(line => line.includes("file-use") && line.includes("not an import")));
   assert.match(text, /via fmt[^\n]*basis reference/);
-  assert.match(text, /unresolved-endpoint[^\n]*fmt[^\n]*src\/Util\.java[^\n]*no edge fabricated/);
+  assert.match(text, /^issues: .*\+2 unresolved-endpoint.*: answer\.json coverage\.issues$/m);
   assert.match(text, /not static\/runtime evidence nor a symbol use/);
 });
 
@@ -145,11 +148,11 @@ test("different snapshots and live states stay separate contexts and are declare
   const sha = renderComposition(resultOf([sourceFixture("impact-local"), uniqueOutline(shaRef("shop", SHA_B))]), "summary");
   assert.match(sha, new RegExp(`V\\d+ shop @ ${SHA_A}`));
   assert.match(sha, new RegExp(`V\\d+ shop @ ${SHA_B}`));
-  assert.match(sha, /snapshot-difference shop: V\d+, V\d+/);
+  assert.match(sha, /^issues: .*\+1 snapshot-difference.*: answer\.json coverage\.issues$/m);
   const live = renderComposition(resultOf([sourceFixture("outline", { fact: factOf(outlineValue(), { snapshot: liveRef("shop", "y") }) }), uniqueOutline(liveRef("shop", "x"))]), "summary");
   assert.match(live, new RegExp(`shop @ live head ${SHA_A} state x`));
   assert.match(live, new RegExp(`shop @ live head ${SHA_A} state y`));
-  assert.match(live, /snapshot-difference shop/);
+  assert.match(live, /^issues: .*\+1 snapshot-difference/m);
   assert.doesNotMatch(live, /handler-declaration/);
 });
 
@@ -163,7 +166,7 @@ test("partial, unknown, cuts and unknown findings are explicit in every compact 
     assert.match(text, /unknown \(revision-unavailable\)/);
     assert.match(text, /unknown entrypoint finding \(unresolved\)/);
     assert.match(text, /component unknown/);
-    assert.match(text, /missing-link-reference[^\n]*link-missing/);
+    assert.match(text, /^issues: .*\+1 missing-link-reference/m);
   }
   const details = renderComposition(all, "details");
   assert.ok(details.includes("src/Root.java") && details.includes("src/Report.java"));
@@ -199,11 +202,12 @@ test("summary counts omitted evidence and complete recovery controls stay in the
   assert.doesNotMatch(summary, /select\/page/);
   const details = renderComposition(result, "details");
   assert.ok(blockBytes(lines(details)) >= blockBytes(lines(summary)));
-  assert.ok(result.graph.evidence.every(record => details.includes(record.value.path) && details.includes(`${record.value.line}`)));
+  const counted = [...countedTokens(presentComposition(result))].join("\n");
+  assert.ok(result.graph.evidence.every(({ value }) => (details.includes(value.path) && details.includes(`${value.line}`)) || counted.includes(`${value.path}:${value.line}`)));
 });
 
 test("compose details is not larger than the separate replies on overlapping queries", () => {
-  const details = renderComposition(overlapResult, "details");
+  const details = renderCompositionText(overlapResult, "details");
   const [entrypoints, outline, impact, callers] = overlap.map(source => source.read.fact);
   const separate = [
     renderEntrypointMap(entrypoints as Parameters<typeof renderEntrypointMap>[0], "details"),
@@ -240,7 +244,7 @@ for (const id of ["handler-outline", "change-duplicate-dependence", "seven-famil
     const { result, baseline } = realCase(id);
     const receipt = composeReceipt(result, "details");
     const text = renderComposition(result, "details");
-    const composed = channelBytes({ text, structured: receipt });
+    const composed = channelBytes({ text: renderCompositionText(result, "details"), structured: receipt });
     assert.ok(composed < baseline, `${id}: composed ${composed} >= original ${baseline}`);
     assert.equal(COMPOSE_OUTPUT.safeParse(receipt).success, true);
     assert.deepEqual(receipt.requests, result.requests, "every repeat recipe stays complete in the receipt");
@@ -262,7 +266,7 @@ for (const id of ["handler-outline", "change-duplicate-dependence", "seven-famil
       assert.match(definition(text, entrypoint!)[0]!, new RegExp(`; handler ${handler}\\b`));
     }
     for (const connection of graph.connections.filter(({ supports }) => new Set(supports.map(({ source }) => source)).size > 1)) assert.match(text, new RegExp(`C${graph.connections.indexOf(connection) + 1}\\b`), connection.rule);
-    for (const root of (result.delivery ?? []).flatMap((delivery) => delivery.repositoryRoots ?? [])) assert.ok(text.includes(`${root.repo}=${root.path}`));
+    for (const root of (result.delivery ?? []).flatMap((delivery) => delivery.repositoryRoots ?? [])) assert.equal(text.includes(root.path), false, "no host path");
     for (const source of graph.sources) {
       const status = source.analysis.status === "unknown" ? `unknown (${source.analysis.reason})` : source.analysis.status;
       assert.match(text, new RegExp(`S${source.requestIndex + 1} ${source.family}[^\\n]*: ${status.replace(/[()]/g, "\\$&")}`));
@@ -290,12 +294,43 @@ test("an unknown entrypoint reached from several declarations states its evidenc
   const evidence = [{ path: "src/Api.java", line: 1, endLine: 90, via: "GeneratedApi" }, { path: "src/Api.java", line: 40 }];
   const reached = (symbol: string, line: number, found = evidence): (typeof value.entrypoints)[number] => ({ kind: "unknown" as const, handler: handler(symbol, line), seeds: [0], depth: 1, confidence: 1, observations: [{ status: "unknown" as const, reason: "no-extractor" as const, evidence: found }] });
   const source = sourceFixture("callers-local", { value: { ...value, entrypoints: [reached("Api.a", 10), reached("Api.b", 20), reached("Api.c", 30, evidence.slice(1)), reached("Api.d", 50, evidence.slice(1))] } });
-  const text = renderComposition(resultOf([source]), "details");
+  const text = renderCompositionText(resultOf([source]), "details");
   assert.equal(text.split("via GeneratedApi").length - 1, 1, text);
   const citing = [...text.matchAll(/unknown \(no-extractor\); evidence as under (N\d+)\n/g)];
   assert.equal(citing.length, 1, text);
   const block = text.slice(text.indexOf(definition(text, citing[0]![1]!)[0]!));
   assert.match(block, /^.*\n(?: {6,}.*\n)*? {10}evidence: :1-90 via GeneratedApi, :40\n/);
+});
+
+test("an unknown entrypoint reached or found in a file with a known one is counted, and one alone in its file is a row", () => {
+  const callers = callersValue();
+  const finding = (path: string, line = 77) => ({ status: "unknown" as const, reason: "unresolved" as const, evidence: [{ path, line }] });
+  const unknown = (path: string, line: number): (typeof callers.entrypoints)[number] => ({ kind: "unknown", handler: { path, symbol: `At.l${line}`, line }, seeds: [0], depth: 1, confidence: 1, observations: [finding(path, line)] });
+  const entrypoints = entrypointsValue();
+  if (entrypoints.entrypoints.status === "unknown") throw new Error("fixture");
+  const known = "src/OrderController.java";
+  const value = { ...entrypoints, entrypoints: factOf([...entrypoints.entrypoints.value, finding(known), finding("src/Alone.java")]) };
+  const text = renderComposition(resultOf([sourceFixture("entrypoints", { value }), sourceFixture("callers-local", { value: { ...callers, entrypoints: [...callers.entrypoints, unknown(known, 60), unknown("src/Other.java", 5)] } })]), "details");
+  assert.deepEqual([...text.matchAll(/^ {2}\+1 unknown entrypoint beside a known one of its file: answer\.json (\S+)$/gm)].map(([, section]) => section), ["graph.entities", "graph.parts"], text);
+  assert.match(text, /src\/Other\.java[\s\S]*reached unknown/);
+  assert.match(text, /src\/Alone\.java\n {4}77 unknown entrypoint finding/);
+  assert.doesNotMatch(text, /77 unknown entrypoint finding[\s\S]*77 unknown entrypoint finding/);
+});
+
+test("a composition counts a type that only contains a dependent, and names a trace target only when it selected no step", () => {
+  const callers = callersValue();
+  const holder: (typeof callers.symbols)[number] = { file: "src/Holder.java", symbol: "Holder", kind: "class", line: 3, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/Holder.java", symbol: "Holder.find", lines: [], basis: "contains" } };
+  const steps = [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10 }];
+  const roots = [{ target: "src/api.ts:get", steps: [0] }, { target: "src/api.ts:gone", steps: [] }];
+  const text = renderComposition(resultOf([
+    sourceFixture("callers-local", { value: { ...callers, symbols: [...callers.symbols, holder, { ...holder, symbol: "Holder.find", kind: "method", line: 8, via: { ...holder.via!, basis: "call" } }] } }),
+    sourceFixture("trace", { value: { roots, steps, readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } } }),
+  ]), "details");
+  assert.match(text, /\+1 class that only contains a dependent/);
+  assert.match(text, /reached \[method\]/);
+  assert.doesNotMatch(text, /reached[^\n]* \[class\]/);
+  assert.match(text, /src\/api\.ts:gone/);
+  assert.doesNotMatch(text, /src\/api\.ts:get/);
 });
 
 test("the receipt contains verification and complete repeat requests without duplicating findings or coverage", () => {
@@ -540,23 +575,16 @@ test("details states a trace step's effects with their targets and lines", () =>
   assert.match(text, /36 message kafka orders\.found/);
 });
 
-test("a range to read that is not the span of its step has its own row", () => {
-  const range = (start: number, end: number) => ({ file: "src/api.ts", start, end, steps: [0] });
-  const text = (ranges: ReturnType<typeof range>[]) => renderComposition(resultOf([sourceFixture("trace", { value: { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, endLine: 12 }], readingPlan: { ranges, lines: 9 }, cost: { expanded: 1 } } })]), "details");
-  assert.match(text([range(4, 12)]), /4-12 reading range for #0/);
-  assert.match(text([range(4, 12)]), /reading plan 9 lines \(/);
-  assert.match(text([range(10, 12), range(10, 20)]), /reading plan 9 lines, 1 of 2 ranges the spans of its steps \(/);
-  assert.match(text([range(10, 12)]), /reading plan 9 lines, the spans of its steps \(/);
-});
-
-test("a trace with only unplaced requests states destinations without an empty effects section", () => {
+test("a trace step states its unplaced requests without an empty effects section, and counts the calls nothing names", () => {
   const site: UnresolvedCallSite = { path: "src/api.ts", line: 12, symbol: "get", transport: "http", reason: "unresolved", evidence: [{ path: "src/api.ts", line: 12, column: 3 }], stated: { method: "GET", path: "/orders" }, deferred: true };
-  const value = { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, unresolvedEffects: [site] }], readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } };
+  const value = { roots: [], steps: [{ id: 0, depth: 0, file: "src/api.ts", symbol: "get", kind: "method", line: 10, unresolvedEffects: [site], external: [{ kind: "global" as const, names: ["fetch"] }, { kind: "unnamed" as const, names: ["rows.at", "rows.flat"] }] }], readingPlan: { ranges: [], lines: 0 }, cost: { expanded: 1 } };
   const result = resultOf([sourceFixture("trace", { value })]);
   for (const mode of ["summary", "details"] as const) {
     const text = renderComposition(result, mode);
     assert.match(text, /src\/api\.ts\n(?: {4,}.*\n)* +12 unresolved request GET \/orders deferred/);
-    assert.doesNotMatch(text, /effects \(0\)/);
+    assert.match(text, /^ {2}\+2 unnamed external call: answer\.json graph\.entities$/m);
+    assert.match(text, /external global: fetch/);
+    assert.doesNotMatch(text, /effects \(0\)|rows\./);
   }
 });
 

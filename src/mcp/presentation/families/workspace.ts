@@ -6,7 +6,7 @@ import { renderFactNarrowing, renderFactStatus } from "../../presentation-contex
 import { dependencyDiagnosticText } from "../../presentation.ts";
 import type { Presentation, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, gatewaySection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine } from "../rows.ts";
+import { callSiteRow, cutSection, gatewaySection, nameRow, numberedRows, linkRow, qualifiedEvidence, inheritedGapRow, repositorySourceLine, words } from "../rows.ts";
 
 type Value = Omit<WorkspaceValue, "repositories">;
 function candidateRow(candidate: Value["candidates"][number], value: Value): Row {
@@ -28,32 +28,32 @@ export function present(fact: Fact<Value>): Presentation {
     sections.push({ id: "value.links", title: "links between the repositories read", role: "answer", layout: "by-file", primary: true, rows: numberedRows(value.links.map(linkRow)) },
       { id: "value.internalLinks", title: "links inside one repository", role: "answer", layout: "by-file", rows: numberedRows(value.internalLinks.map(linkRow)) },
       { id: "value.unlinked", title: "call sites the join reached without a link", role: "answer", layout: "by-file", rows: value.unlinked.map(site => callSiteRow(site)) });
-    const available = new Map<string, { repo: string; index: number }>();
+    const unserved = new Set(value.unserved.map(name => canonicalJson(name)));
+    const placed = new Set<string>();
     for (const repo of value.workspace.repos) {
       const section = value.sections[repo];
       if (section === undefined || section.status === "unknown") continue;
       const snapshots = value.repositorySnapshots.filter(item => item.repo === repo);
       const valid = value.workspace.repos.filter(item => item === repo).length === 1 && section.snapshot.repo === repo && snapshots.length === 1 && snapshots[0]!.snapshot.repo === repo && canonicalJson(section.snapshot) === canonicalJson(snapshots[0]!.snapshot);
-      const rows = section.value.names.map((name, index) => {
+      const rows = section.value.names.map((name) => {
         const row = nameRow(name, repo);
-        if (valid && name.evidence.length > 0) available.set(canonicalJson({ ...name, evidence: name.evidence.map(e => ({ ...e, repo })) }), { repo, index });
-        return row;
+        const identity = canonicalJson({ ...name, evidence: name.evidence.map(e => ({ ...e, repo })) });
+        if (!valid || name.evidence.length === 0 || !unserved.has(identity)) return row;
+        placed.add(identity);
+        return { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "unserved" }] };
       });
       sections.push({ id: `value.sections.${repo}.value.names`, title: `outward names in ${repo}`, role: "context", layout: "list", rows: numberedRows(rows) });
       sections.push({ id: `value.sections.${repo}.value.unresolved`, title: `unresolved call sites in ${repo}`, role: "context", layout: "by-file", rows: [...section.value.unresolved].sort(compareUnresolvedCallSites).map(site => callSiteRow(site, repo)) });
       const inherited = (section.value.inherited ?? []).map(gap => inheritedGapRow(gap, repo));
       sections.push({ id: `value.sections.${repo}.value.inherited`, title: `inherited gaps in ${repo}`, role: "context", layout: "by-file", rows: inherited });
       if (section.status === "partial") {
-        const cuts = cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`);
+        const cuts = cutSection(section.cuts, `value.sections.${repo}.cuts`, `cuts for repository ${repo}`, [], repo);
         const dependencies = new Map(section.cuts.flatMap(cut => cut.dependency === undefined ? [] : [[cutSection([cut]).rows[0]!.key, dependencyDiagnosticText(cut.dependency)] as const]));
-        sections.push({ ...cuts, rows: cuts.rows.map(row => dependencies.has(row.key) ? { ...row, label: `${row.label}: ${dependencies.get(row.key)}` } : row) });
+        sections.push({ ...cuts, rows: cuts.rows.map(row => dependencies.has(row.key) ? { ...row, label: words`${row.label}: ${dependencies.get(row.key)!}` } : row) });
       }
     }
     sections.push(gatewaySection(value.workspace.gateways), { id: "value.candidates", title: "served by a local repository", role: "context", layout: "list", rows: value.candidates.map(candidate => candidateRow(candidate, value)) },
-      { id: "value.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.unserved.map(name => {
-        const ref = available.get(canonicalJson(name));
-        return ref === undefined ? { ...nameRow(name), key: canonicalJson(name) } : { key: canonicalJson(name), label: `outward ${ref.repo}[${ref.index}]` };
-      }) },
+      { id: "value.unserved", title: "no local repository serves", role: "context", layout: "list", rows: value.unserved.filter(name => !placed.has(canonicalJson(name))).map(name => ({ ...nameRow(name), key: canonicalJson(name) })) },
       { id: "value.undecidedBase", title: "names whose base is undecided", role: "context", layout: "list", rows: (value.undecidedBase ?? []).map(name => nameRow(name)) });
   }
   sections.push(cutSection(fact.status === "partial" ? fact.cuts : []));

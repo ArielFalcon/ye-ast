@@ -1,7 +1,7 @@
 # RFC-0041: A presentation model for every MCP answer, so a reply is the facts asked and little else
 
 - Status: Accepted, 2026-12-22; program approved by the owner on 2026-11-24 (S1 to S5 of `odd/tasks/answer-quality.md`)
-- Built: every unit of §4 but U11 (the common prefix, W3), which stays conditional on the evaluation (§6)
+- Built: every unit of §4 but U11 (the common prefix, W3), which is not built, by decision (open question 2)
 - Related: [ADR-0160](../adr/0160-an-mcp-answer-is-written-by-one-writer-from-a-presentation-model-each-family-maps-its-fact-to.md),
   [ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md),
   [ADR-0162](../adr/0162-details-is-a-superset-of-summary-a-bound-is-filled-in-role-order-and-page-alone-pages-the-primary-list.md),
@@ -29,6 +29,11 @@ Owner, 2026-11-24 (S1, S3, S5; original wording):
 
 > "Parte del proceso este es tambien reducir al maximo que se pueda el tamaño de las respuestas sin sacrificar calidad.
 > buscar ese equilibrio."
+
+Owner, 2026-12-22, on the recommendation to measure that share with completed oracles: "Acepto todas tus
+recomendaciones" (I accept all your recommendations). The target is therefore: **at least 90 % of the text of a reply
+states facts the question asks for, measured with completed oracles.** An oracle that leaves out facts the question
+asks for counts them as waste, so the share is read only against one that lists them all.
 
 - "Useful" is measured by metric v2 (task T1, built outside this repository): identities matched as tuples, a byte
   ledger with four accounts (needed, supporting, overhead, unneeded), and a recall floor.
@@ -82,8 +87,11 @@ export type SectionRole = "answer" | "completeness" | "context";
 
 export interface Place { repo?: string; path: string; line?: number; column?: number; endLine?: number; origin?: string }
 
+/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place)[];
+
 /** One stated fact about the row, printed in parentheses: depth, confidence, fan-in, via. */
-export interface Qualifier { name: string; value?: string }
+export interface Qualifier { name: string; value?: Words }
 
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
@@ -92,8 +100,8 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
-  label: string;
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
+  label: Words;
   /** The header of the declaration the row names (§3.10): what the label calls it, and the label with the header in that place. No part of the key. */
   signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
@@ -103,6 +111,8 @@ export interface Row {
   children?: readonly Row[];
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
   entry?: true;
+  /** The row states a fact beside the question: its section counts it under `as`, in both modes or in the one named. */
+  counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }
@@ -144,7 +154,9 @@ Rules of the model:
 3. **The model has no mode.** A mapper builds the same presentation for `summary` and `details`; the writer decides
    what each mode prints (§3.5). A mapper that branches on the mode is a defect.
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
-   row. `context`: what helps read the answer and was not asked (seeds, changed paths, outward names behind a link).
+   row. `context`: what helps read the answer and was not asked (outward names behind a link, a base path). What the
+   request said, or another section states, is not a section: a seed that is a row of the symbols, the target that
+   selected the steps of a trace, the reading plan, and a changed path that heads rows stay in `answer.json` alone.
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
 6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
    declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
@@ -178,8 +190,8 @@ base is data: the `Presentation` type. A new family, or a new section of an old 
 rows.
 
 **No family writes text.** After migration a family file imports no string-joining helper and returns no string. An
-arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `rows.ts` and core types, never
-`writer.ts`.
+arch rule holds it: `src/mcp/presentation/families/**` may import `model.ts`, `rows.ts`, `file-names.ts` (to compare two
+texts, whose files stay places) and core types, never `writer.ts`.
 
 `compose` maps its canonical normalized graph directly to rows, using the shared row builders where applicable. Its
 connections and attestations become rows whose evidence is shared, which rule W4 below states once. Owner decision,
@@ -195,7 +207,9 @@ larger than the separate `details` replies):
 | An entrypoint one source states | On the row of the entrypoint, with its base path, guards and evidence; several sources, one row each under it |
 | A relation or connection that rests on one source | In the rows of that source; the status counts them. An import, a use, an unresolved name and a workspace link have no other row, so they stay |
 | A dependence two sources attest | One relation with its reads, its confidence and its sites; the reach rows point at it (`via L14`) |
-| The range to read of a trace step | On the step's declaration when the range is its span; otherwise a row |
+| What each source was asked, the clone of each repository, the reading plan of a trace | In `answer.json`; a reply counts the clones. Only a selection of changed paths stays, since it bounds the answer |
+| A requested target | On its declaration, which is a subject; its row says no more |
+| An issue of the merge (an endpoint left unresolved, two snapshots) | Counted by kind |
 | The repository of a place | In the snapshots when the composition holds one repository |
 | The cost of a walk, an impact with nothing to compare | In `answer.json` (§3.11) |
 | The signature of a declaration | In `outline` and in `answer.json`; a composition names a declaration by its symbol and span |
@@ -210,14 +224,15 @@ arguments.
 | Rule | Statement | Algorithm, cost |
 |---|---|---|
 | W1 Section order | Status and snapshot lines, then `answer` sections, then `completeness`, then `context`, each group in mapper order | Stable partition, O(sections) |
-| W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and in full otherwise; a place without a line always names its file. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
-| W3 Common prefix (not built: U11, only if §6 allows it) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
+| W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. Any other place, a row's in the `list` and `tree` layouts, one in another file than its group's or an evidence place, prints as `:line` only when its file is the last one the text named, and with its file otherwise (W10); a place without a line always names its file. A file a label or a qualifier names counts as named. So a place always resolves against the text above it | One pass with a map from path to group and the file last named, in the order the text is read, O(rows + evidence) |
+| W3 Common prefix (not built, by decision: it saves 2.0 % of the bytes where W10 saves 14.2 %, and both ask the reader to join a path) | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. Places of one file found the same way print together (`:3,8 via x`). A row whose evidence is the list the section printed last says `evidence: as above`, when that is shorter: every row states its own evidence | Canonical place comparison with the last list, O(evidence) |
-| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
+| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with names as short as they end up; O(rows × qualifiers) |
 | W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.limit <n>, page.cursor <cursor>`, the two values the next call passes. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
 | W9 One line per line | A value never writes a line: every control character it holds (C0, DEL, C1, U+2028, U+2029) and every bidirectional control (U+202A to U+202E, U+2066 to U+2069) prints as its escape, `\n` or `\u2028`. Bytes are counted after it; `answer.json` holds the value | `lineOf` (`reply-text.ts`) is the only way to a `ReplyText`, the type every tool result and every fault is built from; O(bytes) |
+| W10 A file in full once | The first time a reply names a file it does so in full; afterwards by the shortest end of its path, at whole folders, that no other file of the reply has (`OwnerRestControllerV1.java:89-97`), with its repository where that tells two files apart in fewer bytes or at all. A path that is itself the end of another one of the reply starts with `./`, so it never reads as the short name of that one. Each reply stands alone: on every page and under a bound the first mention is in full | `file-names.ts`: the lines are built with files as places and named last, over the files the lines hold, from the top; O(total path length). A section or a row is weighed with short names, and the first mentions are added to the whole, so a size does not depend on the order sections are filled in |
 
 Total cost is linear in the rows plus the path bytes of the answer. Rendering is 3 to 58 ms per call today
 (RFC-0040 §2) and stays in that range.
@@ -226,8 +241,8 @@ Determinism: identical presentation, mode, bound and page give identical bytes. 
 environment and no map iteration order other than insertion.
 
 **Risk the evaluation must check.** W2 is the layout `callers`, `outline` and `importers` already use
-(`render.ts:564-584`), and agents cite from it correctly. W3 asks the reader to join a prefix and a relative path. It
-ships in its own unit, last, and stays only if citation validity holds (§6, question 2).
+(`render.ts:564-584`), and agents cite from it correctly. W10 asks the reader to join a short name with the full path
+above it: it stays only if citation validity holds (§6).
 
 ### 3.5 Modes: `details` is a superset of `summary`
 
@@ -237,7 +252,8 @@ One presentation, two readings of it:
 |---|---|---|
 | `answer` rows, tier 0 | all | all |
 | `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | all |
-| Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4) |
+| Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4); of a `context` row, counted as in `summary` |
+| Rows beside the question (`counted`, §3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same |
 | `completeness` | one line per cut kind and cause, with counts | each cut with its places |
 | `context` | rows up to `LISTED_ITEMS` per section, then W6 | all |
 | Children | printed where the family marks them as the answer (trace steps, outline members) | all |
@@ -257,8 +273,8 @@ layout prints them, so a file is listed whole before the next one starts.
 No new constant is introduced. A caller that wants less states it with `page.limit` or `answerBytes`.
 
 Settled in U3 (`entrypoints`) and U12: a row a selection or another row addresses carries `number`, its zero-based
-position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex`, the
-`cutIndex` or the seed an origin names. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
+position in its `answer.json` list, printed as `3. ` wherever the row sits, so the number is the `findingIndex` or the
+`cutIndex`. An origin names its seed, or its file for a module, and no number. Cuts are numbered in `details`; `summary` groups them by cause. A UI route's own guards are children (`details`) with a `guards n`
 qualifier on the row, an unguarded route states nothing per row, and a base path is one `context` row per distinct
 value (`routes n`, its evidence) that a route names as the child `base <row number>`. An evidence place may carry `via`
 and `confidence`, which the writer prints beside it (W4 then keeps a place equal to the row's own that adds them).
@@ -321,16 +337,16 @@ A reply is:
 status: partial (cuts: 6 unresolved-link callee-unknown)
 snapshot: application@6b000b5d23a36c45e01472471b84a44fa2464044
 <sections>
-answer: answers/trace/d5a31c1a...40eb71b0/answer.json
+answer: answers/trace/d5a31c1a40eb*/answer.json
 ```
 
 | Part today | Where it goes | Why |
 |---|---|---|
 | `result JSON: {mode, status, snapshot, recovery}` | `_meta["ye-ast/result"]` on the reply and the same fields in `answer.json` (already there) | `mode`, `status` and `snapshot` are the first lines of the text; `recovery.query` is the request. A client that branches reads `_meta`; an agent that replays reads `answer.json` |
 | `Recovery recipe and resultIdentity: ...` line | removed | It only pointed at the line above |
-| `answer files: <absolute folder> — answer.json (...): <inventory>; summary.txt, details.txt` | one closing line `answer: answers/<tool>/<key>/answer.json`, relative to the cache root the instructions name once; the absolute folder stays in `_meta["ye-ast/answer-files"]`; the inventory is what the W6 lines already name | 350 bytes become about 100; no host path in the text |
+| `answer files: <absolute folder> — answer.json (...): <inventory>; summary.txt, details.txt` | one closing line `answer: answers/<tool>/<key>*/answer.json` (12 digits of the key; a shell completes `*`), relative to the cache root the instructions name once; the absolute folder stays in `_meta["ye-ast/answer-files"]`; the inventory is what the W6 lines already name | 350 bytes become about 100; no host path in the text |
 | `no answer file written: <reason>` | unchanged (ADR-0113 decision 4) | It is a fact about this reply |
-| `repository root: <id> -> <path>` | the instructions list every declared repository with its root; `answer.json` keeps `repositoryRoots`. A reply prints a root only for a repository neither the instructions nor the request named (a persisted member) | A session constant |
+| `repository root: <id> -> <path>` | the instructions list every declared repository with its root; `answer.json` keeps `repositoryRoots`. A reply names the repositories neither the instructions nor the request placed (a persisted member) and points there: `repository roots of <ids>: answer.json repositoryRoots` | A session constant, and no reply prints a host path |
 | `declared scope: languages ...; frameworks ...` | the instructions state it for the launch repository; a reply prints it only when it differs from that | Identical in 121 of 127 replies |
 | `scope:`, `change:` | kept, shortened, only when the caller narrowed (`Presentation.narrowing`) | They bound the answer |
 | `test dependents: excluded; ...` | the descriptions of `ye_ast_callers` and `ye_ast_impact` (the instructions already say it) | A property of the tool, not of the answer |
@@ -529,9 +545,31 @@ found, on the real answers of one repository and on the fixtures:
 | The kind and last line of a declaration an import or a use reaches | Its place opens it; `outline` of that file gives both |
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
-| The column of an issuing call, the sum of the reading plan | The line and the ranges are printed |
+| The column of an issuing call | The line is printed |
+| How a seed was picked, the disposition of a walked path, the `modified` of a module origin | The seed is a row of the symbols and the file heads rows; any other disposition or change is a row |
+| The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
 
 None of these is a row of a list, so none needs a count line: every list entry `details` leaves out is already counted.
+
+A module both sides of a change reach is one row of `impact`: what the two sides state alike is said once, and what only
+one states carries its side (`base depth 1, head depth 2`). A cut names a qualified symbol without the package the
+folders of its file already spell (`PetDetails.java:43 PetDetailsBuilder.visits`).
+
+A row that states a fact beside the question is not printed but counted, by what it is (`Row.counted`; the count line is
+W6's, so it names the member of `answer.json` that holds the rows). The same test holds one reason per kind:
+
+| Counted, in both modes | Why |
+|---|---|
+| An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
+| The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
+| An unknown entrypoint in a file where another row is a known one | That one already leads to the file; the status says how many are undecided. One with no known neighbour stays a row |
+| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and its symbol says which type holds it. A type reached any other way is a row |
+| A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
+| An inherited gap, in `summary` only | The status counts the calls it leaves undecided. A call site without a link of its own stays a row in both modes |
+| An external call no declaration in scope names | It is source text, which the span of its step opens. A call a module, a library or the language names is a row |
+| The evidence of a `context` row | Background: its number is enough to weigh it |
+| An issue of a composition | What the merge could not join; each source keeps its own rows |
+| The clone of a repository a composition read | A host path |
 
 Why this balance and not a smaller reply: the anatomy shows the waste is in bytes that state no fact (48 % of a
 `summary` reply at the median), while the facts themselves are under-printed (49 % of identities recognisable). So the
@@ -559,16 +597,17 @@ are re-measured by the evaluation.
 | U8 | T4 | Tiers, `LISTED_ITEMS` and W6 applied uniformly; the superset test over every family; W5 shared qualifiers | no | pointers to the other mode gone (about 3 % of `summary`); qualifier bytes down |
 | U9 | T4 | Role-ordered fill of `answerBytes` (§3.6) replacing the wholesale fallback | no | a bounded reply keeps its answer rows; fewer `answer-over-bound` refusals |
 | U10 | T4 | `page` alone pages the primary section, on the nine tools (§3.7) | no | 14 of 28 invalid calls gone |
-| U11 | T4 | W3 common prefix, gated by citation validity | no | first-occurrence path bytes (12 %) down by an estimated third |
+| U11 | T4 | W3 common prefix. Not built, by decision of 2026-12-22 (open question 2) | no | measured by simulation: 2.0 % of the bytes |
 | U12 | T5 | Guidance out of replies (§3.9 table), `next:` rule, numbered rows, descriptions and instructions rewritten | no | guidance 6.9 % to about 1 % |
 | U13 | T5 | Schema diet: opaque fields, keyword pruning, `answerBytes` wording | no | tools/list 35.4 KB to under 24 KB |
 | U14 | T5 | The launch repository named again in `repos` is the launch member | **yes, gate (expect none)** | 8 of 28 invalid calls gone |
 | U15 | T6 | Facts already held printed as rows where a pointer stood: route guards, cut places in `details` | no | pointer lines gone; recall in the text up |
 | U16 | T6 | `signature` on `DeclaredDeclaration`: TypeScript and Java readers, conformance fixtures | **yes, gate (expect none: no fact carries it yet)** | none on replies |
 | U17 | T6 | `signature` on `ModelDeclaration` and the five value types, `signaturesOf`, printed per §3.10 | **yes, gate (expect outline, callers, impact, entrypoints, trace ±)** | overloads told apart; reads after a trace answer expected to fall |
+| U18 | T6 | W10, and the counted rows and the sections left to `answer.json` of §3.11 | no | simulated on 115 replies: bytes −36.5 %, useful share 35.0 to 51.4 %, recall 91.8 to 91.7 % |
 
 Order: U1, U2, then U3 to U7 in any order (disjoint families; U3 before U4 for the shared rows), then U8 to U10, U12
-to U14 in any order, U15 to U17, and U11 last. T7 evaluates after U7, after U14 and at the end.
+to U14 in any order, and U15 to U18. T7 evaluates after U7, after U14 and at the end.
 
 During U3 to U7 a family is either wholly on the model or wholly legacy; the public renderer signature
 (`ResponseRenderer`, `presentation.ts:18`) does not change, so `server.ts` does not know which.
@@ -599,8 +638,8 @@ Same workload and oracles as the baseline run, technical track and agent track, 
 | U10, U14 | Invalid calls from 28 to under 8 | Invalid calls move to another shape |
 | U13 | tools/list under 24 KB; invalid calls on opaque fields not above today's | A client rejects the published schema, or opaque fields are written wrong more often |
 | U17 | Source reads after a trace answer from 15 to 17 toward under 6; tokens per session below the arm without the MCP | Reads do not fall: the cause is distrust of `partial`, and the lever is the cuts, not content. The signature then stays only for overloads |
-| U11 | First-occurrence path bytes down; citation validity unchanged | Any drop in citation validity: W3 is removed |
-| End | Useful share at least 90 % (S1) with recall not below the floor; median reply smaller than today in both modes (S5) | — |
+| W10 | Repeated path bytes down; citation validity unchanged | Any drop in citation validity: a file is named in full again |
+| End | Useful share at least 90 % (§1), measured with completed oracles, with recall not below the floor; median reply smaller than today in both modes (S5) | — |
 
 ## 7. Decisions
 
@@ -617,7 +656,7 @@ Same workload and oracles as the baseline run, technical track and agent track, 
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Is the closing pointer relative to a cache root named in the instructions, or the absolute `answer.json` path? | Relative. It removes the host path from every reply (and from agent answers) and saves about 100 bytes. Fall back to the absolute path alone, without inventory, if the evaluation after U2 shows fewer sessions opening the folder. |
-| 2 | Does W3 (a common prefix stated once) ship? | Yes, last and gated: it stays only if citation validity does not move. W2 alone already removes most repeated paths. |
+| 2 | Does W3 (a common prefix stated once) ship? | No (decided 2026-12-22). Simulated on the 115 scored replies of an evaluation it saves 2.0 % of the bytes; the short names of W10 save 14.2 %, and both ask the reader to join a path. |
 | 3 | Is the text of a cited line added on request? | No, not in this program. The row already gives the exact line; the cost is about 1.3 KB on a typical trace. Reopen only if U17's evaluation shows reads after the answer did not fall. |
 | 4 | Do annotations and decorators of a declaration become a fact too (the outline oracle lists them)? | Not now. Their arguments are free-form literals, which the signature deliberately leaves out; decide with evidence of a need after U17, under ADR-0013. |
 | 5 | Should `mode` disappear from `importers` and `outline`, where both modes are equal? | Keep it in the schema. One parameter with one meaning across ten tools costs 66 bytes per tool and removes a special case. |

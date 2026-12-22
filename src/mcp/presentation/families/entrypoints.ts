@@ -6,7 +6,7 @@ import { renderFactNarrowing, renderFactStatus, undecidedOf } from "../../presen
 import type { Entrypoint } from "../../../core/domain/entrypoints/entrypoint.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { cutSection, entrypointRow, evidencePlace, numberedRows } from "../rows.ts";
+import { cutSection, entrypointRows, evidencePlace, numberedRows } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const ENTRYPOINTS_SECTION = "value.entrypoints.value";
@@ -50,9 +50,8 @@ export function present(fact: Fact<EntrypointMap>): Presentation {
   const unknownSection = section?.status === "unknown" ? section : undefined;
   const status = renderFactStatus(fact, "", { undecided: undecidedOf(findings), unknownSection: (name) => (name === "entrypoints" ? unknownSection?.reason : undefined) });
   const { section: base, positions } = basePaths(findings);
-  const rows = findings.map((finding) => {
-    const row = entrypointRow(finding);
-    const reference = baseOf(finding);
+  const rows = entrypointRows(findings).map((row, index) => {
+    const reference = baseOf(findings[index]!);
     return reference === undefined ? row : { ...row, children: [...(row.children ?? []), { key: `${row.key}\0base`, label: `base ${positions.get(canonicalJson(reference))}` }] };
   });
   return {

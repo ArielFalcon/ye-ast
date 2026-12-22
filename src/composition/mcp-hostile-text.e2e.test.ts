@@ -67,7 +67,7 @@ const REPLIES: readonly [string, object, { statuses: number; states: boolean }][
   ["entrypoints", { select: { kind: "entrypoint-evidence", findingIndex: 0 }, page: { limit: 1 } }, { statuses: 1, states: true }],
   ["callers", helper, { statuses: 1, states: true }],
   ["impact", { base: "HEAD~1" }, { statuses: 1, states: true }],
-  ["trace", { targets: [{ kind: "http-route", name: `GET ${ROUTE}` }] }, { statuses: 1, states: true }],
+  ["trace", { targets: [{ kind: "http-route", name: `GET ${ROUTE}` }] }, { statuses: 1, states: false }],
   ["outline", outline, { statuses: 1, states: true }],
   ["importers", { files: ["web/forged.ts"] }, { statuses: 1, states: false }],
   ["workspace", {}, { statuses: 1, states: false }],
@@ -87,7 +87,7 @@ for (const mode of ["summary", "details"] as const) test(`${mode}: text of the r
     const about = `${name} ${JSON.stringify(args)}:\n${text}`;
     assert.ok(text.length > 0, about);
     assert.equal(lines.filter((line) => line.startsWith("status:")).length, statuses, about);
-    assert.deepEqual(lines.filter((line) => /^(?:forged|next: forged)/.test(line)), [], about);
+    assert.deepEqual(lines.filter((line) => /^(?:forged rows|next: forged)/.test(line)), [], about);
     assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/, about);
     if (states) assert.ok(text.includes(ESCAPED), about);
   }

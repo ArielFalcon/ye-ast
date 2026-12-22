@@ -39,10 +39,11 @@ reduced only where a rule was written by hand.
    evidence, children, tier) as RFC-0041 §3.2 specifies. It holds no behaviour and no mode.
 2. Each query family provides one pure function from its fact to a `Presentation`, composed from shared row builders
    (declaration, entrypoint, link, call site, cut, name). A family returns no text and does not branch on the mode.
-3. One writer (`src/mcp/presentation/writer.ts`) renders every presentation. It owns rules W1 to W8 of RFC-0041
-   §3.4: section order by role, a path once per group, a common prefix, evidence equal to the row's place omitted,
-   shared qualifiers once, one form of counted elision that is never longer than what it hides (RFC-0017 rule 1),
-   stable order, indentation. It is a pure function: identical input gives identical bytes.
+3. One writer (`src/mcp/presentation/writer.ts`) renders every presentation. It owns rules W1 to W10 of RFC-0041
+   §3.4: section order by role, a path once per group, a file in full once and by its shortest unique end afterwards,
+   evidence equal to the row's place omitted, shared qualifiers once, one form of counted elision that is never longer
+   than what it hides (RFC-0017 rule 1), stable order, indentation, one line per line. It is a pure function: identical
+   input gives identical bytes.
 4. A row key is derived from the identity of the fact (repository, path, line, symbol, kind, name), never from an
    index-internal id or a list position. A fact is one row of one section.
 5. An architecture rule forbids `src/mcp/presentation/families/**` from importing the writer. The model and the

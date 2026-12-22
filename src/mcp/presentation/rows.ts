@@ -3,12 +3,13 @@ import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
 import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
 import type { Handler } from "../../core/domain/entrypoints/http-route.ts";
-import type { ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
+import type { DependenceBasis, ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
 import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.ts";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
 import { nameTail } from "../../core/domain/shared/call-place.ts";
 import type { Cut, Evidence, Finding } from "../../core/domain/shared/fact.ts";
+import type { ExternalCalls } from "../../core/domain/trace/trace-fact.ts";
 import type { InheritedGap, PropagatedPlace, UnresolvedCallSite } from "../../core/domain/topology/call-site.ts";
 import type { Gateway } from "../../core/domain/topology/link-match.ts";
 import { linkIdentity, type Link, type UnlinkedCallSite } from "../../core/domain/topology/link.ts";
@@ -18,9 +19,28 @@ import { WORKSPACE_MANIFEST_FILE } from "../../core/ports/workspace-defaults.por
 import type { WorkspaceSource } from "../../core/ports/workspace-repos.port.ts";
 import { cutRowLabel, subjectText } from "../presentation-context.ts";
 import { driftText, statedRequestText, unresolvedLabel } from "../presentation.ts";
-import type { Place, Qualifier, Row, Section } from "./model.ts";
+import type { Place, Qualifier, Row, Section, Words } from "./model.ts";
+
+const HOLDER_KINDS: ReadonlySet<string> = new Set(["class", "component", "interface", "enum"]);
+
+/** A type reached only because it contains a dependent is counted: the row of that dependent, under the same file, says where. */
+export const holderCount = (kind: string, basis: DependenceBasis | undefined): Pick<Row, "counted"> => basis === "contains" && HOLDER_KINDS.has(kind) ? { counted: { as: `${kind} that only contains a dependent` } } : {};
 
 export type DeclarationSource = Seed | ImpactedSymbol | OutlineDeclaration;
+
+const isWords = (value: Exclude<Words, string> | Place): value is Exclude<Words, string> => Array.isArray(value);
+
+/** A template whose values may name files; each stays a place for the writer to name. */
+export function words(literals: TemplateStringsArray, ...values: readonly (Words | Place | number)[]): Words {
+  const parts = literals.flatMap((literal, index): readonly (string | Place)[] => {
+    const value = index === 0 ? "" : values[index - 1]!;
+    return typeof value === "string" || typeof value === "number" ? [String(value), literal] : [...(isWords(value) ? value : [value]), literal];
+  }).filter((part) => part !== "");
+  return parts.every((part) => typeof part === "string") ? parts.join("") : parts;
+}
+
+/** Several texts as one, a comma between them. */
+export const listed = (items: readonly (Words | Place)[]): Words => items.slice(1).reduce<Words>((text, item) => words`${text}, ${item}`, items.length === 0 ? "" : words`${items[0]!}`);
 
 /** A confidence is stated only when it is not whole. */
 export const confidenceQualifiers = (confidence: number): Qualifier[] => (confidence < 1 ? [{ name: "confidence", value: String(confidence) }] : []);
@@ -66,15 +86,35 @@ export function declarationRow(file: string, declaration: DeclarationSource, rep
   };
 }
 
-function cutRow(cut: Cut): Row {
+const CUT_PLACE = /^(module:\w+:)?(?:([^:]+):(\d+)(?:-(\d+))?(?=\s|$)|([^:]*\/[^:]*|[^:]+(?=::)))(?:::(\S+))?(.*)$/s;
+
+/** Where a cut stopped: a line is a place, and a qualified name does not repeat the folders of its file. */
+function cutPlace(at: string, repo?: string): Pick<Row, "place" | "label"> {
+  const match = CUT_PLACE.exec(at);
+  if (match === null) return { label: at };
+  const [, side = "", placed, line, endLine, whole, symbol, rest] = match;
+  const path = (placed ?? whole)!;
+  const place: Place = { ...(repo === undefined ? {} : { repo }), path, ...(line === undefined ? {} : { line: Number(line) }), ...(endLine === undefined ? {} : { endLine: Number(endLine) }) };
+  if (side === "" && line !== undefined) return { place, label: unqualified(rest!.trimStart(), path) };
+  return { label: words`${side}${place}${symbol === undefined ? "" : `::${unqualified(symbol, path)}`}${rest!}` };
+}
+
+/** A qualified name without the package the folders of its file already spell; one folder alone may as well be the name of something else. */
+function unqualified(name: string, path: string): string {
+  const folders = path.split("/").slice(0, -1);
+  const packages = folders.slice(1).map((_, index) => `${folders.slice(index).join(".")}.`);
+  return name.slice(packages.find((spelled) => name.startsWith(spelled))?.length ?? 0);
+}
+
+function cutRow(cut: Cut, repo?: string): Row {
   const key = ["cut", cut.kind, cut.reason, cut.subReason ?? "", String(cut.limit ?? ""), cut.at.join("\u0001")].join("\0");
-  const cause = cutCausePlaces(cut.cause ?? []);
+  const cause = cutCausePlaces(cut.cause ?? [], repo);
   const places = cut.kind === "section" ? [] : [...cut.at, ...cause.unplaced];
   return {
     key,
     label: `${cut.kind === "section" ? `${cutRowLabel(cut)}: ${cut.at.join(", ")}` : cutRowLabel(cut)}${cut.limit === undefined ? "" : ` (limit ${cut.limit})`}${cause.summary}`,
     ...(cause.evidence.length === 0 ? {} : { evidence: cause.evidence }),
-    ...(places.length === 0 ? {} : { children: places.map((at) => ({ key: `${key}\0${at}`, label: at })) }),
+    ...(places.length === 0 ? {} : { children: places.map((at) => ({ key: `${key}\0${at}`, ...cutPlace(at, repo) })) }),
   };
 }
 
@@ -82,20 +122,19 @@ export const numberedRows = (rows: readonly Row[]): Row[] => rows.map((row, numb
 
 /**
  * The cuts as the completeness section of an answer, the cause that cut most first (ADR-0042 decision 8). Where a
- * selection addresses a cut, `addressedIn` is the list its index refers to.
+ * selection addresses a cut, `addressedIn` is the list its index refers to; `repo` is the repository of its places.
  */
-export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts", addressedIn: readonly Cut[] = []): Section {
+export function cutSection(cuts: readonly Cut[], id = "cuts", title = "cuts", addressedIn: readonly Cut[] = [], repo?: string): Section {
   const numbers = new Map(addressedIn.map((cut, number) => [cut, number] as const));
   const groups = [...Map.groupBy(cuts, cutRowLabel)].toSorted(([a, ofA], [b, ofB]) => ofB.length - ofA.length || compareText(a, b));
-  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map((cut) => ({ ...cutRow(cut), ...(numbers.has(cut) ? { number: numbers.get(cut)! } : {}) }))) };
+  return { id, title, role: "completeness", layout: "list", rows: groups.flatMap(([, ofLabel]) => ofLabel.map((cut) => ({ ...cutRow(cut, repo), ...(numbers.has(cut) ? { number: numbers.get(cut)! } : {}) }))) };
 }
 
 const placeOfEvidence = ({ path, line, column, endLine }: Evidence): Place => ({ path, line, ...(column === undefined ? {} : { column }), ...(endLine === undefined ? {} : { endLine }) });
 
 /** An evidence place with how it was found, when the extractor recorded that. */
 export const evidencePlace = (evidence: Evidence): Place => ({ ...placeOfEvidence(evidence), ...(evidence.via === undefined ? {} : { via: evidence.via }), ...(evidence.confidence === undefined ? {} : { confidence: evidence.confidence }) });
-const placeOfHandler = ({ path, line, endLine }: Handler): Place => ({ path, line, ...(endLine === undefined ? {} : { endLine }) });
-const spanOf = ({ path, line, endLine }: Evidence): string => `${path}:${line}${endLine === undefined ? "" : `-${endLine}`}`;
+const placeOfHandler = ({ path, line, endLine }: Pick<Handler, "path" | "line" | "endLine">): Place => ({ path, line, ...(endLine === undefined ? {} : { endLine }) });
 
 function entrypointKey(repo: string | undefined, kind: string, name: string, place: Place | undefined): string {
   return [repo ?? "", kind, name, place?.path ?? "", String(place?.line ?? "")].join("\0");
@@ -151,7 +190,7 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
   const access = accessRows(key, entrypoint);
   const children = [...guards, ...access];
   const qualifiers: Qualifier[] = [
-    ...(declared === undefined ? [] : [{ name: "at", value: spanOf(declared) }]),
+    ...(declared === undefined ? [] : [{ name: "at", value: [placeOfHandler(declared)] }]),
     ...(entrypoint.kind !== "ui-route" || entrypoint.guards.length === 0 ? [] : [{ name: "guards", value: String(entrypoint.guards.length) }]),
     ...(entrypoint.kind !== "ui-route" || !entrypoint.resolvers?.length ? [] : [{ name: "resolvers", value: String(entrypoint.resolvers.length) }]),
     ...(entrypoint.kind !== "ui-route" || !entrypoint.exitGuards?.length ? [] : [{ name: "leave guards", value: String(entrypoint.exitGuards.length) }]),
@@ -169,14 +208,24 @@ function foundRow(finding: Extract<Finding<Entrypoint>, { status: "complete" }>,
 
 export interface ReachedOptions { seeds?: readonly Seed[] }
 
-function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, options: ReachedOptions): Row {
+/** What a reach starts from: each seed by its symbol, with its place where another seed has the same one. */
+function originNames(indexes: readonly number[], seeds: readonly Seed[], repo: string | undefined): Words {
+  return listed([...new Set(indexes)].map((index) => {
+    const seed = seeds[index];
+    if (seed === undefined) return `#${index}`;
+    const place: Place = { ...(repo === undefined ? {} : { repo }), path: seed.file, line: seed.line };
+    return seeds.some((other) => other !== seed && other.symbol === seed.symbol) ? words`${seed.symbol} ${place}` : seed.symbol;
+  }));
+}
+
+function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, { seeds = [] }: ReachedOptions): Row {
   const place = placeOfHandler(reached.handler);
   const name = reached.name === undefined ? reached.kind : `${reached.kind} ${reached.name}`;
   const qualifiers: Qualifier[] = [
     { name: "depth", value: String(reached.depth) },
-    ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: reached.seeds.join(", ") }]),
+    ...(reached.seeds.length === 0 ? [] : [{ name: "origins", value: originNames(reached.seeds, seeds, repo) }]),
     ...confidenceQualifiers(reached.confidence),
-    ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: spanOf(reached.declaredAt) }]),
+    ...(reached.declaredAt === undefined ? [] : [{ name: "at", value: [placeOfHandler(reached.declaredAt)] }]),
   ];
   const observations = reached.kind === "unknown" ? [...new Map(reached.observations.map((observation) => [unknownRow(observation, repo).key, unknownRow(observation, repo)])).values()] : [];
   return {
@@ -185,7 +234,6 @@ function reachedRow(reached: ReachedEntrypoint, repo: string | undefined, option
     ...namedLabel(reached.handler.symbol, reached.handler.signature, (named) => `${name} -> ${named}`),
     qualifiers,
     ...(observations.length === 0 ? {} : { children: observations, childrenAreAnswer: true }),
-    ...(options.seeds === undefined ? {} : { evidence: reached.seeds.flatMap((index) => { const seed = options.seeds![index]; return seed === undefined ? [] : [{ path: seed.file, line: seed.line, ...(seed.endLine === undefined ? {} : { endLine: seed.endLine }) }]; }) }),
   };
 }
 
@@ -199,10 +247,34 @@ export function entrypointRow(source: Finding<Entrypoint> | ReachedEntrypoint, r
   return repo === undefined ? row : repositoryRow(row, repo);
 }
 
+const inRepository = (text: Words, repo: string): Words => typeof text === "string" ? text : text.map((part) => typeof part === "string" ? part : { ...part, repo });
+
+/**
+ * The external calls of a body: one row per module or library they are named in, and one counted row per call no
+ * declaration in scope names, which only source text describes.
+ */
+export function externalRows(group: ExternalCalls, key: string): Row[] {
+  if (group.kind === "unnamed") return group.names.map((name, index) => ({ key: [key, index].join("\0"), label: name, counted: { as: "unnamed external call" } }));
+  return [{ key, label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` }];
+}
+
+/** What an unknown entrypoint is counted as where a known one of its file is a row: that one already leads there. */
+export const BESIDE_KNOWN = "unknown entrypoint beside a known one of its file";
+
+/** The rows of a list of entrypoints. */
+export function entrypointRows(sources: readonly (Finding<Entrypoint> | ReachedEntrypoint)[], repo?: string, options: ReachedOptions = {}): Row[] {
+  const isUnknown = (source: Finding<Entrypoint> | ReachedEntrypoint) => ("depth" in source ? source.kind : source.status) === "unknown";
+  const rows = sources.map((source) => entrypointRow(source, repo, options));
+  const known = new Set(rows.flatMap(({ place }, index) => place === undefined || isUnknown(sources[index]!) ? [] : [place.path]));
+  return rows.map((row, index) => isUnknown(sources[index]!) && row.place !== undefined && known.has(row.place.path) ? { ...row, counted: { as: BESIDE_KNOWN } } : row);
+}
+
 function repositoryRow(row: Row, repo: string): Row {
   return {
     ...row,
     ...(row.place === undefined ? {} : { place: { ...row.place, repo } }),
+    label: inRepository(row.label, repo),
+    ...(row.qualifiers === undefined ? {} : { qualifiers: row.qualifiers.map(({ name, value }) => ({ name, ...(value === undefined ? {} : { value: inRepository(value, repo) }) })) }),
     ...(row.evidence === undefined ? {} : { evidence: row.evidence.map((place) => ({ ...place, repo })) }),
     ...(row.children === undefined ? {} : { children: row.children.map((child) => repositoryRow(child, repo)) }),
   };
@@ -213,16 +285,18 @@ export function qualifiedEvidence(evidence: Evidence, repo?: string): Place {
   return { ...evidencePlace(evidence), ...(owner === undefined ? {} : { repo: owner }) };
 }
 
+/** The row of an outward name or of the decision about one; a library dependency is a fact beside the question, so it is counted. */
 export function nameRow(source: OutwardName | Decision, repo?: string): Row {
   const decision = "subject" in source ? source : undefined;
   const evidence = source.evidence.map(place => qualifiedEvidence(place, repo));
+  const kinds = decision === undefined ? [source.kind] : decision.outwardKinds ?? [];
   const key = decision === undefined ? [repo ?? canonicalJson(source.evidence), source.kind, (source as OutwardName).name].join("\0") : decision.id;
   return {
     key,
     label: `${source.kind} ${decision?.subject ?? (source as OutwardName).name}`,
     evidence,
+    ...(kinds.length > 0 && kinds.every((kind) => kind === "dependency") ? { counted: { as: decision === undefined ? "dependency" : `${decision.kind} named as dependency` } } : {}),
     qualifiers: [
-      ...(repo === undefined ? [] : [{ name: "repository", value: repo }]),
       ...(decision === undefined ? [] : [...(decision.outwardKinds === undefined ? [] : [{ name: "named as", value: decision.outwardKinds.join(", ") }]), ...(decision.required ? [{ name: "required" }] : []), ...(decision.allowsFreeText ? [{ name: "free text allowed" }] : [])]),
     ],
     ...(decision === undefined ? {} : { childrenAreAnswer: true, children: decision.options.map(option => ({
@@ -284,8 +358,10 @@ export function callSiteRow(site: UnlinkedCallSite | UnresolvedCallSite, repo?: 
   };
 }
 
+/** A gap whose cause lies in a declaration its callers inherit it from; a summary counts it, as the status counts the calls. */
 export function inheritedGapRow(gap: InheritedGap, repo: string): Row {
   return {
+    counted: { as: `${gap.reason}/${gap.diagnostic.cause}`, in: "summary" },
     key: canonicalJson([repo, gap.causePlace, gap.reason, gap.diagnostic, gap.transport, gap.via]),
     place: qualifiedEvidence(gap.causePlace, repo), label: `${gap.reason}/${gap.diagnostic.cause}`,
     qualifiers: [{ name: gap.transport }, ...(gap.via === undefined ? [] : [{ name: "through", value: gap.via }])],
@@ -298,13 +374,13 @@ export function repositorySourceLine(source: WorkspaceSource): string {
   return `repositories declared by: ${label}`;
 }
 
-function cutCausePlaces(causes: readonly string[]): { evidence: Place[]; unplaced: string[]; summary: string } {
+function cutCausePlaces(causes: readonly string[], repo?: string): { evidence: Place[]; unplaced: string[]; summary: string } {
   const evidence: Place[] = [];
   const unplaced: string[] = [];
   for (const cause of causes) {
     const match = /^(.*):(\d+)(?:-(\d+))? (.+)$/.exec(cause);
     if (match === null) unplaced.push(cause);
-    else evidence.push({ path: match[1]!, line: Number(match[2]), ...(match[3] === undefined ? {} : { endLine: Number(match[3]) }), via: match[4]! });
+    else evidence.push({ ...(repo === undefined ? {} : { repo }), path: match[1]!, line: Number(match[2]), ...(match[3] === undefined ? {} : { endLine: Number(match[3]) }), via: match[4]! });
   }
   const counts = [...Map.groupBy(evidence, (place) => place.via!)].map(([kind, places]) => {
     const files = new Set(places.map((place) => place.path)).size;

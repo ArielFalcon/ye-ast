@@ -15,8 +15,11 @@ export interface Place {
   confidence?: number;
 }
 
+/** Text that may name files or places in them. A file is given as its place, never as text: the writer decides how it is named. */
+export type Words = string | readonly (string | Place)[];
+
 /** One stated fact about a row, printed in parentheses: depth, confidence, fan-in, via. */
-export interface Qualifier { name: string; value?: string }
+export interface Qualifier { name: string; value?: Words }
 
 export interface Row {
   /** The identity of the fact the row states; never printed. Unique within its section. */
@@ -25,8 +28,8 @@ export interface Row {
   number?: number;
   /** Where the fact is. Absent for a fact with no place (a count, a name). */
   place?: Place;
-  /** What the fact is: `http-route GET /api/x`, `save [method]`. */
-  label: string;
+  /** What the fact is: `http-route GET /api/x`, `save [method]`. Empty where the place alone is the fact. */
+  label: Words;
   /**
    * The header of the declaration the row names, as its source writes it: `names` is what the label calls the
    * declaration, `label` the same label with the header in its place. No part of the key; the writer decides where it
@@ -34,7 +37,7 @@ export interface Row {
    */
   signature?: { text: string; names: string; label: string };
   qualifiers?: readonly Qualifier[];
-  /** The places that prove the row beyond its own place. Printed in `details` only; `summary` counts them. */
+  /** The places that prove the row beyond its own place. Printed in `details` for a row that is no `context`, and counted elsewhere. */
   evidence?: readonly Place[];
   /** Rows the fact contains: the calls of a trace step, the members of a declaration. */
   children?: readonly Row[];
@@ -42,6 +45,11 @@ export interface Row {
   childrenAreAnswer?: true;
   /** An entry of the section's list held under another one (a call of a step, a member of a declaration); a child without it is a part of its parent. */
   entry?: true;
+  /**
+   * The row states a fact beside the question, so its section counts it under `as` instead of printing it, in both modes
+   * or in the one named. A row of the section or a part of one, never an entry held under another.
+   */
+  counted?: { as: string; in?: "summary" };
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }

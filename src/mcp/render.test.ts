@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LISTED_ITEMS } from "./render-budget.ts";
-import { BASE_UNDECIDED, renderContractConsequences, renderEntrypointMap, renderImpact, renderTrace, renderWorkspaceImpact, ROOT_PATH_TEXT } from "./render.ts";
+import { BASE_UNDECIDED, renderContractConsequences as renderContractConsequencesText, renderEntrypointMap, renderImpact, renderTrace as renderTraceText, renderWorkspaceImpact, ROOT_PATH_TEXT } from "./render.ts";
+import { readInFull, withFullPlaces } from "./presentation/migration.testing.ts";
 import type { Fact } from "../core/domain/shared/fact.ts";
 import type { EntrypointMap } from "../core/domain/map/entrypoint-map.ts";
 import type { ImpactValue } from "../core/domain/impact/impact-fact.ts";
 import type { WorkspaceImpactValue } from "../core/ports/workspace-impact-queries.port.ts";
 import type { TraceValue } from "../core/domain/trace/trace-fact.ts";
 import type { ConsequencesValue } from "../core/domain/contracts/consequence-fact.ts";
+
+const renderTrace = readInFull(renderTraceText);
+const renderContractConsequences = readInFull(renderContractConsequencesText);
 
 const base = { schema: "0.12.0", snapshot: { repo: "shop", kind: "sha", sha: "a".repeat(40) }, producer: { name: "ye-ast", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "k", declaredConfig: {}, engines: {} }, evidence: [] };
 const cut = { kind: "depth", at: ["anchor", "place"], limit: 2 };
@@ -23,7 +27,7 @@ test("finding positions distinguish repeated object references in grouped text",
 });
 
 test("a workspace link prints the linkId a selection takes", () => {
-  const link = { id: "actual-id", from: { repo: "other", file: "f", line: 1, symbol: "s" }, to: { repo: "shop", kind: "job", name: "job", handler: impact.entrypoints[0]!.handler }, basis: "exact", confidence: 1 };
+  const link = { id: "actual-id", from: { repo: "other", file: "f", line: 1, symbol: "s" }, to: { repo: "shop", kind: "job", name: "job", handler: impact.entrypoints[0]!.handler }, transport: "nats", basis: "exact", confidence: 1 };
   const workspace = { ...base, status: "complete", value: { workspace: { repos: ["shop"], gateways: [], unmatchedGateways: [], unserved: [], source: "request" }, repositorySnapshots: [], trigger: { repo: "shop" }, sections: {}, links: [{ link, direction: "upstream", reach: [] }] } } as unknown as Fact<WorkspaceImpactValue>;
   assert.match(renderWorkspaceImpact(workspace), /linkId "actual-id"/);
 });
@@ -49,16 +53,17 @@ test("unknown findings share a file and reason without losing indices and ranges
   }
 });
 
-test("workspace references outward names only when qualified records match exactly", async () => {
+test("a name no local repository serves says so on its own row, and is a row apart only when no record of a section is exactly it", async () => {
   const { renderWorkspace } = await import("./render.ts");
   const names = Array.from({ length: 8 }, (_, i) => ({ kind: "http-host", name: `service-${i}.example`, evidence: [{ path: "src/long-service-file.ts", line: i + 1 }] }));
   const unserved = names.map(name => ({ ...name, evidence: name.evidence.map(evidence => ({ ...evidence, repo: "a" })) }));
   const snapshot = { ...base.snapshot, repo: "a" };
   const value = { workspace: { repos: ["a"], gateways: [], source: "request" }, repositorySnapshots: [{ repo: "a", snapshot }], candidates: [], links: [], internalLinks: [], unlinked: [], sections: { a: { ...base, snapshot, status: "complete", value: { names, unresolved: [] } } }, unserved };
   const render = (v: typeof value) => renderWorkspace({ ...base, status: "complete", value: v } as never, "details");
-  assert.match(render(value), /outward a\[0\]/);
-  assert.doesNotMatch(render({ ...value, unserved: unserved.slice(1) }), /outward a\[0\]/);
-  assert.match(render({ ...value, unserved: [{ ...unserved[0]!, evidence: [{ ...unserved[0]!.evidence[0]!, line: 100 }] }, ...unserved.slice(1)] }), /long-service-file.ts:100/);
+  assert.match(render(value), /^outward names in a \(each unserved\):$/m);
+  assert.doesNotMatch(render(value), /no local repository serves/);
+  assert.match(render({ ...value, unserved: unserved.slice(1) }), /0\. http-host service-0\.example \(1 place\)\n {2}1\. http-host service-1\.example \(unserved, 1 place\)/);
+  assert.match(render({ ...value, unserved: [{ ...unserved[0]!, evidence: [{ ...unserved[0]!.evidence[0]!, line: 100 }] }, ...unserved.slice(1)] }), /no local repository serves:\n {2}http-host service-0\.example \(1 place\)$/m);
 });
 
 test("decision evidence and free text sharing keeps each option and policy association", async () => {
@@ -85,7 +90,7 @@ test("a decisions answer prints the names whose base is undecided beside its dec
   assert.doesNotMatch(summary, /^decisions/m);
   assert.match(summary, /names whose base is undecided:/);
   assert.match(summary, /path-prefix auth \(2 places\)/);
-  assert.match(renderDecisions({ ...base, status: "complete", value } as never, "details"), /evidence: shop:src\/app\/auth\.api\.ts:3,4/);
+  assert.match(renderDecisions({ ...base, status: "complete", value } as never, "details"), /path-prefix auth \(2 places\)/);
   assert.doesNotMatch(renderDecisions({ ...base, status: "complete", value: { ...value, undecidedBase: undefined } } as never, "summary"), /undecided/);
 });
 
@@ -97,7 +102,7 @@ test("an option resting on exactly the places its decision prints says so once, 
   const text = renderDecisions({ ...base, status: "complete", value: { repositories: [], source: "request", decisions } } as never, "details");
   assert.equal(text.split("evidence-location.ts:7").length - 1, 1);
   assert.match(text, /orders \(link\)/);
-  assert.match(text, /orders-core \(artifact\)\n +evidence: shop:src\/a-long-repeated-supporting-evidence-location\.ts:11/);
+  assert.match(text, /orders-core \(artifact\)\n +evidence: a-long-repeated-supporting-evidence-location\.ts:11/);
 });
 
 test("repeated free-text policy applies only to decisions that allow it", async () => {
@@ -115,9 +120,7 @@ test("workspace exact matching preserves multiple owners in the shared listing",
   const name = (repo: string) => ({ name: `service-${repo}`, kind: "http-host" as const, evidence: [{ path: "src/shared.ts", line: 1 }] });
   const value = { workspace: { repos: ["a", "b"], gateways: [], source: "request" }, repositorySnapshots: ["a", "b"].map(repo => ({ repo, snapshot: snapshot(repo) })), sections: Object.fromEntries(["a", "b"].map(repo => [repo, { ...base, snapshot: snapshot(repo), status: "complete", value: { names: [name(repo)], unresolved: [] } }])), candidates: [], links: [], internalLinks: [], unlinked: [], unserved: ["a", "b"].map(repo => ({ ...name(repo), evidence: [{ ...name(repo).evidence[0]!, repo }] })) };
   const text = renderWorkspace({ ...base, status: "complete", value } as never, "details");
-  assert.match(text, /outward a\[0\]/);
-  assert.match(text, /outward b\[0\]/);
-  assert.match(text, /outward names in a:[\s\S]*service-a[\s\S]*outward names in b:[\s\S]*service-b/);
+  assert.match(text, /outward names in a:\n {2}0\. http-host service-a \(unserved, 1 place\)\noutward names in b:\n {2}0\. http-host service-b \(unserved, 1 place\)/);
 });
 
 test("workspace does not infer the owner of evidence-free names", async () => {
@@ -141,7 +144,7 @@ test("importer summary lists every related file for every target", async () => {
   const { renderImporters } = await import("./render.ts");
   const paths = Array.from({length: 30}, (_, i) => `src/long/dependency/path/${i}.ts`);
   const fact = { ...base, status: "complete", value: { files: ["a.ts", "b.ts"].map(file => ({file, importers: paths, users: [], unresolvedNamers: []})) } };
-  const text = renderImporters(fact as never);
+  const text = withFullPlaces(renderImporters(fact as never));
   assert.equal(text.includes("File paths omitted;"), false);
   assert.ok(text.includes("a.ts") && text.includes("b.ts"));
   for (const path of paths) assert.equal(text.split(path).length - 1, 2);
@@ -158,7 +161,7 @@ function traceFact(cuts: readonly unknown[] = []): Fact<TraceValue> {
     roots: [{ target: "src/order.ts:1-30", steps: [0] }],
     steps: [
       { id: 0, depth: 0, file: "src/order.ts", symbol: "Order", kind: "class", line: 1, endLine: 30 },
-      { id: 1, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 5 }, via: "own-member", leaves: [{ symbol: "round", file: "src/math.ts", start: 1, end: 3 }, { symbol: "log", file: "src/log.ts", start: 2, end: 4, deferred: true }], external: [{ kind: "import", module: "lodash", names: ["sum", "map"] }] },
+      { id: 1, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 5 }, via: "own-member", leaves: [{ symbol: "round", file: "src/math.ts", start: 1, end: 3 }, { symbol: "log", file: "src/log.ts", start: 2, end: 4, deferred: true }], external: [{ kind: "import", module: "lodash", names: ["sum", "map"] }, { kind: "unnamed", names: ["lines.at", "lines.flat"] }] },
       { id: 2, parent: 1, depth: 2, file: "src/tax.ts", symbol: "tax", kind: "function", line: 4, endLine: 9, at: { line: 14 }, deferred: true, alternatives: [{ symbol: "tax", file: "src/flat-tax.ts", start: 3, end: 6 }] },
       { id: 3, parent: 0, depth: 1, file: "src/order.ts", symbol: "total", kind: "method", line: 12, endLine: 20, at: { line: 7 }, seen: 1 },
     ],
@@ -169,25 +172,25 @@ function traceFact(cuts: readonly unknown[] = []): Fact<TraceValue> {
   return { ...base, status: cuts.length === 0 ? "complete" : "partial", cuts: reasoned, value } as unknown as Fact<TraceValue>;
 }
 
-test("a trace summary states the root, its class step and every reading range at its place", () => {
+test("a trace opens with the step its target selected, and leaves the target and the reading plan to answer.json", () => {
   const fact = traceFact();
   const text = renderTrace(fact);
-  assert.ok(text.includes("  src/order.ts:1-30 matches 1: #0"), text);
   assert.ok(text.includes("  src/order.ts:1-30 #0 Order (class)"), text);
-  assert.ok(text.includes("reading plan:\n  src/order.ts\n    1-30 steps 0, 1, 3\n    40 steps 1\n  src/tax.ts\n    4-9 steps 2"), text);
+  assert.doesNotMatch(text, /reading plan|roots|matches/);
 });
 
-test("a trace in details keeps every reading range and every place of a cut, without an omission line", () => {
+test("a trace in details keeps every place of a cut, without an omission line", () => {
   const fact = traceFact([{ kind: "unresolved-link", at: ["src/order.ts:15 this.handler.handle", "src/a.ts:handle"] }]);
   const text = renderTrace(fact, "details");
-  assert.ok(text.includes("    1-30 steps 0, 1, 3\n    40 steps 1"), text);
   assert.ok(text.includes("cuts:\n  unresolved-link callee-unknown\n    src/order.ts:15 this.handler.handle\n    src/a.ts:handle"), text);
   assert.equal(text.includes("places omitted"), false);
 });
 
-test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, external calls and dispatch alternatives", () => {
+test("a trace tree states the call line, a foreign span, the seen and deferred notes, leaves, named external calls and dispatch alternatives, and counts the calls nothing names", () => {
   const text = renderTrace(traceFact(), "details");
-  assert.ok(text.includes("    :12-20 #1 total (at 5, own-member)"), text);
+  assert.ok(text.includes("\n  +2 unnamed external call: answer.json value.steps"), text);
+  assert.doesNotMatch(text, /lines\./);
+  assert.ok(text.includes("    src/order.ts:12-20 #1 total (at 5, own-member)"), text);
   assert.ok(text.includes("      src/math.ts:1-3 leaf round\n      src/log.ts:2-4 leaf log (deferred)\n      external lodash: sum, map"), text);
   assert.ok(text.includes("      src/tax.ts:4-9 #2 tax (at 14, deferred)\n        src/flat-tax.ts:3-6 dispatch tax"), text);
   assert.ok(text.includes("    src/order.ts:12-20 #3 total (at 7, seen #1)"), text);
@@ -370,11 +373,20 @@ test("a difference retains equal base and head coordinates from distinct snapsho
   const difference = fact.value.change.derivation.value.differences[1]!;
   assert.deepEqual(difference.places.base, difference.places.head);
   const details = renderContractConsequences(fact, "details");
-  assert.match(details, /@base api:openapi\.yaml:12/);
-  assert.match(details, /@head api:openapi\.yaml/);
+  assert.match(details, /^ {2}@head api:openapi\.yaml$/m);
+  assert.match(details, /evidence: @base openapi\.yaml:12$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
-  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+  assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
+});
+
+test("a compatible difference is counted and one that breaks is a row, in both modes", () => {
+  for (const mode of ["summary", "details"] as const) {
+    const differences = renderContractConsequences(consequences([]), mode).split(/^differences:$/m)[1]!.split(/^\S/m)[0]!;
+    assert.match(differences, /12 breaking response-property-became-nullable/);
+    assert.doesNotMatch(differences, /\d compatible [\w]+-/);
+    assert.match(differences, /^ {2}\+2 compatible difference: answer\.json value\.change\.derivation\.value\.differences$/m);
+  }
 });
 
 test("derivation frontier places retain the revision side", () => {
@@ -388,11 +400,11 @@ test("derivation frontier places retain the revision side", () => {
     { status: "unknown", reason: "unresolved", kind: "unknown-shape", side: "head", evidence },
   ];
   const details = renderContractConsequences(fact, "details");
-  assert.match(details, /@base api:openapi\.yaml/);
-  assert.match(details, /@head api:openapi\.yaml/);
+  assert.match(details, /^ {2}@base api:openapi\.yaml$/m);
+  assert.match(details, /^ {2}@head openapi\.yaml$/m);
   fact.value.change.snapshots.base = fact.value.change.snapshots.head;
   const same = renderContractConsequences(fact, "details");
-  assert.doesNotMatch(same, /@base api:openapi\.yaml/);
+  assert.doesNotMatch(same, /@base (?:api:)?openapi\.yaml/);
 });
 
 test("body root, empty answers and unavailable derivations remain explicit", () => {

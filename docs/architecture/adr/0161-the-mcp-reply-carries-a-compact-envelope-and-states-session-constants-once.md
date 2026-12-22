@@ -6,6 +6,9 @@
   the answers as much as possible without sacrificing quality; find that balance). And, 2026-11-16 (ADR-0109): "Una
   respuesta no debe contener informacion que no es util para la funcion que realiza" (an answer must not contain
   information that is not useful for the function it performs).
+- Amended: 2026-12-22, decisions 2 (the closing line prints 12 digits of the key) and 5 (no reply prints a host path).
+  Owner, on the diagnosis that found 65% of the text outside the question: "Acepto todas tus recomendaciones" (I accept
+  all your recommendations)
 - Related: [RFC-0041](../rfc/0041-presentation-model-for-mcp-answers.md) §3.8;
   amends [ADR-0110](0110-every-mcp-answer-is-also-written-as-a-folder-of-files-an-agent-can-query.md) decision 7,
   [ADR-0113](0113-the-mcp-offers-no-full-mode-the-full-answer-is-the-answer-file.md) decision 3,
@@ -31,16 +34,18 @@ every reply of a session (121 of 127 for the scope).
 1. The text of a `summary` or `details` reply is: the status line, one `snapshot:` line per repository read with its
    full sha (`merge base:` on `impact`), the narrowing lines only when the caller narrowed, the sections, and one
    closing line.
-2. The closing line is `answer: answers/<tool>/<key>/answer.json`, relative to the cache root the server instructions
-   name once. The absolute folder stays in `_meta` under `ye-ast/answer-files`. The section inventory is not
+2. The closing line is `answer: answers/<tool>/<key>*/answer.json`, relative to the cache root the server instructions
+   name once: the first 12 digits of the key, and `*` for the rest of the folder's name, which a shell completes, so the
+   path opens as it is written. The absolute folder stays in `_meta` under `ye-ast/answer-files`. The section inventory is not
    printed; an omitted part is named by the elision line of its section (ADR-0160).
 3. A reply with no folder keeps `no answer file written: <reason>` (ADR-0113 decision 4).
 4. The fields `mode`, `status`, `snapshot`, `recovery` and an unknown `reason` are delivered in `_meta` under
    `ye-ast/result`, with or without a byte bound, and remain in `answer.json`. The `result JSON:` line and the
    recovery pointer line are removed. The recovery recipe and the result identity are read from `answer.json`.
 5. The server instructions list every declared repository with its root, the declared scope of the launch repository
-   and the cache root of the answer folders. A reply prints a root only for a repository neither the instructions nor
-   the request named, and a declared scope only when it differs from the one the instructions state.
+   and the cache root of the answer folders. A reply prints no host path: it names the repositories neither the
+   instructions nor the request placed and points to `repositoryRoots` in `answer.json`. It prints a declared scope only
+   when it differs from the one the instructions state.
 6. A property of a tool (for example that `callers` and `impact` list no test dependents) is stated in the tool's
    description, not in its replies.
 7. One function builds the envelope for every family. Redaction applies as before to everything that leaves the

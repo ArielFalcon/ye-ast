@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { linkIdentity, type Link } from "../../core/domain/topology/link.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve, countedTokens } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { present as workspace } from "./families/workspace.ts";
 import { present as decisions } from "./families/decisions.ts";
@@ -54,7 +54,7 @@ for (const [name, fact, present, legacy] of [["workspace", workspaceFixture, wor
   const presentation = (present as (fact: unknown) => Presentation)(fact);
   const texts = { summary: normalize(write(presentation, "summary").text), details: normalize(write(presentation, "details").text) };
   test(`${name}: I1 preserves legacy tokens, with evidence moved to details`, () => {
-    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails: new Set(legacy.summary.filter(token => token.startsWith("place ") || token.startsWith("cut "))) });
+    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails: new Set(legacy.summary.filter(token => token.startsWith("place ") || token.startsWith("cut "))), counted: countedTokens(presentation) });
   });
   test(`${name}: I3-I4 preserve identity resolution and deterministic bytes`, () => {
     assertRowsResolve(presentation, resolver(fact, name));

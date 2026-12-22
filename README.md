@@ -294,7 +294,7 @@ flowchart TD
 | `ye_ast_importers` | Investigate file moves, renames and export changes; a requested file no entry of the revision holds is a fault that names the snapshot paths and the index is never opened | `files`, `revision`, `live`, `scope`, `mode`, `page` |
 | `ye_ast_impact` | Investigate consequences of a diff | `base`, `head`, `live`, `changed`, `scope`, `budget`, `workspace`, `mode`, `select`, `page`, `expect` |
 | `ye_ast_outline` | Find indexed and syntax declarations, spans and imports in selected files, members nested only under proven containers; or focus by a proven dotted path or line (no path is invented), each with what its body uses (declaration, package or global, with lines); a requested file no entry of the revision holds is a fault, never an empty listing | `files` or `focus`, `revision`, `live`, `scope`, `mode`, `page` |
-| `ye_ast_trace` | Follow what declarations execute, in source order, with their HTTP, message and data effects and a reading plan of the spans to open; branches are not evaluated | `targets`, `revision`, `live`, `scope`, `budget` (`depth`, `expansions`), `workspace`, `offline`, `mode`, `page` |
+| `ye_ast_trace` | Follow what declarations execute, in source order, with their HTTP, message and data effects; `answer.json` adds a reading plan of the spans to open; branches are not evaluated | `targets`, `revision`, `live`, `scope`, `budget` (`depth`, `expansions`), `workspace`, `offline`, `mode`, `page` |
 | `ye_ast_workspace` | Discover outward names and candidate local repositories | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode`, `page` |
 | `ye_ast_decisions` | Find workspace configuration gaps and evidence-backed options | `repos`, `gateways`, `revision`, `live`, `offline`, `scope`, `mode`, `page` |
 | `ye_ast_contract_consequences` | Before changing an HTTP response or request contract, or to see what a contract diff breaks: each consumer use or request producer with its verdict and code evidence, and every place the flow is lost as `unknown` | `hypotheses` (`{ method, path, target, property, change }`, `path` as the workspace links the route) or `base`/`head`, `revision`, `live` (hypotheses only), `scope`, `workspace`, `mode`, `page` |
@@ -314,7 +314,7 @@ How the arguments behave:
 | `scope` | `{ include?: [globs], exclude?: [globs] }` over repository-relative paths; `exclude` wins. `include` selects the content the answer is about, and the configuration that interprets it (a `package.json`, a `tsconfig`, a build file, a Spring `application` file, an OpenAPI document) remains available under `include`; an explicit `exclude` can remove it. A path outside the scope is **not answered about**, so callers and entrypoints through it are not known; the answer names its scope under its status. When every `include` glob selects no held path, the query returns `unknown-scope-path`; if only some miss, the answer names them and counts the selected files. A stopped or unavailable listing cannot establish a miss. Workspace queries count paths per repository. Use it to keep one service or package apart, not to shorten an answer. |
 | `changed` | On `impact`, globs over the changed paths the scope leaves: only the change's paths they select seed the walk. Callers outside that selection remain eligible within the declared scope, subject to recorded cuts; `changed` does not itself narrow consequence coverage. Use it on a large change to answer one area at a time. A glob that selects no changed path is an error, never an empty answer. A file the index could not read stays a cut even when the selection leaves it out: its blindness belongs to the whole walk. |
 | `budget` | `{ depth?, hubFanIn?, expansions? }`, positive integers, no defaults. Limits traversal work, not response length. `depth` counts incoming dependency levels, not hops between services. A bound that stops a walk is reported as a cut, never as a silent truncation. |
-| `mode` | `"summary"` (default) identifies findings and limits; `"details"` adds recorded explanatory evidence and locations; the full redacted public fact is `answer.json`, named by the `answer: answers/<tool>/<key>/answer.json` line that ends every reply, relative to the answers cache root the server instructions name (queryable with `jq`; the file opens with a contextual guide; the absolute folder is in `_meta["ye-ast/answer-files"]`). Choose either mode directly. None changes coverage, traversal or snapshots. |
+| `mode` | `"summary"` (default) identifies findings and limits; `"details"` adds recorded explanatory evidence and locations; the full redacted public fact is `answer.json`, named by the `answer: answers/<tool>/<key>*/answer.json` line that ends every reply, relative to the answers cache root the server instructions name (queryable with `jq`; the file opens with a contextual guide; the absolute folder is in `_meta["ye-ast/answer-files"]`). Choose either mode directly. None changes coverage, traversal or snapshots. |
 
 ### Page a long answer
 
@@ -398,13 +398,15 @@ Impact text locates both the call site and destination handler of each cross-rep
 references identify the recorded links crossed from the change, nearest first; they do not invent a path inside a
 repository. A shared `via` heading applies to the declarations indented beneath it and retains their dependency
 locations. Workspace cuts are grouped by their owning repository so identical relative paths in different clones
-remain distinct. Impact/callers text names the declaration place of a reached UI route (`at <routes file>:<line>`). Impact/callers detailed text shows one verified origin association per entrypoint, without ranking
-it or claiming a complete call chain. Its symbol evidence covers the nearest recorded consequence depth and the
-reached handlers; other symbols are counted, with a literal listing when shorter. Change origins supplying that
-evidence remain localizable. Cut details keep anchors and limits while counting repeated reference places.
-Unserved names can be counted in either text level. Use `answer.json` for exhaustive symbols, seeds, associations,
-reference places and names. Counted omissions concern presentation, while `partial` and cuts describe missing
-analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original impact fact.
+remain distinct. Impact/callers text names the declaration place of a reached UI route (`at <routes file>:<line>`).
+Impact/callers detailed text shows one verified origin association per entrypoint, without ranking it or claiming a
+complete call chain. Its symbol evidence covers the nearest recorded consequence depth and the reached handlers; other
+symbols are counted, with a literal listing when shorter. An origin names the changed symbol, whose row has its place.
+Cut details keep anchors and limits while counting repeated reference places. Unserved names, library dependencies and
+types reached only because they contain a dependent are counted in both modes. Use `answer.json` for exhaustive symbols,
+seeds, associations, reference places and names. Counted omissions concern presentation, while `partial` and cuts
+describe missing analysis coverage. Related `outline`, `callers` or `importers` queries do not filter the original
+impact fact.
 
 A reply carries no instructions: how to call a tool is in its description and in the server instructions. A `next:` line
 appears only for a cut or gap of that answer and names the argument, flag or tool that lifts it. The guide in

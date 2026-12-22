@@ -6,6 +6,8 @@
   90% of the answer must be useful, by removing what is useless, adding useful information that is wasted or missing
   today, restructuring what is needed). And: "reducir al maximo que se pueda el tamaño de las respuestas sin
   sacrificar calidad" (reduce the size of the answers as much as possible without sacrificing quality).
+- Amended: 2026-12-22, decision 1 (what `details` counts instead of listing). Owner, on the diagnosis that found 65% of the
+  text outside the question: "Acepto todas tus recomendaciones" (I accept all your recommendations)
 - Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of
   2026-12-22: "El objetivo es dejar todo complemtamente implementado, probado y funcional, con estado optimo y mergeado a
   main" (the goal is to leave everything implemented, tested and working, in optimal state and merged to main)
@@ -35,7 +37,9 @@ counted and continued by a cursor. `page` without `select` pages the tool's prim
 1. A family builds one presentation for both modes (ADR-0160). `summary` prints every tier-0 answer row; upper tiers
    are listed when the section has at most `LISTED_ITEMS` rows and counted by tier otherwise; evidence beyond a row's
    own place is a count on the row; completeness is one line per cut kind and cause; a context section lists up to
-   `LISTED_ITEMS` rows. `details` prints every row, the evidence and the cut places.
+   `LISTED_ITEMS` rows. `details` prints the evidence of the answer rows, every upper tier and the cut places. A row
+   that states a fact beside the question is counted in both modes, by what it is, and never listed; so is the evidence
+   of a `context` row. RFC-0041 §3.11 lists each kind with its reason, and a test fails on one without.
 2. Every row `summary` prints, `details` prints. A test holds it for every family. Where a family has nothing more to
    show, the two modes are equal and the reply does not mention the mode.
 3. No reply points to the other mode. An omission is one counted line naming the member of `answer.json` that holds

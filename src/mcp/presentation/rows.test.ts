@@ -1,8 +1,12 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { Cut } from "../../core/domain/shared/fact.ts";
+import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
+import type { Cut, Finding } from "../../core/domain/shared/fact.ts";
 import type { ReachedEntrypoint } from "../../core/domain/impact/impact-fact.ts";
-import { declarationRow, cutSection, entrypointRow, callSiteRow, linkRow } from "./rows.ts";
+import { sections } from "./families/impact.ts";
+import { plainText } from "./file-names.ts";
+import type { Row } from "./model.ts";
+import { BESIDE_KNOWN, declarationRow, cutSection, entrypointRow, entrypointRows, callSiteRow, linkRow } from "./rows.ts";
 
 test("overloads, moves and repositories give different declaration keys; the same declaration gives the same key", () => {
   const outline = { kind: "method", name: "save", line: 10, endLine: 12 };
@@ -35,7 +39,19 @@ test("cuts are one row each, the cause that cut most first, with the places as c
   assert.equal(section.role, "completeness");
   assert.deepEqual(section.rows.map((row) => row.label), ["unresolved-link x", "unresolved-link x", "hub"]);
   assert.equal(new Set(section.rows.map((row) => row.key)).size, 3);
-  assert.deepEqual(section.rows[0]!.children?.map((child) => child.label), ["a:1"]);
+  assert.deepEqual(section.rows[0]!.children?.map(({ place, label }) => ({ place, label })), [{ place: { path: "a", line: 1 }, label: "" }]);
+});
+
+test("a cut place names its file once: a name loses the package the folders of its file spell, and no other text does", () => {
+  const at = ["src/main/java/org/shop/orders/Orders.java::org.shop.orders.Orders.find", "src/main/java/org/shop/orders/Orders.java:43 org.shop.orders.OrdersBuilder.id", "src/main/java/org/shop/orders/Orders.java:44 org.shop.Money.of", "src/app/api.ts::app.handle", "module:head:src/app/main.ts", "not a place"];
+  const [row] = cutSection([{ kind: "unresolved-link", at, reason: "dispatch", reach: { kind: "anything" } } as Cut], "cuts", "cuts", [], "shop").rows;
+  assert.deepEqual(row!.children?.map(({ label }) => label), [
+    [{ repo: "shop", path: "src/main/java/org/shop/orders/Orders.java" }, "::Orders.find"],
+    "OrdersBuilder.id", "org.shop.Money.of",
+    [{ repo: "shop", path: "src/app/api.ts" }, "::app.handle"],
+    ["module:head:", { repo: "shop", path: "src/app/main.ts" }],
+    "not a place",
+  ]);
 });
 
 test("a finding and the same entrypoint reached from a change share one key, and the key never holds a position", () => {
@@ -45,12 +61,32 @@ test("a finding and the same entrypoint reached from a change share one key, and
   const row = entrypointRow(reached);
   assert.equal(row.key, finding.key);
   assert.deepEqual(row.place, { path: "src/A.java", line: 7, endLine: 20 });
-  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "origins", value: "0" }, { name: "confidence", value: "0.5" }]);
+  assert.deepEqual(row.qualifiers, [{ name: "depth", value: "2" }, { name: "origins", value: "#0" }, { name: "confidence", value: "0.5" }]);
   assert.notEqual(entrypointRow({ ...reached, handler: { ...handler, line: 30 } }).key, row.key);
   assert.notEqual(entrypointRow(reached, "other").key, row.key);
-  const owned = entrypointRow(reached, "other", { seeds: [{ file: "src/seed.ts", symbol: "seed", line: 4, basis: "requested" }] });
-  assert.equal(owned.place?.repo, "other");
-  assert.equal(owned.evidence?.[0]?.repo, "other");
+  assert.equal(entrypointRow(reached, "other").place?.repo, "other");
+});
+
+test("an unknown entrypoint is counted where a known one of its file is a row, in every list of entrypoints, and stays a row elsewhere", () => {
+  const unknown = (path: string): Finding<Entrypoint> => ({ status: "unknown", reason: "no-extractor", evidence: [{ path, line: 9 }] });
+  const handler = (path: string, line: number) => ({ path, symbol: "C.m", line });
+  const job: Finding<Entrypoint> = { status: "complete", evidence: [], value: { kind: "job", name: "nightly", trigger: { attribute: "cron", value: "0" }, handler: handler("src/A.java", 3) } as never };
+  const beside = [{ path: "src/A.java", counted: true }, { path: "src/B.java", counted: false }];
+  const stated = (rows: readonly Row[]) => rows.filter(({ label }) => plainText(label).startsWith("unknown")).map(({ place, counted }) => ({ path: place!.path, counted: counted?.as === BESIDE_KNOWN }));
+  assert.deepEqual(stated(entrypointRows([unknown("src/A.java"), job, unknown("src/B.java")])), beside);
+
+  const reached = (kind: "unknown" | "job", path: string) => ({ kind, ...(kind === "job" ? { name: "nightly" } : { observations: [] }), handler: handler(path, 9), depth: 1, confidence: 1, seeds: [] }) as ReachedEntrypoint;
+  const lists = [reached("unknown", "src/A.java"), reached("job", "src/A.java"), reached("unknown", "src/B.java")];
+  const mapped = sections({ seeds: [], symbols: [], entrypoints: lists, changedEntrypoints: lists.map((item) => ({ ...item, change: "added" })) as never, cost: { expansionsUsed: 0 } });
+  for (const id of ["value.entrypoints", "value.changedEntrypoints"]) assert.deepEqual(stated(mapped.find((section) => section.id === id)!.rows), beside, id);
+});
+
+test("an origin names its seed, with the place where another seed has the same symbol", () => {
+  const seed = (file: string, symbol: string) => ({ file, symbol, line: 4, basis: "requested" as const });
+  const seeds = [seed("src/a.ts", "find"), seed("src/b.ts", "find"), seed("src/a.ts", "save")];
+  const row = entrypointRow({ kind: "job", name: "j", handler: { path: "src/H.java", symbol: "H.run", line: 7 }, depth: 1, confidence: 1, seeds: [1, 2] }, "other", { seeds });
+  assert.deepEqual(row.qualifiers?.find(({ name }) => name === "origins")?.value, ["find", " ", { repo: "other", path: "src/b.ts", line: 4 }, ", ", "save"]);
+  assert.equal(row.evidence, undefined);
 });
 
 test("a reached unknown entrypoint keeps each distinct observation as a child, and a UI route its declaration as a qualifier", () => {
@@ -58,7 +94,7 @@ test("a reached unknown entrypoint keeps each distinct observation as a child, a
   const unknown = entrypointRow({ kind: "unknown", handler: { path: "src/W.java", symbol: "W.run", line: 3 }, depth: 1, confidence: 1, seeds: [], observations: [observation, observation] });
   assert.deepEqual(unknown.children?.map((child) => child.label), ["unknown (no-extractor)"]);
   const ui = entrypointRow({ kind: "ui-route", name: "/x", handler: { path: "src/X.ts", symbol: "X", line: 1 }, depth: 0, confidence: 1, seeds: [], declaredAt: { path: "src/r.ts", line: 9 } });
-  assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: "src/r.ts:9" });
+  assert.deepEqual(ui.qualifiers?.at(-1), { name: "at", value: [{ path: "src/r.ts", line: 9 }] });
 });
 
 test("route rows retain resolvers, leave guards and declared access rules", () => {

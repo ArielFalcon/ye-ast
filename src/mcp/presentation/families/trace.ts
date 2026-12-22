@@ -1,13 +1,13 @@
 import type { Fact } from "../../../core/domain/shared/fact.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
-import type { ExternalCalls, TraceEffect, TraceLeaf, TraceLinked, TraceStep, TraceValue } from "../../../core/domain/trace/trace-fact.ts";
+import type { TraceEffect, TraceLeaf, TraceLinked, TraceStep, TraceValue } from "../../../core/domain/trace/trace-fact.ts";
 import type { UnresolvedCallSite } from "../../../core/domain/topology/call-site.ts";
 import type { Link, UnlinkedCallSite } from "../../../core/domain/topology/link.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
 import { effectText } from "../../presentation.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { callSiteRow, cutSection, linkRow, namedLabel } from "../rows.ts";
+import { callSiteRow, cutSection, externalRows, linkRow, listed, namedLabel } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const STEPS_SECTION = "value.steps";
@@ -15,7 +15,6 @@ export const EFFECTS_SECTION = "value.steps[].effects";
 export const REQUESTS_SECTION = "value.steps[].unresolvedEffects";
 export const ROOTS_SECTION = "value.roots";
 export const SETTLED_SECTION = "value.settled";
-export const READING_PLAN_SECTION = "value.readingPlan.ranges";
 export const LINKS_SECTION = "value.links";
 export const UNLINKED_SECTION = "value.unlinked";
 export const CUTS_SECTION = "cuts";
@@ -30,10 +29,6 @@ const placeOf = (file: string, line: number, endLine?: number): Place => ({ path
 
 function leafRow(parent: string, leaf: TraceLeaf): Row {
   return { key: childKey(parent, "leaf", leaf), place: placeOf(leaf.file, leaf.start, leaf.end), label: `leaf ${leaf.symbol}`, ...(leaf.deferred === true ? { qualifiers: [{ name: "deferred" }] } : {}) };
-}
-
-function externalRow(parent: string, group: ExternalCalls): Row {
-  return { key: childKey(parent, "external", group), label: `external ${group.kind === "import" ? group.module : group.kind}: ${group.names.join(", ")}` };
 }
 
 function effectRow(parent: string, step: TraceStep, effect: TraceEffect): Row {
@@ -81,7 +76,7 @@ function stepRows(steps: readonly TraceStep[]): Row[] {
     const owner = keys.get(step.id)!;
     return stepRow(step, owner, [
       ...(step.leaves ?? []).map((leaf) => leafRow(owner, leaf)),
-      ...(step.external ?? []).map((group) => externalRow(owner, group)),
+      ...(step.external ?? []).flatMap((group) => externalRows(group, childKey(owner, "external", group))),
       ...(step.alternatives ?? []).map((alternative) => alternativeRow(owner, alternative)),
       ...(nested.get(step.id) ?? []).map((call) => ({ ...build(call), entry: true as const })),
     ]);
@@ -101,33 +96,33 @@ function requestRows(steps: readonly TraceStep[]): Row[] {
   return steps.flatMap((step) => (step.unresolvedEffects ?? []).map((site) => requestRow(keys.get(step.id)!, site, step)));
 }
 
+/** The calls that issue a request, in the repository that makes it. */
+const issuers = (sites: NonNullable<TraceLinked<Link>["issuedAt"]>, repo: string) => listed(sites.map(({ file, line }) => ({ repo, path: file, line })));
+
 function traceLinkRow(link: TraceLinked<Link>): Row {
   const row = linkRow(link);
   const extra: Qualifier[] = [
     ...(link.deferred === true ? [{ name: "runs later, if at all" }] : []),
-    ...(link.issuedAt === undefined ? [] : [{ name: "issued at", value: link.issuedAt.map(({ file, line }) => `${file}:${line}`).join(", ") }]),
+    ...(link.issuedAt === undefined ? [] : [{ name: "issued at", value: issuers(link.issuedAt, link.from.repo) }]),
   ];
   return extra.length === 0 ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), ...extra] };
 }
 
 function traceUnlinkedRow(site: TraceLinked<UnlinkedCallSite>): Row {
   const row = callSiteRow(site);
-  return site.issuedAt === undefined ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "issued at", value: site.issuedAt.map(({ file, line }) => `${file}:${line}`).join(", ") }] };
+  return site.issuedAt === undefined ? row : { ...row, qualifiers: [...(row.qualifiers ?? []), { name: "issued at", value: issuers(site.issuedAt, site.from.repo) }] };
 }
 
-function rootRows(roots: TraceValue["roots"]): Row[] {
-  return roots.map((root) => ({ key: ["roots", root.target].join("\0"), label: `${root.target} matches ${root.steps.length}${root.steps.length === 0 ? "" : `: ${root.steps.map((id) => `#${id}`).join(", ")}`}` }));
+/** The targets that reached no declaration; the steps at the root of the tree are what the others selected. */
+function unmatchedRoots(roots: TraceValue["roots"]): Row[] {
+  return roots.filter((root) => root.steps.length === 0).map((root) => ({ key: ["roots", root.target].join("\0"), label: root.target }));
 }
 
 function settledRows(settled: NonNullable<TraceValue["settled"]>): Row[] {
   return settled.map((range) => ({ key: ["settled", canonicalJson(range)].join("\0"), place: placeOf(range.file, range.start, range.end), label: range.reason, ...(range.candidates.length === 0 ? {} : { qualifiers: [{ name: "candidates", value: range.candidates.join(", ") }] }) }));
 }
 
-function readingPlanRows(ranges: TraceValue["readingPlan"]["ranges"]): Row[] {
-  return ranges.map((range) => ({ key: ["range", canonicalJson({ file: range.file, start: range.start, end: range.end })].join("\0"), place: placeOf(range.file, range.start, range.end), label: range.steps.length === 0 ? "no step" : `steps ${range.steps.join(", ")}` }));
-}
-
-/** The trace of a selection as rows: the call sequence as a tree, its effects and requests, roots, reading plan and cuts. */
+/** The trace of a selection as rows: the call sequence as a tree, its effects and requests, the targets that matched nothing and the cuts. */
 export function present(fact: Fact<TraceValue>): Presentation {
   const value = fact.status === "unknown" ? undefined : fact.value;
   const sections: Section[] = [];
@@ -136,9 +131,8 @@ export function present(fact: Fact<TraceValue>): Presentation {
       { id: STEPS_SECTION, title: "steps", role: "answer", layout: "tree", primary: true, rows: stepRows(value.steps) },
       { id: EFFECTS_SECTION, title: "effects", role: "answer", layout: "by-file", rows: effectRows(value.steps) },
       { id: REQUESTS_SECTION, title: "unresolved requests", role: "answer", layout: "by-file", rows: requestRows(value.steps) },
-      { id: ROOTS_SECTION, title: "roots", role: "context", layout: "list", rows: rootRows(value.roots) },
+      { id: ROOTS_SECTION, title: "targets that match no declaration", role: "context", layout: "list", rows: unmatchedRoots(value.roots) },
       { id: SETTLED_SECTION, title: "requested ranges", role: "context", layout: "list", rows: settledRows(value.settled ?? []) },
-      { id: READING_PLAN_SECTION, title: "reading plan", role: "context", layout: "by-file", rows: readingPlanRows(value.readingPlan.ranges) },
     );
     if (value.repositorySnapshots !== undefined) {
       sections.push(

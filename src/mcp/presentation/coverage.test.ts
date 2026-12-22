@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { Fact } from "../../core/domain/shared/fact.ts";
-import type { Presentation } from "./model.ts";
+import { plainText } from "./file-names.ts";
+import type { Presentation, Row } from "./model.ts";
 import { present as consequences } from "./families/consequences.ts";
 import { consequencesFixture } from "./families/consequences.fixtures.testing.ts";
 import { present as decisions } from "./families/decisions.ts";
@@ -25,23 +26,66 @@ const PROVENANCE = /(?:^|\.)(?:schema|producer|inputs|snapshot|repositorySnapsho
 
 /** The leaves `details` states in another form, by family. */
 const STATED_AS: Readonly<Record<string, RegExp>> = {
-  impact: /changedPaths\[\]\.deleted$|via\.typeOnly$|settled\[\]\.basis$|link\.to\.kind$/,
+  impact: /changedPaths\[\]\.deleted$|\.(?:seeds|origins)\[\]$|via\.typeOnly$|settled\[\]\.basis$|link\.to\.kind$/,
   entrypoints: /access\.rules\[\]\.annotation$|evidence\.sameAs$|guards\[\]\.external$/,
   outline: /typeOnly$|imports\[\]\.(?:kind|specifier)$|target\.kind$/,
-  trace: /deferred$|steps\[\]\.(?:via|kind)$|external\[\]\.kind$|role$|links\[\]\.(?:id|to\.kind)$|settled\[\]\.basis$|readingPlan\.lines$/,
+  trace: /deferred$|steps\[\]\.(?:via|kind)$|external\[\]\.kind$|role$|links\[\]\.(?:id|to\.kind)$|settled\[\]\.basis$/,
   workspace: /links\[\]\.(?:id|to\.kind)$/,
   decisions: /decisions\[\]\.(?:id|required|allowsFreeText)$|recommended$/,
   consequences: /guards\[\]\.(?:holds|covers|test)|verdict\.(?:at|failing)|operation\.steps\[\]\.(?:kind|optional)$|operation\.end\.kind$|conditions\[\]\.holds$|link\.id$/,
 };
 
-/** The leaves only `answer.json` holds, by family; RFC-0041 §3.11 says why each. */
-const LEFT_OUT: Readonly<Record<string, RegExp>> = {
-  impact: /testDependents$|expansionsUsed$|via\.(?:derivation|specifier)$/,
-  entrypoints: /access\.(?:read|unread)\[\]$/,
-  outline: /declaration\.(?:endLine|kind)$/,
-  trace: /cost\.expanded$|issuedAt\[\]\.column$/,
-  consequences: /oldContract$|verdict\.capability$|differences\[\]\.delta$/,
+/** The leaves only `answer.json` holds, by family, and why (RFC-0041 §3.11). */
+const LEFT_OUT: Readonly<Record<string, readonly (readonly [RegExp, string])[]>> = {
+  impact: [
+    [/testDependents$/, "a property of the tool, in its description"],
+    [/expansionsUsed$/, "what the walk cost"],
+    [/via\.(?:derivation|specifier)$/, "the row marks the derivations that lower its value, and names the target the specifier resolves to"],
+    [/seeds\[\]\.basis$/, "how the request or the diff picked the declaration; a seed is a row of the symbols"],
+    [/(?:changedPaths|origins)\[\]\.(?:disposition|change)$/, "a walked or modified file heads the rows of what it reaches"],
+  ],
+  entrypoints: [[/access\.(?:read|unread)\[\]$/, "which access sources the engine reads is a property of the tool"]],
+  outline: [[/declaration\.(?:endLine|kind)$/, "the place of an imported declaration opens it"]],
+  trace: [
+    [/cost\.expanded$/, "what the walk cost"],
+    [/issuedAt\[\]\.column$/, "the line is printed"],
+    [/roots\[\]\.(?:target|steps\[\])$/, "the request named the targets, and the steps at the root of the tree are what they selected"],
+    [/readingPlan\./, "its ranges are the spans of the steps, merged by file"],
+  ],
+  consequences: [
+    [/oldContract$/, "the hypothesis on the row states it"],
+    [/verdict\.capability$/, "the operation on the row states it"],
+    [/differences\[\]\.delta$/, "the rule on the row states it"],
+  ],
 };
+
+/**
+ * What a row may be counted as instead of printed, and why its text is only in `answer.json` (RFC-0041 §3.11). A count
+ * line states each, so the reader knows how many there are.
+ */
+const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
+  [/^dependency$/, "a library is no repository to add, and the package manifest lists them"],
+  [/^\w+ named as dependency$/, "the decision would be whether a library is a local repository; the ones that are have a candidate"],
+  [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
+  [/^unknown entrypoint beside a known one of its file$/, "the known one already leads to the file, and the status states how many are undecided"],
+  [/^\w+ that only contains a dependent$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
+  [/^[\w-]+\/[\w-]+$/, "an inherited gap, only in summary: the calls behind it are undecided, which the status counts"],
+  [/^compatible difference$/, "a difference that breaks no consumer has no consequence to follow"],
+  [/^unnamed external call$/, "it is source text, which the line of the step opens; a call a module or library names is a row"],
+  [/^outward name$/, "impact holds the names without their kind; a call site that sends to one is a row"],
+];
+
+const wordsOf = (text: string) => text.split(/[^\p{L}\p{N}_$]+/u);
+const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).flatMap(withParts)];
+const evidenceText = ({ evidence }: Row) => (evidence ?? []).map((place) => plainText([place, ` ${place.column ?? ""} ${place.via ?? ""} ${place.confidence ?? ""}`])).join(" ");
+
+/** The words of the rows a reply counts, and of the places a `context` row counts: background, whose number is enough to weigh it. */
+function countedWords({ sections }: Presentation): ReadonlySet<string> {
+  const counted = sections.flatMap(({ rows }) => rows).flatMap(withParts).filter((row) => row.counted !== undefined);
+  for (const { counted: { as } = { as: "" } } of counted) assert.ok(COUNTED_AS.some(([stated]) => stated.test(as)), `${as} is counted without a reason`);
+  const context = sections.filter(({ role }) => role === "context").flatMap(({ rows }) => rows).flatMap(withParts);
+  return new Set([...counted.flatMap(withParts).flatMap((row) => [plainText(row.label), `${row.place?.line} ${row.place?.endLine}`, ...(row.qualifiers ?? []).map(({ name, value }) => `${name} ${plainText(value ?? "")}`), evidenceText(row)]), ...context.map(evidenceText)].flatMap(wordsOf));
+}
 
 function leaves(value: unknown, path = ""): [string, string | number | boolean][] {
   if (Array.isArray(value)) return value.flatMap((item) => leaves(item, `${path}[]`));
@@ -62,12 +106,13 @@ const FACTS: readonly (readonly [string, readonly Presented[]])[] = [
 interface Presented { fact: Fact<unknown>; presentation: Presentation }
 function presented<T>(fact: Fact<T>, present: (fact: Fact<T>) => Presentation): Presented { return { fact, presentation: present(fact) }; }
 
-test("details states every value of answer.json, or the value is on the list of what only answer.json holds", () => {
+test("details states every value of answer.json, counts the row that holds it, or has it on the list of what only answer.json holds", () => {
   for (const [family, facts] of FACTS) for (const { fact, presentation } of facts) {
-    const words = new Set(write(presentation, "details").text.split(/[^\p{L}\p{N}_$]+/u));
+    const words = new Set([...wordsOf(write(presentation, "details").text), ...countedWords(presentation)]);
     const silent = leaves(fact).filter(([path, value]) => {
-      if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.test(path) === true) return false;
-      return typeof value === "boolean" || String(value).split(/[^\p{L}\p{N}_$]+/u).some((word) => word !== "" && !words.has(word));
+      if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.some(([left]) => left.test(path)) === true) return false;
+      if (/fanIn$/.test(path) && value === 0) return false;
+      return typeof value === "boolean" || wordsOf(String(value)).some((word) => word !== "" && !words.has(word));
     });
     assert.deepEqual([...new Set(silent.map(([path, value]) => `${path} = ${value}`))], [], family);
   }

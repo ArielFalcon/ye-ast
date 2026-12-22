@@ -4,23 +4,25 @@ import { presentWorkspace } from "./families/impact.ts";
 import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.testing.ts";
 import { assertDeterministic } from "./migration.testing.ts";
 import { write } from "./writer.ts";
+import { plainText } from "./file-names.ts";
 
 test("workspace impact maps links, owners, gateways and incomplete repository facts", () => {
   const model = presentWorkspace(workspaceImpactFixture);
   for (const mode of ["summary", "details"] as const) {
     const text = write(model, mode).text;
-    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "missing-service", "index-unavailable", "unknown", "outside", "missing", "caller"]) assert.ok(text.includes(required), `${mode}: ${required}`);
+    for (const required of ["GET /items", "link-one", "gateway-prefix", "/unused", "+1 outward name: answer.json value.workspace.unserved", "index-unavailable", "unknown", "outside", "missing"]) assert.ok(text.includes(required), `${mode}: ${required}`);
+    assert.match(text, mode === "details" ? /caller\.ts:33 caller/ : /^web inherited gaps: \+1 unresolved\/destination-undecidable: answer\.json value\.sections\.web\.value\.inherited$/m);
   }
   assertDeterministic(() => presentWorkspace(workspaceImpactFixture));
 });
 
 test("workspace impact preserves frozen legacy identities in both modes", async () => {
   const { LEGACY } = await import("./families/workspace-impact.legacy.testing.ts");
-  const { assertNoFactLost } = await import("./migration.testing.ts");
+  const { assertNoFactLost, countedTokens } = await import("./migration.testing.ts");
   const clean = (text: string) => text.replace(/\b(?:web|api):(?=(?:src\/|openapi))/g, "").replace(/(^\s*\d+):\d+(?=\s)/gm, "$1").replace(/(\.[A-Za-z]+:\d+):\d+/g, "$1");
   const presentation = presentWorkspace(workspaceImpactFixture);
   const texts = { summary: clean(write(presentation, "summary").text), details: clean(write(presentation, "details").text) };
-  for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, LEGACY[mode], texts, { movedToDetails: new Set(LEGACY.summary.filter(token => token.startsWith("cut ") || token.startsWith("anchor "))) });
+  for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, LEGACY[mode], texts, { movedToDetails: new Set(LEGACY.summary.filter(token => token.startsWith("cut ") || token.startsWith("anchor "))), counted: countedTokens(presentation) });
 });
 
 test("workspace impact rows resolve to their owner's full projection", async () => {
@@ -95,7 +97,7 @@ test("identical unknown reads are counted once without losing multiplicity", () 
   const model = presentWorkspace(fact);
   const reads = model.sections.find(item => item.id === "value.sections.web.value.reads")!.rows;
   assert.equal(reads.length, 1);
-  assert.match(reads[0]!.label, /2 reads/);
+  assert.match(plainText(reads[0]!.label), /2 reads/);
 });
 
 test("annotated inherited-gap causes retain their provenance", () => {
@@ -127,11 +129,11 @@ test("a changed contract document says which side its line belongs to, and a mer
   fact.value.sections = { ...fact.value.sections, api: { ...api, status: "complete", value: { reads: [], callSites: [], unmatched: [], external: [], unresolved: [], impact } } };
   fact.value.links = fact.value.links.map(link => ({ ...link, operations: changes }));
   const text = renderWorkspaceImpact(fact, "details");
-  assert.match(text, /@base api:openapi\.yaml/);
-  assert.match(text, /@head api:openapi\.yaml/);
+  assert.match(text, /^ {2}@base openapi\.yaml$/m);
+  assert.match(text, /^ {2}@head openapi\.yaml$/m);
   assert.ok(text.includes(mergeBase));
   assert.match(text, /@base api:openapi\.yaml:10 calls operation removed/);
-  assert.match(text, /@head api:openapi\.yaml:20 calls operation altered/);
+  assert.match(text, /@head openapi\.yaml:20 calls operation altered/);
   assert.match(text, /api:src\/Controller\.java:12 -> show/);
   assert.doesNotMatch(text, /@base api:src\/Controller\.java/);
   const local = renderImpact({ ...fact, status: "complete", value: impact }, "details");

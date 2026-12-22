@@ -3,9 +3,9 @@ import { hasUnprovedUses } from "../../../core/domain/outline/outline-uses.ts";
 import { canonicalJson } from "../../../core/domain/shared/canonical-json.ts";
 import type { Cut, Fact } from "../../../core/domain/shared/fact.ts";
 import { renderFactNarrowing, renderFactStatus } from "../../presentation-context.ts";
-import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
+import type { Place, Presentation, Qualifier, Row, Section, Words } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { cutSection, declarationRow } from "../rows.ts";
+import { cutSection, declarationRow, words } from "../rows.ts";
 
 /** The `answer.json` members the sections of this family come from. */
 export const FILES_SECTION = "value.files";
@@ -26,8 +26,8 @@ function declarationTree(file: string, declaration: OutlineDeclaration): Row {
   };
 }
 
-const targetText = (item: OutlineImport): string =>
-  item.target.kind === "repository" ? item.target.file
+const targetText = (item: OutlineImport): Words =>
+  item.target.kind === "repository" ? [{ path: item.target.file }]
   : item.target.kind === "external" ? `${item.target.module} (package)`
   : `${item.specifier ?? "computed module"} (unresolved: ${item.target.reason})`;
 
@@ -49,7 +49,7 @@ function importRow(file: string, item: OutlineImport): Row {
   return {
     key,
     place: { path: file, line: item.line, ...(item.endLine === item.line ? {} : { endLine: item.endLine }) },
-    label: `${item.kind === "reexport" ? "re-export" : "import"} ${targetText(item)}`,
+    label: words`${item.kind === "reexport" ? "re-export" : "import"} ${targetText(item)}`,
     ...(qualifiers.length === 0 ? {} : { qualifiers }),
     ...(bindings.length === 0 ? {} : { childrenAreAnswer: true as const, children: bindings }),
   };

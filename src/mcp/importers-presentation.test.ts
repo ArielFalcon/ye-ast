@@ -2,8 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SCHEMA, type Fact, type FactBase } from "../core/domain/shared/fact.ts";
 import type { ImportersValue } from "../core/domain/impact/importers-fact.ts";
-import { renderImporters } from "./render.ts";
+import { renderImporters as renderImportersText } from "./render.ts";
+import { readInFull } from "./presentation/migration.testing.ts";
 import { LISTED_ITEMS } from "./render-budget.ts";
+
+const renderImporters = readInFull(renderImportersText);
 
 const base: FactBase = { schema: SCHEMA, snapshot: { repo: "a", kind: "sha", sha: "abc" }, producer: { name: "test", version: "1" }, inputs: { trust: "untrusted", scope: "s", declaredScope: { languages: [], frameworks: [], include: [], exclude: [] }, content: "c", config: "c", declaredConfig: {}, engines: {} }, evidence: [] };
 
@@ -78,7 +81,7 @@ test("the recorded lines of a relationship are its evidence, and a file without 
   const entry = { file: "target", importers: ["a", "b"], users: [], unresolvedNamers: [] };
   const render = (places?: readonly { file: string; line: number }[]) => renderImporters({ ...base, status: "complete", value: { files: [{ ...entry, ...(places ? { places } : {}) }] } }, "details");
   const recorded = render([{ file: "a", line: 11 }, { file: "a", line: 8 }, { file: "b", line: 4 }]);
-  assert.match(recorded, /^ {4}a\n {6}evidence: a:8,11$/m);
-  assert.match(render([{ file: "a", line: 8 }]), /^ {4}a\n {6}evidence: a:8\n {4}b$/m);
+  assert.match(recorded, /^ {4}a\n {6}evidence: :8,11$/m);
+  assert.match(render([{ file: "a", line: 8 }]), /^ {4}a\n {6}evidence: :8\n {4}b$/m);
   assert.doesNotMatch(render(), /evidence:/);
 });

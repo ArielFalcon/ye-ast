@@ -11,9 +11,10 @@ import { present, presentWorkspace, sections } from "./families/impact.ts";
 import { IMPACT_FIXTURES } from "./families/impact.fixtures.testing.ts";
 import { IMPACT_LEGACY } from "./families/impact.legacy.testing.ts";
 import { workspaceImpactFixture } from "./families/workspace-impact.fixtures.testing.ts";
-import { assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
+import { assertNoFactLost, assertRowsResolve, countedTokens } from "./migration.testing.ts";
 import type { Place, Row } from "./model.ts";
 import { write } from "./writer.ts";
+import { plainText } from "./file-names.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const { name, fact } = fixture;
@@ -23,7 +24,7 @@ for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   test(`impact migration ${name}: legacy identities survive, deterministic`, () => {
     const movedToDetails = new Set([...legacy.summary.filter((token) => token.startsWith("cut ") || token.startsWith("anchor ")), ...(fact.status === "unknown" ? [] : fact.value.symbols.flatMap((symbol) => symbol.via?.substitutes?.map((substitute) => `place ${substitute.at.file}:${substitute.at.line}`) ?? []))]);
     const comparable = { summary: texts.summary.replace(/@(?:base|head) /g, ""), details: texts.details.replace(/@(?:base|head) /g, "") };
-    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], comparable, { movedToDetails });
+    for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], comparable, { movedToDetails, counted: countedTokens(presentation) });
     assert.ok(Buffer.byteLength(texts.details) >= Buffer.byteLength(texts.summary));
     assert.equal(write(structuredClone(presentation), "details").text, texts.details);
   });
@@ -67,7 +68,8 @@ test("impact rows resolve to the same answer.json and retain declaration and ass
     });
     mapped.sections.find((section) => section.id === "value.entrypoints")!.rows.forEach((row, index) => {
       assert.equal(row.place?.endLine, fact.value.entrypoints[index]!.handler.endLine);
-      assert.deepEqual(row.evidence?.map((place) => [place.path, place.line]), fact.value.entrypoints[index]!.seeds.map((seed) => [fact.value.seeds[seed]!.file, fact.value.seeds[seed]!.line]));
+      const origins = row.qualifiers?.find(({ name }) => name === "origins")?.value;
+      assert.equal(plainText(origins ?? ""), fact.value.entrypoints[index]!.seeds.map((seed) => fact.value.seeds[seed]!.symbol).join(", "));
     });
   }
 });

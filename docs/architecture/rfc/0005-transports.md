@@ -265,14 +265,14 @@ descriptions of `detail: "full"` predate this contract; this section supersedes 
 
 Every successful result uses one text content block: the status line, one `snapshot:` line per repository read, the
 narrowing lines the caller asked for, the findings (summary or details) and one closing line, `answer:
-answers/<tool>/<key>/answer.json` (relative to the cache directory the server instructions name) or `no answer file
+answers/<tool>/<key>*/answer.json` (the first 12 digits of the key, relative to the cache directory the server instructions name) or `no answer file
 written: <reason>`
 ([ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md)). The result
 fields (mode, status, snapshot, recovery, an unknown reason) are in `_meta` under `ye-ast/result`, with or without a
 byte bound; `structuredContent` is not used and no `outputSchema` is published. The instructions state once what is
 constant for the session: every declared repository with its root, the answers cache directory and the declared scope;
-a reply prints a `repository root:` only for a clone neither the instructions nor the request named, and a `declared
-scope:` only when it differs. Consequently clients cannot obtain machine-readable output types from discovery or validate
+a reply prints no host path (it names the repositories neither the instructions nor the request placed, and `answer.json`
+holds their clones), and a `declared scope:` only when it differs. Consequently clients cannot obtain machine-readable output types from discovery or validate
 responses against a server-advertised schema. The server validates the complete canonical result with its per-family Zod
 schema before delivery, including selected responses. The exported full schemas remain available to local consumers.
 
@@ -392,7 +392,7 @@ Response shaping remains in the driving adapter, as defined by RFC-0001.
 | Request, redaction, receipt and recovery assembly | `src/mcp/server.ts` | Seven registered tools | Existing schemas and dispatch |
 | Runtime fault guidance | `fault-presentation.ts`: `faultContext`, `renderFault` | Ordinary tools and composition source failures through `server.ts` | Closed public fault types, query-family controls, persisted versus explicit members, optional corrections and unchanged fault metadata |
 | Ordinary status/scope/change/snapshot and selected provenance | `presentation-context.ts`: `renderFactStatus`, `renderFactNarrowing`, `snapshotLine`, `renderSourceContext` | All seven ordinary tools; selected entrypoints/callers/impact through `render-evidence.ts` | Ordinary field eligibility; selected read owner, analysis and overrides |
-| Complete UTF-8 layout scoring | `presentation-sharing.ts`: `preferShorterText`, `blockBytes` | Family blocks in `render.ts` | Row membership, order, multiplicity, equality keys and tie rules |
+| Complete UTF-8 layout scoring | `presentation-sharing.ts`: `blockBytes`; `presentation/file-names.ts`: `FileNames.size` | Family blocks in `render.ts` | Row membership, order, multiplicity, equality keys and tie rules |
 | Category recovery wording | `presentation-guidance.ts`: `categoryRecovery` | Entry point profiles/guards; impact/callers origins; workspace names/unserved; decisions dependencies | Counts, eligible modes, category meaning, own guards, permissions |
 | Literal typed selectors | `presentation-guidance.ts`: `literalSelection` | Handler/module origins and cut coordinates | `canSelect` checks actual recovery, owner and supported capabilities against evidence schemas |
 | Family projections | `render.ts`, `render-evidence.ts` | All seven tools and selected pages | Association versus call chain, via/typeOnly/base/head, importer overlap, workspace exact equality, decision option associations |
@@ -437,7 +437,7 @@ With ye-ast's per-user cache directory, the MCP also writes every answer of a re
 `<cache>/answers/<tool>/<key>/` (and `answers/compose/<key>/` for a composition) holding `answer.json` (the full JSON projection, its guide as the first field),
 `summary.txt` and `details.txt` ([ADR-0110](../adr/0110-every-mcp-answer-is-also-written-as-a-folder-of-files-an-agent-can-query.md)),
 so an agent can query the parts it needs with `jq` or `python`. The files are a delivery artifact ye-ast never reads
-back. Summary and details text end with `answer: answers/<tool>/<key>/answer.json`, relative to the cache directory
+back. Summary and details text end with `answer: answers/<tool>/<key>*/answer.json`, with the first 12 digits of the key, relative to the cache directory
 ([ADR-0161](../adr/0161-the-mcp-reply-carries-a-compact-envelope-and-states-session-constants-once.md)), and every reply carries the absolute folder in
 `_meta` under `ye-ast/answer-files`, a response-level sibling of the fact like the live freshness signal, never one of
 its fields. `answer.json` is the only delivery of the full result: the MCP has no `full` mode

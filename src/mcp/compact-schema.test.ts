@@ -46,7 +46,7 @@ test("catalogue advertises useful guides within budget", async () => {
     console.log(`discovery bytes: ${bytes}; input schema bytes: ${Buffer.byteLength(JSON.stringify(tools.map(tool => tool.inputSchema)))}; output schema bytes: ${outputs}; instructions chars: ${session.instructions?.length}`);
     assert.ok(Buffer.byteLength(session.instructions!) <= 3_200);
     for (const rule of [
-      /answer: answers\/<tool>\/<key>\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/,
+      /answer: answers\/<tool>\/<key>\*\/answer\.json[^\n]*jq[^\n]*_meta "ye-ast\/result"/,
       /unknown never means no impact/,
       /head and stateId/,
       /merge-base commit/,

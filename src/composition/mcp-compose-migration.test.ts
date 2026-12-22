@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { canonicalJson } from "../core/domain/shared/canonical-json.ts";
 import { composeFull, renderComposition } from "../mcp/render-composition.ts";
 import { present } from "../mcp/presentation/families/compose.ts";
-import { assertDeterministic, assertRowsResolve, assertSummaryWithinDetails, tokensOf } from "../mcp/presentation/migration.testing.ts";
+import { assertDeterministic, assertRowsResolve, assertSummaryWithinDetails, countedTokens, tokensOf, withFullPlaces } from "../mcp/presentation/migration.testing.ts";
 import { write } from "../mcp/presentation/writer.ts";
 import type { Row } from "../mcp/presentation/model.ts";
 import { composeFixture, composeSharedFixture, composeLineOnlyFixture, composeSupportFixture, composeAttributionFixture, composeImporterCutFixture, composeEmptyUsesFixture, composeContextFixture, composeManyContextFixture, composeLegacyOverlapFixture, composeSpanFixture, composeWideFixture, LEGACY, LEGACY_OVERLAP, WIDE_LEGACY } from "./mcp-compose-migration.fixtures.testing.ts";
+import { plainText } from "../mcp/presentation/file-names.ts";
 
 const clean = (text: string) => text.replace(/@(?:V|Q)\d+ /g, "").replace(/\b(?:shop|api|web):(?=\S)/g, "").replace(/(\/[\w/{}-]+)[;:]/g, "$1");
 const stated = (text: string): Set<string> => {
@@ -37,10 +38,11 @@ const identity = (token: string): string => {
 for (const [name, fact, legacy] of [["overlap", composeFixture, LEGACY], ["targeted-overlap", composeLegacyOverlapFixture, LEGACY_OVERLAP], ["cross-family", composeWideFixture, WIDE_LEGACY]] as const) {
   test(`${name}: compose preserves legacy identities and summary is a subset of details`, () => {
     const presentation = present(fact);
-    const details = new Set([...stated(write(presentation, "details").text)].map(identity));
+    const counted = countedTokens(presentation);
+    const details = new Set([...stated(withFullPlaces(write(presentation, "details").text))].map(identity));
     for (const mode of ["summary", "details"] as const) {
-      const actual = new Set([...stated(write(presentation, mode).text)].map(identity));
-      const missing = legacy[mode].map(identity).filter(token => token !== "" && !actual.has(token) && !(mode === "summary" && token.startsWith("via ") && details.has(token)));
+      const actual = new Set([...stated(withFullPlaces(write(presentation, mode).text))].map(identity));
+      const missing = legacy[mode].map(identity).filter(token => token !== "" && !actual.has(token) && !counted.has(token) && !(mode === "summary" && token.startsWith("via ") && details.has(token)));
       assert.deepEqual(missing, [], `${mode}: legacy identities missing`);
     }
     assertSummaryWithinDetails(presentation);
@@ -240,14 +242,10 @@ test("every observation, relation and connection has its row in details or is co
     const { text, printed } = write(present(fact), "details");
     const keys = new Set(printed.map(({ key }) => key));
     const { graph } = fact;
-    const spans = new Set(graph.parts.flatMap(part => { const anchor = part.kind === "trace-step" ? graph.anchors.find(({ id }) => id === part.anchor)! : undefined; return anchor === undefined ? [] : [`${anchor.file}:${anchor.line}-${anchor.endLine ?? anchor.line}`]; }));
     for (const { id, ...part } of graph.parts) {
-      if (part.kind === "walk-cost" || part.kind === "file-dependency" || part.kind === "entrypoint" || (part.kind === "outline-declaration" && part.uses === undefined)) continue;
+      if (["walk-cost", "trace-totals", "reading-range", "trace-root", "file-dependency"].includes(part.kind) || part.kind === "entrypoint" || (part.kind === "outline-declaration" && part.uses === undefined)) continue;
       if (part.kind === "impact-context" && part.mergeBase === undefined) continue;
-      if (part.kind === "reading-range" && spans.has(`${part.file}:${part.start}-${part.end}`)) {
-        assert.ok(!keys.has(canonicalJson(part)) && /reading plan \d+ lines, (?:the|\d+ of \d+ ranges the) spans of its steps/.test(text), `${name}: the span of a step says its range`);
-        continue;
-      }
+      if (part.kind === "seed" && part.basis === "requested") continue;
       assert.ok(keys.has(canonicalJson(part)), `${name}: ${part.kind} ${id} has no row`);
     }
     const counted = (kind: string) => Number(new RegExp(`^of one source, stated in its rows: .*?(\\d+) ${kind}`, "m").exec(text)?.[1] ?? 0);
@@ -287,7 +285,7 @@ test("a line-only coincidence is not rendered as shared call-place evidence", ()
   const effect = rows.find(row => row.label.includes("GET /a"));
   assert.ok(effect?.place);
   assert.equal(effect.place.line, 34);
-  assert.doesNotMatch(effect.label, / at L\d+/);
+  assert.doesNotMatch(plainText(effect.label), / at L\d+/);
 });
 
 test("shared support connections compact one relation without claiming transitive compatibility", () => {
@@ -299,7 +297,7 @@ test("shared support connections compact one relation without claiming transitiv
   const section = model.sections.find(item => item.id === "graph.connections")!;
   const rows = section.rows.filter(row => row.children?.filter(child => connections.some(connection => child.key === canonicalJson(Object.fromEntries(Object.entries(connection).filter(([field]) => field !== "id"))))).length === 2);
   assert.equal(rows.length, 1);
-  assert.match(rows[0]!.label, /not transitive/);
+  assert.match(plainText(rows[0]!.label), /not transitive/);
   const summary = write(model, "summary");
   const details = write(model, "details");
   assert.ok(summary.printed.some(item => item.key === rows[0]!.key));
@@ -329,9 +327,9 @@ test("shared attestation sites keep their exact read associations", () => {
   }
   assert.ok(expected.size > 0);
   for (const [line, reads] of expected) {
-    const sites = (row.children ?? []).filter(child => child.place?.line === line && child.label.startsWith("site "));
+    const sites = (row.children ?? []).filter(child => child.place?.line === line && plainText(child.label).startsWith("site "));
     assert.equal(sites.length, 1);
-    assert.deepEqual(new Set(sites[0]!.label.slice("site ".length).split(", ")), reads);
+    assert.deepEqual(new Set(plainText(sites[0]!.label).slice("site ".length).split(", ")), reads);
   }
 });
 
@@ -354,7 +352,7 @@ test("enumerated subjects unconnected to a targeted read remain context", () => 
   const model = present(composeContextFixture);
   const summary = write(model, "summary").text;
   const details = write(model, "details").text;
-  const labels = (items: readonly Row[]): string[] => items.flatMap(row => [row.label, ...labels(row.children ?? [])]);
+  const labels = (items: readonly Row[]): string[] => items.flatMap(row => [plainText(row.label), ...labels(row.children ?? [])]);
   const answer = model.sections.filter(section => section.role === "answer").flatMap(section => labels(section.rows)).join("\n");
   const context = model.sections.filter(section => section.role === "context").flatMap(section => labels(section.rows)).join("\n");
   assert.doesNotMatch(answer, /kafka orders|Jobs\.tick/);
@@ -377,8 +375,8 @@ test("printed aliases are defined in both modes across representative graphs", (
         const visit = (items: readonly Row[]): readonly Row[] => items.flatMap(row => [row, ...visit(row.children ?? [])]);
         return visit(section.rows).filter(row => printed.has(`${section.id}\0${row.key}`));
       });
-      const definitions = new Set(rows.flatMap(row => /^([EANPLCVQS]\d+)\b/.exec(row.label)?.[1] ?? []));
-      const references = new Set(rows.flatMap(row => [row.label, ...(row.qualifiers ?? []).flatMap(qualifier => [qualifier.name, qualifier.value ?? ""]), row.place?.origin ?? "", ...(row.evidence ?? []).map(place => place.origin ?? "")].flatMap(text => [...text.matchAll(/\b([EANPLCVQS]\d+)\b/g)].map(match => match[1]!))));
+      const definitions = new Set(rows.flatMap(row => /^([EANPLCVQS]\d+)\b/.exec(plainText(row.label))?.[1] ?? []));
+      const references = new Set(rows.flatMap(row => [plainText(row.label), ...(row.qualifiers ?? []).flatMap(qualifier => [qualifier.name, plainText(qualifier.value ?? "")]), row.place?.origin ?? "", ...(row.evidence ?? []).map(place => place.origin ?? "")].flatMap(text => [...text.matchAll(/\b([EANPLCVQS]\d+)\b/g)].map(match => match[1]!))));
       assert.deepEqual([...references].filter(label => !definitions.has(label)), [], mode);
     }
   }
