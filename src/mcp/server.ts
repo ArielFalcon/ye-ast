@@ -644,7 +644,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const siblings = kept.folder === undefined ? {} : { [ANSWER_FILES_META]: kept.folder };
       const closed = (mode: ResponseMode): string => `${renderComposition(result.value, mode)}\n${kept.line}`;
       if (deps.answerBytes === undefined) return delivered(closed(input.mode), fields, siblings);
-      const bounded = boundedProjection(closed, input.mode, "per-source", ["queries", "scope", "focus", "mode: summary"], { bytes: deps.answerBytes });
+      const bounded = boundedProjection(closed, input.mode, "per-source", ["queries", "scope", "focus"], { bytes: deps.answerBytes });
       return bounded.kind === "refused" ? boundRefusal(bounded, siblings) : delivered(bounded.text, fields, siblings);
     } catch (error) {
       return failure({ kind: "internal-fault", detail: redaction.redactError(error) });

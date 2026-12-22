@@ -4,7 +4,7 @@ import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { linkIdentity } from "../../core/domain/topology/link.ts";
 import { expandFull } from "../full-projection.testing.ts";
 import { isRecord, projectFull, type Json } from "../full-projection.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails, tokensOf } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve, tokensOf } from "./migration.testing.ts";
 import type { Row } from "./model.ts";
 import { write } from "./writer.ts";
 import { CUTS_SECTION, EFFECTS_SECTION, LINKS_SECTION, READING_PLAN_SECTION, REQUESTS_SECTION, ROOTS_SECTION, SETTLED_SECTION, STEPS_SECTION, UNLINKED_SECTION, present } from "./families/trace.ts";
@@ -58,8 +58,7 @@ for (const { name, fact } of TRACE_FIXTURES) {
     for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails });
   });
 
-  test(`trace migration (${name}): summary rows are details rows, and every row is an entry of answer.json`, () => {
-    assertSummaryWithinDetails(presentation);
+  test(`trace migration (${name}): every row is an entry of answer.json`, () => {
     assertRowsResolve(presentation, resolver(fact));
   });
 

@@ -2,7 +2,7 @@ import type { Fact } from "../core/domain/shared/fact.ts";
 import type { RenderContext, ResponseMode, ResponseRenderer } from "./presentation.ts";
 
 /**
- * The most items of one kind a summary names one by one before it counts them and points to the mode that lists them. A
+ * The most rows a summary lists in a section before it counts the rows of an upper tier or of a context section. A
  * presentation bound of the driving adapter, never read by the core: it exceeds the largest importer answer of the
  * evaluation corpus (21 related files), so those answers are read in one call.
  */
@@ -14,11 +14,11 @@ export type BoundedText =
   | { kind: "refused"; bound: number; mode: ResponseMode; status: string; narrow: readonly string[] };
 
 const narrowing: Record<RenderContext["tool"], readonly string[]> = {
-  entrypoints: ["scope", "mode: summary"], impact: ["scope", "changed", "mode: summary"],
-  callers: ["scope", "targets", "mode: summary"], importers: ["files", "mode: summary"],
-  outline: ["files", "focus", "mode: summary"], trace: ["targets", "mode: summary"],
-  workspace: ["scope", "mode: summary"], decisions: ["scope", "mode: summary"],
-  contract_consequences: ["scope", "mode: summary"],
+  entrypoints: ["scope"], impact: ["scope", "changed"],
+  callers: ["scope", "targets"], importers: ["files"],
+  outline: ["files", "focus"], trace: ["targets"],
+  workspace: ["scope"], decisions: ["scope"],
+  contract_consequences: ["scope"],
 };
 
 export function boundedText<V>(render: ResponseRenderer<V>, fact: Fact<V>, mode: ResponseMode, context: RenderContext, bound: AnswerBound | undefined): BoundedText {

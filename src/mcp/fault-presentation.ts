@@ -219,11 +219,11 @@ function nextStep(fault: Exclude<RenderedFault, { kind: "composition-source-faul
     case "invalid-cursor":
       return "Pass page.nextCursor from the previous page with the same query, select, page.limit and expect, or restart without page.cursor.";
     case "selection-not-found":
-      return "Copy select's coordinates and owner from a details answer of this same query; indices are zero-based.";
+      return "Copy select's coordinates and owner from the answer.json of this same query; indices are zero-based.";
     case "invalid-answer-bytes":
-      return "Pass your client limit as answerBytes, at least 1, or omit it to leave the text unbounded; mode summary is the smallest presentation.";
+      return "Pass your client limit as answerBytes, at least 1, or omit it to leave the text unbounded.";
     case "ambiguous-selection":
-      return "Add the owner or coordinates that tell the matching records apart, as a details answer of this query prints them.";
+      return "Add the owner or coordinates that tell the matching records apart, as the answer.json of this query holds them.";
     case "invalid-hypothesis": {
       const resend = `Correct hypotheses[${fault.index}] and resend them all: nothing is answered while one is refused.`;
       switch (fault.refusal.kind) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { linkIdentity, type Link } from "../../core/domain/topology/link.ts";
-import { assertDeterministic, assertNoFactLost, assertRowsResolve, assertSummaryWithinDetails } from "./migration.testing.ts";
+import { assertDeterministic, assertNoFactLost, assertRowsResolve } from "./migration.testing.ts";
 import { write } from "./writer.ts";
 import { present as workspace } from "./families/workspace.ts";
 import { present as decisions } from "./families/decisions.ts";
@@ -56,8 +56,7 @@ for (const [name, fact, present, legacy] of [["workspace", workspaceFixture, wor
   test(`${name}: I1 preserves legacy tokens, with evidence moved to details`, () => {
     for (const mode of ["summary", "details"] as const) assertNoFactLost(mode, legacy[mode], texts, { movedToDetails: new Set(legacy.summary.filter(token => token.startsWith("place ") || token.startsWith("cut "))) });
   });
-  test(`${name}: I2-I4 preserve rows, identity resolution and deterministic bytes`, () => {
-    assertSummaryWithinDetails(presentation);
+  test(`${name}: I3-I4 preserve identity resolution and deterministic bytes`, () => {
     assertRowsResolve(presentation, resolver(fact, name));
     assertDeterministic(() => (present as (fact: unknown) => Presentation)(fact));
   });

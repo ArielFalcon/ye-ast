@@ -1148,8 +1148,8 @@ test("handler and module rows print one compact coordinate each that rebuilds a 
       assert.equal(text.split('"file":').length - 1, 1, mode);
       const handlerExample = JSON.parse(text.match(/Handler lookup:.*select example: (\{[^\n]+\})/)![1]!);
       const moduleExample = JSON.parse(text.match(/Module lookup:.*select example: (\{[^\n]+\})/)![1]!);
-      const handlers = [...text.matchAll(/^ {2}(.+)\n {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+) \(depth/gm)].map(([, path, line, symbol]) => ({ path, symbol, line: Number(line) }));
-      const listed = [...text.matchAll(/^ {2}(.+) (base|head) \(depth/gm)].map(([, file, snapshot]) => ({ file, snapshot }));
+      const handlers = [...text.split("changed entrypoints")[0]!.matchAll(/^ {2}(.+)\n {4}(\d+)(?:-\d+)? http-route [^\n]+ -> (\S+)/gm)].map(([, path, line, symbol]) => ({ path, symbol, line: Number(line) }));
+      const listed = [...text.matchAll(/^ {2}(.+) (base|head)$/gm)].map(([, file, snapshot]) => ({ file, snapshot }));
       assert.deepEqual(handlers, entrypoints.map(({ handler: { path, symbol, line } }) => ({ path, symbol, line })), mode);
       assert.deepEqual(listed, modules.map(({ file, snapshot }) => ({ file, snapshot })), mode);
       for (const handler of handlers) assert.equal(schema({ base: "main", select: { ...handlerExample, handler }, page: { limit: 1 } }).valid, true, mode);
@@ -1464,7 +1464,7 @@ test("module dependencies have separate provenance and summary never masquerades
     const summary = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
     assert.match(summary, /module dependencies/);
     assert.match(summary, /not symbol or entrypoint impact/);
-    assert.match(summary, /src\/consumer-9\.ts head \(depth 10, origins 0/);
+    assert.match(summary, /\(each origins 0\):\n[\s\S]*src\/consumer-9\.ts head \(depth 10, via/);
     const result = await session.callFull("ye_ast_impact", { base: "main" });
     assert.deepEqual(((resultFields(result) as { value: ImpactValue }).value).modules, value.modules);
     assert.match(textOf(result), /value\.modules/);
@@ -1968,7 +1968,7 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: grouped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts\n {4}9 B\.user \[function\] \(depth 2, confidence 0\.5, fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(depth 2, confidence 0\.5, fan-in 1, via B\.user at 7 \(call\)\)/);
+  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
   assert.equal((text.match(/0\. 1 A\.seed \(requested\)/g) ?? []).length, 1);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
@@ -2048,8 +2048,8 @@ test("reached entrypoints print their confidence only when it is below 1", async
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: entrypoints }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1, origins 0, 1 place\)/);
-  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, origins 0, confidence 0\.4, 1 place\)/);
+  assert.match(text, /GET \/sure -> OrderController\.one \(depth 1, 1 place\)/);
+  assert.match(text, /GET \/maybe -> OrderController\.one \(depth 2, confidence 0\.4, 1 place\)/);
   await session.close();
 });
 
@@ -2731,11 +2731,11 @@ test("the decisions tool asks the decision family with the repositories and gate
   const text = textOf(result);
   assert.match(text, /^status: complete\n/);
   assert.match(text, /snapshot: shop @ a{40}/);
-  assert.match(text, /decisions \(2\):/);
-  assert.match(text, /membership orders-api \(free text allowed, 1 place\)/);
+  assert.match(text, /^decisions \(2\) \(each free text allowed\):$/m);
+  assert.match(text, /membership orders-api \(1 place\)/);
   assert.match(text, /orders \(exact-name, recommended\)/);
   assert.match(text, /orders-core \(artifact\)/);
-  assert.match(text, /repository geo\.example\.com \(free text allowed, 1 place\)/);
+  assert.match(text, /repository geo\.example\.com \(1 place\)/);
   await session.close();
 });
 
@@ -2780,7 +2780,7 @@ test("a workspace summary identifies outward names and references every unserved
 
   const text = textOf(await session.callTool("ye_ast_workspace", {}));
 
-  assert.match(text, /^outward names in shop:$/m);
+  assert.match(text, /^outward names in shop \(each repository shop\):$/m);
   for (const name of ["orders-api", "@angular/core", "@capacitor/core", "rxjs"]) assert.ok(text.includes(name));
   for (let index = 0; index < 4; index++) assert.ok(text.includes(`outward shop[${index}]`));
   assert.doesNotMatch(text, /mode "details"/);
@@ -2817,9 +2817,9 @@ test("a decisions summary names dependency gaps and their free-text policy", asy
 
   const text = textOf(await session.callTool("ye_ast_decisions", {}));
 
-  assert.match(text, /^decisions \(3\):$/m);
+  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
   assert.match(text, /repository geo\.example\.com/);
-  assert.match(text, /repository @angular\/core \(free text allowed, 1 place\)/);
+  assert.match(text, /repository @angular\/core \(1 place\)/);
   await session.close();
 });
 
@@ -2828,7 +2828,8 @@ test("decisions details retain dependency evidence beside its free-text policy",
 
   const text = textOf(await session.callTool("ye_ast_decisions", { mode: "details" }));
 
-  assert.match(text, /repository @angular\/core \(free text allowed\)\n +evidence: shop:package\.json:36/);
+  assert.match(text, /^decisions \(3\) \(each free text allowed\):$/m);
+  assert.match(text, /repository @angular\/core\n +evidence: shop:package\.json:36/);
   await session.close();
 });
 
@@ -3285,8 +3286,9 @@ test("UI route guard details preserve each route's own guards and summary offers
   const { session } = await setup({ map: async () => ({ ok: true, value: map }) });
   try {
     const summary = textOf(await session.callTool("ye_ast_entrypoints", {}));
-    assert.equal(summary.split("(at src/router.ts:18, guards 1)").length - 1, 3);
-    assert.match(summary, /ui-route \/public -> Page \(at src\/router\.ts:18\)/);
+    assert.match(summary, /^entrypoints \(each at src\/router\.ts:18\):$/m);
+    assert.equal(summary.split("(guards 1)").length - 1, 3);
+    assert.match(summary, /ui-route \/public -> Page$/m);
     assert.doesNotMatch(summary, /SessionGuard|PartnerGuard/);
     assert.doesNotMatch(summary, /unguarded|unprotected/i);
     const details = textOf(await session.callTool("ye_ast_entrypoints", { mode: "details" }));

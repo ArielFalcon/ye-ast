@@ -1,14 +1,6 @@
 import { validRecoveryControls } from "./evidence-schema.ts";
 import type { EvidenceSelection } from "./select-evidence.ts";
 
-/** Families decide category membership and what `details` and `answer.json` can recover. */
-export function categoryRecovery(input: { details?: string; answerJson?: string }): string {
-  return [
-    ...(input.details === undefined ? [] : [`mode "details" ${input.details}`]),
-    ...(input.answerJson === undefined ? [] : [`answer.json ${input.answerJson}`]),
-  ].join("; ");
-}
-
 /** A literal public selector; never abbreviate or infer its owner or coordinates. */
 export function literalSelection(selection: EvidenceSelection): string {
   return JSON.stringify(selection);

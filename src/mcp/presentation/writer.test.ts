@@ -163,7 +163,36 @@ test("an evidence place that adds how it was found is printed with it, even when
   assert.doesNotMatch(write(base([answer([row("a", own, { evidence: [own] })])]), "details").text, /evidence/);
 });
 
- test("list and tree continuations follow only the immediately preceding row file and repository", () => {
+test("a qualifier every row of a section or of a file states is said once, on the title or on the file, and only when that is shorter", () => {
+  const typed = { name: "typed" };
+  const at = (path: string, line: number, qualifiers: Row["qualifiers"]) => row(`${path}${line}`, { path, line }, { qualifiers: qualifiers! });
+  const depth = (value: number) => ({ name: "depth", value: String(value) });
+  const text = (rows: readonly Row[], layout: Section["layout"] = "by-file") => write(base([answer(rows, layout)]), "details").text;
+  const mixed = text([at("a.ts", 1, [depth(1), typed]), at("a.ts", 2, [depth(1), typed]), at("a.ts", 3, [depth(1), typed]), at("b.ts", 4, [depth(2), typed]), at("b.ts", 5, [depth(3), typed])]);
+  assert.match(mixed, /\nsymbols \(each typed\):\n {2}a\.ts \(each depth 1\)\n {4}1 label-a\.ts1\n {4}2 label-a\.ts2\n {4}3 label-a\.ts3\n {2}b\.ts\n {4}4 label-b\.ts4 \(depth 2\)\n {4}5 label-b\.ts5 \(depth 3\)$/);
+  assert.match(text([at("a.ts", 1, [typed])]), /\nsymbols:\n {2}a\.ts\n {4}1 label-a\.ts1 \(typed\)$/);
+  assert.match(text([at("a.ts", 1, [{ name: "x" }, depth(1)]), at("a.ts", 2, [{ name: "x" }, depth(2)])]), /1 label-a\.ts1 \(x, depth 1\)/);
+});
+
+test("a qualifier is shared only when the counted rows and the nested entries state it too", () => {
+  const qualified = (key: string, name: string, extra: Partial<Row> = {}) => row(key, undefined, { qualifiers: [{ name }], ...extra });
+  const direct = Array.from({ length: 6 }, (_, index) => qualified(`d${index}`, "confirmed"));
+  const counted = Array.from({ length: 9 }, (_, index) => qualified(`c${index}`, "a-name-match", { tier: 1 }));
+  const summary = write(base([answer([...direct, ...counted], "list")]), "summary", { listedItems: 3 });
+  assert.deepEqual(summary.elided, [{ section: "symbols", rows: 9 }]);
+  assert.equal(occurrences(summary.text, "(confirmed)"), 6);
+  const nested = (name: string): Row[] => direct.map((parent) => ({ ...parent, childrenAreAnswer: true, children: [qualified(`${parent.key}-call`, name, { entry: true })] }));
+  assert.equal(occurrences(write(base([answer(nested("other"), "tree")]), "summary").text, "each"), 0);
+  assert.equal(occurrences(write(base([answer(nested("confirmed"), "tree")]), "summary").text, "confirmed"), 1);
+});
+
+test("a summary that cannot list a context section whole lists its first rows, whole files first", () => {
+  const rows = Array.from({ length: 12 }, (_, index) => row(`r${index}`, { path: `src/file-${index % 2}.ts`, line: index + 1 }));
+  const { printed } = write(base([{ ...answer(rows), role: "context" }]), "summary", { listedItems: 6 });
+  assert.deepEqual(printed.map(({ key }) => key), ["r0", "r2", "r4", "r6", "r8", "r10"]);
+});
+
+test("list and tree continuations follow only the immediately preceding row file and repository", () => {
   for (const layout of ["list", "tree"] as const) for (const mode of ["summary", "details"] as const) {
     const rows = [row("1", { repo: "a", path: "x.ts", line: 1 }, { children: [row("child", { repo: "b", path: "x.ts", line: 2 })], childrenAreAnswer: true }), row("2", { repo: "a", path: "x.ts", line: 3 }), row("3", { repo: "a", path: "x.ts", line: 4 }), row("none"), row("4", { repo: "a", path: "x.ts", line: 5 })];
     const text = write(base([answer(rows, layout)]), mode).text;

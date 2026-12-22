@@ -96,6 +96,8 @@ export interface Row {
   evidence?: readonly Place[];
   /** Rows the fact contains: the calls of a trace step, the members of a declaration. */
   children?: readonly Row[];
+  /** An entry of the section's list held under another one (a call of a step, a member of a declaration). */
+  entry?: true;
   /** 0: asked directly (a direct dependent, a link). 1 and above: reached through tier 0. Default 0. */
   tier?: number;
 }
@@ -137,6 +139,9 @@ Rules of the model:
 4. **Roles.** `answer`: the rows the tool's question asks for. `completeness`: cuts and unknowns that bound an answer
    row. `context`: what helps read the answer and was not asked (seeds, changed paths, outward names behind a link).
 5. **Evidence is a place, not prose.** A reason travels as a qualifier.
+6. **An entry is not a part.** A child that is itself an item of the section's list (a call of a step, a member of a
+   declaration) sets `entry`; any other child is a part of its parent (the handler of a link, the options of a
+   decision) and is printed with it.
 
 ### 3.3 How a family adapts: composition
 
@@ -184,7 +189,7 @@ is a pure function of its arguments.
 | W2 Path once | In a `by-file` section rows are grouped by (repository, path) in order of first appearance; the path is a group header and a row prints its span and label. In `list` and `tree` layouts a row prints its place in full the first time the path appears in the section and as `:line` under the same file afterwards | One pass with a map from path to group, O(rows) |
 | W3 Common prefix | When a section has two or more groups and their paths share whole leading directories, the section title states `under <prefix>/` and group headers are relative to it | Longest common prefix over the group paths, cut at the last `/`; O(total path length) |
 | W4 Evidence that says nothing new | An evidence place equal to the row's own place is not printed. An evidence place in the row's own file prints as a line. Evidence lists equal across a run of rows print once for the run | Canonical place comparison; runs through `shareExactContext` (`presentation-sharing.ts`), O(rows) |
-| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title) and not on the rows, when that is shorter | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
+| W5 Shared qualifiers | A qualifier with the same value on every row of a group (or of the section) is printed once on the group header (or the title), as `(each depth 1, typed)`, and not on the rows, when that is shorter. Every row counts, nested entries and the rows W6 leaves out included, so the shared statement is true of each | Count values per group, compare bytes with `preferShorterText`; O(rows × qualifiers) |
 | W6 One form of elision | Rows left out are stated as `+N more (<breakdown>): answer.json <section id>` and, when a cursor exists, `page.cursor <cursor>`. A count line is used only when it is shorter than the lines it replaces (RFC-0017 rule 1); otherwise the rows are printed | The writer renders both candidates of the section and keeps the shorter; O(rows) |
 | W7 Order | Rows keep the mapper's order, which is the fact's sorted order. Grouping is stable. Nothing is ordered by size or by a hash | — |
 | W8 Indentation | Two spaces per level; a tree deeper than its content needs is not padded | — |
@@ -220,6 +225,9 @@ Consequences that follow by construction, not by per-family care:
 - No reply points to the other mode. The only pointer is the W6 line, to `answer.json` or to the next page.
 - `LISTED_ITEMS` (`render-budget.ts:9`) keeps its value and its meaning (a presentation bound of the summary). It no
   longer hides tier-0 answer rows: the links of a workspace and the steps of a trace are tier 0.
+
+What `summary` lists is always the start of one reading order: the tiers in order, and within a tier the rows as the
+layout prints them, so a file is listed whole before the next one starts.
 
 No new constant is introduced. A caller that wants less states it with `page.limit` or `answerBytes`.
 

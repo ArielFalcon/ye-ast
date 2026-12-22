@@ -17,7 +17,7 @@ export const UNHELD_SECTION = "value.unheld";
 function declarationTree(file: string, declaration: OutlineDeclaration): Row {
   const row = declarationRow(file, { ...declaration, children: [] });
   const placement = declaration.placement;
-  const children = (declaration.children ?? []).map((child) => declarationTree(file, child));
+  const children = (declaration.children ?? []).map((child) => ({ ...declarationTree(file, child), entry: true as const }));
   return {
     ...row,
     ...(placement === undefined ? {} : { qualifiers: [...(row.qualifiers ?? []), { name: "unplaced:", value: `${placement.reason} at ${placement.at.line}:${placement.at.column}` }] }),

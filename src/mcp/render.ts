@@ -69,13 +69,11 @@ export function renderEntrypointMap(fact: Fact<EntrypointMap>, detail: RenderDet
       ? "Check value.entrypoints.status, reason and evidence; this section has no value."
       : `${context?.recovery?.status === "unavailable" ? `Recovery unavailable (${context.recovery.reason}); recorded coordinates` : "Selection lookup"}: findingIndex is the zero-based position in value.entrypoints.value. Check value.entrypoints.status; match each complete finding (value.entrypoints.value[].value) by kind/name and handler or component coordinates. HTTP routes: inspect basePath status and evidence. Unknown findings carry reason and evidence; partial sections carry cuts.${section.value.some((item) => item.status === "complete" && item.value.kind === "ui-route") ? " UI routes: inspect value.entrypoints.value[].value.guards; they are the route's own, not inherited or runtime restrictions." : ""}`;
   }
-  const unreadFilters = fact.status !== "unknown" && fact.value.entrypoints.status !== "unknown" && fact.value.entrypoints.value.some((finding) => finding.status === "complete" && finding.value.kind === "http-route" && finding.value.access?.unread.includes("request-filters"));
-  const text = write(presentEntrypoints(fact), detail).text;
-  const lines = [unreadFilters ? text.replace("entrypoints:\n", "entrypoints:\naccess rules are read from handler and class annotations; request filters are not read\n") : text];
+  const lines = [write(presentEntrypoints(fact), detail).text];
   if (fact.status === "unknown") return lines.join("\n");
   const section = fact.value.entrypoints;
   if (section.status !== "unknown") {
-    lines.push(...(section.value.length === 0 ? ["entrypoints: none"] : [ROW_NUMBER_NOTE]));
+    if (section.value.length > 0) lines.push(ROW_NUMBER_NOTE);
     if (section.value.some((item) => item.status === "complete" && item.value.kind === "ui-route")) lines.push(GUARD_NOTE);
   }
   lines.push(...cutCoordinates(cutsOf(fact), { kind: "fact" }, detail, context), ...cutCoordinates(cutsOf(section), { kind: "entrypoints" }, detail, context));
