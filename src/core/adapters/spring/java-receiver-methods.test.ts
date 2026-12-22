@@ -165,15 +165,47 @@ test("an interface a declared generator emits and the sources do not hold leaves
   assert.deepEqual(await select({ ...typed, content: typed.content.replace("implements Api", "implements org.springframework.context.ApplicationListener<Object>") }, "save"), { kind: "unproven" });
 });
 
-test("a call no other declaration can take binds a variable-arity member, while an unsupported arity, an inaccessible private member and an Object method remain unproven", async () => {
+test("a call no other declaration can take binds a variable-arity member, while an unsupported arity and an inaccessible private member remain unproven", async () => {
   const varargs = java("Store.java", ["package app;", "", "public interface Store {", "  void save(String... value);", "  Store find();", "}"]);
   const hidden = java("Plain.java", ["package app;", "", "class Plain {", "  private void save(String value) {}", "}"]);
-  const named = java("Plain.java", ["package app;", "", "class Plain {", "  public String toString() { return \"\"; }", "}"]);
 
   assert.deepEqual(await methodAt([STORE, JDBC, use("store.save(\"x\", \"y\")")]), { kind: "unproven" });
   assert.deepEqual(await methodAt([varargs, use("store.save(\"x\")")]), method(varargs, 4));
   assert.deepEqual(await methodAt([hidden, use("plain.save(\"x\")", [], "Plain plain")]), { kind: "unproven" });
-  assert.deepEqual(await methodAt([named, use("plain.toString()", [], "Plain plain")], "toString"), { kind: "unproven" });
+});
+
+test("a call of a method of Object names the redeclaration nearest up the class chain of a closed hierarchy, and nothing where Object's own or a generated one may be the member", async () => {
+  const base = java("Base.java", ["package app;", "", "class Base {", "  public String toString() { return \"\"; }", "  public boolean equals(Object other) { return true; }", "}"]);
+  const childOf = (header: string, body = "") => java("Child.java", ["package app;", "", `${header} {${body}}`]);
+  const child = childOf("class Child extends Base");
+  const onChild = (call: string) => use(call, [], "Child child, Object other");
+  const unproven = { kind: "unproven" };
+  assert.deepEqual(await methodAt([base, child, onChild("child.toString()")], "toString"), method(base, 4));
+  assert.deepEqual(await methodAt([base, child, onChild("child.equals(other)")], "equals"), method(base, 5));
+  assert.deepEqual(await methodAt([base, child, onChild("child.hashCode()")], "hashCode"), unproven);
+
+  const overloaded = childOf("class Child extends Base", " public boolean equals(Child other) { return false; } ");
+  assert.deepEqual(await methodAt([base, overloaded, onChild("child.equals(other)")], "equals"), unproven);
+  const variable = childOf("class Child extends Base", " public boolean equals(Object... other) { return false; } ");
+  assert.deepEqual(await methodAt([base, variable, onChild("child.equals(other)")], "equals"), unproven);
+  const stated = java("Base.java", ["package app;", "", "interface Base {", "  String toString();", "}"]);
+  assert.deepEqual(await methodAt([stated, childOf("class Child implements Base"), onChild("child.toString()")], "toString"), unproven);
+  assert.deepEqual(await methodAt([childOf("interface Child", " String toString(); "), onChild("child.toString()")], "toString"), unproven);
+  const open = childOf("class Child extends Thread", " public String toString() { return \"\"; } ");
+  assert.deepEqual(await methodAt([open, onChild("child.toString()")], "toString"), unproven);
+  assert.deepEqual(await methodAt([base, childOf("@lombok.Data class Child extends Base"), onChild("child.toString()")], "toString"), unproven);
+  const below = java("Below.java", ["package app;", "", "@lombok.ToString class Below extends Child {}"]);
+  assert.deepEqual(await methodAt([base, child, below, onChild("child.toString()")], "toString"), unproven);
+  assert.deepEqual(await methodAt([base, child, below, onChild("child.equals(other)")], "equals"), method(base, 5));
+});
+
+test("a bare call of a method of Object in a class body the project does not place never names the enclosing class's", async () => {
+  const redeclared = ["  public String toString() { return \"\"; }"];
+  assert.deepEqual(await methodAt([use("toString()", redeclared, "")], "toString"), method(use("toString()", redeclared, ""), 5));
+  const local = use("class Local { void go() { toString(); } }", redeclared, "");
+  assert.deepEqual(await methodAt([local], "toString", undefined, "toString()"), { kind: "unproven" });
+  const anonymous = use("new Runnable() { public void run() { toString(); } }", redeclared, "");
+  assert.deepEqual(await methodWith(librariesOf(), [anonymous], "toString", "toString()"), { kind: "outside", type: "java.lang.Runnable", module: "java.lang", exact: true });
 });
 
 test("members whose parameter types settle to different types are distinct overloads, and the same type however spelled is one signature", async () => {

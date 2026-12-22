@@ -14,7 +14,7 @@ import { CALL_REWRITING_ANNOTATIONS, isAnonymous, namesDynamicImplementation, re
 import { createExpressionTyping, libraryClosure, type TypeArgument } from "./java-expression-types.ts";
 import { inheritedMembers } from "./java-inherited-members.ts";
 import { selectOverload, type OverloadReceiver } from "./java-overloads.ts";
-import { builderMember, generatedMember, mayGenerateConstructors, type GeneratedMember } from "./java-generated-members.ts";
+import { builderMember, generatedMember, mayGenerateConstructors, mayGenerateObjectMethod, type GeneratedMember } from "./java-generated-members.ts";
 import { REPOSITORY_FRAGMENTS, REPOSITORY_MEMBER_NAMES, REPOSITORY_OPERATIONS, REPOSITORY_TYPES } from "./data-vocabulary.ts";
 import { createJavaProject, isTypeDeclaration, packageOf, MEMBERLESS_PLATFORM_INTERFACES, OBJECT_METHODS, namedChildren, scopeOf, supertypeClauses, typeNodeName, writtenSimpleName, type JavaFile, type JavaProject, type MethodDecl, type ProjectBuild, type Scope, type TypeDecl } from "./java-symbols.ts";
 import { everyReleaseDeclares, PLATFORM_TYPE_NAMES } from "./java-platform-type-names.ts";
@@ -818,7 +818,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
           if (typed.fqn === ROOT_CLASS && !OBJECT_METHODS.has(name)) continue;
           const closure = heldLibraryTypes(typed.fqn, file);
           if (closure === undefined) return "unproven";
-          if (closure.some((type) => type.members.some((member) => member.name === name && (!member.static || (type.kind !== "interface" && type.kind !== "annotation"))))) return { outside: typed.fqn };
+          if (OBJECT_METHODS.has(name) || closure.some((type) => type.members.some((member) => member.name === name && (!member.static || (type.kind !== "interface" && type.kind !== "annotation"))))) return { outside: typed.fqn };
           continue;
         }
       }
@@ -828,7 +828,7 @@ export function createResolver(project: JavaProject, generated = false, writes: 
       const own = declaredMethods(body, name);
       if (own > 0) return own === 1 && offering.length === 0 ? undefined : "unproven";
       if (offering.length === 1 && supertypes.length === 1) return { type: offering[0]!, typeName: false };
-      if (offering.length > 0 || !outward) return "unproven";
+      if (offering.length > 0 || !outward || OBJECT_METHODS.has(name)) return "unproven";
     }
     return name === undefined ? undefined : staticallyImported(name, file);
   };
@@ -1088,8 +1088,8 @@ export function createResolver(project: JavaProject, generated = false, writes: 
    * A member whose reach is unknown withholds the selection.
    */
   const memberOf = (receiver: OverloadReceiver, name: string, invocation: Node, file: JavaFile, caller: TypeDecl | undefined, typeName = false, virtual = true): { method: MethodDecl } | { candidates: readonly MethodDecl[]; open?: true } | undefined => {
-    if (OBJECT_METHODS.has(name)) return undefined;
     const { type } = receiver;
+    if (OBJECT_METHODS.has(name)) return typeName ? undefined : redeclaredObjectMethod(type, name, argumentCount(invocation));
     const above = declaredHierarchy(type);
     const named = above.types.flatMap((ancestor) => ancestor.methods.filter((method) => method.name === name));
     const runnable = (offered: readonly MethodDecl[]) => (virtual && !typeName ? runnableAmong(type, offered, name, argumentCount(invocation)) : { candidates: offered });
@@ -1105,6 +1105,32 @@ export function createResolver(project: JavaProject, generated = false, writes: 
     if (selected === undefined || "method" in selected) return selected;
     const overrider = typeName ? undefined : concreteOverrider(type, above, named, invocation, file, caller);
     return overrider === undefined ? runnable(selected.candidates) : { method: overrider };
+  };
+
+  /**
+   * The declaration of `toString()`, `hashCode()` or `equals(Object)` a call on a value of `type` binds to: the nearest up
+   * its class chain, which overrides `Object`'s and every one an interface above states (JLS 8.4.8). None when its
+   * hierarchy is open or states another method of the name and arity, an overload `Object`'s own stands beside; when only
+   * an interface declares it, so the class inherits `Object`'s; and when a processor may add an override to a class
+   * nearer to `type` or below it, which no declaration names.
+   */
+  const redeclaredObjectMethod = (type: TypeDecl, name: string, arity: number): { method: MethodDecl } | undefined => {
+    const above = declaredHierarchy(type);
+    if (type.kind === "interface" || hierarchyOpen(above, [])) return undefined;
+    const named = above.types.flatMap((owner) => owner.methods.filter((method) => method.name === name && method.parameterTypes.length === arity));
+    if (!named.every(statesObjectSignature)) return undefined;
+    const chain = project.classChain(type);
+    const nearest = chain.findIndex((owner) => named.some((method) => method.owner === owner));
+    if (nearest < 0 || [...chain.slice(0, nearest), ...typesBelow(type)].some((owner) => mayGenerateObjectMethod(owner.node, name) && !owner.methods.some((method) => method.name === name))) return undefined;
+    return { method: named.find((method) => method.owner === chain[nearest])! };
+  };
+
+  /** Whether a method has the signature of a public method of `Object` that a class may override. */
+  const statesObjectSignature = (method: MethodDecl): boolean => {
+    if (method.name !== "equals") return method.parameterTypes.length === 0;
+    const parameter = method.node.childForFieldName("parameters")?.namedChildren.find((child) => child?.type === "formal_parameter")?.childForFieldName("type");
+    const stated = method.parameterTypes.length !== 1 || parameter == null ? undefined : typing.writtenType(parameter, method.owner.file);
+    return stated?.kind === "library" && stated.fqn === ROOT_CLASS;
   };
 
   /**
