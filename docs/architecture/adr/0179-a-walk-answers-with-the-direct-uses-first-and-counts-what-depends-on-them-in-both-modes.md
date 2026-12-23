@@ -30,7 +30,8 @@ first, and mixed the direct uses with every further dependent, their interfaces 
    declaration, never by its name.
 2. **The reply has three lists**, all of `value.symbols`: the declarations the walk starts from; the direct uses, with the
    number of places and, on each row, its lines first; and the further dependents, which reach what was asked through those or
-   through the type that declares it. A type that only contains a user belongs to the third.
+   through the type that declares it. A type that only contains one of those rows depends on nothing by itself: it is in no
+   list, and one line counts such types.
 3. **Both modes count the upper tiers of a long answer list.** `details` adds the evidence of the rows, the cut places and the
    signatures, and no level that `summary` counts.
 4. **A long list states no signatures** in `callers` and `impact`, but for overloads: past `LISTED_ITEMS` it is read for its

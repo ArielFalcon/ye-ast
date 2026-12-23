@@ -139,13 +139,14 @@ test("a module both sides of the change reach is one row, with what only one sid
   ]);
 });
 
-test("a type reached only because it contains a dependent is counted under its file, and a function that holds one and a type reached otherwise are rows", () => {
+test("a type reached only because it contains a dependent is no dependent: it is counted apart, and a function that holds one and a type reached otherwise are rows", () => {
   const symbol = (name: string, kind: string, line: number, basis: "contains" | "call") => ({ file: "src/a.ts", symbol: name, kind, line, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.used", basis } });
   const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [symbol("A", "class", 1, "contains"), symbol("A.used", "method", 2, "call"), symbol("outer", "function", 9, "contains"), symbol("B", "class", 20, "call")] };
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value }, mode);
     assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
-    assert.match(text, /^ {4}\+1 enclosing class: answer\.json value\.symbols$/m);
+    assert.match(text, /^further dependents, through those or their type \(3\)/m);
+    assert.match(text, /^types that only enclose the rows above \(1\): \+1 enclosing class: answer\.json value\.symbols$/m);
   }
 });
 

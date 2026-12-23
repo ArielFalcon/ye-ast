@@ -577,7 +577,7 @@ URL expression too, and the cause of an unknown entrypoint its declaration. The 
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
 | An unknown entrypoint whose handler has a known one of the kind it may be, or whose causes the row of the type that holds it states | Those rows say what it says; the status says how many are undecided. Any other unknown is a row, whatever else its file holds |
 | A seed that is a declaration the walk starts from, and a modified module origin that is a changed path | Those rows state them. A changed path is always a row, since a file may head rows as a dependent alone |
-| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
+| A class, component, interface or enum reached only because it contains a dependent, on a line of its own in `callers` and `impact` | It depends on nothing by itself; the dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
 | A class a provider may inject instead of the one a call was proven on, in `summary` only | It qualifies a dependence that is printed |
 | The evidence of a `context` row | Background: its number is enough to weigh it |

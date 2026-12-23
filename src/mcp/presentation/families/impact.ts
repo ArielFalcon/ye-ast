@@ -36,7 +36,10 @@ function replacements({ key }: Row, dependences: readonly Dependence[], repo: st
   };
 }
 
-/** A declaration the walk starts from (tier 0), or one it reached only through others. */
+/** A type reached only because it contains one of the others: no dependent of its own. */
+const isHolder = ({ kind, via }: ImpactedSymbol): boolean => holderCount(kind, via?.basis).counted !== undefined;
+
+/** A declaration the walk starts from (tier 0), one it reached only through others, or a type that contains one. */
 function impactedRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row {
   const row = { ...declarationRow(symbol.file, symbol, repo, shown), tier: symbol.depth };
   const { via } = symbol;
@@ -122,8 +125,8 @@ function servedContractRow(change: ChangedContract, repo: string | undefined, sa
 }
 
 /**
- * What a walk starts from, who uses that place by place, and who depends on it only through those or through the type
- * that declares it: the question of a caller, and what follows from its answer.
+ * What a walk starts from, who uses that place by place, who depends on it only through those or through the type that
+ * declares it, and the types that only contain any of them: the question of a caller, and what follows from its answer.
  */
 function symbolSections({ symbols }: ImpactValue, id: string, repo: string | undefined): Section[] {
   const names = memberNames(symbols);
@@ -131,13 +134,15 @@ function symbolSections({ symbols }: ImpactValue, id: string, repo: string | und
   const isUser = (symbol: ImpactedSymbol) => usesOf(symbol).length > 0;
   const uses = rowsOf(useRow, isUser);
   const places = new Set(symbols.flatMap((symbol) => usesOf(symbol).flatMap(({ resource, lines = [] }) => lines.map((line) => `${resource ?? symbol.file}\0${line}`))));
-  const through = rowsOf(impactedRow, (symbol) => symbol.depth > 0 && !isUser(symbol));
-  const start = rowsOf(impactedRow, ({ depth }) => depth === 0);
+  const through = rowsOf(impactedRow, (symbol) => symbol.depth > 0 && !isUser(symbol) && !isHolder(symbol));
+  const start = rowsOf(impactedRow, (symbol) => symbol.depth === 0 && !isHolder(symbol));
+  const holders = rowsOf(impactedRow, (symbol) => isHolder(symbol) && !isUser(symbol));
   const common = { id, role: "answer", layout: "by-file", signatures: "short-list" } as const;
   return [
     { ...common, title: `starting declarations (${start.length})`, rows: start },
     { ...common, title: `direct uses (${plural(places.size, "place")} in ${plural(uses.length, "declaration")})`, rows: uses, primary: true },
     { ...common, title: `further dependents, through those or their type (${through.length})`, rows: through, primary: true },
+    { ...common, role: "context", title: `types that only enclose the rows above (${holders.length})`, rows: holders },
   ];
 }
 

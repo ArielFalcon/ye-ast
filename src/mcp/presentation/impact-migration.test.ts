@@ -15,6 +15,7 @@ import { assertNoFactLost, assertRowsResolve, countedTokens } from "./migration.
 import type { Place, Row } from "./model.ts";
 import { write } from "./writer.ts";
 import { plainText } from "./file-names.ts";
+import { holderCount } from "./rows.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const { name, fact } = fixture;
@@ -57,10 +58,11 @@ test("impact rows resolve to the same answer.json and retain declaration and ass
     const mapped = present(fact);
     assertRowsResolve(mapped, resolver(answer));
     if (fact.status === "unknown") continue;
-    const [start, uses, through] = mapped.sections.filter((section) => section.id === "value.symbols").map(({ rows }) => [...rows]);
+    const [start, uses, through, holders] = mapped.sections.filter((section) => section.id === "value.symbols").map(({ rows }) => [...rows]);
     fact.value.symbols.forEach((symbol) => {
       const isUse = symbol.via?.asked === true;
-      const row = (symbol.depth === 0 ? start! : isUse ? uses! : through!).shift()!;
+      const isHolder = holderCount(symbol.kind, symbol.via?.basis).counted !== undefined;
+      const row = (isHolder ? holders! : symbol.depth === 0 ? start! : isUse ? uses! : through!).shift()!;
       assert.equal(row.place?.endLine, symbol.endLine);
       assert.equal(row.tier ?? 0, isUse ? 0 : symbol.depth);
       const stated = new Map(row.qualifiers?.map(({ name, value }) => [name, plainText(value ?? "")]));
