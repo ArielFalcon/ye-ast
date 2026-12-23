@@ -143,6 +143,7 @@ export const comparisonRef = z.discriminatedUnion("status", [
 ]);
 export const symbolNameRef = z.strictObject({ file: ids.file, symbol: z.string() });
 export const dependenceBasis = z.enum(["call", "reference", "contains", "dispatch", "relation", "import"]);
+const dependence = { target: symbolNameRef, lines: z.array(int).exactOptional(), basis: dependenceBasis };
 const originReference = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("present"), index: count, part: ids.part }),
   z.strictObject({ status: z.literal("missing"), index: int }),
@@ -319,7 +320,8 @@ export const partSchema = z.discriminatedUnion("kind", [
   part("seed", { anchor: ids.anchor, basis: z.enum(["lines", "top-level", "resource", "requested"]), comparison: comparisonRef.exactOptional() }),
   part("symbol-reach", {
     anchor: ids.anchor, kindName: z.string(), depth: count, confidence: z.number(), fanIn: count,
-    via: z.strictObject({ target: symbolNameRef, lines: z.array(int).exactOptional(), basis: dependenceBasis }).exactOptional(),
+    via: z.strictObject(dependence).exactOptional(),
+    also: z.array(z.strictObject({ ...dependence, confidence: z.number() })).exactOptional(),
   }),
   z.discriminatedUnion("kindName", [
     part("entrypoint-reach", { kindName: entrypointKind, name: z.string().exactOptional(), handler: ids.anchor, depth: count, confidence: z.number(), seeds: z.array(originReference) }),

@@ -43,6 +43,8 @@ export interface InboundOccurrence {
   line?: number;
   /** The file `line` is in when it is not `from`'s own: the template of a component. */
   resource?: string;
+  /** Present when the place gives the symbol a value. */
+  writes?: true;
   basis: DependenceBasis;
   derivation: DependenceDerivation;
   confidence: number;
@@ -54,15 +56,15 @@ export interface InboundOccurrence {
 
 /** The dependences on a symbol one by one, which `InboundEdges.callersOf` summarizes per symbol. */
 export interface InboundOccurrences {
-  /** Every dependence on `node`, one per place and basis, in position order. */
-  occurrencesOf(node: GraphSymbol): readonly InboundOccurrence[];
+  /** Every dependence on `node`, one per place and basis, in position order; `origins` as for `InboundEdges.callersOf`. */
+  occurrencesOf(node: GraphSymbol, origins?: readonly GraphSymbol[]): readonly InboundOccurrence[];
 }
 
 /**
  * What depends on a symbol under the edge policy: the edges codegraph holds that a row allows, the interface bridges
  * and the Angular relations ye-ast derives, and the importers' top-level code. Every list is in position order and names a symbol once.
  */
-export interface InboundEdges {
+export interface InboundEdges extends InboundOccurrences {
   /**
    * The symbols that depend on `node`. Dispatch runs up from an implementation to the methods it implements for every
    * node, and down to the methods that implement a method only with `contractChanged`: a changed declaration changes
@@ -136,7 +138,7 @@ export function createInboundEdges(
   memberUses?: readonly MemberUseOrigin[],
   thisMemberCalls: ReadonlySet<string> = new Set(),
   corrections: EdgeCorrections = NO_CORRECTIONS,
-): InboundEdges & InboundOccurrences {
+): InboundEdges {
   const relationsByTargetFile = Map.groupBy(relations, (candidate) => candidate.to.path);
   const { load, symbolOf, ownersOf, typesAround, methodsOf, symbolsInFile, declarationAt, referencesThrough } = createGraphNavigation(reader, isTestFile);
 
@@ -426,14 +428,15 @@ export function createInboundEdges(
     return callers;
   }
 
-  function occurrencesOf(node: GraphSymbol): InboundOccurrence[] {
+  function occurrencesOf(node: GraphSymbol, origins?: readonly GraphSymbol[]): InboundOccurrence[] {
     const kept = new Map<string, InboundOccurrence>();
-    for (const edge of gather(node, false)) {
+    for (const edge of gather(node, false, undefined, origins)) {
       for (const line of edge.lines.length === 0 ? [undefined] : edge.lines) {
         const occurrence: InboundOccurrence = {
           from: edge.from,
           ...(line === undefined ? {} : { line }),
           ...(edge.resource === undefined ? {} : { resource: edge.resource }),
+          ...(line !== undefined && edge.writes?.includes(line) === true ? { writes: true as const } : {}),
           basis: edge.basis,
           derivation: edge.derivation,
           confidence: edge.confidence,

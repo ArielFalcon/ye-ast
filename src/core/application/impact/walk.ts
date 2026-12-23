@@ -6,7 +6,7 @@ import { comparePosition } from "../../domain/shared/code-node.ts";
 import type { MemberSubstitute } from "../../domain/relations/member-use.ts";
 import type { GraphNodeId, GraphSymbol } from "../../ports/code-graph.port.ts";
 import { indexedDeclaration, isNamedMember, type ModelDeclaration } from "../navigation/declaration-model.ts";
-import type { InboundEdge, InboundEdges } from "./inbound-edges.ts";
+import type { InboundEdge, InboundEdges, InboundOccurrence } from "./inbound-edges.ts";
 import type { SyntaxOwners } from "./syntax-owners.ts";
 
 /** The dependence that reached a symbol: the symbol it came through, and where this one depends on it. */
@@ -26,6 +26,9 @@ export interface Via {
   substitutes?: readonly MemberSubstitute[];
 }
 
+/** A use of what the walk was asked about, with how sure that use alone is. */
+export type StatedUse = Via & { confidence: number };
+
 export interface ReachedSymbol {
   symbol: GraphSymbol | ModelDeclaration;
   depth: number;
@@ -35,6 +38,11 @@ export interface ReachedSymbol {
   fanIn: number;
   /** The predecessor on the admitted path that establishes confidence; shortest depth is independent. */
   via?: Via;
+  /**
+   * The other places where the symbol uses what the walk was asked about, by position and the surest first: `via` is one
+   * dependence, on the surest path, of one certainty and kind. Absent when `via` states them all.
+   */
+  also?: readonly StatedUse[];
   /** Indexes into the seeds the walk started from. */
   seeds: readonly number[];
 }
@@ -222,17 +230,38 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
     level = next;
   }
 
+  /** Every place that uses a seed, or a method dispatch stands for it, by the reached symbol that holds the place. */
+  function usesOfAsked(): Map<Rec, StatedUse[]> {
+    const uses = [...recs.values()].filter(({ depth, throughMember }) => depth === 0 && !throughMember).flatMap((asked) => {
+      const indexed = indexedDeclaration(asked.symbol);
+      const occurrences: readonly Omit<InboundOccurrence, "provenance">[] = indexed === undefined
+        ? (syntax?.callers.get(asked.symbol.id) ?? []).flatMap(({ from, lines, basis, derivation, confidence }) => lines.map((line) => ({ from, line, basis, derivation, confidence })))
+        : inbound.occurrencesOf(indexed, asked.origins === undefined ? undefined : [...asked.origins.values()]);
+      return occurrences.flatMap(({ from, line, writes, resource, basis, derivation, confidence, substitutes }) => {
+        if (line === undefined) return [];
+        const member = resource === undefined ? syntax?.owners.memberAt(from, line) : undefined;
+        const holder = (member === undefined ? undefined : recs.get(member.id)) ?? recs.get(from.id);
+        const use: StatedUse = { symbol: asked.symbol, lines: [line], ...(writes === undefined ? {} : { writes: [line] }), ...(resource === undefined ? {} : { resource }), basis, derivation, confidence, ...(substitutes === undefined ? {} : { substitutes }) };
+        return holder === undefined ? [] : [{ holder, use }];
+      });
+    });
+    return new Map([...Map.groupBy(uses, ({ holder }) => holder)].map(([holder, held]) => [holder, held.map(({ use }) => use)]));
+  }
+
   const seedsOf = reachingSeeds(seedRecs, links);
   const confidence = widestPaths(seedRecs, links);
+  const uses = usesOfAsked();
   const reached = [...recs.values()]
     .map((rec): ReachedSymbol => {
       const witness = confidence.get(rec);
+      const also = unstated(uses.get(rec) ?? [], witness?.via);
       return {
         symbol: rec.symbol,
         depth: rec.depth,
         confidence: witness?.confidence ?? 0,
         fanIn: rec.fanIn,
         ...(witness?.via === undefined ? {} : { via: witness.via }),
+        ...(also.length === 0 ? {} : { also }),
         seeds: [...(seedsOf.get(rec) ?? [])].sort((a, b) => a - b),
       };
     })
@@ -251,6 +280,19 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
     cost: { expansionsUsed: spent.size },
     restricted: new Map([...recs.values()].flatMap((rec) => (rec.origins === undefined ? [] : [[rec.symbol.id as GraphNodeId, [...rec.origins.values()].sort(comparePosition)] as const]))),
   };
+}
+
+/** The uses `via` does not state, one for each declaration used, kind and certainty. */
+function unstated(uses: readonly StatedUse[], via: Via | undefined): StatedUse[] {
+  const isStated = ({ symbol, resource, lines }: StatedUse) => via?.symbol.id === symbol.id && via.resource === resource && via.lines.includes(lines[0]!);
+  const alike = Map.groupBy(uses.filter((use) => !isStated(use)), ({ symbol, resource, basis, derivation, confidence, substitutes }) => JSON.stringify([symbol.id, resource, basis, derivation, confidence, substitutes]));
+  return [...alike.values()]
+    .map((same) => {
+      const linesOf = (read: (use: StatedUse) => readonly number[] | undefined) => [...new Set(same.flatMap((use) => read(use) ?? []))].sort((a, b) => a - b);
+      const writes = linesOf(({ writes }) => writes);
+      return { ...same[0]!, lines: linesOf(({ lines }) => lines), ...(writes.length === 0 ? {} : { writes }) };
+    })
+    .sort((a, b) => comparePosition(a.symbol, b.symbol) || b.confidence - a.confidence || a.lines[0]! - b.lines[0]!);
 }
 
 function reachingSeeds(seedRecs: readonly Rec[], links: readonly Link[]): Map<Rec, Set<number>> {

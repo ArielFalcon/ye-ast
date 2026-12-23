@@ -38,6 +38,7 @@ test("callers are reached level by level with the symbol that first reached them
 test("a symbol is expanded once and the walk ends on a cycle", () => {
   const asked: string[] = [];
   const counting = (inbound: InboundEdges): InboundEdges => ({
+    ...inbound,
     ownersOf: inbound.ownersOf,
     settledUses: inbound.settledUses,
     memberProofs: inbound.memberProofs,
@@ -403,6 +404,43 @@ test("via follows the path that determines confidence", () => {
 
   const stopped = walk(nodes, edges, ["seed"], { expansions: 1 });
   assert.equal(stopped.reached.find((rec) => rec.symbol.id === "target")?.via?.symbol.id, "seed");
+});
+
+const alsoOf = (result: ReturnType<typeof walk>) => result.reached.flatMap((rec) => (rec.also ?? []).map(({ symbol, lines, confidence }) => `${rec.symbol.id} uses ${symbol.id} at ${lines.join(",")} (${confidence})`));
+
+test("a use of what was asked is stated when a surer path or another seed would hide it", () => {
+  const nodes = [fn("seed"), fn("mid"), fn("target")];
+  const placed = (from: string, to: string, line: number, confidence: number): FakeEdge => ({ ...call(from, to, confidence), line });
+  const longer = [placed("target", "seed", 4, 0.2), placed("target", "seed", 7, 0.2), placed("mid", "seed", 2, 0.9), placed("target", "mid", 9, 0.8)];
+  assert.deepEqual(alsoOf(walk(nodes, longer, ["seed"])), ["target uses seed at 4,7 (0.2)"]);
+
+  const twoSeeds = [placed("target", "seed", 4, 0.9), placed("target", "mid", 9, 0.9), placed("mid", "seed", 2, 0.9)];
+  assert.deepEqual(alsoOf(walk(nodes, twoSeeds, ["seed", "mid"])), ["mid uses seed at 2 (0.9)", "target uses seed at 4 (0.9)"]);
+});
+
+test("every place of a use is stated when the places are not equally sure", () => {
+  const edges = [{ ...call("target", "seed", 0.9), line: 4 }, { ...call("target", "seed", 0.4), line: 7 }, { ...call("target", "seed", 0.4), line: 11 }];
+  const { reached } = walk([fn("seed"), fn("target")], edges, ["seed"]);
+  assert.deepEqual(reached[1]!.via?.lines, [4]);
+  assert.deepEqual(alsoOf({ reached } as ReturnType<typeof walk>), ["target uses seed at 7,11 (0.4)"]);
+});
+
+test("the places stated beside via keep which of them write, and go to the enclosing declaration when its member was not reached", () => {
+  const nodes = [fn("seed"), fn("mid"), fn("target")];
+  const edges = [{ ...call("target", "seed", 0.2), line: 4 }, { ...call("mid", "seed", 0.9), line: 2 }, { ...call("target", "mid", 0.9), line: 9 }];
+  const unreached: SyntaxOwners = { load: async () => false, ownerOf: () => undefined, memberAt: (_, line) => (line === 6 ? member("unreached", 6) : undefined) };
+  const inbound = createInboundEdges(fakeCodeGraph(nodes, edges), () => false, []);
+  const use = { from: graphSymbol(nodes, "target"), basis: "reference" as const, derivation: "proven" as const, confidence: 1, provenance: null };
+  const placed: InboundEdges = { ...inbound, occurrencesOf: (node) => (node.id === "seed" ? [{ ...use, line: 4 }, { ...use, line: 6, writes: true }] : []) };
+  const { reached } = walkImpact([graphSymbol(nodes, "seed")], placed, {}, { seeds: [], callers: new Map(), owners: unreached });
+  const also = reached.find(({ symbol }) => symbol.id === "target")?.also;
+  assert.deepEqual(also?.map(({ lines, writes }) => ({ lines, writes })), [{ lines: [4, 6], writes: [6] }]);
+});
+
+test("what via already states, and a dependence on a symbol nobody asked about, are not stated again", () => {
+  const nodes = [fn("seed"), fn("mid"), fn("other"), fn("target")];
+  const edges = [{ ...call("mid", "seed"), line: 2 }, { ...call("other", "seed"), line: 3 }, { ...call("target", "mid"), line: 9 }, { ...call("target", "other"), line: 11 }];
+  assert.deepEqual(alsoOf(walk(nodes, edges, ["seed"])), []);
 });
 
 function member(name: string, line: number, endLine = line, overrides: Partial<ModelDeclaration> = {}): ModelDeclaration {

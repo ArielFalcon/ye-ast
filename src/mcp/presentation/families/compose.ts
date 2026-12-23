@@ -526,15 +526,16 @@ class CompositionPresentation {
       }
       case "symbol-reach": {
         const anchor = this.anchor(part.anchor);
-        const key = this.key([part.kind, anchor, part.depth, part.confidence, part.via, provenance]);
+        const key = this.key([part.kind, anchor, part.depth, part.confidence, part.via, part.also, provenance]);
         const via = part.via;
+        const otherUses = (part.also ?? []).map(({ target, lines = [], basis, confidence }) => ({ name: "also uses", value: words`${target.symbol} in ${this.file(target.file)} basis ${basis} lines ${lines.join(", ")}${confidence < 1 ? ` confidence ${confidence}` : ""}` }));
         const fanIn = part.fanIn === 0 ? [] : [{ name: "fan-in", value: String(part.fanIn) }];
         const relation = this.partRelations.get(part.id);
-        if (relation !== undefined && this.shownRelations.has(relation.id)) return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...fanIn, { name: "via", value: this.relation(relation.id) }, { name: support }] };
+        if (relation !== undefined && this.shownRelations.has(relation.id)) return { key, label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...fanIn, { name: "via", value: this.relation(relation.id) }, ...otherUses, { name: support }] };
         const target = relation?.value.kind === "symbol-dependence" ? this.entities.get(relation.value.to) : undefined;
         const named = via !== undefined && target?.kind === "declaration" && target.anchors.some(id => { const anchor = this.anchors.get(id)!; return anchor.file === via.target.file && anchor.symbol === via.target.symbol; }) ? this.entity(target.id) : undefined;
         const reachedBy = via === undefined ? [] : [{ name: "via", value: words`${named ?? words`${via.target.symbol} in ${this.file(via.target.file)}`} basis ${via.basis}${via.lines === undefined ? "" : ` lines ${via.lines.join(", ")}`}` }];
-        return { key, ...holderCount(part.kindName, via?.basis), label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, { name: support }] };
+        return { key, ...holderCount(part.kindName, via?.basis), label: `reached${about(part.anchor)} [${part.kindName}]`, qualifiers: [{ name: "depth", value: String(part.depth) }, ...confidenceQualifiers(part.confidence), ...fanIn, ...reachedBy, ...otherUses, { name: support }] };
       }
     }
   }

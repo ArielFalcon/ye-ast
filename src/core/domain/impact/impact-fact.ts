@@ -59,7 +59,24 @@ export interface ImpactedSymbol {
    * property or an enum constant its value; the others read it. `substitutes` are the classes a provider may inject
    * instead of the receiver the call was proven on, each with the provider's site.
    */
-  via?: { file: string; symbol: string; resource?: string; lines?: readonly number[]; writes?: readonly number[]; basis: DependenceBasis; derivation?: DependenceDerivation; substitutes?: readonly ReceiverSubstitute[] };
+  via?: Dependence;
+  /**
+   * The other places where this symbol uses what was asked, each group with its own confidence: `via` is one dependence, on
+   * the surest path and of one certainty, so without these a longer path, a surer call or another requested declaration
+   * would hide the rest. Absent when `via` states them all.
+   */
+  also?: readonly (Dependence & { confidence: number })[];
+}
+
+export interface Dependence {
+  file: string;
+  symbol: string;
+  resource?: string;
+  lines?: readonly number[];
+  writes?: readonly number[];
+  basis: DependenceBasis;
+  derivation?: DependenceDerivation;
+  substitutes?: readonly ReceiverSubstitute[];
 }
 
 export interface ReceiverSubstitute {
@@ -139,7 +156,7 @@ export { withCuts as impactFact } from "../shared/question.ts";
 export function impactWalk(asked: readonly string[], value: ImpactValue): Asserted {
   const files = new Set(asked);
   for (const seed of value.seeds) files.add(seed.file);
-  for (const { file, via } of value.symbols) for (const reached of [file, via?.file, via?.resource]) if (reached !== undefined) files.add(reached);
+  for (const { file, via, also = [] } of value.symbols) for (const reached of [file, ...[via, ...also].flatMap((dependence) => [dependence?.file, dependence?.resource])]) if (reached !== undefined) files.add(reached);
   for (const { handler } of value.entrypoints) files.add(handler.path);
   for (const { file } of value.modules?.origins ?? []) files.add(file);
   for (const { file, via } of value.modules?.modules ?? []) for (const reached of [file, via?.file]) if (reached !== undefined) files.add(reached);

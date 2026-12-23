@@ -1,4 +1,4 @@
-import type { ImpactedSymbol, ImpactValue, SettledChange } from "../../../core/domain/impact/impact-fact.ts";
+import type { Dependence, ImpactedSymbol, ImpactValue, SettledChange } from "../../../core/domain/impact/impact-fact.ts";
 import type { ChangedContract } from "../../../core/domain/impact/changed-contracts.ts";
 import type { ModuleOrigin, ReachedModule } from "../../../core/domain/impact/module-dependency.ts";
 import type { Fact, SnapshotRef } from "../../../core/domain/shared/fact.ts";
@@ -13,23 +13,37 @@ import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
 import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, memberNames, propagatedEvidence, qualifiedEvidence, repositorySourceLine, undecidedEntrypoints, words } from "../rows.ts";
 
+const placeIn = (repo: string | undefined, place: Place): Place => ({ ...(repo === undefined ? {} : { repo }), ...place });
+
+/** What a symbol of `file` depends on and where; `how` adds to the kind of the dependence. */
+function dependenceText({ file: target, symbol, resource, lines = [], writes, basis }: Dependence, file: string, repo: string | undefined, how = "") {
+  const dependency = target === file ? symbol : words`${placeIn(repo, { path: target })}:${symbol}`;
+  const places = lines.length === 0 ? "" : words` at ${resource === undefined ? "" : words`${placeIn(repo, { path: resource })} `}${lines.join(", ")}`;
+  return words`${dependency}${places} (${basis}${writes === undefined ? "" : `, writes ${writes.join(", ")}`}${how})`;
+}
+
+/** The uses of what was asked that `via` does not state. */
+function otherUses({ file, also = [] }: ImpactedSymbol, repo: string | undefined): Qualifier[] {
+  return also.map((dependence) => ({
+    name: "also uses",
+    value: dependenceText(dependence, file, repo, `${dependence.confidence < 1 ? `, confidence ${dependence.confidence}` : ""}${dependence.derivation === "name-match" ? ", name match" : ""}`),
+  }));
+}
+
 function impactedRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row {
   const row = declarationRow(symbol.file, symbol, repo, shown);
   const via = symbol.via;
   const tier = Math.max(0, symbol.depth - 1);
-  if (via === undefined) return { ...row, tier };
-  const inRepo = (place: Place): Place => ({ ...(repo === undefined ? {} : { repo }), ...place });
-  const dependency = via.file === symbol.file ? via.symbol : words`${inRepo({ path: via.file })}:${via.symbol}`;
-  const places = !via.lines?.length ? "" : words` at ${via.resource === undefined ? "" : words`${inRepo({ path: via.resource })} `}${via.lines.join(", ")}`;
+  if (via === undefined) return { ...row, tier, qualifiers: [...(row.qualifiers ?? []), ...otherUses(symbol, repo)] };
   return {
     ...row, tier, ...holderCount(symbol.kind, via.basis),
-    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: words`${dependency}${places} (${via.basis}${via.writes === undefined ? "" : `, writes ${via.writes.join(", ")}`})` }],
+    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: dependenceText(via, symbol.file, repo) }, ...otherUses(symbol, repo)],
     childrenAreAnswer: true,
-    children: (via.substitutes ?? []).map((substitute) => ({
+    children: [via, ...symbol.also ?? []].flatMap(({ substitutes = [] }) => substitutes).map((substitute) => ({
       counted: { as: "possible replacement", in: "summary" },
       key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
-      label: words`may be replaced by ${inRepo({ path: substitute.file, line: substitute.line })} ${substitute.symbol}`,
-      place: inRepo({ path: substitute.at.file, line: substitute.at.line }),
+      label: words`may be replaced by ${placeIn(repo, { path: substitute.file, line: substitute.line })} ${substitute.symbol}`,
+      place: placeIn(repo, { path: substitute.at.file, line: substitute.at.line }),
     })),
   };
 }

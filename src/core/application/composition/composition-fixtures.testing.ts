@@ -96,7 +96,7 @@ export function impactValue(): ImpactValue {
     ],
     symbols: [
       { file: "src/OrderController.java", symbol: "OrderController.one", kind: "method", line: 6, endLine: 9, depth: 1, confidence: 0.9, fanIn: 2, via: { file: "src/OrderService.java", symbol: "OrderService.find", lines: [7, 8], basis: "call" } },
-      { file: "src/Report.java", symbol: "Report", kind: "class", line: 1, endLine: 40, depth: 2, confidence: 0.5, fanIn: 0, via: { file: "src/Util.java", symbol: "fmt", basis: "reference" } },
+      { file: "src/Report.java", symbol: "Report", kind: "class", line: 1, endLine: 40, depth: 2, confidence: 0.5, fanIn: 0, via: { file: "src/Util.java", symbol: "fmt", basis: "reference" }, also: [{ file: "src/OrderService.java", symbol: "OrderService.find", lines: [12], basis: "call", confidence: 0.4 }] },
       { file: "src/Root.java", symbol: "Root", kind: "class", line: 1, depth: 0, confidence: 1, fanIn: 0 },
     ],
     entrypoints: [

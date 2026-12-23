@@ -136,7 +136,7 @@ function rebuildImpact(t: Tables, prefix: string): ImpactValue {
     ...(context.changedContracts.state === "absent" ? {} : { changedContracts: contracts.map(({ contract: { handlers, ...operation } }) => ({ ...operation, ...(handlers === undefined ? {} : { handlers: handlers.map((anchor) => t.handler(anchor)) }) })) }),
     symbols: symbols.map((s) => {
       const { path: file, ...at } = t.handler(s.anchor);
-      return { file, ...at, kind: s.kindName, depth: s.depth, confidence: s.confidence, fanIn: s.fanIn, ...(s.via === undefined ? {} : { via: { file: t.path(s.via.target.file), symbol: s.via.target.symbol, ...(s.via.lines === undefined ? {} : { lines: s.via.lines }), basis: s.via.basis } }) };
+      return { file, ...at, kind: s.kindName, depth: s.depth, confidence: s.confidence, fanIn: s.fanIn, ...(s.via === undefined ? {} : { via: { file: t.path(s.via.target.file), symbol: s.via.target.symbol, ...(s.via.lines === undefined ? {} : { lines: s.via.lines }), basis: s.via.basis } }), ...(s.also === undefined ? {} : { also: s.also.map(({ target, ...rest }) => ({ file: t.path(target.file), symbol: target.symbol, ...rest })) }) };
     }),
     entrypoints: reached.map((r) => {
       const context = { handler: t.handler(r.handler), depth: r.depth, confidence: r.confidence, seeds: r.seeds.map(indexOf) };

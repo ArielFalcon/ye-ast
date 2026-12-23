@@ -21,7 +21,7 @@ import { EDGE_POLICY, isFileDependent, isJavaTypeKind, isValueMember } from "../
 import { changedEntrypoints, type ChangedEntrypoint } from "../../domain/impact/changed-entrypoints.ts";
 import { attributedCallCuts, contradictedCallCuts, declarationAnchor, declarationUseKey, fileCut, nameOnlyCallCuts, reassignableCuts, reassignedPlaces, removalCandidates, removedDeclarationCuts, unheldCut, unplacedSupertypeCuts, unreadRelationCuts, unreadTypeReferenceCut, unresolvedLinkCuts, unresolvedSpecifierCuts, type UnreadRelation, type UnresolvedUse } from "../../domain/impact/impact-cuts.ts";
 import { sortedUnique, type ImportersValue } from "../../domain/impact/importers-fact.ts";
-import { impactFact, impactWalk, type ImpactBudget, type ImpactedSymbol, type ImpactValue, type Seed } from "../../domain/impact/impact-fact.ts";
+import { impactFact, impactWalk, type Dependence, type ImpactBudget, type ImpactedSymbol, type ImpactValue, type Seed } from "../../domain/impact/impact-fact.ts";
 import { reachedEntrypoints } from "../../domain/impact/reached-entrypoints.ts";
 import type { Relation } from "../../domain/relations/relation.ts";
 import type { ExternalMemberUseOrigin, MemberUseOrigin, ReassignedMemberUseOrigin } from "../../domain/relations/member-use.ts";
@@ -60,7 +60,7 @@ import type { OriginCalls } from "../navigation/origin-calls.ts";
 import { receiverFitKey, type EdgeCorrections, type InboundEdge, type InboundEdges } from "./inbound-edges.ts";
 import { typedReferencesOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
 import { unresolvedReferencesIn } from "../navigation/declaration-uses.ts";
-import { walkImpact, type Walk } from "./walk.ts";
+import { walkImpact, type Via, type Walk } from "./walk.ts";
 import type { ImplementedDeclarations, ImportOrigins, ImportOriginsReader, ReceiverFitSite } from "../../ports/import-origins.port.ts";
 import type { DeclaredMemberNamesReader } from "../../ports/declared-member-names.port.ts";
 import type { ReceiverSettlement } from "../../domain/impact/edge-policy.ts";
@@ -770,7 +770,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     cost: walk.cost,
     testDependents: "excluded",
     seeds: [...seeds, ...selection.syntaxSeeds].map(({ symbol, basis }): Seed => ({ file: symbol.file, symbol: symbol.name, line: symbol.startLine, ...declarationSpan(symbol.startLine, symbol.endLine), ...signatureOf(symbol), basis })),
-    symbols: walk.reached.map(({ symbol, depth, confidence, fanIn, via }): ImpactedSymbol => ({
+    symbols: walk.reached.map(({ symbol, depth, confidence, fanIn, via, also }): ImpactedSymbol => ({
       file: symbol.file,
       symbol: symbol.name,
       kind: symbol.kind,
@@ -780,24 +780,25 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
       depth,
       confidence,
       fanIn,
-      ...(via === undefined
-        ? {}
-        : {
-            via: {
-              file: via.symbol.file,
-              symbol: via.symbol.name,
-              ...(via.resource === undefined ? {} : { resource: via.resource }),
-              ...(via.lines.length === 0 ? {} : { lines: via.lines }),
-              ...(via.writes === undefined ? {} : { writes: via.writes }),
-              basis: via.basis,
-              derivation: via.derivation,
-              ...(via.substitutes === undefined ? {} : { substitutes: via.substitutes.map(({ class: { path, symbol, line }, at }) => ({ file: path, symbol, line, at: { file: at.path, line: at.line } })) }),
-            },
-          }),
+      ...(via === undefined ? {} : { via: dependenceOn(via) }),
+      ...(also === undefined ? {} : { also: also.map((use) => ({ ...dependenceOn(use), confidence: use.confidence })) }),
     })),
     entrypoints: syntaxOf === undefined ? entrypoints : await Promise.all(entrypoints.map(async (reached) => ({ ...reached, handler: await signHandler(reached.handler, syntaxOf) }))),
   };
   return { value, cuts };
+}
+
+function dependenceOn(via: Via): Dependence {
+  return {
+    file: via.symbol.file,
+    symbol: via.symbol.name,
+    ...(via.resource === undefined ? {} : { resource: via.resource }),
+    ...(via.lines.length === 0 ? {} : { lines: via.lines }),
+    ...(via.writes === undefined ? {} : { writes: via.writes }),
+    basis: via.basis,
+    derivation: via.derivation,
+    ...(via.substitutes === undefined ? {} : { substitutes: via.substitutes.map(({ class: { path, symbol, line }, at }) => ({ file: path, symbol, line, at: { file: at.path, line: at.line } })) }),
+  };
 }
 
 /**
