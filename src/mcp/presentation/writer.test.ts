@@ -567,7 +567,7 @@ test("a primary list of several sections is paged and bounded as one: every entr
       assert.deepEqual(written.map(listed), Array.from({ length: Math.ceil(order.length / limit) }, (_, index) => order.slice(index * limit, (index + 1) * limit)), `limit ${limit}`);
       assert.equal(written.at(-1)!.text.includes("page.cursor"), false);
     }
-    const held = [{}, { page: { offset: 0, limit: 10 } }].flatMap((page) => atEveryBound(presentation, mode, { ...page, listedItems: 3, continuation: cursor }).held);
+    const held = [{ listedItems: 3 }, { page: { offset: 0, limit: 10 } }].flatMap((options) => atEveryBound(presentation, mode, { ...options, continuation: cursor }).held);
     const stops = new Set(held.map((written) => {
       const shown = listed(written);
       assert.deepEqual(shown, order.slice(0, shown.length), "no row of the second section before the first one ends");
@@ -578,6 +578,15 @@ test("a primary list of several sections is paged and bounded as one: every entr
     const at = [...stops].filter((stop) => stop !== undefined).map((stop) => Math.sign(Number(stop) - 8));
     assert.deepEqual([...new Set(at)].toSorted((a, b) => a - b), [-1, 0, 1], "a cursor continues inside each section and at the start of the second");
   }
+});
+
+test("a page does not run into a section the mode counts, and its cursor starts there", () => {
+  const rows = (prefix: string, count: number, tier: number) => Array.from({ length: count }, (_, index) => row(`${prefix}${index}`, undefined, { tier }));
+  const presentation = base([{ ...answer(rows("use", 4, 0), "list"), primary: true }, { ...answer(rows("deep", 6, 1), "list"), primary: true, title: "further" }]);
+  const page = (offset: number, listedItems: number) => write(presentation, "details", { page: { offset, limit: 8 }, listedItems, continuation: (next) => ({ limit: 8, cursor: `c${next}` }) }).text.split("\n").slice(2);
+  assert.deepEqual(page(0, 5), ["symbols, rows 1-4 of 4:", ...[0, 1, 2, 3].map((index) => `  label-use${index}`), "further, rows 0 of 6:", "  +6 more (tier 1: 6): answer.json symbols; page.limit 8, page.cursor c4"]);
+  assert.deepEqual(page(4, 5), ["+4 more: answer.json symbols", "further, rows 1-6 of 6:", ...[0, 1, 2, 3, 4, 5].map((index) => `  label-deep${index}`)]);
+  assert.equal(page(0, 6).at(-1), "  +2 more (tier 1: 2): answer.json symbols; page.limit 8, page.cursor c8");
 });
 
 test("under a bound the paged list is filled before the answer sections written above it", () => {

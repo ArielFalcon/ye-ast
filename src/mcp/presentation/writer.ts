@@ -20,8 +20,9 @@ export interface WriteOptions {
   /** The most rows `summary` names one by one in a section; defaults to `LISTED_ITEMS`. */
   listedItems?: number;
   /**
-   * The only entries of the primary list to print: `limit` of them, in reading order, after the first `offset`. Past
-   * the first page the rest of the presentation is only counted: the reader has it.
+   * The only entries of the primary list to print: `limit` of them, in reading order, after the first `offset`; a page that
+   * starts above a section the mode counts ends before it. Past the first page the rest of the presentation is only
+   * counted: the reader has it.
    */
   page?: { offset: number; limit: number };
   /** Continues the primary list at its entry `next`, after `shown` were printed; a list cut by a page or a bound names it. */
@@ -106,7 +107,7 @@ export function writeWithin(presentation: Presentation, mode: ResponseMode, boun
 }
 
 /** The section the primary list stops in, when the sections end where `ends` says: the first one with entries left. */
-const stopOf = (listings: readonly Listing[], ends: readonly { end: number }[]): number => listings.findIndex(({ section, entries }, index) => section.primary === true && ends[index]!.end < entries.length);
+const stopOf = (listings: readonly Run[], ends: readonly { end: number }[]): number => listings.findIndex(({ section, entries }, index) => section.primary === true && ends[index]!.end < entries.length);
 
 const continues = ({ page }: WriteOptions): boolean => page !== undefined && page.offset > 0;
 
@@ -195,15 +196,17 @@ function listingsOf(presentation: Presentation, mode: ResponseMode, options: Wri
     const run = { section, counted, entries, tiers, above };
     if (isPaged(section)) {
       const within = (position: number) => Math.min(entries.length, Math.max(0, position - above.entries));
-      const [start, end, stop] = [within(page!.offset), within(page!.offset + page!.limit), page!.offset + page!.limit - above.entries];
-      return { ...run, start, end, form: start === end && continues(options) && (stop < 0 || stop >= entries.length) ? "counted" : "paged" };
+      const isCountedInPassing = page!.offset < above.entries && listedEnd(section, tiers, mode, listedItems) < entries.length;
+      return { ...run, start: within(page!.offset), end: isCountedInPassing ? 0 : within(page!.offset + page!.limit), form: "paged" };
     }
     if (continues(options)) return { ...run, start: 0, end: 0, form: "counted" };
     return { ...run, start: 0, end: listedEnd(section, tiers, mode, listedItems), form: "listed" };
   });
   const signed = signedRows(runs, mode, listedItems);
   const names = namesOf(presentation);
-  return runs.map((run) => ({ ...run, signed, names }));
+  const stop = stopOf(runs, runs);
+  const isGiven = (run: Run, index: number) => run.form === "paged" && continues(options) && run.start === run.end && index !== stop;
+  return runs.map((run, index) => ({ ...run, ...(isGiven(run, index) ? { form: "counted" } : {}), signed, names }));
 }
 
 /**

@@ -328,7 +328,7 @@ thresholds" and the standing rule against default limits without measurements bo
   `entrypoints`, `callers` and `impact` publish it with a recipe, so `answer.json` does not change; the other six use
   it for the cursor alone.
 - Under `answerBytes` a page is filled before the other sections; what does not fit starts the next page.
-- Every family declares its primary list, one section or several that are paged one after the other: entrypoints (findings), callers and impact (direct uses, then further dependents; with a workspace, those of the bound repository), importers
+- Every family declares its primary list, one section or several that are paged one after the other, a page ending before a section the mode counts: entrypoints (findings), callers and impact (direct uses, then further dependents; with a workspace, those of the bound repository), importers
   (related files), outline (declarations of the requested files), trace (steps), workspace (links), decisions
   (decisions), contract_consequences (answers). `page` is accepted by the nine read tools.
 - `select` with `page` keeps its meaning (ADR-0022 decision 6) for the three tools and the evidence kinds they have.

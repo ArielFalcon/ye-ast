@@ -35,8 +35,10 @@ first, and mixed the direct uses with every further dependent, their interfaces 
    signatures, and no level that `summary` counts.
 4. **A long list states no signatures** in `callers` and `impact`, but for overloads: past `LISTED_ITEMS` it is read for its
    places. Other families keep theirs.
-5. **The primary list of a presentation may span several sections**, which `page` pages one after the other. A page continues
-   from the direct uses into the further dependents, so a client without access to the answer file still reads them all.
+5. **The primary list of a presentation may span several sections**, which `page` pages one after the other, so a client
+   without access to the answer file still reads the further dependents. A page of the direct uses ends where a list the mode
+   counts begins, whatever its limit, and names the cursor that opens it: agents ask for a page of 200 to be sure of the whole
+   list they want, not to fill it with the next one.
 6. **An answer without direct uses says so**: `no dependent recorded` when nothing depends on what was asked, and
    `no direct use recorded` when something does only through its type.
 
