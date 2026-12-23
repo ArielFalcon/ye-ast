@@ -15,6 +15,7 @@ import { assertNoFactLost, assertRowsResolve, countedTokens } from "./migration.
 import type { Place, Row } from "./model.ts";
 import { write } from "./writer.ts";
 import { plainText } from "./file-names.ts";
+import { holderCount } from "./rows.ts";
 
 for (const fixture of IMPACT_FIXTURES.filter((fixture) => !fixture.workspace)) {
   const { name, fact } = fixture;
@@ -57,13 +58,16 @@ test("impact rows resolve to the same answer.json and retain declaration and ass
     const mapped = present(fact);
     assertRowsResolve(mapped, resolver(answer));
     if (fact.status === "unknown") continue;
-    const symbols = mapped.sections.find((section) => section.id === "value.symbols")!.rows;
-    fact.value.symbols.forEach((symbol, index) => {
-      const row = symbols[index]!;
+    const [start, uses, through, holders] = mapped.sections.filter((section) => section.id === "value.symbols").map(({ rows }) => [...rows]);
+    fact.value.symbols.forEach((symbol) => {
+      const isUse = symbol.via?.asked === true;
+      const isHolder = holderCount(symbol.kind, symbol.via?.basis).counted !== undefined;
+      const row = (isHolder ? holders! : symbol.depth === 0 ? start! : isUse ? uses! : through!).shift()!;
       assert.equal(row.place?.endLine, symbol.endLine);
-      assert.equal(row.tier, Math.max(0, symbol.depth - 1));
-      assert.ok(row.qualifiers?.some((qualifier) => qualifier.name === "depth" && qualifier.value === String(symbol.depth)));
-      if (symbol.via !== undefined) assert.ok(row.qualifiers?.some((qualifier) => qualifier.name === "via" && qualifier.value?.includes(symbol.via!.symbol)));
+      assert.equal(row.tier ?? 0, isUse ? 0 : symbol.depth);
+      const stated = new Map(row.qualifiers?.map(({ name, value }) => [name, plainText(value ?? "")]));
+      assert.equal(stated.get("depth"), symbol.depth === 0 || isUse ? undefined : String(symbol.depth));
+      if (symbol.via !== undefined) assert.match(stated.get(isUse ? "of" : "via") ?? "", new RegExp(`${symbol.via.symbol.replaceAll(".", "\\.")}`));
       if (symbol.via?.substitutes !== undefined) assert.equal(row.children?.length, symbol.via.substitutes.length);
     });
     mapped.sections.find((section) => section.id === "value.entrypoints")!.rows.forEach((row, index) => {

@@ -15,3 +15,5 @@ export const joinLines = (lines: readonly ReplyText[]): ReplyText => lines.join(
 
 /** The content of a tool result; no other module builds one, so no text reaches a client unescaped. */
 export const textContent = (text: ReplyText): CallToolResult["content"] => [{ type: "text", text }];
+
+export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;

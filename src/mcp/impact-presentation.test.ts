@@ -114,16 +114,17 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
-test("a row names every use of what was asked beside the surer path it was reached through, and a seed the use it makes of another", () => {
+test("the direct uses are every place that uses what was asked, those a surer path hides and those of another seed included, and the rest is apart", () => {
   const at = { kind: "method", line: 10, endLine: 40, fanIn: 0 };
   const uses = { file: "dto.ts", symbol: "getId", basis: "call" as const };
   const value: ImpactValue = { ...impact, symbols: [
     { ...at, file: "dto.ts", symbol: "sameId", depth: 0, confidence: 1, also: [{ ...uses, lines: [12], confidence: 1 }] },
     { ...at, file: "page.ts", symbol: "save", depth: 1, confidence: 0.9, via: { file: "service.ts", symbol: "update", lines: [20], basis: "call" }, also: [{ ...uses, lines: [14, 17], derivation: "name-match", confidence: 0.4 }] },
+    { ...at, file: "view.ts", symbol: "show", depth: 1, confidence: 0.9, via: { ...uses, lines: [21], asked: true }, also: [{ ...uses, lines: [22], basis: "reference", confidence: 0.4 }] },
+    { ...at, file: "far.ts", symbol: "open", depth: 2, confidence: 0.9, via: { file: "view.ts", symbol: "show", lines: [30], basis: "call" } },
   ] };
   const text = renderImpact({ ...base, status: "complete", value }, "details");
-  assert.match(text, /10-40 sameId [^\n]*also uses getId at 12 \(call\)/);
-  assert.match(text, /10-40 save [^\n]*via service\.ts:update at 20 \(call\)[^\n]*also uses …?\/?dto\.ts:getId at 14, 17 \(call, confidence 0\.4, name match\)/);
+  assert.match(text, /^direct uses \(5 places in 3 declarations\) \(each call, of dto\.ts:getId\):\n {2}dto\.ts\n {4}10-40 sameId \[method\] \(at 12\)\n {2}page\.ts\n {4}10-40 save \[method\] \(at 14, 17, confidence 0\.4, name match\)\n {2}view\.ts\n {4}10-40 show \[method\] \(at 21, confidence 0\.9, also uses dto\.ts:getId at 22 \(reference, confidence 0\.4\)\)\nfurther dependents, through those or their type \(1\):\n {2}far\.ts\n {4}10-40 open /m);
 });
 
 test("a module both sides of the change reach is one row, with what only one side states under that side", () => {
@@ -138,13 +139,14 @@ test("a module both sides of the change reach is one row, with what only one sid
   ]);
 });
 
-test("a type reached only because it contains a dependent is counted under its file, and a function that holds one and a type reached otherwise are rows", () => {
+test("a type reached only because it contains a dependent is no dependent: it is counted apart, and a function that holds one and a type reached otherwise are rows", () => {
   const symbol = (name: string, kind: string, line: number, basis: "contains" | "call") => ({ file: "src/a.ts", symbol: name, kind, line, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.used", basis } });
   const value: ImpactValue = { ...impact, seeds: [], entrypoints: [], symbols: [symbol("A", "class", 1, "contains"), symbol("A.used", "method", 2, "call"), symbol("outer", "function", 9, "contains"), symbol("B", "class", 20, "call")] };
   for (const mode of ["summary", "details"] as const) {
     const text: string = renderImpact({ ...fact, value }, mode);
     assert.deepEqual([...text.matchAll(/^ {4}(\d+) /gm)].map(([, line]) => line), ["2", "9", "20"]);
-    assert.match(text, /^ {4}\+1 enclosing class: answer\.json value\.symbols$/m);
+    assert.match(text, /^further dependents, through those or their type \(3\)/m);
+    assert.match(text, /^types that only enclose the rows above \(1\): \+1 enclosing class: answer\.json value\.symbols$/m);
   }
 });
 
@@ -315,13 +317,17 @@ test("a reached HTTP route names no declaration place", () => {
 
 const dependent = (index: number, depth: number) => ({ file: `src/dep-${index}.ts`, symbol: `dep${index}`, kind: "function", line: index + 1, depth, confidence: 1, fanIn: 0 });
 
-test("a summary says when no dependent is recorded, with or without containment rows", () => {
+test("an answer says when nobody depends on what was asked, whatever rows name it and its type, and when nobody uses it directly", () => {
   const contains = { file: "src/owner.ts", symbol: "Owner", kind: "class", line: 1, depth: 0, confidence: 1, fanIn: 0, via: { file: "src/owner.ts", symbol: "Owner.find", lines: [], basis: "contains" as const } };
   for (const symbols of [[], [contains]]) {
     const text = renderImpact({ ...fact, value: { ...impact, seeds: [{ file: "src/owner.ts", symbol: "Owner.find", line: 3, basis: "requested" }], entrypoints: [], symbols } as ImpactValue });
     assert.match(text, /no dependent recorded/, JSON.stringify(symbols));
   }
-  assert.doesNotMatch(renderImpact({ ...fact, value: { ...impact, entrypoints: [], symbols: [dependent(0, 1)] } as ImpactValue }), /no dependent recorded/);
+  const absence = (...symbols: object[]) => /^no [^\n]*recorded$/m.exec(renderImpact({ ...fact, value: { ...impact, entrypoints: [], symbols } as ImpactValue }))?.[0];
+  const seed = { ...dependent(0, 0), symbol: "seed" };
+  assert.equal(absence(seed, contains), "no dependent recorded");
+  assert.equal(absence(seed, dependent(1, 1)), "no direct use recorded");
+  assert.equal(absence(seed, { ...dependent(1, 1), via: { file: "src/dep-0.ts", symbol: "seed", basis: "call", asked: true } }), undefined);
 });
 
 test("every changed path is a row, and a seed, a modified origin and a changed path are in the sum of their title whichever way they are stated", () => {
@@ -335,6 +341,6 @@ test("every changed path is a row, and a seed, a modified origin and a changed p
     const section = (title: string) => new RegExp(`^${title} \\((\\d+)\\):\\n((?: {2}.*\\n?)+)`, "m").exec(text)!.slice(1).map((part) => part.trimEnd());
     assert.deepEqual(section("changed paths"), ["3", "  src/dep-0.ts walked\n  src/dep-1.ts walked, deleted\n  src/quiet.ts settled"]);
     assert.deepEqual(section("module origins"), ["3", "  src/dep-1.ts deleted\n  src/unlisted.ts modified\n  +1 changed path: answer.json value.modules.origins"]);
-    assert.deepEqual(section("seeds"), ["3", "  src/dep-1.ts\n    2 dep1 (top-level)\n  src/holder.ts\n    1 Holder (lines)\n  +1 symbol of depth 0: answer.json value.seeds"]);
+    assert.deepEqual(section("seeds"), ["3", "  src/dep-1.ts\n    2 dep1 (top-level)\n  src/holder.ts\n    1 Holder (lines)\n  +1 starting declaration: answer.json value.seeds"]);
   }
 });

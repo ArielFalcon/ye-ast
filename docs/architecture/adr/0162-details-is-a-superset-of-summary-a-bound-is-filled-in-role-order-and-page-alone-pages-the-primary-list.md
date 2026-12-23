@@ -6,6 +6,7 @@
   90% of the answer must be useful, by removing what is useless, adding useful information that is wasted or missing
   today, restructuring what is needed). And: "reducir al maximo que se pueda el tamaño de las respuestas sin
   sacrificar calidad" (reduce the size of the answers as much as possible without sacrificing quality).
+- Amended by: [ADR-0179](0179-a-walk-answers-with-the-direct-uses-first-and-counts-what-depends-on-them-in-both-modes.md), decisions 1 (upper tiers in `details`) and 6 (a primary list of several sections)
 - Amended: 2026-12-22, decision 1 (what `details` counts instead of listing). Owner, on the diagnosis that found 65% of the
   text outside the question: "Acepto todas tus recomendaciones" (I accept all your recommendations)
 - Accepted under: the program the owner approved on 2026-11-24 (S1 to S5 of RFC-0041) and the owner's request of

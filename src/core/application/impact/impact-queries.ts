@@ -782,7 +782,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
       depth,
       confidence,
       fanIn,
-      ...(via === undefined ? {} : { via: dependenceOn(via) }),
+      ...(via === undefined ? {} : { via: { ...dependenceOn(via), ...(via.asked === undefined ? {} : { asked: via.asked }) } }),
       ...(also === undefined || changed.has(symbol.id) ? {} : { also: also.map((use) => ({ ...dependenceOn(use), confidence: use.confidence })) }),
     })),
     entrypoints: syntaxOf === undefined ? entrypoints : await Promise.all(entrypoints.map(async (reached) => ({ ...reached, handler: await signHandler(reached.handler, syntaxOf) }))),

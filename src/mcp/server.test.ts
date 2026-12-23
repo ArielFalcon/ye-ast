@@ -1895,7 +1895,7 @@ test("a seed the impacted symbols state is counted, and one they do not keeps it
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: fact }) });
   for (const mode of ["summary", "details"]) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode }));
-    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 symbol of depth 0: answer\.json value\.seeds$/m);
+    assert.match(text, /^seeds \(2\):\n {2}src\/a\.ts\n {4}9 b \(top-level\)\n {4}\+1 starting declaration: answer\.json value\.seeds$/m);
   }
   await session.close();
 });
@@ -1937,13 +1937,13 @@ test("a one-line declaration prints one line and a handler prints its span", asy
   await session.close();
 });
 
-test("impacted symbols retain depth-zero declaration facts beside seed origins and omit default qualifiers", async () => {
+test("the declarations a walk starts from, their uses and the rest are apart, and rows omit default qualifiers", async () => {
   const grouped = impactFact({
     value: {
       seeds: [{ file: "src/a.ts", symbol: "A.seed", line: 1, basis: "requested" }],
       symbols: [
         { file: "src/a.ts", symbol: "A.seed", kind: "method", line: 1, depth: 0, confidence: 1, fanIn: 0 },
-        { file: "src/a.ts", symbol: "A.other", kind: "method", line: 4, depth: 1, confidence: 1, fanIn: 0 },
+        { file: "src/a.ts", symbol: "A.other", kind: "method", line: 4, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.seed", lines: [6], basis: "call", asked: true } },
         { file: "src/b.ts", symbol: "B.user", kind: "function", line: 9, depth: 2, confidence: 0.5, fanIn: 2, via: { file: "src/a.ts", symbol: "A.other", lines: [44], basis: "call" } },
         { file: "src/b.ts", symbol: "B.helper", kind: "function", line: 2, depth: 2, confidence: 0.5, fanIn: 1, via: { file: "src/b.ts", symbol: "B.user", lines: [7], basis: "call" } },
       ],
@@ -1953,9 +1953,9 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: grouped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  assert.match(text, /impacted symbols \(4\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\] \(depth 0\)\n {4}4 A\.other \[method\] \(depth 1\)\n {2}src\/b\.ts \(each depth 2, confidence 0\.5\)\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/);
+  assert.match(text, /^starting declarations \(1\):\n {2}src\/a\.ts\n {4}1 A\.seed \[method\]\ndirect uses \(1 place in 1 declaration\):\n {2}src\/a\.ts\n {4}4 A\.other \[method\] \(at 6, call, of src\/a\.ts:A\.seed\)\nfurther dependents, through those or their type \(2\) \(each depth 2, confidence 0\.5\):\n {2}src\/b\.ts\n {4}9 B\.user \[function\] \(fan-in 2, via src\/a\.ts:A\.other at 44 \(call\)\)\n {4}2 B\.helper \[function\] \(fan-in 1, via B\.user at 7 \(call\)\)/m);
   assert.equal((text.match(/A\.seed \[method\]/g) ?? []).length, 1);
-  assert.match(text, /^seeds \(1\): \+1 symbol of depth 0: answer\.json value\.seeds$/m);
+  assert.match(text, /^seeds \(1\): \+1 starting declaration: answer\.json value\.seeds$/m);
   assert.match(text, /origins A\.seed/);
   assert.doesNotMatch(text, /confidence 1|fan-in 0/);
   await session.close();
@@ -1963,12 +1963,12 @@ test("impacted symbols retain depth-zero declaration facts beside seed origins a
 
 const deeperPadding = (): ImpactValue["symbols"] => Array.from({ length: LISTED_ITEMS }, (_, index) => ({ file: `src/pad-${index}.ts`, symbol: `Pad${index}.top`, kind: "function", line: 5, depth: 2, confidence: 1, fanIn: 0 }));
 
-test("callers summary counts upper tiers and details lists the complete evidence frontier", async () => {
+test("callers lists the direct uses and counts what depends on them by level in both modes", async () => {
   const deep = impactFact({
     value: {
       seeds: [{ file: "src/a.ts", symbol: "A.seed", line: 1, basis: "requested" }],
       symbols: [
-        { file: "src/a.ts", symbol: "A.other", kind: "method", line: 4, depth: 1, confidence: 1, fanIn: 0 },
+        { file: "src/a.ts", symbol: "A.other", kind: "method", line: 4, depth: 1, confidence: 1, fanIn: 0, via: { file: "src/a.ts", symbol: "A.seed", lines: [6], basis: "call", asked: true } },
         { file: "src/b.ts", symbol: "B.user", kind: "function", line: 9, depth: 2, confidence: 1, fanIn: 0 },
         { file: "src/b.ts", symbol: "B.helper", kind: "function", line: 2, depth: 3, confidence: 1, fanIn: 0 },
         { file: "src/c.ts", symbol: "C.top", kind: "function", line: 5, depth: 2, confidence: 1, fanIn: 0 },
@@ -1984,16 +1984,16 @@ test("callers summary counts upper tiers and details lists the complete evidence
     },
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ callers: async () => ({ ok: true, value: deep }) });
-  const result = await session.callTool("ye_ast_callers", { targets: [{ file: "src/a.ts", symbol: "A.seed" }] });
-  const text = textOf(result);
-  assert.match(text, new RegExp(`impacted symbols \\(${9 + LISTED_ITEMS}\\):\\n {2}src/a\\.ts\\n {4}4 A\\.other \\[method\\] \\(depth 1\\)\\n {2}\\+${8 + LISTED_ITEMS} more \\(tier 1: ${7 + LISTED_ITEMS}, tier 2: 1\\): answer\\.json value\\.symbols`));
-  assert.doesNotMatch(text, /B\.user|C\.top/);
-  const { recovery: _recovery, ...receipt } = fieldsOf(resultFields(result));
-  assert.deepEqual(receipt, envelopeOf(deep));
-  const full = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "src/a.ts", symbol: "A.seed" }], mode: "details" }));
-  assert.match(full, /4 A\.other/);
-  for (const symbol of deep.status === "unknown" ? [] : deep.value.symbols) assert.ok(full.includes(`${symbol.line} ${symbol.symbol} [${symbol.kind}]`));
-  assert.doesNotMatch(full, /\+\d+ more/);
+  const query = { targets: [{ file: "src/a.ts", symbol: "A.seed" }] };
+  const further = 8 + LISTED_ITEMS;
+  for (const mode of ["summary", "details"] as const) {
+    const result = await session.callTool("ye_ast_callers", { ...query, mode });
+    const text = textOf(result);
+    assert.match(text, new RegExp(`^direct uses \\(1 place in 1 declaration\\):\\n {2}src/a\\.ts\\n {4}4 A\\.other \\[method\\] \\(at 6, call, of src/a\\.ts:A\\.seed\\)\\nfurther dependents, through those or their type \\(${further}\\):\\n {2}\\+${further} more \\(tier 2: ${further - 1}, tier 3: 1\\): answer\\.json value\\.symbols$`, "m"));
+    assert.doesNotMatch(text, /B\.user|C\.top/);
+    const { recovery: _recovery, ...receipt } = fieldsOf(resultFields(result));
+    assert.deepEqual(receipt, envelopeOf(deep, mode));
+  }
   await session.close();
 });
 
@@ -2017,7 +2017,7 @@ test("callers summary retains requested targets while counting deeper consequenc
   } as Partial<Fact<ImpactValue>>);
   const { session } = await setup({ callers: async () => ({ ok: true, value: deep }) });
   const text = textOf(await session.callTool("ye_ast_callers", { targets: [{ file: "src/a.ts", symbol: "A.seed" }] }));
-  assert.match(text, new RegExp(`\\+${7 + LISTED_ITEMS} more \\(tier 1: ${7 + LISTED_ITEMS}\\): answer\\.json value\\.symbols`));
+  assert.match(text, new RegExp(`\\+${7 + LISTED_ITEMS} more \\(tier 2: ${7 + LISTED_ITEMS}\\): answer\\.json value\\.symbols`));
   assert.match(text, /1 A\.seed/);
   await session.close();
 });
@@ -2420,7 +2420,7 @@ test("an answer read within a caller's scope says so under its status, and one w
   const scoped = impactFact({ inputs: { ...base().inputs, declaredScope } });
   const { session } = await setup({ ofChange: async () => ({ ok: true, value: scoped }) });
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main" }));
-  assert.match(text, /^status: complete\nsnapshot: [^\n]+\ndeclared scope: languages java; frameworks spring\nscope: include src\/app\/\*\*; exclude \*\*\/\*\.spec\.ts, src\/legacy\/\*\*\n/);
+  assert.match(text, /^status: complete\nno direct use recorded\nsnapshot: [^\n]+\ndeclared scope: languages java; frameworks spring\nscope: include src\/app\/\*\*; exclude \*\*\/\*\.spec\.ts, src\/legacy\/\*\*\n/);
   const plain = textOf(await session.callTool("ye_ast_importers", { files: ["src/a.ts"] }));
   assert.doesNotMatch(plain, /^scope:/m);
   await session.close();
@@ -2982,7 +2982,7 @@ test("decision text and structured full retain each evidence repository", async 
 test("impact text presents consequences before seeds", async () => {
   const { session } = await setup();
   const text = textOf(await session.callTool("ye_ast_impact", { base: "main", mode: "details" }));
-  const positions = ["changed entrypoints (", "reached entrypoints (", "impacted symbols (", "seeds ("].map((label) => text.indexOf(label));
+  const positions = ["changed entrypoints (", "reached entrypoints (", "further dependents, ", "seeds ("].map((label) => text.indexOf(label));
   assert.ok(positions.every((position) => position >= 0));
   assert.ok(Math.max(...positions.slice(0, 3)) < positions[3]!);
   await session.close();
@@ -3016,7 +3016,7 @@ test("workspace impact text presents every repository's consequences before any 
   const { session } = await setup({ workspaceOfChange: async () => ({ ok: true, value: { fact } }) });
   for (const detail of ["summary", "details"] as const) {
     const text = textOf(await session.callTool("ye_ast_impact", { base: "main", workspace: WORKSPACE, mode: detail }));
-    const consequences = [...text.matchAll(/^\s*(?:(?:shop(?:-mobile|-web)? )?(?:changed entrypoints|reached entrypoints|impacted symbols)|call sites that land in what the walk reached|links across and inside repositories) \(/gm)].map((match) => match.index);
+    const consequences = [...text.matchAll(/^\s*(?:(?:shop(?:-mobile|-web)? )?(?:changed entrypoints|reached entrypoints|starting declarations|direct uses|further dependents[^(]*)|call sites that land in what the walk reached|links across and inside repositories) \(/gm)].map((match) => match.index);
     const seeds = [...text.matchAll(/^shop(?:-mobile|-web)? seeds \(/gm)].map((match) => match.index);
     assert.equal(seeds.length, 3);
     assert.ok(Math.max(...consequences) < Math.min(...seeds), text);
@@ -3257,7 +3257,7 @@ test("callers direct details and full retain requested target and explain depend
     const full = await session.callFull("ye_ast_callers", { ...args });
     assert.match(textOf(full), /value\.symbols/);
     assert.match(textOf(full), /via\.lines/);
-    assert.doesNotMatch(textOf(full), /impacted symbols \(1\):/);
+    assert.doesNotMatch(textOf(full), /further dependents/);
     assert.deepEqual(calls.callers[0], calls.callers[1]);
     assert.equal("mode" in (calls.callers[0] ?? {}), false);
   } finally { await session.close(); }

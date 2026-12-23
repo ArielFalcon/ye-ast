@@ -321,7 +321,7 @@ How the arguments behave:
 ### Page a long answer
 
 Every tool but `ye_ast_compose` accepts `page: { "limit": n }` alone: it pages the list that answers the question
-(findings, impacted symbols, related files, declarations, steps, links, decisions or consequences), states
+(findings, direct uses and further dependents, related files, declarations, steps, links, decisions or consequences), states
 `rows <from>-<to> of <total>` and returns the cursor of the next page, to pass in `page.cursor` with the same request and
 limit. The first page also prints the other sections of the answer; the next ones only count them. `answerBytes` bounds
 a reply instead: rows are printed in the order of what was asked and the rest are counted.

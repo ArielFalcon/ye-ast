@@ -4,7 +4,7 @@ import type { Decision } from "../../core/domain/decisions/decision.ts";
 import type { Entrypoint } from "../../core/domain/entrypoints/entrypoint.ts";
 import type { RouteGuard } from "../../core/domain/entrypoints/ui-route.ts";
 import type { Handler } from "../../core/domain/entrypoints/http-route.ts";
-import type { DependenceBasis, ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
+import type { DependenceBasis, DependenceDerivation, ImpactedSymbol, ReachedEntrypoint, Seed } from "../../core/domain/impact/impact-fact.ts";
 import type { OutlineDeclaration } from "../../core/domain/outline/outline-fact.ts";
 import { canonicalJson } from "../../core/domain/shared/canonical-json.ts";
 import { compareText } from "../../core/domain/shared/code-node.ts";
@@ -48,12 +48,13 @@ export const listed = (items: readonly (Words | Place)[]): Words => items.slice(
 /** A confidence is stated only when it is not whole. */
 export const confidenceQualifiers = (confidence: number): Qualifier[] => (confidence < 1 ? [{ name: "confidence", value: String(confidence) }] : []);
 
+/** The derivations that lower what a dependence is worth. */
+export const derivationQualifiers = (derivation: DependenceDerivation | undefined): Qualifier[] => (derivation === "name-match" ? [{ name: "name match" }] : derivation === "typed" ? [{ name: "typed" }] : []);
+
 function qualifiersOf(declaration: DeclarationSource): Qualifier[] {
   if ("fanIn" in declaration) {
-    const qualifiers: Qualifier[] = [{ name: "depth", value: String(declaration.depth) }];
-    qualifiers.push(...confidenceQualifiers(declaration.confidence));
-    if (declaration.via?.derivation === "name-match") qualifiers.push({ name: "name match" });
-    if (declaration.via?.derivation === "typed") qualifiers.push({ name: "typed" });
+    const qualifiers: Qualifier[] = declaration.depth === 0 ? [] : [{ name: "depth", value: String(declaration.depth) }];
+    qualifiers.push(...confidenceQualifiers(declaration.confidence), ...derivationQualifiers(declaration.via?.derivation));
     if (declaration.fanIn > 0) qualifiers.push({ name: "fan-in", value: String(declaration.fanIn) });
     return qualifiers;
   }

@@ -256,7 +256,7 @@ One presentation, two readings of it:
 | | `summary` | `details` |
 |---|---|---|
 | `answer` rows, tier 0 | all | all |
-| `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | all |
+| `answer` rows, tier 1 and above | all when the section has at most `LISTED_ITEMS` rows; otherwise counted by tier (W6) | as in `summary` ([ADR-0179](../adr/0179-a-walk-answers-with-the-direct-uses-first-and-counts-what-depends-on-them-in-both-modes.md)) |
 | Row evidence | counted on the row (`43 places`) when there is more than the row's own place | listed, by file (W2, W4); of a `context` row, counted as in `summary` |
 | Counted rows (§3.11) | counted by what they are, `+42 dependency: answer.json <section id>` | the same, but for the kinds only `summary` counts |
 | `completeness` | one line per cut kind and cause, with counts | each cut with its places |
@@ -328,7 +328,7 @@ thresholds" and the standing rule against default limits without measurements bo
   `entrypoints`, `callers` and `impact` publish it with a recipe, so `answer.json` does not change; the other six use
   it for the cursor alone.
 - Under `answerBytes` a page is filled before the other sections; what does not fit starts the next page.
-- Every family declares its primary section: entrypoints (findings), callers and impact (impacted symbols; with a workspace, those of the bound repository), importers
+- Every family declares its primary list, one section or several that are paged one after the other, a page ending before a section the mode counts: entrypoints (findings), callers and impact (direct uses, then further dependents; with a workspace, those of the bound repository), importers
   (related files), outline (declarations of the requested files), trace (steps), workspace (links), decisions
   (decisions), contract_consequences (answers). `page` is accepted by the nine read tools.
 - `select` with `page` keeps its meaning (ADR-0022 decision 6) for the three tools and the evidence kinds they have.
@@ -497,7 +497,8 @@ line:
 |---|---|---|
 | `outline` declarations | yes | yes |
 | Rows whose name is ambiguous in their group (overloads) in any family | yes | yes |
-| `callers`/`impact` symbols, entrypoint handlers, trace steps | no | yes |
+| `callers`/`impact` symbols and the entrypoints they reach | no | yes, in a list of at most `LISTED_ITEMS` rows |
+| Other entrypoint handlers, trace steps | no | yes |
 
 Built in U17b: the mappers give a row both labels and the writer alone chooses. Names are ambiguous when one file holds
 them, inside one section, at different lines. A qualified symbol stands where the signature has its last name (`public
@@ -553,6 +554,7 @@ found, on the real answers of one repository and on the fixtures:
 | The specifier of an import, of a module dependency | The target it resolves to is printed; an unresolved one prints the specifier |
 | The external call that starts a longer one of the same chain, and the arguments that hold no string with a URL or a path | The engine records every call of `a.build().get().uri()` under its own name. A step states each chain once, whole, with the strings that say where a request goes and `…` for the other arguments: `client.build().get().uri("http://customers/owners/{id}", …).retrieve`. Two calls whose arguments differ are two chains, and those the step would write alike are one with their number (`Channels.of(…).open ×2`). A call whose group names its module stays beside an unnamed chain it starts, since only it says the module (`call-chains.ts`) |
 | `oldContract`, `capability`, `delta` | The hypothesis, the operation and the rule on the same row state them |
+| The surer path that also reaches a direct user, in `callers` and `impact` | Its own use answers the question, with its own confidence |
 | The column of an issuing call | The line is printed |
 | The targets of a trace and its reading plan | The request names the targets, the steps at the root of the tree are what they selected (a target that selected none is a row), and the ranges are the spans of the steps merged by file |
 
@@ -574,8 +576,8 @@ URL expression too, and the cause of an unknown entrypoint its declaration. The 
 | An outward name of kind `dependency` in `workspace`, and the decision about one in `decisions` | A library is no repository to add, and the package manifest lists them; one a local repository serves is a row of `served by a local repository`. Hosts, prefixes, destinations, remotes and registries stay rows |
 | The names no local repository serves in `impact` | The fact states them without their kind; a call site that sends to one is a row. In `workspace`, "unserved" is a qualifier of the name's own row |
 | An unknown entrypoint whose handler has a known one of the kind it may be, or whose causes the row of the type that holds it states | Those rows say what it says; the status says how many are undecided. Any other unknown is a row, whatever else its file holds |
-| A seed that is an impacted symbol of depth 0, and a modified module origin that is a changed path | Those rows state them. A changed path is always a row, since a file may head rows as a dependent alone |
-| A class, component, interface or enum reached only because it contains a dependent | The dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
+| A seed that is a declaration the walk starts from, and a modified module origin that is a changed path | Those rows state them. A changed path is always a row, since a file may head rows as a dependent alone |
+| A class, component, interface or enum reached only because it contains a dependent, on a line of its own in `callers` and `impact` | It depends on nothing by itself; the dependent is a row of the same file, and where that file has two dependents of one name each keeps its type (`Orders.save`). A type reached any other way is a row |
 | A contract difference of level `compatible` | It breaks no consumer, so no consequence follows from it |
 | A class a provider may inject instead of the one a call was proven on, in `summary` only | It qualifies a dependence that is printed |
 | The evidence of a `context` row | Background: its number is enough to weigh it |

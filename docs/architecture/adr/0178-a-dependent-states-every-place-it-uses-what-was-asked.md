@@ -3,6 +3,7 @@
 - Status: Accepted, 2026-12-23, owner; amends "The answer" of [RFC-0010](../rfc/0010-impact-queries.md)
 - Decision source: the owner, 2026-12-23: "haz lo que recomiendas"; 2026-12-22: "las mejoras y correcciones hechas no
   deben ser parches puntuales, sino la corrección robusta del problema raíz".
+- Amended by: [ADR-0179](0179-a-walk-answers-with-the-direct-uses-first-and-counts-what-depends-on-them-in-both-modes.md), decision 6 (how the text states a use)
 - Related: [ADR-0104](0104-a-dispatch-hop-follows-a-call-on-a-generic-receiver-unless-its-type-arguments-are-proven-different.md),
   [ADR-0176](0176-a-member-that-holds-a-value-is-asked-by-its-uses.md)
 

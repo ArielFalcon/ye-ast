@@ -406,6 +406,19 @@ test("via follows the path that determines confidence", () => {
   assert.equal(stopped.reached.find((rec) => rec.symbol.id === "target")?.via?.symbol.id, "seed");
 });
 
+test("via tells a use of what was asked, or of the method dispatch stands for it, from a use of anything else, whatever they are called", () => {
+  const named = (id: string, line: number) => fakeNode(id, "method", "src/orders.ts", line, line, "save");
+  const nodes = [fakeNode("Orders", "class", "src/orders.ts", 1, 90), named("seed", 2), named("overload", 9), fn("direct"), fn("further")];
+  const edges: FakeEdge[] = [{ from: "Orders", to: "seed", kind: "contains", confidence: null }, call("overload", "seed"), call("direct", "seed"), call("further", "overload")];
+  const asked = new Map(walk(nodes, edges, ["seed"]).reached.map(({ symbol, via }) => [symbol.id as string, via?.asked]));
+  assert.deepEqual(asked, new Map([["Orders", undefined], ["seed", undefined], ["direct", true], ["overload", true], ["further", undefined]]));
+
+  const contract = [fakeNode("I", "class", "src/A.java", 1, 10), fakeNode("I.m", "method", "src/A.java", 5, 6, "m"), fakeNode("Impl", "class", "src/A.java", 20, 30), fakeNode("Impl.m", "method", "src/A.java", 25, 26, "m"), fn("caller")];
+  const through: FakeEdge[] = [{ from: "Impl", to: "I", kind: "implements" }, { from: "I", to: "I.m", kind: "contains" }, { from: "Impl", to: "Impl.m", kind: "contains" }, call("caller", "I.m")];
+  const reached = walk(contract, through, ["Impl.m"]).reached;
+  assert.deepEqual(reached.filter(({ via }) => via?.asked === true).map(({ symbol, via }) => `${symbol.id} uses ${via!.symbol.id}`), ["caller uses I.m"]);
+});
+
 const alsoOf = (result: ReturnType<typeof walk>) => result.reached.flatMap((rec) => (rec.also ?? []).map(({ symbol, lines, confidence }) => `${rec.symbol.id} uses ${symbol.id} at ${lines.join(",")} (${confidence})`));
 
 test("a use of what was asked is stated when a surer path or another seed would hide it", () => {

@@ -24,6 +24,8 @@ export interface Via {
   derivation: DependenceDerivation;
   /** The classes a provider may inject instead of the receiver a proven call names. */
   substitutes?: readonly MemberSubstitute[];
+  /** Whether `symbol` is what the walk was asked about, or a method dispatch stands for it: the dependence is a use of it. */
+  asked?: true;
 }
 
 /** A use of what the walk was asked about, with how sure that use alone is. */
@@ -230,9 +232,12 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
     level = next;
   }
 
-  /** Every place that uses a seed, or a method dispatch stands for it, by the reached symbol that holds the place. */
+  /** The seeds and the methods dispatch stands for them. */
+  const askedRecs = [...recs.values()].filter(({ depth, throughMember }) => depth === 0 && !throughMember);
+
+  /** Every place that uses what was asked, by the reached symbol that holds the place. */
   function usesOfAsked(): Map<Rec, StatedUse[]> {
-    const uses = [...recs.values()].filter(({ depth, throughMember }) => depth === 0 && !throughMember).flatMap((asked) => {
+    const uses = askedRecs.flatMap((asked) => {
       const indexed = indexedDeclaration(asked.symbol);
       const occurrences: readonly Omit<InboundOccurrence, "provenance">[] = indexed === undefined
         ? (syntax?.callers.get(asked.symbol.id) ?? []).flatMap(({ from, lines, basis, derivation, confidence }) => lines.map((line) => ({ from, line, basis, derivation, confidence })))
@@ -251,6 +256,8 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
   const seedsOf = reachingSeeds(seedRecs, links);
   const confidence = widestPaths(seedRecs, links);
   const uses = usesOfAsked();
+  const askedIds = new Set(askedRecs.map(({ symbol }) => symbol.id));
+  const isUse = ({ symbol, basis }: Via) => basis !== "contains" && basis !== "dispatch" && askedIds.has(symbol.id);
   const reached = [...recs.values()]
     .map((rec): ReachedSymbol => {
       const witness = confidence.get(rec);
@@ -260,7 +267,7 @@ export function walkImpact(seeds: readonly GraphSymbol[], inbound: InboundEdges,
         depth: rec.depth,
         confidence: witness?.confidence ?? 0,
         fanIn: rec.fanIn,
-        ...(witness?.via === undefined ? {} : { via: witness.via }),
+        ...(witness?.via === undefined ? {} : { via: isUse(witness.via) ? { ...witness.via, asked: true } : witness.via }),
         ...(also.length === 0 ? {} : { also }),
         seeds: [...(seedsOf.get(rec) ?? [])].sort((a, b) => a - b),
       };

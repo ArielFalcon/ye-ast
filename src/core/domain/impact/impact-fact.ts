@@ -57,9 +57,11 @@ export interface ImpactedSymbol {
    * `resource` when present (the template of a component), where it depends on `via`, in line order, and `basis` says
    * what that dependence is and `derivation` who established it. `writes` are those of `lines` that give a field, a
    * property or an enum constant its value; the others read it. `substitutes` are the classes a provider may inject
-   * instead of the receiver the call was proven on, each with the provider's site.
+   * instead of the receiver the call was proven on, each with the provider's site. `asked` is present when the
+   * dependence is a use of what was asked, or of a method dispatch stands for it: a file may declare several symbols of
+   * the name `via` states. A symbol with neither `asked` nor `also` depends on it only through others.
    */
-  via?: Dependence;
+  via?: Dependence & { asked?: true };
   /**
    * The other places where this symbol uses what was asked, each group with its own confidence: `via` is one dependence, on
    * the surest path and of one certainty, so without these a longer path, a surer call or another requested declaration

@@ -320,7 +320,7 @@ export const partSchema = z.discriminatedUnion("kind", [
   part("seed", { anchor: ids.anchor, basis: z.enum(["lines", "top-level", "resource", "requested"]), comparison: comparisonRef.exactOptional() }),
   part("symbol-reach", {
     anchor: ids.anchor, kindName: z.string(), depth: count, confidence: z.number(), fanIn: count,
-    via: z.strictObject(dependence).exactOptional(),
+    via: z.strictObject({ ...dependence, asked: z.literal(true).exactOptional() }).exactOptional(),
     also: z.array(z.strictObject({ ...dependence, confidence: z.number() })).exactOptional(),
   }),
   z.discriminatedUnion("kindName", [
