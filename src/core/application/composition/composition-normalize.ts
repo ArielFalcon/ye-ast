@@ -377,7 +377,7 @@ function impact(b: Builder, read: ReadContext, prefix: string, value: ImpactValu
       ...(lines === undefined ? {} : { lines }),
       basis,
     });
-    const via = symbol.via === undefined ? undefined : dependence(symbol.via, "via");
+    const via = symbol.via === undefined ? undefined : { ...dependence(symbol.via, "via"), ...(symbol.via.asked === undefined ? {} : { asked: symbol.via.asked }) };
     const also = symbol.also?.map((use, at) => ({ ...dependence(use, `also/${at}`), confidence: use.confidence }));
     b.part({ kind: "symbol-reach", anchor: at(pointer, symbol), kindName: symbol.kind, depth: symbol.depth, confidence: symbol.confidence, fanIn: symbol.fanIn, ...(via === undefined ? {} : { via }), ...(also === undefined ? {} : { also }) }, read.id, [pointer]);
   });

@@ -98,9 +98,9 @@ const entrypointNames = (value: ImpactValue): (string | undefined)[] => value.en
 test("a template call through an injected field reaches the component and its route, with the template as evidence", async () => {
   const value = await callersOf("src/app/archive.api.ts", "archive");
   const inline = value.symbols.find((symbol) => symbol.symbol === "ArchivePage");
-  assert.deepEqual(inline?.via, { file: "src/app/archive.api.ts", symbol: "archive", lines: [4], basis: "call", derivation: "proven" });
+  assert.deepEqual(inline?.via, { file: "src/app/archive.api.ts", symbol: "archive", lines: [4], basis: "call", derivation: "proven", asked: true });
   const external = value.symbols.find((symbol) => symbol.symbol === "ReportPage");
-  assert.deepEqual(external?.via, { file: "src/app/archive.api.ts", symbol: "archive", resource: "src/app/report.page.html", lines: [2], basis: "call", derivation: "proven" });
+  assert.deepEqual(external?.via, { file: "src/app/archive.api.ts", symbol: "archive", resource: "src/app/report.page.html", lines: [2], basis: "call", derivation: "proven", asked: true });
   assert.ok(entrypointNames(value).includes("/archive"), JSON.stringify(value.entrypoints));
   assert.ok(entrypointNames(value).includes("/report"), JSON.stringify(value.entrypoints));
   assert.ok(callerNames(value).includes("ThisPage"), JSON.stringify(value.symbols));
@@ -135,7 +135,7 @@ test("a template call through a field of the class's type reaches the component,
 test("a template call of a callable property of the receiver reaches the component at that property", async () => {
   const value = await callersOf("src/app/callable.api.ts", "archive");
   const page = value.symbols.find((symbol) => symbol.symbol === "CallablePage");
-  assert.deepEqual(page?.via, { file: "src/app/callable.api.ts", symbol: "archive", lines: [4], basis: "call", derivation: "proven" });
+  assert.deepEqual(page?.via, { file: "src/app/callable.api.ts", symbol: "archive", lines: [4], basis: "call", derivation: "proven", asked: true });
 });
 
 test("a template call of an overloaded member reaches its one implementation", async () => {

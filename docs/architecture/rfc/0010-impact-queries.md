@@ -284,8 +284,8 @@ interface ChangedContract {
 interface ImpactedSymbol {
   file: string; symbol: string; kind: string; line: number; endLine?: number; signature?: string;
   depth: number; confidence: number; fanIn: number;
-  /** The dependence on the surest path; lines are its places inside this symbol's file. */
-  via?: Dependence;
+  /** The dependence on the surest path; lines are its places inside this symbol's file. `asked`: it is a use of what was asked (ADR-0179). */
+  via?: Dependence & { asked?: true };
   /** The other places where this symbol uses what was asked (ADR-0178). */
   also?: readonly (Dependence & { confidence: number })[];
 }
@@ -326,6 +326,9 @@ and it is not a declaration a `callers` target can name. `via.lines` are the pla
 depends on the symbol that reached it with that basis and derivation, in line order: a symbol that calls another three
 times is three places to change. A symbol that uses a declaration of the question in any other place states it in `also`, so
 between the two **every** use of what was asked is listed ([ADR-0178](../adr/0178-a-dependent-states-every-place-it-uses-what-was-asked.md)).
+`via.asked` is present when `via` itself is such a use, of a seed or of a method dispatch stands for it: a symbol with neither
+`via.asked` nor `also` depends on what was asked only through others or through its type
+([ADR-0179](../adr/0179-a-walk-answers-with-the-direct-uses-first-and-counts-what-depends-on-them-in-both-modes.md)).
 `signature` is the declaration's header on one line, on a seed, on a reached symbol and on the handler of an entrypoint
 the change reaches, adds or alters (ADR-0164, RFC-0041 §3.10); absent when no reader produced one, and on the handler
 of a removed entrypoint.
