@@ -473,6 +473,15 @@ test("the walk is seeded from the change and its depth bound reaches the fact as
   assert.deepEqual(bounded.status === "partial" && bounded.cuts, [{ kind: "depth", at: ["src/A.java::f"], limit: 0, reason: "depth", reach: { kind: "anything" } }]);
 });
 
+test("a target says where it uses another target, and a changed declaration does not repeat that it uses another changed one", async () => {
+  const edges = SOURCE_EDGES.map((edge) => ({ ...edge, line: 2 }));
+  const changes: Result<readonly FileChange[], VcsFault> = { ok: true, value: ["src/A.java", "src/B.java"].map((file) => change(file, { added: [{ start: 2, end: 2 }] })) };
+  const { ask, callers } = setup({ changes, nodes: SOURCE_NODES, edges });
+  const usesOf = (answer: Fact<ImpactValue>) => answer.status === "unknown" ? undefined : answer.value.symbols.map(({ symbol, depth, also }) => [symbol, depth, also?.map(({ symbol: used, lines }) => [used, lines])]);
+  assert.deepEqual(usesOf(callersFact(await callers({ targets: [{ file: "src/A.java", symbol: "f" }, { file: "src/B.java", symbol: "g" }] }))), [["f", 0, undefined], ["g", 0, [["f", [2]]]]]);
+  assert.deepEqual(usesOf(fact(await ask())), [["f", 0, undefined], ["g", 0, undefined]]);
+});
+
 test("a file the export left out cuts the answer, and one the index did not hold outside what the export staged does not", async () => {
   const changes: Result<readonly FileChange[], VcsFault> = { ok: true, value: [change("src/A.java")] };
   const skipped: CommitExport = { files: [{ path: "src/A.java", blob: "1", written: true }], skipped: [{ path: "src/Link.java", reason: "symlink" }] };

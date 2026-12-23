@@ -284,8 +284,15 @@ interface ChangedContract {
 interface ImpactedSymbol {
   file: string; symbol: string; kind: string; line: number; endLine?: number; signature?: string;
   depth: number; confidence: number; fanIn: number;
-  /** lines are every place inside this symbol's file where it depends on the symbol it was reached through. */
-  via?: { file: string; symbol: string; lines?: readonly number[]; basis: "call" | "reference" | "contains" | "dispatch" | "relation" | "import"; derivation?: "proven" | "typed" | "resolved" | "name-match" };
+  /** The dependence on the surest path; lines are its places inside this symbol's file. */
+  via?: Dependence;
+  /** The other places where this symbol uses what was asked (ADR-0178). */
+  also?: readonly (Dependence & { confidence: number })[];
+}
+
+interface Dependence {
+  file: string; symbol: string; lines?: readonly number[];
+  basis: "call" | "reference" | "contains" | "dispatch" | "relation" | "import"; derivation?: "proven" | "typed" | "resolved" | "name-match";
 }
 
 interface ReachedEntrypoint {
@@ -315,8 +322,10 @@ consumers from them (RFC-0011). Schema 0.14.0 adds the field, 0.15.0 `handlers`.
 `endLine` is the declaration's last line and is present only when the declaration spans more than one line, the
 convention `Evidence` already follows. An entry of `kind` `file` is a file whose top-level statements use the symbol it
 was reached through (ADR-0082): `symbol` is the name the index gives the file's node, `line` and `endLine` the file's span,
-and it is not a declaration a `callers` target can name. `via.lines` are **every** place inside the reached symbol's own file where it
-depends on the symbol that reached it, in line order: a symbol that calls another three times is three places to change.
+and it is not a declaration a `callers` target can name. `via.lines` are the places inside the reached symbol's own file where it
+depends on the symbol that reached it with that basis and derivation, in line order: a symbol that calls another three
+times is three places to change. A symbol that uses a declaration of the question in any other place states it in `also`, so
+between the two **every** use of what was asked is listed ([ADR-0178](../adr/0178-a-dependent-states-every-place-it-uses-what-was-asked.md)).
 `signature` is the declaration's header on one line, on a seed, on a reached symbol and on the handler of an entrypoint
 the change reaches, adds or alters (ADR-0164, RFC-0041 §3.10); absent when no reader produced one, and on the handler
 of a removed entrypoint.

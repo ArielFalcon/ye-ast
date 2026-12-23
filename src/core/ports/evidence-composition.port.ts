@@ -226,7 +226,7 @@ export type PartPayload =
   | { kind: "entrypoint"; entry: EntryData; evidence: readonly EvidenceId[] }
   | { kind: "unknown-finding"; reason: UnknownReason; evidence: readonly EvidenceId[] }
   | { kind: "seed"; anchor: AnchorId; basis: SeedBasis; comparison?: ComparisonRef }
-  | { kind: "symbol-reach"; anchor: AnchorId; kindName: ImpactedSymbol["kind"]; depth: number; confidence: number; fanIn: number; via?: ViaData }
+  | { kind: "symbol-reach"; anchor: AnchorId; kindName: ImpactedSymbol["kind"]; depth: number; confidence: number; fanIn: number; via?: ViaData; also?: readonly (ViaData & { confidence: number })[] }
   | ({ kind: "entrypoint-reach"; handler: AnchorId; depth: number; confidence: number; seeds: readonly OriginReference[] } & (
       | { kindName: Exclude<ReachedEntrypoint["kind"], "unknown">; name?: string }
       | { kindName: "unknown"; name?: never; observations: readonly [Extract<EvidenceFinding<Entrypoint>, { status: "unknown" }>, ...Extract<EvidenceFinding<Entrypoint>, { status: "unknown" }>[]] }

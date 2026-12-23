@@ -34,7 +34,7 @@ export function partReferences(part: Part): Reference[] {
     case "seed":
       return [ref("anchor", "anchor", part.anchor), ...(part.comparison === undefined ? [] : comparisonReferences(part.comparison))];
     case "symbol-reach":
-      return [ref("anchor", "anchor", part.anchor), ...(part.via === undefined ? [] : [ref("file", "via.target.file", part.via.target.file)])];
+      return [ref("anchor", "anchor", part.anchor), ...(part.via === undefined ? [] : [ref("file", "via.target.file", part.via.target.file)]), ...(part.also ?? []).map(({ target }, index) => ref("file", `also.${index}.target.file`, target.file))];
     case "entrypoint-reach":
       return [ref("anchor", "handler", part.handler), ...(part.kindName === "unknown" ? part.observations.flatMap((observation, index) => many("evidence", `observations.${index}.evidence`, observation.evidence)) : []), ...part.seeds.flatMap((seed) => (seed.status === "present" ? [ref("part", "seeds.part", seed.part)] : []))];
     case "entrypoint-change":

@@ -114,6 +114,18 @@ test("impact detail says where the property a reassignable cut's calls run may h
   assert.match(renderImpact({ ...base, status: "partial", value: impact, cuts: many as [Cut, ...Cut[]] }, "details"), /reassignable[\s\S]*overdraft\.ts:2 (via )?reassignment[\s\S]*wallet\.ts:9 (via )?reassignment/);
 });
 
+test("a row names every use of what was asked beside the surer path it was reached through, and a seed the use it makes of another", () => {
+  const at = { kind: "method", line: 10, endLine: 40, fanIn: 0 };
+  const uses = { file: "dto.ts", symbol: "getId", basis: "call" as const };
+  const value: ImpactValue = { ...impact, symbols: [
+    { ...at, file: "dto.ts", symbol: "sameId", depth: 0, confidence: 1, also: [{ ...uses, lines: [12], confidence: 1 }] },
+    { ...at, file: "page.ts", symbol: "save", depth: 1, confidence: 0.9, via: { file: "service.ts", symbol: "update", lines: [20], basis: "call" }, also: [{ ...uses, lines: [14, 17], derivation: "name-match", confidence: 0.4 }] },
+  ] };
+  const text = renderImpact({ ...base, status: "complete", value }, "details");
+  assert.match(text, /10-40 sameId [^\n]*also uses getId at 12 \(call\)/);
+  assert.match(text, /10-40 save [^\n]*via service\.ts:update at 20 \(call\)[^\n]*also uses …?\/?dto\.ts:getId at 14, 17 \(call, confidence 0\.4, name match\)/);
+});
+
 test("a module both sides of the change reach is one row, with what only one side states under that side", () => {
   const module = (snapshot: "base" | "head", file: string, depth: number, line: number) => ({ file, snapshot, depth, origins: [0], via: { file: "src/origin.ts", line, specifier: "./origin", kind: "import" as const, typeOnly: false } });
   const modules = [module("base", "src/same.ts", 1, 4), module("base", "src/moved.ts", 1, 5), module("base", "src/gone.ts", 1, 6), module("head", "src/same.ts", 1, 4), module("head", "src/moved.ts", 2, 7)];

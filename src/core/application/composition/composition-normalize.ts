@@ -11,7 +11,7 @@ import type { Cut, Evidence, Fact, FactProvenance, Finding, ReadProvenance, Snap
 import type { RepositoryEvidence } from "../../domain/shared/repository-evidence.ts";
 import type { Entrypoint } from "../../domain/entrypoints/entrypoint.ts";
 import type { Handler } from "../../domain/entrypoints/http-route.ts";
-import type { ImpactValue } from "../../domain/impact/impact-fact.ts";
+import type { Dependence, ImpactValue } from "../../domain/impact/impact-fact.ts";
 import type { ImportedFile, ImportersValue } from "../../domain/impact/importers-fact.ts";
 import type { OutlineDeclaration, OutlineValue } from "../../domain/outline/outline-fact.ts";
 import { hasUnprovedUses } from "../../domain/outline/outline-uses.ts";
@@ -372,12 +372,14 @@ function impact(b: Builder, read: ReadContext, prefix: string, value: ImpactValu
   });
   value.symbols.forEach((symbol, index) => {
     const pointer = `${prefix}/symbols/${index}`;
-    const via = symbol.via === undefined ? undefined : {
-      target: { file: b.file(head, symbol.via.file, read.id, `${pointer}/via/file`), symbol: symbol.via.symbol },
-      ...(symbol.via.lines === undefined ? {} : { lines: symbol.via.lines }),
-      basis: symbol.via.basis,
-    };
-    b.part({ kind: "symbol-reach", anchor: at(pointer, symbol), kindName: symbol.kind, depth: symbol.depth, confidence: symbol.confidence, fanIn: symbol.fanIn, ...(via === undefined ? {} : { via }) }, read.id, [pointer]);
+    const dependence = ({ file, symbol: name, lines, basis }: Dependence, member: string) => ({
+      target: { file: b.file(head, file, read.id, `${pointer}/${member}/file`), symbol: name },
+      ...(lines === undefined ? {} : { lines }),
+      basis,
+    });
+    const via = symbol.via === undefined ? undefined : dependence(symbol.via, "via");
+    const also = symbol.also?.map((use, at) => ({ ...dependence(use, `also/${at}`), confidence: use.confidence }));
+    b.part({ kind: "symbol-reach", anchor: at(pointer, symbol), kindName: symbol.kind, depth: symbol.depth, confidence: symbol.confidence, fanIn: symbol.fanIn, ...(via === undefined ? {} : { via }), ...(also === undefined ? {} : { also }) }, read.id, [pointer]);
   });
   value.entrypoints.forEach((reached, index) => {
     const pointer = `${prefix}/entrypoints/${index}`;

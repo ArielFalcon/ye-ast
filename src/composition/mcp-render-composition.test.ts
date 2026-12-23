@@ -172,6 +172,11 @@ test("partial, unknown, cuts and unknown findings are explicit in every compact 
   assert.ok(details.includes("src/Root.java") && details.includes("src/Report.java"));
 });
 
+test("a composed answer states the other uses of what was asked beside the path a symbol was reached through", () => {
+  const details = renderComposition(resultOf([sourceFixture("impact-local")]), "details");
+  assert.match(details, /via [^\n]*fmt[^\n]*also uses OrderService\.find in [^\n]*OrderService\.java basis call lines 12 confidence 0\.4/);
+});
+
 test("decisions keep every option, basis, recommendation and evidence count; a recommendation is not a choice", () => {
   const result = resultOf([sourceFixture("decisions")]);
   const text = renderComposition(result, "summary");
