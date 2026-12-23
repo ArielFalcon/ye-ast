@@ -1672,7 +1672,7 @@ export const IMPACT_FIXTURES: readonly ({name: string} & ({workspace: false; fac
           }
         ],
         "symbols": [
-          {"file": "src/dep-0.ts", "symbol": "dep0", "kind": "function", "line": 1, "depth": 1, "confidence": 1, "fanIn": 0},
+          {"file": "src/dep-0.ts", "symbol": "dep0", "kind": "function", "line": 1, "depth": 1, "confidence": 1, "fanIn": 0, "via": {"file": "first.ts", "symbol": "first", "basis": "call", "asked": true}},
           {"file": "src/dep-1.ts", "symbol": "dep1", "kind": "function", "line": 2, "depth": 3, "confidence": 1, "fanIn": 0},
           {"file": "src/dep-2.ts", "symbol": "dep2", "kind": "function", "line": 3, "depth": 3, "confidence": 1, "fanIn": 0},
           {"file": "src/dep-3.ts", "symbol": "dep3", "kind": "function", "line": 4, "depth": 3, "confidence": 1, "fanIn": 0},

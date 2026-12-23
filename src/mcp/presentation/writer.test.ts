@@ -555,6 +555,31 @@ test("the pages of the primary section print each entry once, tier by tier and f
   }
 });
 
+test("a primary list of several sections is paged and bounded as one: every entry once, in order, whatever page or bound cuts it", () => {
+  const rows = (prefix: string, count: number, tier: number) => Array.from({ length: count }, (_, index) => row(`${prefix}${index}`, { path: `src/${prefix}.ts`, line: index + 1 }, { tier, ...(prefix === "use" ? { label: `${prefix}${index} ${"x".repeat(80)}` } : {}) }));
+  const presentation = base([{ ...answer(rows("use", 8, 0)), primary: true }, { ...answer(rows("other", 3, 0)), id: "others", title: "others" }, { ...answer(rows("deep", 5, 2)), primary: true, title: "further" }]);
+  const order = [...rows("use", 8, 0), ...rows("deep", 5, 2)].map(({ key }) => key);
+  const listed = ({ printed }: Written) => printed.filter(({ section }) => section === "symbols").map(({ key }) => key);
+  assert.equal(primaryCount(presentation), order.length);
+  for (const mode of ["summary", "details"] as const) {
+    for (const limit of [1, 3, 8, 9, 13]) {
+      const written = pages(presentation, mode, limit);
+      assert.deepEqual(written.map(listed), Array.from({ length: Math.ceil(order.length / limit) }, (_, index) => order.slice(index * limit, (index + 1) * limit)), `limit ${limit}`);
+      assert.equal(written.at(-1)!.text.includes("page.cursor"), false);
+    }
+    const held = [{}, { page: { offset: 0, limit: 10 } }].flatMap((page) => atEveryBound(presentation, mode, { ...page, listedItems: 3, continuation: cursor }).held);
+    const stops = new Set(held.map((written) => {
+      const shown = listed(written);
+      assert.deepEqual(shown, order.slice(0, shown.length), "no row of the second section before the first one ends");
+      const named = /page\.cursor c(\d+)$/m.exec(written.text)?.[1];
+      if (named !== undefined) assert.equal(Number(named), shown.length);
+      return named;
+    }));
+    const at = [...stops].filter((stop) => stop !== undefined).map((stop) => Math.sign(Number(stop) - 8));
+    assert.deepEqual([...new Set(at)].toSorted((a, b) => a - b), [-1, 0, 1], "a cursor continues inside each section and at the start of the second");
+  }
+});
+
 test("under a bound the paged list is filled before the answer sections written above it", () => {
   const rows = (prefix: string) => Array.from({ length: 30 }, (_, index) => row(`${prefix}${index}`, undefined, { label: `${prefix}${index} a row that weighs` }));
   const presentation = base([{ ...answer(rows("other"), "list"), id: "others", title: "others" }, { ...answer(rows("main"), "list"), primary: true }]);
@@ -607,7 +632,7 @@ test("details prints a signature where a row has one, and summary only for decla
   for (const layout of ["by-file", "list", "tree"] as const) {
     assert.deepEqual(signedIn([answer(rows, layout)], "summary"), ["a", "b", "d", "f"], layout);
     assert.deepEqual(signedIn([answer(rows, layout)], "details"), ["a", "b", "c", "d", "e", "f"], layout);
-    assert.deepEqual(signedIn([{ ...answer(rows, layout), signatures: true }], "summary"), ["a", "b", "c", "d", "e", "f"], layout);
+    assert.deepEqual(signedIn([{ ...answer(rows, layout), signatures: "always" }], "summary"), ["a", "b", "c", "d", "e", "f"], layout);
   }
 });
 
@@ -618,5 +643,8 @@ test("a reply states the signature of a declaration once, at the first row it pr
   assert.deepEqual(signedIn([answer([load(), load(), ...overloads()]), seeds([load(), ...overloads()])], "details"), ["a", "b", "b", "c", "c"]);
   const page = { offset: 0, limit: 1 };
   assert.deepEqual(signedIn([{ ...answer([row("z", { path: "src/z.ts", line: 1 }), load()]), primary: true }, seeds([load()])], "details", { page }), ["a"], "the page leaves the first row out");
+  const short = { ...answer([load(), ...overloads()]), signatures: "short-list" as const };
+  assert.deepEqual(signedIn([short], "details", { listedItems: 3 }), ["a", "b", "c"]);
+  assert.deepEqual(signedIn([short], "details", { listedItems: 2 }), ["b", "c"], "a longer list only tells overloads apart");
   assert.deepEqual(signedIn([{ ...answer(overloads()), primary: true }], "summary", { page }), ["b"], "the other overload is on the next page");
 });

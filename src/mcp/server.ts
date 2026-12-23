@@ -82,7 +82,7 @@ When to call:
 - ye_ast_entrypoints: where a request, event or job enters the code; a good first call.
 - ye_ast_outline: what a file declares and imports, before reading it.
 - ye_ast_trace: what some code runs, and which lines to read.
-- ye_ast_callers: who depends on code you may change.
+- ye_ast_callers: every use of some code, and what reaches it.
 - ye_ast_impact: what a diff reaches.
 - ye_ast_importers: who imports or names a file.
 - ye_ast_contract_consequences: who an HTTP request or response change breaks.
@@ -90,7 +90,7 @@ When to call:
 - ye_ast_decisions: what only the user can settle about a workspace.
 - ye_ast_compose: several of these queries merged into one answer.
 
-Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>*/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq. * is the rest of a folder's name: keep it out of quotes in a shell, or open the folder that starts with <key>. _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery. mode details adds signatures, evidence places and cuts to the rows of summary. "+N ..." counts rows left out of the file, step or section above; each section names their list in answer.json once. "next:" names what lifts a cut or gap. A file or a qualified name is in full once, then … and its end (…/b.ts, ….Bean); calls take it in full.
+Reading a reply: status, snapshot, rows, then "answer: answers/<tool>/<key>*/answer.json"${answerCacheRoot === undefined ? "" : ` under ${answerCacheRoot}`}: the whole result, to query with jq. * is the rest of a folder's name: keep it out of quotes in a shell, or open the folder that starts with <key>. _meta "ye-ast/result" repeats mode, status and snapshot, and adds recovery. mode details adds signatures (short lists), evidence and cut places. "+N ..." counts rows left out of the file, step or section above; each section names their list in answer.json once. "next:" names what lifts a cut or gap. A file or a qualified name is in full once, then … and its end (…/b.ts, ….Bean); calls take it in full.
 complete holds within the declared scope and the caller's narrowing; partial also lists cuts, where the analysis stopped; N undecided is the number of unknown rows, printed or counted; unknown never means no impact. A row is a static reference: it need not execute. confidence is how surely it was resolved, not how safe a change is. A number before a row is its zero-based position in its list. "origins" name the declarations or files a reach starts from: an association, not a call chain.
 Paths, given or printed, are relative to their repository; base-side lines belong to the merge-base commit, not to your working copy. Declared scope: languages ${languages.join(", ")}; frameworks ${frameworks.join(", ")}; a reply states its own only if different.
 
@@ -703,7 +703,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     "ye_ast_callers",
     {
       title: "Callers of symbols or line ranges",
-      description: "Transitive dependents of declarations or line ranges, and the entrypoints that reach them. A name selects every declaration it matches; an unknown one is a fault. JVM and TypeScript test files are left out (ye_ast_importers lists them), and so are Angular template bindings (trace the UI route). workspace adds calls from other repositories.",
+      description: "Every place that uses the declarations or line ranges you name, the entrypoints that reach them, and what depends on them only through others, counted by level when it is long. A name selects every declaration it matches; an unknown one is a fault. JVM and TypeScript test files are left out (ye_ast_importers lists them), and so are Angular template bindings (trace the UI route). workspace adds calls from other repositories.",
       inputSchema: compactInput(TOOL_INPUTS.callers),
       annotations,
     },

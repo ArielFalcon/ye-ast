@@ -11,7 +11,8 @@ import { messageText } from "../../presentation.ts";
 import { plainText } from "../file-names.ts";
 import type { Place, Presentation, Qualifier, Row, Section } from "../model.ts";
 import { nextSteps } from "../next-steps.ts";
-import { BASE_UNDECIDED, callSiteRow, changedContractRow, cutSection, declarationRow, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, memberNames, propagatedEvidence, qualifiedEvidence, repositorySourceLine, undecidedEntrypoints, words } from "../rows.ts";
+import { plural } from "../reply-text.ts";
+import { BASE_UNDECIDED, callSiteRow, changedContractRow, confidenceQualifiers, cutSection, declarationRow, derivationQualifiers, entrypointRows, gatewaySection, holderCount, inheritedGapRow, linkRow, listed, memberNames, propagatedEvidence, qualifiedEvidence, repositorySourceLine, undecidedEntrypoints, words } from "../rows.ts";
 
 const placeIn = (repo: string | undefined, place: Place): Place => ({ ...(repo === undefined ? {} : { repo }), ...place });
 
@@ -22,29 +23,51 @@ function dependenceText({ file: target, symbol, resource, lines = [], writes, ba
   return words`${dependency}${places} (${basis}${writes === undefined ? "" : `, writes ${writes.join(", ")}`}${how})`;
 }
 
-/** The uses of what was asked that `via` does not state. */
-function otherUses({ file, also = [] }: ImpactedSymbol, repo: string | undefined): Qualifier[] {
-  return also.map((dependence) => ({
-    name: "also uses",
-    value: dependenceText(dependence, file, repo, `${dependence.confidence < 1 ? `, confidence ${dependence.confidence}` : ""}${dependence.derivation === "name-match" ? ", name match" : ""}`),
-  }));
-}
-
-function impactedRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row {
-  const row = declarationRow(symbol.file, symbol, repo, shown);
-  const via = symbol.via;
-  const tier = Math.max(0, symbol.depth - 1);
-  if (via === undefined) return { ...row, tier, qualifiers: [...(row.qualifiers ?? []), ...otherUses(symbol, repo)] };
+/** The classes a provider may inject instead of the ones the dependences of a row were proven on. */
+function replacements({ key }: Row, dependences: readonly Dependence[], repo: string | undefined): Pick<Row, "children" | "childrenAreAnswer"> {
   return {
-    ...row, tier, ...holderCount(symbol.kind, via.basis),
-    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: dependenceText(via, symbol.file, repo) }, ...otherUses(symbol, repo)],
     childrenAreAnswer: true,
-    children: [via, ...symbol.also ?? []].flatMap(({ substitutes = [] }) => substitutes).map((substitute) => ({
+    children: dependences.flatMap(({ substitutes = [] }) => substitutes).map((substitute) => ({
       counted: { as: "possible replacement", in: "summary" },
-      key: `${row.key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
+      key: `${key}\0${substitute.file}\0${substitute.symbol}\0${substitute.line}`,
       label: words`may be replaced by ${placeIn(repo, { path: substitute.file, line: substitute.line })} ${substitute.symbol}`,
       place: placeIn(repo, { path: substitute.at.file, line: substitute.at.line }),
     })),
+  };
+}
+
+/** A declaration the walk starts from (tier 0), or one it reached only through others. */
+function impactedRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row {
+  const row = { ...declarationRow(symbol.file, symbol, repo, shown), tier: symbol.depth };
+  const { via } = symbol;
+  if (via === undefined) return row;
+  return {
+    ...row, ...holderCount(symbol.kind, via.basis), ...replacements(row, [via], repo),
+    qualifiers: [...(row.qualifiers ?? []), { name: "via", value: dependenceText(via, symbol.file, repo) }],
+  };
+}
+
+type Use = Dependence & { confidence: number };
+
+/** The uses a symbol makes of what was asked, the one it was reached through first. */
+const usesOf = ({ via, also = [], confidence }: ImpactedSymbol): readonly Use[] => [...(via?.asked === true ? [{ ...via, confidence }] : []), ...also];
+
+const certainty = ({ confidence, derivation }: Use): Qualifier[] => [...confidenceQualifiers(confidence), ...derivationQualifiers(derivation)];
+
+/** A declaration that uses what was asked: the places first, then what every row of an answer mostly shares. */
+function useRow(symbol: ImpactedSymbol, shown: string, repo?: string): Row {
+  const uses = usesOf(symbol);
+  const { file, symbol: used, resource, lines = [], writes, basis } = uses[0]!;
+  const row = declarationRow(symbol.file, symbol, repo, shown);
+  return {
+    ...row, ...replacements(row, uses, repo),
+    qualifiers: [
+      ...(lines.length === 0 ? [] : [{ name: "at", value: words`${resource === undefined ? "" : words`${placeIn(repo, { path: resource })} `}${lines.join(", ")}` }]),
+      ...(writes === undefined ? [] : [{ name: "writes", value: writes.join(", ") }]),
+      { name: basis }, ...certainty(uses[0]!),
+      { name: "of", value: words`${placeIn(repo, { path: file })}:${used}` },
+      ...uses.slice(1).map((use) => ({ name: "also uses", value: dependenceText(use, symbol.file, repo, certainty(use).map(({ name, value }) => `, ${name}${value === undefined ? "" : ` ${plainText(value)}`}`).join("")) })),
+    ],
   };
 }
 
@@ -99,25 +122,44 @@ function servedContractRow(change: ChangedContract, repo: string | undefined, sa
 }
 
 /**
+ * What a walk starts from, who uses that place by place, and who depends on it only through those or through the type
+ * that declares it: the question of a caller, and what follows from its answer.
+ */
+function symbolSections({ symbols }: ImpactValue, id: string, repo: string | undefined): Section[] {
+  const names = memberNames(symbols);
+  const rowsOf = (rowOf: typeof useRow, isRow: (symbol: ImpactedSymbol) => boolean) => symbols.flatMap((symbol, index) => isRow(symbol) ? [rowOf(symbol, names[index]!, repo)] : []);
+  const isUser = (symbol: ImpactedSymbol) => usesOf(symbol).length > 0;
+  const uses = rowsOf(useRow, isUser);
+  const places = new Set(symbols.flatMap((symbol) => usesOf(symbol).flatMap(({ resource, lines = [] }) => lines.map((line) => `${resource ?? symbol.file}\0${line}`))));
+  const through = rowsOf(impactedRow, (symbol) => symbol.depth > 0 && !isUser(symbol));
+  const start = rowsOf(impactedRow, ({ depth }) => depth === 0);
+  const common = { id, role: "answer", layout: "by-file", signatures: "short-list" } as const;
+  return [
+    { ...common, title: `starting declarations (${start.length})`, rows: start },
+    { ...common, title: `direct uses (${plural(places.size, "place")} in ${plural(uses.length, "declaration")})`, rows: uses, primary: true },
+    { ...common, title: `further dependents, through those or their type (${through.length})`, rows: through, primary: true },
+  ];
+}
+
+/**
  * The parts of a walk. A seed that is a row of the symbols and a modified origin that is a changed path are counted, since
  * those rows state them; an origin names its seed or its file.
  */
 export function sections(value: ImpactValue, prefix = "value", repo?: string, snapshot?: SnapshotRef, mergeBase = value.mergeBase): Section[] {
   const section = (member: string, title: string, rows: readonly Row[], role: Section["role"] = "answer", layout: Section["layout"] = "by-file"): Section => ({ id: `${prefix}.${member}`, title: `${title} (${rows.length})`, role, layout, rows });
   const inRepo = (path: string): Place => ({ ...(repo === undefined ? {} : { repo }), path });
-  const names = memberNames(value.symbols);
-  const symbols = value.symbols.map((symbol, index) => impactedRow(symbol, names[index]!, repo));
+  const symbols = symbolSections(value, `${prefix}.symbols`, repo);
   const changed = value.changedEntrypoints ?? [];
-  const seedRows = new Set(symbols.filter(({ counted }, index) => counted === undefined && value.symbols[index]!.depth === 0).map(({ key }) => key));
+  const seedRows = new Set(symbols[0]!.rows.filter(({ counted }) => counted === undefined).map(({ key }) => key));
   const changedPaths = value.changedPaths ?? [];
   const listedPaths = new Set(changedPaths.map(({ path }) => path));
   const modules = moduleRows(value.modules?.modules ?? [], value.modules?.origins ?? [], repo);
   return [
-    { ...section("symbols", "impacted symbols", symbols), primary: true },
-    section("entrypoints", "reached entrypoints", entrypointRows(value.entrypoints, repo, { seeds: value.seeds })),
+    ...symbols,
+    { ...section("entrypoints", "reached entrypoints", entrypointRows(value.entrypoints, repo, { seeds: value.seeds })), signatures: "short-list" },
     { ...section("modules.modules", "module dependencies (not symbol or entrypoint impact; a line is in the module of its row)", modules, "answer", "list"), unit: "modules" },
     section("modules.origins", "module origins", (value.modules?.origins ?? []).map((origin) => ({ key: [repo ?? "", origin.file, origin.change].join("\0"), place: inRepo(origin.file), label: origin.change, ...(origin.change === "modified" && listedPaths.has(origin.file) ? { counted: { as: "changed path" } } : {}) })), "context", "list"),
-    section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)).map((row) => seedRows.has(row.key) ? { ...row, counted: { as: "symbol of depth 0" } } : row), "context"),
+    section("seeds", "seeds", value.seeds.map((seed) => declarationRow(seed.file, seed, repo)).map((row) => seedRows.has(row.key) ? { ...row, counted: { as: "starting declaration" } } : row), "context"),
     section("changedPaths", "changed paths", changedPaths.map((path) => ({ key: [repo ?? "", path.path].join("\0"), place: inRepo(path.path), label: `${path.disposition}${path.deleted === true ? ", deleted" : ""}${path.removed === undefined ? "" : `; removed ${path.removed.join(", ")}`}` })), "context", "list"),
     section("changedEntrypoints", "changed entrypoints", entrypointRows(changed.map((change) => ({ ...change, seeds: [], depth: 0, confidence: 1 })), repo).map((row, index) => ({ ...row, qualifiers: [{ name: changed[index]!.change }] }))),
     section("changedContracts", "changed contracts", (value.changedContracts ?? []).map(change => servedContractRow(change, repo, snapshot?.kind === "sha" && snapshot.sha === mergeBase))),
@@ -125,9 +167,15 @@ export function sections(value: ImpactValue, prefix = "value", repo?: string, sn
   ];
 }
 
+/** What the answer says when nobody uses what was asked, which an absent list would leave the reader to infer. */
+function absentUses({ symbols }: ImpactValue): readonly string[] {
+  if (symbols.some((symbol) => usesOf(symbol).length > 0)) return [];
+  return [symbols.some(({ depth, via }) => depth > 0 && via?.basis !== "contains") ? "no direct use recorded" : "no dependent recorded"];
+}
+
 export function present(fact: Fact<ImpactValue>): Presentation {
   return {
-    status: [...renderFactStatus(fact, "", { undecided: fact.status === "unknown" ? 0 : undecidedEntrypoints(fact.value.entrypoints) }), ...(fact.status !== "unknown" && !fact.value.symbols.some((symbol) => symbol.via?.basis !== "contains" && symbol.via?.basis !== "dispatch") ? ["no dependent recorded"] : [])], snapshots: [fact.snapshot],
+    status: [...renderFactStatus(fact, "", { undecided: fact.status === "unknown" ? 0 : undecidedEntrypoints(fact.value.entrypoints) }), ...(fact.status === "unknown" ? [] : absentUses(fact.value))], snapshots: [fact.snapshot],
     narrowing: [...renderFactNarrowing(fact), ...(fact.status === "unknown" || fact.value.mergeBase === undefined ? [] : [`merge base: ${fact.value.mergeBase}`])],
     sections: [...(fact.status === "unknown" ? [] : sections(fact.value, "value", undefined, fact.snapshot)), ...(fact.status === "partial" ? [cutSection(fact.cuts, "cuts", "cuts", fact.cuts)] : [])],
     next: nextSteps([fact]),

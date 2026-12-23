@@ -26,7 +26,7 @@ const PROVENANCE = /(?:^|\.)(?:schema|producer|inputs|snapshot|repositorySnapsho
 
 /** The leaves `details` states in another form, by family. */
 const STATED_AS: Readonly<Record<string, RegExp>> = {
-  impact: /changedPaths\[\]\.deleted$|\.(?:seeds|origins)\[\]$|via\.typeOnly$|settled\[\]\.basis$|link\.to\.kind$/,
+  impact: /changedPaths\[\]\.deleted$|\.(?:seeds|origins)\[\]$|via\.(?:typeOnly|asked)$|settled\[\]\.basis$|link\.to\.kind$/,
   entrypoints: /access\.rules\[\]\.annotation$|evidence\.sameAs$|guards\[\]\.external$/,
   outline: /typeOnly$|imports\[\]\.(?:kind|specifier)$|target\.kind$/,
   trace: /deferred$|steps\[\]\.(?:via|kind)$|external\[\]\.kind$|role$|links\[\]\.(?:id|to\.kind)$|settled\[\]\.basis$/,
@@ -67,7 +67,7 @@ const COUNTED_AS: readonly (readonly [RegExp, string])[] = [
   [/^(?:snapshot-difference|context-mismatch|ambiguous-declaration|conflicting-coordinate|unresolved-endpoint|missing-[\w-]+|redacted-identity)$/, "what a composition could not join is a gap of the merge, and each source keeps its own rows"],
   [/^unknown of a known handler and kind$/, "the known one states the handler and the kind, and the status states how many are undecided"],
   [/^unknown as its type is$/, "that row states the same cause, and the status states how many are undecided"],
-  [/^symbol of depth 0$/, "a seed the row of the symbol states"],
+  [/^starting declaration$/, "a seed the row of the symbol states"],
   [/^changed path$/, "an origin the row of the changed path states"],
   [/^possible replacement$/, "only in summary, on the row it may replace; details lists each"],
   [/^enclosing \w+$/, "the dependent is a row of the same file, and its symbol says which type holds it"],
@@ -111,7 +111,7 @@ test("details states every value of answer.json, counts the row that holds it, o
     const words = new Set([...wordsOf(write(presentation, "details").text), ...countedWords(presentation)]);
     const silent = leaves(fact).filter(([path, value]) => {
       if (PROVENANCE.test(path) || STATED_AS[family]?.test(path) === true || LEFT_OUT[family]?.some(([left]) => left.test(path)) === true) return false;
-      if (/fanIn$/.test(path) && value === 0) return false;
+      if (/(?:fanIn|symbols\[\]\.depth)$/.test(path) && value === 0) return false;
       return typeof value === "boolean" || wordsOf(String(value)).some((word) => word !== "" && !words.has(word));
     });
     assert.deepEqual([...new Set(silent.map(([path, value]) => `${path} = ${value}`))], [], family);
@@ -121,15 +121,17 @@ test("details states every value of answer.json, counts the row that holds it, o
 test("every row of a section is printed or counted, and a title that states a number states them all", () => {
   for (const [family, facts] of FACTS) for (const { presentation } of facts) for (const mode of ["summary", "details"] as const) {
     const { text, printed, elided } = write(presentation, mode);
-    for (const { id, title, rows, role } of presentation.sections.filter(({ id }, _, all) => all.filter((other) => other.id === id).length === 1)) {
+    for (const [id, sections] of Map.groupBy(presentation.sections, ({ id }) => id)) {
       const shown = new Set(printed.filter(({ section }) => section === id).map(({ key }) => key));
-      const left = elided.find(({ section }) => section === id)?.rows ?? 0;
+      const left = elided.filter(({ section }) => section === id).reduce((sum, { rows }) => sum + rows, 0);
       const entries = (row: Row): readonly Row[] => [row, ...(row.children ?? []).filter(({ entry }) => entry === true).flatMap(entries)];
-      const all = rows.flatMap(entries);
+      const all = sections.flatMap(({ rows }) => rows).flatMap(entries);
       assert.equal(all.filter(({ key }) => shown.has(key)).length + left, all.length, `${family} ${mode} ${id}`);
-      const stated = /\((\d+)\)$/.exec(title)?.[1];
-      if (stated !== undefined) assert.equal(Number(stated), rows.length, `${family} ${id}`);
-      if (left > 0 && role !== "completeness") assert.ok(text.includes(`: answer.json ${id}`), `${family} ${mode} ${id}`);
+      for (const { title, rows } of sections) {
+        const stated = /(\d+)(?: declarations?)?\)$/.exec(title)?.[1];
+        if (stated !== undefined) assert.equal(Number(stated), rows.length, `${family} ${id}`);
+      }
+      if (left > 0 && sections.some(({ role }) => role !== "completeness")) assert.ok(text.includes(`: answer.json ${id}`), `${family} ${mode} ${id}`);
     }
   }
 });

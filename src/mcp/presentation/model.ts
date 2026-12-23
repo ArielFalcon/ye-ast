@@ -67,9 +67,13 @@ export interface Section {
   rows: readonly Row[];
   /** What a row is, in the plural, where it is no item of the list `id` names; the count of the rows left out says it. */
   unit?: string;
-  /** The rows are the declarations asked for, so both modes print their signatures. */
-  signatures?: true;
-  /** The one section `page` pages when no `select` is given. At most one per presentation. */
+  /**
+   * When a row states the signature of its declaration beyond telling overloads apart: `always` where the rows are the
+   * declarations asked for, `short-list` in the `details` of a list within the bound, since a longer one is read for its
+   * places. By default, in `details`.
+   */
+  signatures?: "always" | "short-list";
+  /** Part of the list `page` pages when no `select` is given: the primary sections of a presentation, one after the other. */
   primary?: true;
 }
 

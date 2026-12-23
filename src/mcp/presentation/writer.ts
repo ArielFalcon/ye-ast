@@ -4,7 +4,7 @@ import type { ResponseMode } from "../presentation.ts";
 import { LISTED_ITEMS } from "../render-budget.ts";
 import { FileNames, isQualified, named, plainText, spanText, type Draft, type Named } from "./file-names.ts";
 import type { Place, Presentation, Qualifier, Row, Section, SectionRole, Words } from "./model.ts";
-import { joinLines, lineOf, type ReplyText } from "./reply-text.ts";
+import { joinLines, lineOf, plural, type ReplyText } from "./reply-text.ts";
 
 export interface PrintedRow { section: string; key: string }
 export interface ElidedRows { section: string; rows: number }
@@ -20,11 +20,11 @@ export interface WriteOptions {
   /** The most rows `summary` names one by one in a section; defaults to `LISTED_ITEMS`. */
   listedItems?: number;
   /**
-   * The only entries of the primary section to print: `limit` of them, in reading order, after the first `offset`. Past
+   * The only entries of the primary list to print: `limit` of them, in reading order, after the first `offset`. Past
    * the first page the rest of the presentation is only counted: the reader has it.
    */
   page?: { offset: number; limit: number };
-  /** Continues the primary section at its entry `next`, after `shown` were printed; a list cut by a page or a bound names it. */
+  /** Continues the primary list at its entry `next`, after `shown` were printed; a list cut by a page or a bound names it. */
   continuation?: (next: number, shown: number) => Continuation | undefined;
 }
 
@@ -39,6 +39,8 @@ interface Run {
   tiers: ReadonlyMap<Row, number>;
   start: number;
   end: number;
+  /** The primary list above this section: its entries, and how many of them the reply prints when no bound cuts it. */
+  above: { entries: number; shown: number };
   /** `paged`: the run a page asks for, which states its position. `counted`: already given with the first page. */
   form: "listed" | "paged" | "counted";
 }
@@ -84,11 +86,12 @@ const withParts = (row: Row): readonly Row[] => [row, ...(row.children ?? []).fl
 const qualifierText = ({ name, value }: Qualifier) => value === undefined ? name : `${name} ${plainText(value)}`;
 /** Drafts in one line, `separator` between them. */
 const separated = (drafts: readonly Draft[], separator: string): Draft => drafts.flatMap((draft, index) => index === 0 ? draft : [separator, ...draft]);
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** The reply text of a presentation in one mode: a pure function of its arguments (RFC-0041 §3.4, §3.5). */
 export function write(presentation: Presentation, mode: ResponseMode, options: WriteOptions = {}): Written {
-  const sections = listingsOf(presentation, mode, options).map((listing) => listed(listing, mode, options));
+  const listings = listingsOf(presentation, mode, options);
+  const stop = stopOf(listings, listings);
+  const sections = listings.map((listing, index) => listed(listing, mode, index === stop ? options.continuation : undefined));
   return joined(presentation, sections, continues(options) ? [] : nextLines(presentation));
 }
 
@@ -99,12 +102,11 @@ export function write(presentation: Presentation, mode: ResponseMode, options: W
  */
 export function writeWithin(presentation: Presentation, mode: ResponseMode, bound: number, options: WriteOptions = {}): Written | undefined {
   const whole = write(presentation, mode, options);
-  if (Buffer.byteLength(whole.text) <= bound) return whole;
-  const filled = fill(presentation, mode, bound, options);
-  const primary = presentation.sections.find((section) => section.primary === true);
-  const barePrimary = filled !== undefined && primary !== undefined && !filled.printed.some(({ section }) => section === primary.id);
-  return barePrimary && options.continuation !== undefined ? fill(presentation, mode, bound, { ...options, continuation: () => undefined }) : filled;
+  return Buffer.byteLength(whole.text) <= bound ? whole : fill(presentation, mode, bound, options);
 }
+
+/** The section the primary list stops in, when the sections end where `ends` says: the first one with entries left. */
+const stopOf = (listings: readonly Listing[], ends: readonly { end: number }[]): number => listings.findIndex(({ section, entries }, index) => section.primary === true && ends[index]!.end < entries.length);
 
 const continues = ({ page }: WriteOptions): boolean => page !== undefined && page.offset > 0;
 
@@ -117,19 +119,27 @@ function fill(presentation: Presentation, mode: ResponseMode, bound: number, opt
     return bound + 1 - blockBytes(headerLines(presentation)) - blockBytes(next) - names.size(blocks.flat()) - names.firstMentions(blocks);
   };
   if (room(sections) < 0) return undefined;
+  const isAfterStop = (index: number) => listings[index]!.section.primary === true && stopOf(listings.slice(0, index), sections) !== -1;
   const grow = (part: SectionRole | "page", endOf: (listing: Listing) => number, next: readonly ReplyText[] = []) => listings.forEach((listing, index) => {
-    if (part === "page" ? listing.form !== "paged" : listing.section.role !== part) return;
+    if ((part === "page" ? listing.form !== "paged" : listing.section.role !== part) || isAfterStop(index)) return;
     const grown = longestWithin((end) => renderListing(listing, mode, end, options.continuation), sections[index]!.end, endOf(listing), (tried) => room(sections.with(index, tried), next) >= 0);
     if (grown !== undefined) sections[index] = grown;
   });
   grow("page", ({ end }) => end);
+  const stop = options.page === undefined ? -1 : stopOf(listings, sections);
+  const continued = stop === -1 ? undefined : renderListing(listings[stop]!, mode, sections[stop]!.end, options.continuation);
+  if (continued !== undefined && room(sections.with(stop, continued)) >= 0) sections[stop] = continued;
   grow("answer", ({ entries, tiers, end }) => Math.min(end, entries.filter((entry) => tiers.get(entry) === 0).length));
   grow("answer", ({ end }) => end);
+  const isBare = listings.every(({ section, start }, index) => section.primary !== true || sections[index]!.end <= start);
+  if (isBare && options.continuation !== undefined) return fill(presentation, mode, bound, withoutCursor(options));
   grow("completeness", ({ end }) => end);
   const next = !continues(options) && room(sections, nextLines(presentation)) >= 0 ? nextLines(presentation) : [];
   grow("context", ({ end }) => end, next);
   return joined(presentation, sections, next);
 }
+
+const withoutCursor = ({ continuation: _continuation, ...options }: WriteOptions): WriteOptions => options;
 
 /** The longest start of a list, past `from` and up to `to` entries, that fits; a list that ends needs no count line, so `to` is tried first. */
 function longestWithin(render: (end: number) => Rendered, from: number, to: number, fits: (rendered: Rendered) => boolean): Rendered | undefined {
@@ -163,44 +173,55 @@ const namesOf = (presentation: Presentation): FileNames => new FileNames(
 
 const isCounted = ({ counted }: Row, mode: ResponseMode): boolean => counted !== undefined && (counted.in === undefined || counted.in === mode);
 
-/** How many entries of the primary section a page can print; undefined when the presentation has none to page. */
+/** How many entries of the primary list a page can print; undefined when the presentation has none to page. */
 export function primaryCount(presentation: Presentation): number | undefined {
-  return presentation.sections.find((section) => section.primary === true)?.rows.filter(({ counted }) => counted === undefined).flatMap(entriesOf).length;
+  const primary = presentation.sections.filter((section) => section.primary === true);
+  return primary.length === 0 ? undefined : primary.flatMap(({ rows }) => rows).filter(({ counted }) => counted === undefined).flatMap(entriesOf).length;
 }
 
 function listingsOf(presentation: Presentation, mode: ResponseMode, options: WriteOptions): Listing[] {
   const { listedItems = LISTED_ITEMS, page } = options;
   const isPaged = (section: Section) => page !== undefined && section.primary === true;
-  const runs = ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || isPaged(section)))).map((whole): Run => {
+  const isEmptyList = primaryCount(presentation) === 0;
+  let listEntries = 0;
+  const runs = ROLE_ORDER.flatMap((role) => presentation.sections.filter((section) => section.role === role && (section.rows.length > 0 || (isPaged(section) && isEmptyList)))).map((whole): Run => {
     const section = { ...whole, rows: whole.rows.filter((row) => !isCounted(row, mode)) };
     const tiers = new Map(readingOrder(section).flatMap((row) => entriesOf(row).map((entry) => [entry, tierOf(row)] as const)));
     const entries = [...tiers.keys()];
     const firstOf = new Map(whole.layout === "by-file" ? entries.map((entry, index) => [groupKey(entry), index] as const).reverse() : []);
     const counted = new Map(whole.rows.filter((row) => isCounted(row, mode)).map((row) => [row, row.place === undefined ? undefined : firstOf.get(groupKey(row))]));
-    if (isPaged(section)) return { section, counted, entries, tiers, start: page!.offset, end: Math.min(entries.length, page!.offset + page!.limit), form: "paged" };
-    if (continues(options)) return { section, counted, entries, tiers, start: 0, end: 0, form: "counted" };
-    return { section, counted, entries, tiers, start: 0, end: mode === "details" ? entries.length : summaryEnd(section, tiers, listedItems), form: "listed" };
+    const above = { entries: listEntries, shown: Math.max(0, listEntries - (page?.offset ?? 0)) };
+    if (section.primary === true) listEntries += entries.length;
+    const run = { section, counted, entries, tiers, above };
+    if (isPaged(section)) {
+      const within = (position: number) => Math.min(entries.length, Math.max(0, position - above.entries));
+      const [start, end, stop] = [within(page!.offset), within(page!.offset + page!.limit), page!.offset + page!.limit - above.entries];
+      return { ...run, start, end, form: start === end && continues(options) && (stop < 0 || stop >= entries.length) ? "counted" : "paged" };
+    }
+    if (continues(options)) return { ...run, start: 0, end: 0, form: "counted" };
+    return { ...run, start: 0, end: listedEnd(section, tiers, mode, listedItems), form: "listed" };
   });
-  const signed = signedRows(runs, mode);
+  const signed = signedRows(runs, mode, listedItems);
   const names = namesOf(presentation);
   return runs.map((run) => ({ ...run, signed, names }));
 }
 
 /**
- * The rows whose label states a signature: those of a file that holds another declaration of the same name, always; and in
- * `details`, and where declarations are what was asked, the first listed row of each declaration.
+ * The rows whose label states a signature: those of a file that holds another declaration of the same name, always; and,
+ * where the section states signatures, the first listed row of each declaration.
  */
-function signedRows(runs: readonly Run[], mode: ResponseMode): ReadonlySet<Row> {
+function signedRows(runs: readonly Run[], mode: ResponseMode, listedItems: number): ReadonlySet<Row> {
   const stated = new Set<string>();
   return new Set(runs.flatMap(({ section, entries, start, end }) => {
     const named = section.rows.flatMap(withParts).filter((row) => row.signature !== undefined);
     const linesOf = Map.groupBy(named, (row) => `${groupKey(row) ?? ""}\0${row.signature!.names}`);
     const isOverloaded = (row: Row) => linesOf.get(`${groupKey(row) ?? ""}\0${row.signature!.names}`)!.some(({ place }) => place?.line !== row.place?.line);
     const counted = new Set([...entries.slice(0, start), ...entries.slice(end)]);
+    const isStating = section.signatures === "always" || (mode === "details" && (section.signatures === undefined || entries.length <= listedItems));
     return named.filter((row) => {
       if (counted.has(row)) return isOverloaded(row);
       const declaration = `${row.place === undefined ? "" : placeKey(row.place)}\0${row.signature!.text}`;
-      const isFirst = (mode === "details" || section.signatures === true) && !stated.has(declaration);
+      const isFirst = isStating && !stated.has(declaration);
       if (isFirst) stated.add(declaration);
       return isFirst || isOverloaded(row);
     });
@@ -213,14 +234,15 @@ function readingOrder({ rows, layout }: Section): readonly Row[] {
   return tiers.flatMap(([, ofTier]) => layout === "by-file" ? [...Map.groupBy(ofTier, groupKey).values()].flat() : ofTier);
 }
 
-/** How many entries `summary` lists: all within the bound; past it, a context section the bound and an answer section its tier 0. */
-function summaryEnd({ role }: Section, tiers: ReadonlyMap<Row, number>, listedItems: number): number {
+/** How many entries a mode lists: all within the bound; past it, an answer section its tier 0 and, in `summary`, a context section the bound. */
+function listedEnd({ role }: Section, tiers: ReadonlyMap<Row, number>, mode: ResponseMode, listedItems: number): number {
   if (role === "completeness" || tiers.size <= listedItems) return tiers.size;
-  return role === "context" ? listedItems : [...tiers.values()].filter((tier) => tier === 0).length;
+  if (role === "context") return mode === "details" ? tiers.size : listedItems;
+  return [...tiers.values()].filter((tier) => tier === 0).length;
 }
 
 /** The section as the mode or the page lists it; what the mode would count is printed when counting it is not shorter. */
-function listed(listing: Listing, mode: ResponseMode, { continuation }: WriteOptions): Rendered {
+function listed(listing: Listing, mode: ResponseMode, continuation: WriteOptions["continuation"]): Rendered {
   if (listing.form !== "listed") return renderListing(listing, mode, listing.end, continuation);
   const all = renderListing(listing, mode, listing.entries.length);
   return listing.end === listing.entries.length ? all : shorter(all, renderListing(listing, mode, listing.end), listing.names);
@@ -255,7 +277,8 @@ function renderListing(listing: Listing, mode: ResponseMode, end: number, contin
     return [[indent(1), ...fileDraft(members[0]!.place!), ...eachDraft(onHeader, context)], ...sequence(members, 2, { ...context, shared: new Set([...onTitle, ...onHeader].map(qualifierText)) }, group), ...countUnder(beside, 2, context)];
   })];
   if (end === entries.length && aside.length === 0) return { lines, end, printed: context.printed, elided: elided === 0 ? [] : [{ section: section.id, rows: elided }] };
-  const next = section.primary === true && end > start && end < entries.length ? continuation?.(end, end - start) : undefined;
+  const given = listing.above.shown + end - start;
+  const next = section.primary === true && given > 0 && end < entries.length ? continuation?.(listing.above.entries + end, given) : undefined;
   lines.push([`${indent(1)}${countLine(listing, end, aside, last)}${next === undefined ? "" : `; page.limit ${next.limit}, page.cursor ${next.cursor}`}`]);
   return { lines, end, printed: context.printed, elided: [{ section: section.id, rows: elided }] };
 }
