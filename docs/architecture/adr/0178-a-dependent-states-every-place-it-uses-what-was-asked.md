@@ -33,10 +33,13 @@ Asked for every place that calls a method, agents repeated the omission: 14 of 1
    the same dispatch rule as the walk, never from the edges the walk kept.
 4. **Only what was asked is completed.** A symbol further away states one dependence on the step before it: the question
    that lists its places is the one that asks for that step.
-5. **The text says `also uses`** with the lines, the kind and the certainty, in single and composed answers.
+5. **A change is not told what it touched.** In `impact`, a changed declaration does not state its uses of another changed
+   one: the diff names both, and neither is reached. In `callers`, a target that uses another target states it, since who
+   uses that one is the question.
+6. **The text says `also uses`** with the lines, the kind and the certainty, in single and composed answers.
 
 ## Consequences
 
 - A field is added; nothing stated before changes, so the schema keeps its version.
-- An `impact` of a change that touches several declarations gets longer where one symbol uses more than one of them.
+- An `impact` of a change that touches several declarations gets longer where one dependent uses more than one of them.
 - A call of a method inside its own body is still not listed: the walk does not follow a symbol into itself.

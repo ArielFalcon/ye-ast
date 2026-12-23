@@ -766,6 +766,8 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     headTree.findings,
     walk.reached.filter(({ symbol }) => !isFileDependent(symbol.kind)).map(({ symbol, depth, confidence, seeds: reaching }) => ({ file: symbol.file, name: symbol.name, startLine: symbol.startLine, endLine: symbol.endLine, depth, confidence, seeds: reaching })),
   );
+  /** A change already names what it touched: that one changed declaration uses another is no reach of it. */
+  const changed = new Set<string>(input.isAsked === undefined ? [...seeds, ...selection.syntaxSeeds].map(({ symbol }) => symbol.id) : []);
   const value: ImpactRead["value"] = {
     cost: walk.cost,
     testDependents: "excluded",
@@ -781,7 +783,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
       confidence,
       fanIn,
       ...(via === undefined ? {} : { via: dependenceOn(via) }),
-      ...(also === undefined ? {} : { also: also.map((use) => ({ ...dependenceOn(use), confidence: use.confidence })) }),
+      ...(also === undefined || changed.has(symbol.id) ? {} : { also: also.map((use) => ({ ...dependenceOn(use), confidence: use.confidence })) }),
     })),
     entrypoints: syntaxOf === undefined ? entrypoints : await Promise.all(entrypoints.map(async (reached) => ({ ...reached, handler: await signHandler(reached.handler, syntaxOf) }))),
   };
