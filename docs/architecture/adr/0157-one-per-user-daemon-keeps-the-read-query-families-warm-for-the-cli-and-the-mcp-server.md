@@ -100,7 +100,9 @@ the repository and returns at once.
    configuration, and writes nothing more until it is answered. A protocol or producer that differs from the
    daemon's is answered `version-mismatch` and starts the daemon's retirement (decision 9); the client answers in
    process and says so in one stderr line. Otherwise the supervisor hands the socket to the worker of the key (spawning
-   it when absent) and the worker answers the `attach` request; from then on the connection is the worker's.
+   it when absent) and the worker answers the `attach` request; from then on the connection is the worker's. The socket
+   goes only to a worker that has just said it is ready: a client sees its worker die before the supervisor reads the
+   exit, and a socket sent to a dead worker is lost, so a worker that exits without answering is replaced, once.
 6. **The dialect after `attach`.** ADR-0011's framing (JSON-RPC 2.0, UTF-8, one message per line) and cancellation (a
    `cancel` notification naming the request aborts its signal). A method is `<family>.<operation>` of
    `entrypoints.map`, `impact.ofChange|callers|importers`, `outline.outline`, `trace.walk`, `workspace.outwardNames`,

@@ -91,36 +91,36 @@ test("a reference relation into a constant follows from any declaration that hol
 
 test("only a root a package or the language's libraries bind is outside the repository", () => {
   const evidence = [{ path: "src/a.ts", line: 1 }];
-  const root = (value: ImportOrigin) => edgeVerdict({ status: "complete", value, evidence }, undefined, { id: "function", file: "src/b.ts" }).kind === "drop";
+  const root = (value: ImportOrigin) => edgeVerdict({ status: "complete", value, evidence }, undefined, { id: "function", file: "src/b.ts", kind: "function" }).kind === "drop";
 
   assert.equal(root({ kind: "external", module: "typescript" }), true);
   assert.equal(root({ kind: "ambient", name: "Promise" }), true);
   assert.equal(root({ kind: "repository", file: "src/b.ts" }), false);
   assert.equal(root({ kind: "local-parameter", name: "x" }), false);
-  assert.equal(edgeVerdict({ status: "unknown", reason: "unresolved", evidence }, undefined, { id: "function", file: "src/b.ts" }).kind, "keep");
+  assert.equal(edgeVerdict({ status: "unknown", reason: "unresolved", evidence }, undefined, { id: "function", file: "src/b.ts", kind: "function" }).kind, "keep");
 });
 
 test("a root spelled alone that an import binds to another proven declaration redirects the edge to it", () => {
   const evidence = [{ path: "src/a.ts", line: 1 }];
   const repository: ImportOrigin = { kind: "repository", file: "src/parts.ts" };
 
-  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, "constant", { id: "function", file: "src/parts.ts" }), { kind: "redirect", to: "constant" });
-  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, "constant", { id: "constant", file: "src/parts.ts" }), { kind: "keep" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, "constant", { id: "function", file: "src/parts.ts", kind: "function" }), { kind: "redirect", to: "constant" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, "constant", { id: "constant", file: "src/parts.ts", kind: "constant" }), { kind: "keep" });
 });
 
 test("an unproven binding or a root a longer chain reaches keeps the edge on the graph's target", () => {
   const evidence = [{ path: "src/a.ts", line: 1 }];
   const repository: ImportOrigin = { kind: "repository", file: "src/parts.ts" };
 
-  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, undefined, { id: "function", file: "src/other.ts" }), { kind: "keep" });
-  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence }, "Logger", { id: "error", file: "src/parts.ts" }), { kind: "keep" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence, bare: true }, undefined, { id: "function", file: "src/other.ts", kind: "function" }), { kind: "keep" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: repository, evidence }, "Logger", { id: "error", file: "src/parts.ts", kind: "class" }), { kind: "keep" });
 });
 
 test("a root spelled alone whose declaration the graph places nowhere drops an edge into another file, and keeps one into its declaring file", () => {
   const evidence = [{ path: "src/web/Resource.java", line: 1 }];
   const declared: ImportOrigin = { kind: "repository", file: "src/web/Resource.java", declared: "app.web.Resource.Visits" };
-  const elsewhere = { id: "constructor", file: "src/dto/Visits.java" };
-  const inside = { id: "constructor", file: "src/web/Resource.java" };
+  const elsewhere = { id: "constructor", file: "src/dto/Visits.java", kind: "method" };
+  const inside = { id: "constructor", file: "src/web/Resource.java", kind: "method" };
 
   assert.deepEqual(edgeVerdict({ status: "complete", value: declared, evidence, bare: true }, undefined, elsewhere), { kind: "drop" });
   assert.deepEqual(edgeVerdict({ status: "complete", value: declared, evidence, bare: true }, undefined, inside), { kind: "keep" });
@@ -132,8 +132,22 @@ test("a root spelled alone that a parameter binds drops the edge, whatever the g
   const evidence = [{ path: "src/a.ts", line: 1 }];
   const parameter: ImportOrigin = { kind: "local-parameter", name: "redact" };
 
-  assert.deepEqual(edgeVerdict({ status: "complete", value: parameter, evidence, bare: true }, undefined, { id: "redact", file: "src/redact.ts" }), { kind: "drop" });
-  assert.deepEqual(edgeVerdict({ status: "complete", value: parameter, evidence }, undefined, { id: "redact", file: "src/redact.ts" }), { kind: "keep" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: parameter, evidence, bare: true }, undefined, { id: "redact", file: "src/redact.ts", kind: "function" }), { kind: "drop" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: parameter, evidence }, undefined, { id: "redact", file: "src/redact.ts", kind: "function" }), { kind: "keep" });
+});
+
+test("a place whose syntax cannot name the target drops the edge, settled or not, or moves it to the declaration its root proves", () => {
+  const evidence = [{ path: "src/web/Resource.java", line: 1 }];
+  const own: ImportOrigin = { kind: "repository", file: "src/Payment.java", declared: "app.Payment" };
+  const method = { id: "constructor", file: "src/Payment.java", kind: "method" };
+  const open = { status: "unknown", reason: "unresolved", evidence } as const;
+
+  assert.deepEqual(edgeVerdict({ ...open, names: "type" }, undefined, method), { kind: "drop" });
+  assert.deepEqual(edgeVerdict({ ...open, names: "no-method" }, undefined, method), { kind: "drop" });
+  assert.deepEqual(edgeVerdict({ status: "complete", value: own, evidence, bare: true, names: "type" }, "type", method), { kind: "redirect", to: "type" });
+  assert.deepEqual(edgeVerdict({ ...open, names: "type" }, undefined, { ...method, kind: "enum" }), { kind: "keep" });
+  assert.deepEqual(edgeVerdict({ ...open, names: "type" }, undefined, { ...method, kind: "constant" }), { kind: "drop" });
+  assert.deepEqual(edgeVerdict({ ...open, names: "no-method" }, undefined, { ...method, kind: "constant" }), { kind: "keep" });
 });
 
 test("the Java type kinds the index emits are the targets, an annotation type among them as an interface, and a method or a TypeScript class is not (RFC-0027 U0)", () => {

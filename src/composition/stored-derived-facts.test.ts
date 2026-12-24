@@ -118,7 +118,7 @@ const PINNED: Readonly<Record<string, readonly [version: number, digest: string]
   "java-implemented-declarations": [4, "d25608168928efa99a3e1b28d205ba1acd9b2176c30bb9635a5811444f8bda09"],
   "java-implicit-chains": [1, "851729aee28f2536adf62614a5323d7ab2d36bc6c7be23a6a052cd7ee4eca1fb"],
   "java-declared-supertypes": [2, "b8ae346f455499547b6d9b411349b1f46826c212414f75bcccd21caa3d56d95c"],
-  "java-root-origins": [1, "b143a99258135457f3739eb131887755ec6e559865bafe4b9ed73554922d3050"],
+  "java-root-origins": [2, "26b501fdf6b80eb44a64d6c26710904543520cdcb98f1dda3507d9ea09489719"],
   "java-root-bindings": [3, "ab27f9c427dc95d1cf02a1fbb76bfde5fa43b67a0b6d4057e6976de1d6259141"],
   "java-declared-types": [1, "ca83ebbb6ddfc18a3e70166b58a6fb5dee2b93f159d2289c6d7b48af2deb8142"],
   "java-opens-platform-types": [1, "61693a10663b507ea9b8a64be73d0bf9ad1ecf7181ceb9edd763eb65e2b32763"],
@@ -203,8 +203,8 @@ async function derivedBySlot(): Promise<Record<string, [number, string]>> {
   const importFacts = recordingFacts((slot, value) => (slot === "java-import-statements" || slot === "java-import-targets") && record(slot, value));
   await createJavaImportsReader(await createJavaParser()).extract([...javaSources, JAVA_IMPORTS], { facts: importFacts });
   const rootFacts = recordingFacts((slot, value) => slot === "java-root-origins" && record(slot, value));
-  const rootSite = (file: SourceFile, line: number, written: string, kind: "calls" | "instantiates", name: string) => ({ file: file.path, line, column: file.content.split("\n")[line - 1]!.indexOf(written) + 1, kind, name });
-  await createJavaNameBindings(() => createJavaParser(holds), javaSources, javaSources.map(({ path }) => path), rootFacts, hold).rootOrigins([rootSite(JAVA_FILE, 2, "new B()", "instantiates", "B"), rootSite(JAVA_FILE, 2, "b.go()", "calls", "go"), rootSite(JAVA_TARGET, 1, "go", "calls", "go")]);
+  const rootSite = (file: SourceFile, line: number, written: string, kind: "calls" | "instantiates" | "references", name: string) => ({ file: file.path, line, column: file.content.split("\n")[line - 1]!.indexOf(written) + 1, kind, name });
+  await createJavaNameBindings(() => createJavaParser(holds), javaSources, javaSources.map(({ path }) => path), rootFacts, hold).rootOrigins([rootSite(JAVA_FILE, 2, "new B()", "instantiates", "B"), rootSite(JAVA_FILE, 2, "b.go()", "calls", "go"), rootSite(JAVA_TARGET, 1, "go", "calls", "go"), rootSite(JAVA_FILE, 2, "Runnable", "references", "Runnable")]);
   const bindingFacts = recordingFacts((slot, value) => slot === "java-root-bindings" && record(slot, value));
   const useSite = (written: string, spelled: string) => ({ file: JAVA_FILE.path, line: 2, column: JAVA_FILE.content.split("\n")[1]!.indexOf(written) + 1, spelled, owner: { name: "run", line: 2, endLine: 2 } });
   await createJavaNameBindings(() => createJavaParser(holds), javaSources, javaSources.map(({ path }) => path), bindingFacts, hold).rootBindings([useSite("new B()", "B"), useSite("b.go()", "b"), useSite("Runnable", "Runnable")]);

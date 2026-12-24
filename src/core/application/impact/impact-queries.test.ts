@@ -2571,6 +2571,34 @@ test("a graph edge whose bare root Java places in another file leaves the graph'
   assert.deepEqual(answer.value.symbols.filter(({ depth }) => depth > 0).map(({ file, symbol, via }) => [file, symbol, via?.file]), [["src/gateway/Client.java", "list", "src/gateway/Visits.java"]]);
 });
 
+test("an open reference whose place cannot name a Java method is no cut of it, one that may is, and so is one that may name a type of the method's own file and name", async () => {
+  const use = "src/web/Use.java";
+  const tag = "src/model/Tag.java";
+  const nodes = [
+    fakeNode("shipping", "method", "src/api/Api.java", 3, 5),
+    fakeNode("Tag", "class", tag, 1, 9),
+    fakeNode("Tag.new", "method", tag, 3, 5, "Tag"),
+    fakeNode("use", "method", use, 1, 9),
+  ];
+  const open = (name: string, line: number) => ({ from: "use", file: use, line, column: 2, name, kind: "references" });
+  const importOrigins: ImportOriginsReader = () => ({
+    origins: async (sites) => sites.map((site) => originFinding(site, undefined)),
+    rootOrigins: async (sites) => sites.map((site) => ({ ...originFinding(site, undefined), ...(site.line === 7 ? {} : { names: "type" as const }) })),
+    replacedRoots: async () => NOTHING_REPLACED,
+    rootBindings: NO_BINDINGS,
+    declaredTypes: NO_DECLARED_TYPES, dispatchTargets: NO_DISPATCH_TARGETS, receiverMethods: NO_RECEIVER_METHODS, implementedDeclarations: NO_IMPLEMENTED,
+  });
+  const exports = { [HEAD]: { files: [use, tag, "src/api/Api.java"].map((path) => ({ path, blob: path, written: true })), skipped: [] } };
+  const { callers } = setup({ nodes, edges: [{ from: "Tag", to: "Tag.new", kind: "contains" }], unresolved: [open("shipping", 4), open("shipping", 7), open("Tag", 5)], exports, importOrigins });
+  const placesOf = async (file: string, symbol: string) => {
+    const answer = callersFact(await callers({ targets: [{ file, symbol }] }));
+    return answer.status === "partial" ? answer.cuts.flatMap(({ at }) => at.slice(1)) : [];
+  };
+
+  assert.deepEqual(await placesOf("src/api/Api.java", "shipping"), [`${use}:7 shipping`]);
+  assert.deepEqual(await placesOf(tag, "Tag"), [`${use}:5 Tag`]);
+});
+
 /**
  * `Reader.id` calls `get` at line 8, column 5, which the index matched to `Store.get` by name; `Other.get` is its homonym. The
  * checker's answer, given whole, says what the call binds.

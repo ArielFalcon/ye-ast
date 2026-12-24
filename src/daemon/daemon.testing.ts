@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { daemonLink, type DaemonLink } from "./daemon-link.ts";
 import { isRecord, parsed, type WorkerConfiguration } from "./handshake.ts";
-import type { WorkerProcess } from "./supervisor.ts";
+import type { WorkerMessage, WorkerProcess } from "./supervisor.ts";
 import { runWorkerHost, type ServeConnection } from "./worker-host.ts";
 
 /** A private runtime directory under the system temporary directory, never the user's. */
@@ -73,8 +73,8 @@ export function inProcessWorkers(idleMs: number): { spawnWorker(): WorkerProcess
     spawnWorker: () => {
       state.spawned += 1;
       const pid = nextPid++;
-      const channel = new EventEmitter();
       const process = new EventEmitter();
+      const channel = Object.assign(new EventEmitter(), { send: (message: WorkerMessage) => setImmediate(() => process.emit("message", message)) });
       void runWorkerHost({ channel, pid, idleMs, start: (repo, configuration) => echoServe(repo, configuration, pid) }).then(() => process.emit("exit"));
       return {
         send: (message, handle) => {

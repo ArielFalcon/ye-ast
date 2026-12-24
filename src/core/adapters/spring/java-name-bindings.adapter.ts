@@ -5,7 +5,7 @@ import type { Finding } from "../../domain/shared/fact.ts";
 import type { SourceFile } from "../../ports/entrypoint-extractor.port.ts";
 import type { LibraryReading } from "../../ports/library-signatures.port.ts";
 import type { ParseHold } from "../../ports/parse-holds.port.ts";
-import { readsPastRoot, type RootOrigin } from "../../domain/impact/edge-policy.ts";
+import { readsPastRoot, type NamedAt, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import type { DeclaredType, ImportOrigins, ResolvedNameSite, UseSite } from "../../ports/import-origins.port.ts";
 import { createJavaRootBindings } from "./java-root-bindings.ts";
 import { createJavaDeclaredTypes, declaredTypeAt, opensPlatformTypes } from "./java-declared-types.ts";
@@ -116,8 +116,8 @@ async function keptDeclaredTypes(reads: KeptReads, reading: Omit<Parameters<type
 
 const declaredPlaceOf = ({ line, column, spelled }: UseSite): string => JSON.stringify([line, column, spelled]);
 
-/** Where a site is rooted, as kept: the origin and its marks, or `null` where the scoping does not settle it. */
-type Root = { origin: ImportOrigin; bare?: true; pastRoot?: true } | null;
+/** Where a site is rooted, as kept: the origin, absent where the scoping does not settle it, and its marks; `null` where its file states nothing. */
+type Root = { origin?: ImportOrigin; bare?: true; pastRoot?: true; names?: NamedAt } | null;
 
 const placeOf = ({ line, column, kind, name }: ResolvedNameSite): string => `${line}:${column}:${kind}:${name}`;
 
@@ -131,14 +131,14 @@ function rootsAt(sites: readonly ResolvedNameSite[], project: JavaProject, fileA
     const file = fileAt(site.file);
     if (file === undefined || project.unreadable.includes(file)) return null;
     const root = rootOf(site, file, project, variables, proves);
-    return root === undefined ? null : { origin: root.origin, ...(root.bare ? { bare: true as const } : {}), ...(root.pastRoot ? { pastRoot: true as const } : {}) };
+    const names = namedAt(site, file.root);
+    return { ...(root === undefined ? {} : { origin: root.origin, ...(root.bare ? { bare: true as const } : {}), ...(root.pastRoot ? { pastRoot: true as const } : {}) }), ...(names === undefined ? {} : { names }) };
   });
 }
 
 function originOf(site: ResolvedNameSite, root: Root): RootOrigin {
-  if (root === null) return unresolved(site);
-  const { origin, ...marks } = root;
-  return { status: "complete", value: origin, ...marks, evidence: [{ path: site.file, line: site.line }] };
+  const { origin, ...marks } = root ?? {};
+  return origin === undefined ? { ...unresolved(site), ...marks } : { status: "complete", value: origin, ...marks, evidence: [{ path: site.file, line: site.line }] };
 }
 
 function unresolved(site: { file: string; line: number }): Finding<ImportOrigin> {
@@ -178,18 +178,43 @@ function chainRootOf(spelled: Spelled, file: JavaFile, project: JavaProject, var
 }
 
 /**
+ * What the syntax lets a reference name (JLS 6.5): anything where a method reference of its line names it (15.13), a type
+ * or a package where a type is written, and no method elsewhere. The line decides the first, not the column: one the index
+ * counts otherwise would hide a use.
+ */
+function namedAt(site: ResolvedNameSite, root: Node): NamedAt | undefined {
+  if (site.kind !== "references") return undefined;
+  const row = site.line - 1;
+  if (root.descendantsOfType("method_reference", { row, column: 0 }, { row: row + 1, column: 0 }).some((reference) => reference !== null && methodNamedBy(reference) === site.name)) return undefined;
+  const leaf = leafAt(site, root);
+  return leaf?.text === site.name && typeAt(leaf) !== undefined ? "type" : "no-method";
+}
+
+/** The method `T::m` names, or the type whose constructor `T::new` does. */
+function methodNamedBy(reference: Node): string | undefined {
+  if (!reference.children.some((child) => child?.type === "new")) return reference.namedChildren.at(-1)?.text;
+  const type = reference.namedChildren[0];
+  return (type?.type === "generic_type" ? type.namedChildren[0] : type)?.text.split(".").at(-1);
+}
+
+/**
  * The dotted name the site spells, read where the graph writes the edge: a call at the start of its receiver, an
  * instantiation at `new`, a type at its last segment. Only a chain of plain names that ends in the site's name counts.
  */
 function spelledAt(site: ResolvedNameSite, root: Node): Spelled | undefined {
-  const { line, column } = site;
-  if (!Number.isInteger(line) || !Number.isInteger(column) || line < 1 || column < 1) return undefined;
-  const point = { row: line - 1, column: column - 1 };
-  const leaf = root.descendantForPosition(point);
-  if (leaf === null || leaf.startPosition.row !== point.row || leaf.startPosition.column !== point.column) return undefined;
+  const leaf = leafAt(site, root);
+  if (leaf === undefined) return undefined;
   const spelled = site.kind === "calls" ? callAt(leaf, site.name) : site.kind === "instantiates" ? instantiationAt(leaf) : site.kind === "references" ? constructorReferenceAt(leaf) ?? typeAt(leaf) : typeAt(leaf);
   if (spelled === undefined || !PLAIN_CHAIN.test(spelled.chain) || spelled.chain.split(".").at(-1) !== site.name) return undefined;
   return spelled;
+}
+
+/** The innermost node that starts where the site is placed. */
+function leafAt({ line, column }: ResolvedNameSite, root: Node): Node | undefined {
+  if (!Number.isInteger(line) || !Number.isInteger(column) || line < 1 || column < 1) return undefined;
+  const point = { row: line - 1, column: column - 1 };
+  const leaf = root.descendantForPosition(point);
+  return leaf === null || leaf.startPosition.row !== point.row || leaf.startPosition.column !== point.column ? undefined : leaf;
 }
 
 function callAt(leaf: Node, name: string): Spelled | undefined {

@@ -58,7 +58,7 @@ import { inboundEdgesOf } from "./inbound-origins.ts";
 import { createOwnerRelation, removedNotUses } from "./removed-uses.ts";
 import type { OriginCalls } from "../navigation/origin-calls.ts";
 import { receiverFitKey, type EdgeCorrections, type InboundEdge, type InboundEdges } from "./inbound-edges.ts";
-import { typedReferencesOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
+import { misreadUses, typedReferencesOf, type ReferenceProofs } from "../navigation/reference-origins.ts";
 import { unresolvedReferencesIn } from "../navigation/declaration-uses.ts";
 import { walkImpact, type Via, type Walk } from "./walk.ts";
 import type { ImplementedDeclarations, ImportOrigins, ImportOriginsReader, ReceiverFitSite } from "../../ports/import-origins.port.ts";
@@ -739,6 +739,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
     signal: input.signal,
   });
 
+  const boundAway = new Set([...(await boundUses(references, walk.expanded, reachedIds, implemented, origins, input.signal)), ...(await misreadUses(origins, unresolved, walked, input.signal))]);
   const cuts: Cut[] = reassignableCuts([
     ...syntax.cuts,
     ...(reverse === undefined ? syntaxRootCuts(selection.syntaxSeeds) : []),
@@ -753,7 +754,7 @@ async function impactOf(input: WalkInput): Promise<ImpactRead> {
       ...unproven.filter(({ reason }) => reason === "hidden-caller").map(unprovenCallCut),
     ]),
     ...nameOnlyCallCuts(unproven.filter(({ reason }) => reason === "name-only").map(unprovenCallCut)),
-    ...unresolvedLinkCuts(unresolved, walked.filter(({ id }) => !readMembers.has(id)), loads, inbound.settledUses(walk.expanded, reachedIds), knownPlaces, input.proofs?.bound, inbound.memberProofs(walk.expanded), new Set(await boundUses(references, walk.expanded, reachedIds, implemented, input.reading.origins(), input.signal))),
+    ...unresolvedLinkCuts(unresolved, walked.filter(({ id }) => !readMembers.has(id)), loads, inbound.settledUses(walk.expanded, reachedIds), knownPlaces, input.proofs?.bound, inbound.memberProofs(walk.expanded), boundAway),
     ...unresolvedLinkCuts(input.unresolvedRelations ?? [], walked.filter((symbol) => walk.wholeDeclarations.has(symbol.id) && ([...EDGE_POLICY.typeReferences.to, ...EDGE_POLICY.constantReferences.to] as readonly string[]).includes(symbol.kind)), []),
     ...removedDeclarationCuts(unresolved, selection.removed, knownPlaces, input.proofs?.bound, input.proofs?.localParameters, removalNotUses),
     ...unreadRelationCuts(unread, new Set(walked.map((symbol) => symbol.file)), templateOwners(componentsByResource)),
