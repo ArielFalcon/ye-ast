@@ -222,10 +222,25 @@ export function followedEdge(score: EdgeScore, settled?: ReceiverSettlement): { 
 }
 
 /**
- * `bare`: the site spells its root alone. `pastRoot`: a call that reads a member, or calls, between its root and its own
- * member (`readsPastRoot`), so the root proves where the chain starts and not what the call runs.
+ * What the syntax of the place a reference is written at lets it name, in a language that keeps the names of types,
+ * packages and methods apart: `type`, a type or a package and no member of a type; `no-method`, anything but a method.
  */
-export type RootOrigin = Finding<ImportOrigin> & { bare?: true; pastRoot?: true };
+export type NamedAt = "type" | "no-method";
+
+/** The kinds of declaration no name written at such a place reaches. */
+const NOT_NAMED: Readonly<Record<NamedAt, readonly string[]>> = { type: ["method", "constant", "enum_member", ...FIELD_KINDS], "no-method": ["method"] };
+
+/** Whether a name written where the syntax admits `names` may name a declaration of `kind`; any where the syntax says nothing. */
+export function mayName(names: NamedAt | undefined, kind: string): boolean {
+  return names === undefined || !NOT_NAMED[names].includes(kind);
+}
+
+/**
+ * `bare`: the site spells its root alone. `pastRoot`: a call that reads a member, or calls, between its root and its own
+ * member (`readsPastRoot`), so the root proves where the chain starts and not what the call runs. `names`: what the site's
+ * syntax lets a reference name, stated whether or not the root is settled.
+ */
+export type RootOrigin = Finding<ImportOrigin> & { bare?: true; pastRoot?: true; names?: NamedAt };
 
 /**
  * Whether a site of `kind` whose chain spells `names` names from its root on (the root type after a Java package) reads
@@ -254,14 +269,15 @@ export type EdgeVerdict<D> = { kind: "keep" } | { kind: "drop" } | { kind: "redi
  * graph matched it to, so the edge is no dependence; nor can a root spelled alone that a parameter binds, whose value the
  * callers pass. A root spelled alone whose origin names its declaration (`declared`) names that declaration only: an edge
  * into its declaring file stays, and one into another file names `proven` when the graph places the declaration, and
- * nothing when it does not. Otherwise a root spelled alone that an import binds to `proven`, a declaration of the
+ * nothing when it does not. An edge into a declaration the site's syntax cannot name (`mayName`) names `proven`, or nothing
+ * when the root proves no declaration. Otherwise a root spelled alone that an import binds to `proven`, a declaration of the
  * repository other than the edge's `target`, names `proven`. A root that is unknown, bound inside without a proven
  * declaration, or reached through a longer chain (`a.b`, whose member the binding does not name) proves nothing against it.
  */
-export function edgeVerdict<D>(root: RootOrigin, proven: D | undefined, target: { id: D; file: string }): EdgeVerdict<D> {
-  if (root.status !== "complete") return { kind: "keep" };
-  if (root.value.kind === "external" || root.value.kind === "ambient" || (root.value.kind === "local-parameter" && root.bare === true)) return { kind: "drop" };
-  if (root.value.kind !== "repository" || root.bare !== true) return { kind: "keep" };
+export function edgeVerdict<D>(root: RootOrigin, proven: D | undefined, target: { id: D; file: string; kind: string }): EdgeVerdict<D> {
+  if (root.status === "complete" && (root.value.kind === "external" || root.value.kind === "ambient" || (root.value.kind === "local-parameter" && root.bare === true))) return { kind: "drop" };
+  if (!mayName(root.names, target.kind)) return proven !== undefined && proven !== target.id ? { kind: "redirect", to: proven } : { kind: "drop" };
+  if (root.status !== "complete" || root.value.kind !== "repository" || root.bare !== true) return { kind: "keep" };
   if (root.value.declared !== undefined) {
     if (target.file === root.value.file) return { kind: "keep" };
     if (proven === undefined) return { kind: "drop" };

@@ -1,8 +1,9 @@
 import { kindOfChangedFile } from "../../domain/change/changed-file.ts";
+import { hasTyping } from "../../domain/languages/profiles.ts";
 import { isTypeScriptSource } from "../../domain/languages/typescript.ts";
 import type { DeclaredScope } from "../../domain/shared/fact.ts";
-import { referenceKey, rootedName, uniqueReferenceKeys } from "../../domain/impact/impact-cuts.ts";
-import { CALL_EDGE_KINDS, readsPastRoot } from "../../domain/impact/edge-policy.ts";
+import { declarationAnchor, declarationUseKey, referenceKey, rootedName, uniqueReferenceKeys } from "../../domain/impact/impact-cuts.ts";
+import { CALL_EDGE_KINDS, mayName, readsPastRoot } from "../../domain/impact/edge-policy.ts";
 import { nameTail } from "../../domain/shared/call-place.ts";
 import type { CodeGraphReader, GraphSymbol, GraphUnresolvedReference } from "../../ports/code-graph.port.ts";
 import type { ImportOriginSite, ImportOrigins } from "../../ports/import-origins.port.ts";
@@ -69,6 +70,24 @@ export interface ReferenceProofs {
   thisMemberCalls: ReadonlySet<string>;
 }
 
+/**
+ * The references of a nominal language the index left unresolved that carry the name of a declaration their place cannot
+ * name (`mayName`), by `declarationUseKey`: a package segment spelled as a method is no use of it. A place that may name
+ * one declaration of a file and name keeps every declaration a cut anchors alike.
+ */
+export async function misreadUses(origins: Pick<ImportOrigins, "rootOrigins"> | undefined, unresolved: readonly GraphUnresolvedReference[], declarations: readonly GraphSymbol[], signal?: AbortSignal): Promise<ReadonlySet<string>> {
+  if (origins === undefined) return new Set();
+  const byName = Map.groupBy(declarations, ({ name }) => name);
+  const unique = uniqueReferenceKeys(unresolved);
+  const open = unresolved.flatMap((reference) => {
+    const key = referenceKey(reference);
+    const named = byName.get(nameTail(reference.name));
+    return key === undefined || !unique.has(key) || named === undefined || reference.kind !== "references" || !hasTyping(reference.file, "nominal") ? [] : [{ key, reference, named }];
+  });
+  if (open.length === 0) return new Set();
+  const roots = await origins.rootOrigins(open.map(({ reference: { file, line, column, kind, name } }) => ({ file, line, column: column + 1, kind, name: nameTail(name) })), signal);
+  return new Set(open.flatMap(({ key, named }, index) => [...Map.groupBy(named, ({ file, name }) => declarationAnchor(file, name))].flatMap(([anchor, alike]) => (alike.some(({ kind }) => mayName(roots[index]?.names, kind)) ? [] : [declarationUseKey(anchor, key)]))));
+}
 
 /**
  * What the type checker binds the calls the index left unresolved to (ADR-0037 decision 10): a call bound outside the

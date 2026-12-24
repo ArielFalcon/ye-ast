@@ -27,9 +27,15 @@ function at(source: SourceFile, needle: string, kind: string, name: string, occu
   throw new Error(`${needle} is not in ${source.path}`);
 }
 
-async function rootOf(sources: readonly SourceFile[], site: ResolvedNameSite): Promise<RootOrigin> {
+async function answerOf(sources: readonly SourceFile[], site: ResolvedNameSite): Promise<RootOrigin> {
   const [root] = await createJavaNameBindings(createJavaParser, sources).rootOrigins([site]);
   assert.ok(root !== undefined);
+  return root;
+}
+
+/** Where the site is rooted, without what its place may name. */
+async function rootOf(sources: readonly SourceFile[], site: ResolvedNameSite): Promise<RootOrigin> {
+  const { names: _, ...root } = await answerOf(sources, site);
   return root;
 }
 
@@ -215,7 +221,7 @@ test("a site that spells another name, a bare call, or a file the parser rejects
   const broken = java("src/main/java/app/api/Broken.java", ["package app.api;", "import app.other.Limits;", "class {"]);
   const sites = [at(use, "limit()", "calls", "limit"), { ...at(use, "Limits b", "references", "Limits"), name: "Other" }, { file: broken.path, line: 2, column: 18, kind: "references", name: "Limits" }];
 
-  assert.deepEqual(await createJavaNameBindings(createJavaParser, [LIMITS, use, broken]).rootOrigins(sites), sites.map(unknownAt));
+  assert.deepEqual((await createJavaNameBindings(createJavaParser, [LIMITS, use, broken]).rootOrigins(sites)).map(({ status }) => status), sites.map(() => "unknown"));
 });
 
 const ORDERS = java("src/main/java/app/service/Orders.java", [
@@ -312,4 +318,29 @@ test("a single import roots an outside construction and static call under an out
     const root = await rootOf([use], site);
     assert.deepEqual(root.status === "complete" ? root.value : root, { kind: "external", module: "com.lib" });
   }
+});
+
+test("a reference states what its place may name: a type or a package where a type is written, a method only where a method reference of its line names it, whatever its root", async () => {
+  const use = java("src/main/java/app/api/Parcels.java", [
+    "package app.api;",
+    "",
+    "class Parcels {",
+    "  @Value(\"${mail.shipping}\") String key;",
+    "  app.model.shipping.Parcel first(app.other.Limits limits) {",
+    "    return pick(Parcels::shipping, Limits::new, java.util.ArrayList<String>::new);",
+    "  }",
+    "  Object é(Object ñ) { return app.model.shipping.Parcel::shipping; }",
+    "}",
+  ]);
+  const names = async (needle: string, name: string, kind = "references") => (await answerOf([use, LIMITS], at(use, needle, kind, name))).names;
+
+  assert.equal(await names("shipping.Parcel first", "shipping"), "type");
+  assert.equal(await names("Limits limits", "Limits"), "type");
+  assert.equal(await names("@Value", "shipping"), "no-method");
+  assert.equal(await names("shipping, Limits", "shipping"), undefined);
+  assert.equal(await names("Limits::new", "Limits"), undefined);
+  assert.equal(await names("ArrayList<String>::new", "ArrayList"), undefined);
+  assert.equal(await names("Object é", "shipping"), undefined);
+  assert.equal(await names("pick(", "Parcel"), "no-method");
+  assert.equal(await names("pick(", "pick", "calls"), undefined);
 });

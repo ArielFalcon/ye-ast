@@ -886,6 +886,7 @@ export async function walkTrace(roots: readonly TraceNode[], input: TraceWalkInp
       const { edge, target } = followed;
       const verdict = verdicts[index]!;
       const value = index >= called.length;
+      if (value && (verdict.kind === "redirect" || verdict.kind === "drop") && verdict.misread === true) continue;
       if (verdict.kind === "keep" || verdict.kind === "redirect") {
         const receiver = value ? undefined : receivers.get(followed);
         if (receiver?.kind === "outside") { await settleOutside({ from: node.id, file: node.file, line: edge.line!, column: edge.column!, kind: edge.kind, name: target.name, candidates: [] }, target.name, receiver); continue; }

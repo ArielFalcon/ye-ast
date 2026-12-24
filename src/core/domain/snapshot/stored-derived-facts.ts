@@ -27,7 +27,7 @@ export const STORED_DERIVED_FACT_VERSIONS: Readonly<Record<string, number>> = {
   "java-accepted-counts": 2,
   "java-import-statements": 1,
   "java-import-targets": 1,
-  "java-root-origins": 1,
+  "java-root-origins": 2,
   "java-root-bindings": 3,
   "java-declared-types": 1,
   "java-opens-platform-types": 1,

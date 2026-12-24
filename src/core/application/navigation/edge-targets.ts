@@ -1,4 +1,4 @@
-import { CALL_EDGE_KINDS, FIELD_KINDS, EDGE_POLICY, edgeVerdict, FOLLOWED_EDGE_KINDS, holdsValue, rootOfName, type EdgeVerdict, type ReceiverSettlement, type RootOrigin } from "../../domain/impact/edge-policy.ts";
+import { CALL_EDGE_KINDS, FIELD_KINDS, EDGE_POLICY, edgeVerdict, FOLLOWED_EDGE_KINDS, holdsValue, mayName, rootOfName, type EdgeVerdict, type ReceiverSettlement, type RootOrigin } from "../../domain/impact/edge-policy.ts";
 import { NOT_DECLARED_KINDS } from "../../domain/impact/importers-fact.ts";
 import { mayRunDeclarationOf } from "../../domain/languages/call-targets.ts";
 import { hasTyping } from "../../domain/languages/profiles.ts";
@@ -110,12 +110,13 @@ export function edgeKey({ source, target, kind, line, column }: GraphEdge): stri
  * `proven` when a source proof binds the receiver to the class of the member it reaches, and a `name-match` otherwise. A
  * kept call the type checker binds to the edge's own target is `typed`, as is a call it moves to the declaration it binds;
  * either still names its receiver, since a typed binding proves the dependence, never what runs (ADR-0045 decision 5).
+ * `misread` marks an edge taken off a target its place cannot name (`mayName`): what the place names there runs nothing.
  */
 export type EdgeTarget =
   | Exclude<EdgeVerdict<GraphSymbol>, { kind: "keep" | "drop" | "redirect" }>
   | { kind: "keep"; receiver?: string; derivation?: ReceiverSettlement; unproven?: UnprovenCall }
-  | { kind: "redirect"; to: GraphSymbol; derivation?: "typed"; receiver?: string }
-  | { kind: "drop"; root: ImportOrigin | LexicalRoot | OutsideReceiver | SyntaxMember };
+  | { kind: "redirect"; to: GraphSymbol; derivation?: "typed"; receiver?: string; misread?: true }
+  | { kind: "drop"; root: ImportOrigin | LexicalRoot | OutsideReceiver | SyntaxMember | UnrootedName; misread?: true };
 
 /**
  * A call whose receiver's declared type is the type outside the repository `type`, under which the edge's target cannot
@@ -178,6 +179,11 @@ export interface SyntaxMember {
 export interface LexicalRoot {
   kind: "lexical";
   name: string;
+}
+
+/** What a place that cannot name the edge's target names there, which no declaration or library roots: a package, or a text. */
+export interface UnrootedName {
+  kind: "unrooted";
 }
 
 /** The receiver of a structural call whose root nothing in its file binds: a member of a value the language or the host supplies. */
@@ -256,8 +262,9 @@ export function createEdgeTargets({ origins, store, modules, syntaxOf, proofs, t
         }
         const proven = root === undefined || root.pastRoot === true || root.status !== "complete" || root.value.kind !== "repository" || root.bare !== true ? undefined : root.value.declared !== undefined ? await declarationAt(declarations, root.value.file, root.value.declared) : (await bindingsOf(source.file)).get(target.name);
         const verdict = root === undefined || root.pastRoot === true ? undefined : edgeVerdict<GraphNodeId>(root, proven?.id, target);
-        if (verdict?.kind === "redirect") verdicts.set(edgeKey(edge), { kind: "redirect", to: proven! });
-        else if (verdict?.kind === "drop" && root!.status === "complete") verdicts.set(edgeKey(edge), { kind: "drop", root: root!.value });
+        const marked = mayName(root?.names, target.kind) ? {} : { misread: true as const };
+        if (verdict?.kind === "redirect") verdicts.set(edgeKey(edge), { kind: "redirect", to: proven!, ...marked });
+        else if (verdict?.kind === "drop") verdicts.set(edgeKey(edge), { kind: "drop", root: root!.status === "complete" ? root!.value : { kind: "unrooted" }, ...marked });
         else kept.push(followed);
       }
       const receivers = await receiversOf(kept, signal);

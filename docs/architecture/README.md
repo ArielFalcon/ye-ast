@@ -190,6 +190,7 @@ marked **Proposed** awaits the owner's acceptance.
 | [0177](adr/0177-the-members-a-snapshot-names-are-bound-in-the-pass-that-binds-its-calls.md) | One pass over a snapshot's TypeScript programs binds its calls, the members it declares and every place that names one, templates included, with the declared `node_modules` where the calls use it; a question about a member is a lookup, and a place nothing types is open whatever project it is in | Accepted |
 | [0178](adr/0178-a-dependent-states-every-place-it-uses-what-was-asked.md) | A row of `callers` or `impact` keeps one dependence, `via`, on the surest path; the other places where the symbol uses a declaration of the question are listed in `also`, so none is lost behind it | Accepted |
 | [0179](adr/0179-a-walk-answers-with-the-direct-uses-first-and-counts-what-depends-on-them-in-both-modes.md) | `callers` and `impact` answer first with every place that uses what was asked, which the fact marks as `via.asked`; what depends on it through those is a second list, counted by level when long in both modes and paged after the first. Amends 0162 decisions 1 and 6 | Accepted |
+| [0180](adr/0180-a-reference-reaches-only-what-its-place-may-name.md) | The place a Java reference is written at says whether it may name a package or a type, or a method; one that cannot name its target is no use, no step and no cut of it, for every family. Amends RFC-0010 and RFC-0013 R1 | Accepted |
 
 ## Designs (RFC)
 

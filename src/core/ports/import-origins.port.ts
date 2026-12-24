@@ -86,6 +86,8 @@ export interface ImportOrigins {
    * such a root in a value position that, by the file's own scoping (ADR-0029), binds a parameter of a function around
    * it with no default, rest or destructuring, never declared again, is `local-parameter`. `pastRoot` marks a call that
    * reads past its root (`readsPastRoot`: `a.b.c()`), whose root proves where the chain starts and not what the call runs.
+   * `names` states, of a `references` site and even where its root is `unknown`, what its syntax lets it name, in a
+   * language that keeps the names of types, packages and methods apart; absent where the site may name a method.
    */
   rootOrigins(sites: readonly ResolvedNameSite[], signal?: AbortSignal): Promise<readonly RootOrigin[]>;
   /**
