@@ -5,9 +5,10 @@ import { takeDaemonLock } from "./daemon-lock.ts";
 import { connected, DAEMON_PROTOCOL, firstLine, helloLine, helloOf, isRecord, parsed, refusedLine, type AttachParams, type WorkerConfiguration } from "./handshake.ts";
 import { daemonFiles } from "./runtime-directory.ts";
 
-/** What the supervisor tells a worker; an `attach` carries the client's socket as its handle. */
+/** What the supervisor tells a worker; an `attach` carries the client's socket as its handle, and `ready` asks for the same message back. */
 export type WorkerMessage =
   | { kind: "start"; repo: string; configuration: WorkerConfiguration }
+  | { kind: "ready" }
   | { kind: "attach" }
   | { kind: "retire" }
   | { kind: "stop" };
@@ -17,6 +18,7 @@ export interface WorkerProcess {
   send(message: WorkerMessage, handle?: Socket): boolean;
   once(event: "exit", listener: () => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "message", listener: (message: unknown) => void): unknown;
   kill(signal?: NodeJS.Signals): boolean;
 }
 
@@ -82,6 +84,8 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<"served" | "a
   if (lock === null) return "already-running";
   await rm(socketPath, { force: true });
   const workers = new Map<string, WorkerProcess>();
+  /** Per worker, who waits for it to say it is ready, in the order they asked. */
+  const asking = new Map<WorkerProcess, ((ready: boolean) => void)[]>();
   let pending = 0;
   let closing: "retiring" | "stopping" | undefined;
   let idle: NodeJS.Timeout | undefined;
@@ -124,13 +128,38 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<"served" | "a
     if (known !== undefined) return known;
     const worker = deps.spawnWorker();
     worker.on("error", () => undefined);
+    worker.on("message", (message) => {
+      if (isRecord(message) && message.kind === "ready") asking.get(worker)?.shift()?.(true);
+    });
+    asking.set(worker, []);
     worker.send({ kind: "start", repo, configuration });
     workers.set(key, worker);
     worker.once("exit", () => {
       if (workers.get(key) === worker) workers.delete(key);
+      for (const answer of asking.get(worker)!) answer(false);
+      asking.delete(worker);
       settle();
     });
     return worker;
+  };
+
+  const isReady = (worker: WorkerProcess): Promise<boolean> =>
+    new Promise((resolve) => {
+      asking.get(worker)!.push(resolve);
+      worker.send({ kind: "ready" });
+    });
+
+  /**
+   * The worker of a key once it says it is ready. A socket sent to a worker that died is lost with it and its client
+   * waits for nobody, and the exit of a worker is read after its clients see it: the one that exits without an answer is
+   * replaced, once.
+   */
+  const readyWorkerFor = async (repo: string, configuration: WorkerConfiguration): Promise<WorkerProcess | undefined> => {
+    for (let attempt = 0; attempt < 2 && closing === undefined; attempt += 1) {
+      const worker = workerFor(repo, configuration);
+      if (await isReady(worker)) return worker;
+    }
+    return undefined;
   };
 
   const attach = async (socket: Socket): Promise<void> => {
@@ -144,9 +173,11 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<"served" | "a
       socket.end(refusedLine("version-mismatch", `this daemon runs ${DAEMON_PROTOCOL.name} ${DAEMON_PROTOCOL.version} of ye-ast ${deps.version}`));
       return close("retiring");
     }
+    const worker = await readyWorkerFor(params.repo, params.configuration);
     if (closing !== undefined) return void socket.end(refusedLine("retiring", "the daemon is exiting"));
+    if (worker === undefined) return void socket.destroy();
     try {
-      workerFor(params.repo, params.configuration).send({ kind: "attach" }, socket);
+      worker.send({ kind: "attach" }, socket);
     } catch {
       socket.destroy();
     }

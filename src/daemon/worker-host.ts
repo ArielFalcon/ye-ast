@@ -17,6 +17,8 @@ export type ServeConnection = (socket: Socket, hooks: ConnectionHooks) => Promis
 export interface WorkerChannel {
   on(event: "message", listener: (message: unknown, handle?: unknown) => void): unknown;
   on(event: "disconnect", listener: () => void): unknown;
+  /** Absent in a process nothing forked. */
+  send?(message: WorkerMessage): unknown;
 }
 
 export interface WorkerHostDeps {
@@ -31,7 +33,7 @@ export interface WorkerHostDeps {
 function workerMessage(message: unknown): WorkerMessage | undefined {
   if (!isRecord(message)) return undefined;
   if (message.kind === "start") return typeof message.repo === "string" && isRecord(message.configuration) ? { kind: "start", repo: message.repo, configuration: message.configuration } : undefined;
-  return message.kind === "attach" || message.kind === "retire" || message.kind === "stop" ? { kind: message.kind } : undefined;
+  return message.kind === "ready" || message.kind === "attach" || message.kind === "retire" || message.kind === "stop" ? { kind: message.kind } : undefined;
 }
 
 /**
@@ -86,7 +88,10 @@ export function runWorkerHost(deps: WorkerHostDeps): Promise<void> {
   deps.channel.on("message", (raw, handle) => {
     const message = workerMessage(raw);
     if (message?.kind === "start" && serve === undefined) serve = deps.start(message.repo, message.configuration, exit.signal);
-    else if (message?.kind === "attach" && isSocket(handle)) attach(handle);
+    else if (message?.kind === "ready" && !retiring && !exit.signal.aborted) {
+      settle();
+      deps.channel.send?.(message);
+    } else if (message?.kind === "attach" && isSocket(handle)) attach(handle);
     else if (message?.kind === "retire") {
       retiring = true;
       settle();
